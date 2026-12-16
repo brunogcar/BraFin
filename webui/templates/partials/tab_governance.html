@@ -1,0 +1,49 @@
+{# [WebUI v2.0.2] The subtab LINKS keep their real URLs but switch
+   CLIENT-SIDE now (the toolsFamilyNav pattern — the 2.0.1 fragment
+   re-fetch per click destroyed the panes' loaded state and re-
+   calculated everything on every switch): plain href (bookmarks,
+   middle/ctrl-click, no-JS) + data-nav-sub (the internal id —
+   app.js's deepNavApply switches the Alpine pane, boots the loader
+   and pushState's the URL; back/forward re-apply). [v2.0.6] the
+   v1.5 data-lazy hover prefetch is RETIRED — panes load on click.
+   The pane
+   visibility is SERVER-driven: only the NON-initial panes render
+   style="display:none" (the deep link's pane is visible from the
+   first paint). #}
+{# webui/templates/partials/tab_governance.html — Governança tab (CGVN).
+
+[v1.26 fix 1] Governança is the Código de Melhores Práticas
+SELF-ASSESSMENT only — how the company SAYS it is governed. The event
+index (IPE — AGO/AGE, avisos, fatos relevantes, calendários) moved to
+its OWN tab, Informações Periódicas (tab_ipe.html): "both provide
+info, but they are not supposed to be together, different purpose".
+
+- Visão Geral: the score KPIs + the four-bucket donut (Sim/Parcialmente/
+  Não/Não se Aplica — the reference dashboard dropped N/A), per-chapter
+  stacked bars (its "By Chapter" tab) and the SCORE EVOLUTION across
+  filings (the reference only ever showed the latest — PETR4 has 9
+  annual protocolos). Generic payload → /sections/governance:overview.
+- Práticas: the 54-practice table with Exercício/Capítulo/Situação
+  selects + busca; the huge Explicação texts expand on click.
+  Dedicated GET /governance/practices (filters are server-side).
+#}
+<div class="tab-governance" x-data="{ subtab: '{{ subtab or 'overview' }}' }" data-subtab="{{ subtab or 'overview' }}">
+  <nav class="subtab-nav">
+    <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/company/{{ ticker }}/governanca">Visão Geral</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'practices' else '' }}"
+       data-nav-sub="practices"
+       href="/webui/company/{{ ticker }}/governanca/praticas">Práticas</a>
+  </nav>
+
+  {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}
+  <div x-show="subtab === 'overview'" id="tab-gov-overview" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Práticas subtab (CGVN) ── #}
+  <div x-show="subtab === 'practices'"{{ ' style="display: none;"' if (subtab or 'overview') != 'practices' else '' }} id="tab-gov-practices" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+</div>

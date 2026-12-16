@@ -1,0 +1,83 @@
+{# [WebUI v2.0.2] The subtab LINKS keep their real URLs but switch
+   CLIENT-SIDE now (the toolsFamilyNav pattern — the 2.0.1 fragment
+   re-fetch per click destroyed the panes' loaded state and re-
+   calculated everything on every switch): plain href (bookmarks,
+   middle/ctrl-click, no-JS) + data-nav-sub (the internal id —
+   app.js's deepNavApply switches the Alpine pane, boots the loader
+   and pushState's the URL; back/forward re-apply). [v2.0.6] the
+   v1.5 data-lazy hover prefetch is RETIRED — panes load on click.
+   The pane
+   visibility is SERVER-driven: only the NON-initial panes render
+   style="display:none" (the deep link's pane is visible from the
+   first paint). #}
+{# webui/templates/partials/tab_proventos.html — Proventos tab with subtabs.
+
+[WebUI v1.6] New tab — the complete corporate-actions view (dividendos,
+JCP, rendimentos, restituições + bonificações/desdobramentos/grupamentos
++ subscrições). Replaces the hidden "dividends" stub; named "Proventos"
+because it covers more than dividendos.
+
+3 lazy subtabs (each fetches its own JSON endpoint on first click —
+loadProvSubtab in app.js; [v2.0.6] the data-lazy hover prefetch is
+retired — panes load on click):
+
+- Visão Geral: 6 KPI cards (Yield TTM, Pago 12M, Média Anual 5A,
+  Frequência, Próximo Pagamento, Anos de Histórico) + Último/Próximo
+  pagamento two_column + Proventos por Ano (stacked) + Sazonalidade
+  mensal + Yield TTM histórico (when cotahist is available)
+- Histórico: the COMPLETE event list (the static skill dashboard showed
+  only 5 events) with type pills, year filter, sortable columns,
+  per-event yield at ex-date, upcoming-payments card + corporate
+  actions + subscriptions tables
+- Anual: per-ex-year aggregation (Eventos, Dividendos, JCP, Rendimento,
+  Total, Δ% YoY, Yield no ano) + stacked composition chart + yield
+  per year + DVA-declared table (DFP 7.08.04.*)
+- Mensal ([v2.0.20] the user's ask — "like anual but for months, with
+  period selector of years"): every year's 12-month breakdown in ONE
+  payload — the year selector (default = the current year) switches
+  table + charts + the year KPIs instantly, no refetch
+
+Data: ProventosService — ISIN-deduped events from dividends.db with
+cotahist yield enrichment (graceful when price data is missing).
+Visão Geral + Anual render through the SAME generic section renderer
+as the Valuation tab (valKpisHtml/valSectionsHtml/mountValCharts);
+Histórico has a custom renderer (badges, filters, sorting).
+#}
+<div class="tab-proventos" x-data="{ subtab: '{{ subtab or 'overview' }}' }" data-subtab="{{ subtab or 'overview' }}">
+  <nav class="subtab-nav">
+    <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/company/{{ ticker }}/proventos">Visão Geral</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'historico' else '' }}"
+       data-nav-sub="historico"
+       href="/webui/company/{{ ticker }}/proventos/historico">Histórico</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'anual' else '' }}"
+       data-nav-sub="anual"
+       href="/webui/company/{{ ticker }}/proventos/anual">Anual</a>
+    {# [v2.0.20] Mensal — the per-month counterpart (the user's ask),
+       with the year period selector (default = current year). #}
+    <a class="subtab-btn{{ ' active' if subtab == 'mensal' else '' }}"
+       data-nav-sub="mensal"
+       href="/webui/company/{{ ticker }}/proventos/mensal">Mensal</a>
+  </nav>
+
+  {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}
+  <div x-show="subtab === 'overview'" id="tab-prov-overview" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Histórico subtab (complete list) ── #}
+  <div x-show="subtab === 'historico'"{{ ' style="display: none;"' if (subtab or 'overview') != 'historico' else '' }} id="tab-prov-historico" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Anual subtab ── #}
+  <div x-show="subtab === 'anual'"{{ ' style="display: none;"' if (subtab or 'overview') != 'anual' else '' }} id="tab-prov-anual" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.0.20] Mensal subtab (per-month, year selector) ── #}
+  <div x-show="subtab === 'mensal'"{{ ' style="display: none;"' if (subtab or 'overview') != 'mensal' else '' }} id="tab-prov-mensal" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+</div>

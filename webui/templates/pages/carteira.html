@@ -1,0 +1,334 @@
+{% extends "base.html" %}
+{% block title %}{{ t("nav.carteira") }} — Agent{% endblock %}
+{% block content %}
+{# [v1.21 fix 1] Carteira — the DRILL-DOWN rework. The confusing
+   everything-at-once toolbar is gone; the page is a 3-level hierarchy:
+
+     👥 Usuários (landing)  →  user cards with the totals of THEIR
+                              accounts (never across users) + ✏️ 🗑️ ➕
+     👤 Usuário             →  account cards (ativos, transações,
+                              patrimônio, lucro) + ⭐ ✏️ 🗑️ ➕
+     🏦 Conta               →  the KPI row + posições/transações tables
+                              (scoped to THIS account) + ➕ Transação
+
+   The header actions are CONTEXTUAL (exactly one relevant create per
+   level — 👤 Usuários link, 🏦 Conta inside usuário, ➕ Transação
+   relative à conta) and every <dialog> is dead-center (fixed inset 0 +
+   margin auto). The tx form is BR-standard: money fills from the cents
+   (3,6 5 → 3,65), dates are dd/mm/aaaa, and the rows carry 🚨 (short)
+   and ⚠️ (bonificação R$ 0,00) flags with tooltips.
+
+   [v1.21 fix 2] Fine-tuning: the sidebar entry ALWAYS lands on 👥
+   Usuários (one-shot sessionStorage deep link for the Painel rows),
+   Gerenciar scrolls in ONE place (the body — title and actions stay
+   pinned), a click outside any box cancels it, the money mask truly
+   fills from the cents (1·2·3·4 → 0,01 → 0,12 → 1,23 → 12,34), and
+   every destructive op asks first in a styled 🗑️ dialog.
+
+   Data flow (initCarteiraPage in app.js): GET /directory (users/user
+   levels), GET /positions?scope=account:ID (account level), a re-render
+   after every mutation. PM math = webui/services/portfolio.py. #}
+{# [WebUI 2.0.1] THE URL CONTRACT — the three levels are URLs now (the
+   user's ask, same as the other pages): /webui/carteira (👥 Usuários),
+   /webui/carteira/usuario/{id} (👤), /webui/carteira/conta/{id} (🏦).
+   The levels are JS-rendered — the routes render this shell with
+   data-goto (below), readLevel() consumes it on boot (the one-shot
+   sessionStorage Painel deep link stays as a fallback), goto() in
+   app.js pushState's the level URL, and the window-level popstate
+   handler switches back. #}
+{# [v2.1.13] + the VIEW segment: /webui/carteira/conta/{id}/transacoes (the
+   same ask one level down — reload lands on the right subtab; the route
+   renders data-view below, readView() consumes it on boot, the pill
+   pushes/pops the segment via switchView/carteiraPop in app.js). #}
+<div class="page-carteira" id="carteira-root" data-goto="{{ carteira_goto or '' }}"{% if carteira_view %} data-view="{{ carteira_view }}"{% endif %}>
+  <div class="cart-head">
+    <div class="cart-head-title">
+      <h1>💼 {{ t("nav.carteira") }}</h1>
+      <p class="subtitle">{{ t("carteira.subtitle") }}</p>
+    </div>
+    <div class="cart-head-actions" id="cart-actions"></div>
+  </div>
+
+  {# ── Breadcrumb: 👥 Usuários › 👤 {user} › 🏦 {account} ── #}
+  <nav class="cart-crumbs" id="cart-crumbs" aria-label="{{ t('carteira.crumbs') }}"></nav>
+
+  <div id="cart-note" class="cart-note" hidden></div>
+
+  {# ── The current level's content (JS renders users / accounts / account) ── #}
+  <div id="cart-level" class="cart-level">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ══════════════════ CRUD dialogs (native <dialog>, dead-center) ══════════ #}
+
+  {# ── Usuário ── #}
+  <dialog id="cart-user-modal" class="cart-modal" aria-labelledby="cart-user-title">
+    <form method="dialog" novalidate>
+      <h3 id="cart-user-title">👤 {{ t("carteira.new_user") }}</h3>
+      <label class="cart-field">
+        <span>{{ t("carteira.user_name") }}</span>
+        <input type="text" id="cart-user-name" maxlength="60" autocomplete="off">
+        <em class="cart-err" data-err="name" hidden></em>
+      </label>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="cart-user-msg"></span>
+        <button type="button" value="cancel" class="cart-btn"
+                data-close>{{ t("common.cancel") }}</button>
+        <button type="button" value="save" class="cart-btn primary"
+                data-save>💾 {{ t("common.save") }}</button>
+      </div>
+    </form>
+  </dialog>
+
+  {# ── Conta ── #}
+  <dialog id="cart-account-modal" class="cart-modal" aria-labelledby="cart-account-title">
+    <form method="dialog" novalidate>
+      <h3 id="cart-account-title">🏦 {{ t("carteira.new_account") }}</h3>
+      <label class="cart-field">
+        <span>{{ t("carteira.scope_user") }}</span>
+        <select id="cart-account-user" class="cart-select"></select>
+        <em class="cart-err" data-err="user_id" hidden></em>
+      </label>
+      <label class="cart-field">
+        <span>{{ t("carteira.account_name") }}</span>
+        <input type="text" id="cart-account-name" maxlength="60" autocomplete="off"
+               placeholder="{{ t('carteira.account_placeholder') }}">
+        <em class="cart-err" data-err="name" hidden></em>
+      </label>
+      <label class="cart-field">
+        <span>{{ t("carteira.broker") }}</span>
+        <input type="text" id="cart-account-broker" maxlength="40" autocomplete="off"
+               placeholder="{{ t('carteira.broker_placeholder') }}">
+        <em class="cart-err" data-err="broker" hidden></em>
+      </label>
+      <label class="cart-check">
+        <input type="checkbox" id="cart-account-watch">
+        <span>⭐ {{ t("carteira.watch_account") }}</span>
+      </label>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="cart-account-msg"></span>
+        <button type="button" value="cancel" class="cart-btn"
+                data-close>{{ t("common.cancel") }}</button>
+        <button type="button" value="save" class="cart-btn primary"
+                data-save>💾 {{ t("common.save") }}</button>
+      </div>
+    </form>
+  </dialog>
+
+  {# ── [v2.2.0.9] ➕ Transação — the buy/sell/corporate form MOVED to
+        the right side panel's sp-sec-tx section (base.html — the user's
+        ask: "add ➕ Transação to right side bar as was done to ➕
+        Movimentação, ofc, its per page"; the Movimentação pattern —
+        the wrapper keeps the cart-tx-modal id, so every $() lookup in
+        the carteira boot keeps answering). ── #}
+
+  {# ── [v2.0.9] Movimentação de caixa — aporte/retirada (the total-return
+        round's cash leg: money that ENTERS/LEAVES the account from
+        outside; buys/sells and proventos are internal). ── #}
+  {# ── [v2.2.0.8] ➕ Movimentação — the aporte/retirada form MOVED to
+     the right side panel's sp-sec-mov section (base.html — the user's
+     ask: the ➕ Movimentação box opens in the sidebar of its page, not
+     a modal; the wrapper keeps the cart-fund-modal id). ── #}
+
+  {# ── [v2.2.0.10] ⚙️ Gerenciar RETIRED — the modal box moved into the
+        right side panel's ⭐ Observados & Cadastro section (base.html
+        sp-sec-assets, the user's ask: "add a new icon, a more detailed
+        specific name, and add to the right sidebar"); the body/msg ids
+        ride the panel section now, and the header's ⭐ button opens the
+        drawer on it. ── #}
+
+  {# ── [v2.0.18] 🔍 Pré-visualizar próximas execuções — the 🔁
+        agendamentos' dry-run preview (READ-ONLY: the occurrence
+        generation + ordering logic replayed without booking anything
+        — dates, amounts, accounts, projected cash, underfunded-buy
+        warnings). ── #}
+  <dialog id="cart-recpreview-modal" class="cart-modal cart-modal-wide"
+          aria-labelledby="cart-recpreview-title">
+    <div class="cart-modal-col">
+      <h3 id="cart-recpreview-title">🔍 Pré-visualizar próximas execuções</h3>
+      <div id="cart-recpreview-body" class="cart-manage-body">
+        <span class="loading">{{ t("common.loading") }}</span>
+      </div>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="cart-recpreview-msg"></span>
+        <button type="button" value="close" class="cart-btn"
+                data-close>{{ t("common.close") }}</button>
+      </div>
+    </div>
+  </dialog>
+
+  {# ── [v1.22.2] Importar Nota de Corretagem (PDF → dry-run → commit).
+        XP / modelo B3 / BTG layouts; specs sem ticker (modelo B3) are
+        mapped by hand ONCE per import; the same nota in two layouts is
+        the same dedup key (cnpj + nº nota + pregão). ── #}
+  <dialog id="cart-import-modal" class="cart-modal cart-modal-wide"
+          aria-labelledby="cart-import-title">
+    <div class="cart-modal-col">
+      <h3 id="cart-import-title">📥 {{ t("carteira.import_nota") }}</h3>
+      <div id="cart-import-body" class="cart-manage-body">
+        <p class="cart-muted">📄 Selecione o PDF da nota de corretagem
+          (XP, modelo B3 ou BTG) — a importação é só para
+          <b>à vista e fracionário</b>.</p>
+        <input type="file" id="cart-import-file" accept="application/pdf,.pdf"
+               class="cart-import-file">
+        <div id="cart-import-preview" class="cart-import-preview"></div>
+      </div>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="cart-import-msg"></span>
+        <button type="button" value="close" class="cart-btn"
+                data-close>{{ t("common.close") }}</button>
+        <button type="button" class="cart-btn primary"
+                id="cart-import-commit" hidden>✅ Importar</button>
+      </div>
+    </div>
+  </dialog>
+
+  {# ── [v2.0.11 fix 1] 📊 Importar planilha — the CSV/XLSX twin of the
+        nota import (the user's ask: "make a button to import from those
+        csv or xlsx like the exemples i uploaded"). Expected header
+        (synonyms accepted): Ticket/Ticker · Data Compra/Data ·
+        Quantidade/Qtd · Valor Compra/Valor/Preço; optional
+        Operação/Tipo (compra/venda) and Taxas. Preview → commit, the
+        nota's own two-step contract; every row validates before any
+        write and ↩️ Desfazer removes the whole import at once. ── #}
+  <dialog id="cart-sheet-modal" class="cart-modal cart-modal-wide"
+          aria-labelledby="cart-sheet-title">
+    <div class="cart-modal-col">
+      <h3 id="cart-sheet-title">📊 Importar planilha (CSV/XLSX)</h3>
+      <div id="cart-sheet-body" class="cart-manage-body">
+        <label class="cart-field">
+          <span>🏦 Conta de destino</span>
+          <select id="cart-sheet-account" class="cart-select"></select>
+          <em class="cart-err" data-err="account_id" hidden></em>
+        </label>
+        <p class="cart-muted">📄 Selecione um arquivo <b>.csv</b> ou
+          <b>.xlsx</b> com uma linha por transação — colunas esperadas
+          (sinônimos aceitos): <b>Ticket</b> (ou Ticker/Ativo),
+          <b>Data Compra</b> (dd/mm/aaaa), <b>Quantidade</b> e
+          <b>Valor Compra</b> (R$) — exatamente o layout
+          “Ticket, Data Compra, Quantidade, Valor Compra”. Coluna
+          <b>Operação/Tipo</b> opcional (compra/venda; sem ela, tudo
+          entra como compra). Limite 5 MB.</p>
+        <input type="file" id="cart-sheet-file"
+               accept=".csv,.xlsx,.xlsm,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+               class="cart-import-file">
+        <div id="cart-sheet-preview" class="cart-import-preview"></div>
+      </div>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="cart-sheet-msg"></span>
+        <button type="button" value="close" class="cart-btn"
+                data-close>{{ t("common.close") }}</button>
+        <button type="button" class="cart-btn primary"
+                id="cart-sheet-commit" hidden>✅ Importar</button>
+      </div>
+    </div>
+  </dialog>
+
+  {# ── [v1.21 fix 2] Exclusão — styled confirmation, dead-center like
+        the rest; replaces window.confirm for EVERY destructive op
+        (usuário, conta, transação, ticker observado). ── #}
+  <dialog id="cart-confirm-modal" class="cart-modal cart-modal-sm"
+          aria-labelledby="cart-confirm-title">
+    <div class="cart-modal-col">
+      <h3 id="cart-confirm-title">🗑️ {{ t("common.delete") }}</h3>
+      <p id="cart-confirm-text" class="cart-confirm-text"></p>
+      <div class="cart-modal-actions">
+        <button type="button" value="cancel" class="cart-btn"
+                data-close>{{ t("common.cancel") }}</button>
+        <button type="button" value="ok" class="cart-btn danger"
+                id="cart-confirm-ok">🗑️ {{ t("common.delete") }}</button>
+      </div>
+    </div>
+  </dialog>
+
+  {# ── [v2.2.0.12] 🧪 Simulador what-if — the modal RETIRED into the
+        right side panel's sim section (base.html sp-sec-sim — the
+        user's ask: "make simular open on right side bar"); the form
+        ids (cart-sim-form/results/msg) ride the panel section now,
+        the operations PERSIST until 🧹 Limpar or the per-row ❌, and
+        an empty price resolves from the CURRENT quote server-side.
+        Nothing written, as always — the server replays the scope with
+        the simulated sells/buys and answers before/after. ── #}
+
+  {# ── [v2.1.4] 💳 DARF payment registry dialog — the FULL lifecycle
+        (the user's ask: the payment status ladder, the ACTUAL paid
+        amount + date + reference, the difference vs the estimate, and
+        the receipt attachment). Opens from the 🧾 IR month table's 💳
+        button; the derived status line lives on the table row. #}
+  <dialog id="ir-darf-modal" class="cart-modal" aria-labelledby="ir-darf-title">
+    <form method="dialog" novalidate>
+      <h3 id="ir-darf-title">💳 DARF — <span id="ir-darf-month"></span></h3>
+      <div id="ir-darf-head" class="ir-darf-head"></div>
+      <div id="ir-darf-payments" class="ir-darf-payments"></div>
+      <div class="ir-darf-form">
+        <h4 id="ir-darf-form-title">➕ Registrar pagamento</h4>
+        <label class="cart-field">
+          <span>Valor pago (R$) — vazio = o valor estimado</span>
+          <input type="text" id="ir-darf-amount" inputmode="decimal"
+                 placeholder="748,75" autocomplete="off">
+        </label>
+        <label class="cart-field">
+          <span>Data do pagamento (dd/mm/aaaa)</span>
+          <input type="text" id="ir-darf-date" inputmode="numeric"
+                 placeholder="31/03/2026" autocomplete="off">
+        </label>
+        <label class="cart-field">
+          <span>Referência (nº DARF / autenticação)</span>
+          <input type="text" id="ir-darf-ref" maxlength="60" autocomplete="off"
+                 placeholder="00000.00000/0000-00">
+        </label>
+        <label class="cart-field">
+          <span>Comprovante (PDF/PNG/JPG — máx 5 MB)</span>
+          <input type="file" id="ir-darf-file"
+                 accept=".pdf,.png,.jpg,.jpeg,.webp">
+        </label>
+      </div>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="ir-darf-msg"></span>
+        <button type="button" value="close" class="cart-btn"
+                data-close>Fechar</button>
+        <button type="button" value="save" class="cart-btn primary"
+                id="ir-darf-save">💾 Salvar pagamento</button>
+      </div>
+    </form>
+  </dialog>
+
+  {# ── [v2.1.4] ✓ Conferir recebimento dialog — the Agenda's
+        dividend receipt reconciliation (the actual credit date +
+        amount vs the expected). The default: everything paid is
+        presumed received ("funds went to my account"). #}
+  <dialog id="prov-receipt-modal" class="cart-modal" aria-labelledby="prov-rc-title">
+    <form method="dialog" novalidate>
+      <h3 id="prov-rc-title">✓ Conferir recebimento</h3>
+      <div id="prov-rc-head" class="ir-darf-head"></div>
+      <label class="cart-field">
+        <span>Valor recebido (R$) — o que caiu de verdade</span>
+        <input type="text" id="prov-rc-amount" inputmode="decimal"
+               placeholder="47,16" autocomplete="off">
+      </label>
+      <label class="cart-field">
+        <span>Data do crédito (dd/mm/aaaa)</span>
+        <input type="text" id="prov-rc-date" inputmode="numeric"
+               placeholder="21/12/2026" autocomplete="off">
+      </label>
+      <label class="cart-field">
+        <span>Observação (opcional)</span>
+        <input type="text" id="prov-rc-note" maxlength="80" autocomplete="off">
+      </label>
+      <div class="cart-modal-actions">
+        <span class="cart-modal-msg" id="prov-rc-msg"></span>
+        <button type="button" value="close" class="cart-btn"
+                data-close>Cancelar</button>
+        <button type="button" value="save" class="cart-btn primary"
+                id="prov-rc-save">💾 Salvar conferência</button>
+      </div>
+    </form>
+  </dialog>
+
+  {# ── [v1.22.3] 🔍 position-detail drawer (fixed right panel) + the
+        ↩️ undo toast — both live outside the level flow. ── #}
+  <aside id="cart-drawer" class="cart-drawer" hidden
+         aria-label="{{ t('carteira.drawer') }}"></aside>
+  <div id="cart-toast" class="cart-toast" hidden role="status"></div>
+</div>
+{% endblock %}

@@ -1,0 +1,48 @@
+# pyproject.toml — BraFin 1.0.0.0 (the cut: the standalone's own root file)
+#
+# The agent repo carried webui/pyproject.toml as an INERT packaging seed
+# (SPINOFF.md §13.2 — "pinned BEFORE the cut, not discovered during it");
+# at the cut it moves to the standalone ROOT and gains the packaging
+# contract it was designed for. This is that file, landed.
+#
+# NOTE ON THE VERSION: 1.0.0.0 keeps the house convention (four
+# segments, the v2.2.2.x lineage BraFin continues — the user's explicit
+# versioning). If a wheel build ever enters the workflow, normalize to
+# a PEP-440 shape then (1.0.0) and record the mapping in CHANGELOG.md —
+# the app itself never reads this field (the launcher is run.py).
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "brafin"
+version = "1.0.0.0"
+description = "BraFin — the Brazilian financial data WebUI (the agent repo's WebUI, spun off)"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "jinja2",
+    "starlette",
+    "markupsafe",
+    "requests",
+    "httpx",
+    "pdfplumber",
+    "pypdf",
+    "openpyxl",
+    "python-dotenv",
+    "pydantic>=2.0",
+    "tzdata; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["webui*", "data_sources*", "skills*", "core*", "tools*"]
+
+[tool.setuptools.package-data]
+webui = ["templates/**/*", "static/**/*", "locales/**/*", "themes/**/*"]

@@ -1,0 +1,23 @@
+# ── BraFin .gitignore ────────────────────────────────────────────────────────
+# The data root: gitignored STATE, the product not the repo (SPINOFF §9 —
+# the DBs + the two JSON stores never move through git). The .gitkeep
+# rides the tree so the folder itself exists on a fresh clone.
+database/*
+!database/.gitkeep
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+
+# Local artifacts
+*.log
+.DS_Store
+Thumbs.db

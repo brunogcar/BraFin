@@ -1,0 +1,81 @@
+{# webui/templates/partials/tab_valuation.html — Valuation tab with subtabs.
+
+[WebUI v1.4] Complete revamp (was: flat "Todas as métricas" table with raw
+snake_case keys). 5 lazy subtabs — each fetches its own JSON endpoint on
+first click (loadValSubtab in app.js), so heavy data (DCF, 5Y histories)
+only loads when actually opened:
+
+- Visão Geral: KPI cards + Heatmap de Valoração (green/yellow/red) +
+  Radar (6 dimensions, 0-100) + Mercado/Resultado | Balanço/Per-share blocks
+- Múltiplos: grouped tables with Interpretação (Preço, EBIT, EBITDA, EV,
+  Menos Comuns) + comparativo bar charts + Histórico 5Y (P/L, P/VP, EV/EBITDA)
+- Valor Intrínseco: DCF + TIR summary + sensitivity table (5 cenários) +
+  intrinsic-value-vs-terminal-g curve with market-implied g marker
+- Fundamentos: Rentabilidade (Retornos + Margens + 5Y trends) | Liquidez e
+  Alavancagem | Eficiência e Crescimento (with 3M/1A/5A evolution charts)
+- Todas as métricas: every ratio grouped by category, PT-BR labels, correct
+  per-share values (lpa/vpa/dpa/rps — see webui/services/valuation.py)
+
+Data: ValuationService — reuses the static dashboard's report builders as
+JSON pass-throughs; rendered client-side by ONE generic section renderer.
+
+[WebUI 2.0.1] The subtab BUTTONS became LINKS (the URL contract — the
+user's example: /webui/company/PETR4/valuation/fundamentos): plain href +
+hx-get the fragment endpoint with ?sub= + hx-push-url the page URL (the
+no-reload path). The Alpine x-data keeps only the initial pane visibility;
+the root's data-subtab drives bootCompanyTabs() (app.js). #}
+<div class="tab-valuation" x-data="{ subtab: '{{ subtab or 'overview' }}' }" data-subtab="{{ subtab or 'overview' }}">
+  <nav class="subtab-nav">
+    <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/company/{{ ticker }}/valuation">Visão Geral</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'multiples' else '' }}"
+       data-nav-sub="multiples"
+       href="/webui/company/{{ ticker }}/valuation/multiplos">Múltiplos</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'intrinsic' else '' }}"
+       data-nav-sub="intrinsic"
+       href="/webui/company/{{ ticker }}/valuation/valor-intrinseco">Valor Intrínseco</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'fundamentals' else '' }}"
+       data-nav-sub="fundamentals"
+       href="/webui/company/{{ ticker }}/valuation/fundamentos">Fundamentos</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'all' else '' }}"
+       data-nav-sub="all"
+       href="/webui/company/{{ ticker }}/valuation/todas-as-metricas">Todas as métricas</a>
+    {# [v2.0.14] The user's ask: the valuation red-flag subtab (the
+    Financeiro's Red Flags read the accounting identities; this one
+    reads valuation/risk over the same ratios). #}
+    <a class="subtab-btn{{ ' active' if subtab == 'red_flags' else '' }}"
+       data-nav-sub="red_flags"
+       href="/webui/company/{{ ticker }}/valuation/red-flags">Red Flags</a>
+  </nav>
+
+  {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}
+  <div x-show="subtab === 'overview'" id="tab-val-overview" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Múltiplos subtab ── #}
+  <div x-show="subtab === 'multiples'"{{ ' style="display: none;"' if (subtab or 'overview') != 'multiples' else '' }} id="tab-val-multiples" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Valor Intrínseco subtab ── #}
+  <div x-show="subtab === 'intrinsic'"{{ ' style="display: none;"' if (subtab or 'overview') != 'intrinsic' else '' }} id="tab-val-intrinsic" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Fundamentos subtab ── #}
+  <div x-show="subtab === 'fundamentals'"{{ ' style="display: none;"' if (subtab or 'overview') != 'fundamentals' else '' }} id="tab-val-fundamentals" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Todas as métricas subtab ── #}
+  <div x-show="subtab === 'all'"{{ ' style="display: none;"' if (subtab or 'overview') != 'all' else '' }} id="tab-val-all" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── [v2.0.14] Red Flags subtab ── #}
+  <div x-show="subtab === 'red_flags'"{{ ' style="display: none;"' if (subtab or 'overview') != 'red_flags' else '' }} id="tab-val-red-flags" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+</div>

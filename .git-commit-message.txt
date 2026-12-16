@@ -1,0 +1,36 @@
+BraFin 1.0.0.0 — O CORTE (the agent repo's WebUI, spun off)
+
+The spin-off executed (SPINOFF.md §5/§6 Phase 3 — the plan the agent
+repo carried since v1.28.11): webui/ + data_sources/ + skills/ move
+wholesale; the §4.7 compat chain rides the repo ROOT as preserved
+import paths (core/: atomic_write, the SLIM config, br_validator,
+the null tracer, db_wal; tools/report_ops/formats); the agent
+gateway mount's try-block is DELETED from webui/app.py (the §4.1
+cut line — /chat, /task, /ws do not exist here); run.py is the old
+launcher minus the agent heritage; the data root defaults to
+<repo>/database (§5's rename — memory_db stays with the agent);
+README/.gitignore/.env/requirements.txt/pyproject.toml are BraFin's
+own; the CI contract (§16) lands: the 3 environment-dependent pins
+are skipifs + the VLMO fixtures are clock-relative — a fresh clone
+runs green (2.112 passed in the bootstrap verification).
+
+The round ALSO carries the v2.2.2.6 reviews' accepted findings
+(deepseek + openai, adjudicated in the code):
+- 💰/📅 Data ex/Data pag read AMBER-HIGHLIGHTED when the date IS
+  today (the Brasília day — the user's ask; _todayBR rides the
+  app's one clock vocabulary);
+- the DDM merge's B3-first bypass closed by the sibling check (a
+  distinct installment never rides the convention bridge into the
+  B3 twin) + the partial-field rule documented and pinned;
+- the VLMO bound is a Python PARAMETER (ZoneInfo America/Sao_Paulo
+  — the tz database owns the DST policy) + the anti-join regression
+  pin + the midnight-boundary guard;
+- the non-tabbed DPA chip's compact + clamp twin; the pill clamps
+  to its grid cell (the 7-char edge); the ≤374px narrow-card budget
+  (the row fits the card, never clipped);
+- the JS cluster renderers carry the negative-volume inversion
+  (compra negativa → red, venda negativa → green — one vocabulary
+  with the server-side tables).
+
+Lineage: the agent repo's WebUI v2.2.2.6 — its CHANGELOG is the
+upstream history this repo references. Cache v=193/191.

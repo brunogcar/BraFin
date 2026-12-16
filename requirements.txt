@@ -1,0 +1,36 @@
+# ════════════════════════════════════════════════════════════════════════
+# BraFin requirements.txt — the MEASURED dependency set (1.0.0.0)
+# ════════════════════════════════════════════════════════════════════════
+# The agent repo's requirements-webui.txt (the v2.2.2.3 closure walk's
+# measured set — every line maps to an import the moving trees own)
+# carried to the standalone under its proper name. The deliberate
+# omissions (the agent's LLM/MCP stack, pandas/numpy, the scraping
+# stack) are recorded in docs/webui/SPINOFF.md §13.2.
+# ════════════════════════════════════════════════════════════════════════
+
+# ── The web stack (the app itself) ─────────────────────────────────────────
+fastapi                      # webui/app.py + routes/
+uvicorn                      # run.py (the launcher)
+jinja2                       # webui/templating.py (via fastapi.templating)
+starlette                    # starlette.concurrency (imported by name)
+markupsafe                   # webui/templating.py
+
+# ── HTTP clients (the sync engines + the live quotes chain) ───────────────
+requests
+httpx
+
+# ── Document readers (nota-import + sheet-import families) ─────────────────
+pdfplumber
+pypdf
+openpyxl
+
+# ── The compat chain's own needs ──────────────────────────────────────────
+python-dotenv                # core.config (the slim compat package) loads .env
+pydantic>=2.0               # core.br_validator (moves as-is, §4.7)
+
+# ── Platform shims ─────────────────────────────────────────────────────────
+tzdata; sys_platform == "win32"   # zoneinfo's Windows backing store
+                             # (brazil_now's America/Sao_Paulo read)
+
+# ── The test extra (pytest.ini's suites) ───────────────────────────────────
+pytest

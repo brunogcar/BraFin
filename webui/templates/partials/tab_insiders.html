@@ -1,0 +1,97 @@
+{# [WebUI v2.0.2] The subtab LINKS keep their real URLs but switch
+   CLIENT-SIDE now (the toolsFamilyNav pattern — the 2.0.1 fragment
+   re-fetch per click destroyed the panes' loaded state and re-
+   calculated everything on every switch): plain href (bookmarks,
+   middle/ctrl-click, no-JS) + data-nav-sub (the internal id —
+   app.js's deepNavApply switches the Alpine pane, boots the loader
+   and pushState's the URL; back/forward re-apply). [v2.0.6] the
+   v1.5 data-lazy hover prefetch is RETIRED — panes load on click.
+   The pane
+   visibility is SERVER-driven: only the NON-initial panes render
+   style="display:none" (the deep link's pane is visible from the
+   first paint). #}
+{# webui/templates/partials/tab_insiders.html — Insiders tab with subtabs.
+
+[WebUI v1.10] The CVM insider-trading view — a reorganized take on the
+static PETR4_insider_dashboard.html (4 flat tabs → subtabs organized
+around questions; the static Overview duplicated the identity card +
+price chart the WebUI already renders above the tabs):
+
+- Visão Geral: 6 KPI cards (Sentimento / Volume Comprado / Volume Vendido /
+  Net Volume / Transações — janela de 24 meses — / Última Movimentação) +
+  o chart de volume líquido mensal + preview das 20 últimas movimentações.
+- Movimentações: as 120 movimentações mais recentes (sortable, tooltip no
+  Tipo — compra/venda/posse/desligamento; [v1.26.1] cargo/tipo em selos
+  coloridos) + o volume líquido acumulado em linha (o estático desenhava
+  sobre apenas 10 pontos).
+- Por Cargo: agregado por Tipo_Cargo em TODO o histórico (a tabela do
+  estático somava só "Compra"/"Venda" exatos — perdendo os "Compra à
+  vista" — e o Net Volume exibia floats crus; ambos corrigidos no motor
+  de queries VLMO e formatados aqui; [v1.26.1] cargo em selo colorido) +
+  barras comprado vs vendido.
+- Por Tipo [v1.26.1]: agregado por Tipo_Movimentacao em TODO o histórico
+  (selos + barras na cor de cada tipo — o gêmeo do Por Cargo no eixo do
+  tipo de movimentação).
+- Por Ativo [v1.28.6]: agregado por Tipo_Ativo em TODO o histórico
+  (Ações, Debêntures, Opções de Compra/Venda, Outros… — selos + barras
+  na cor de cada classe, o gêmeo do Por Tipo no eixo da classe de
+  ativo; o selo Ativo da tabela Movimentações usa a mesma paleta).
+- Mensal: 24 meses, tabela sortable + chart de net mensal (verde/vermelho).
+
+Data: InsiderService (webui/services/insiders.py) over the same query
+layer as the skill's static dashboard (vlmo.db — VLMO). All subtabs
+render through the generic section renderer (loadInsSubtab → valKpisHtml /
+valSectionsHtml / mountValCharts in app.js) via /sections/insiders:<sub>.
+#}
+<div class="tab-insiders" x-data="{ subtab: '{{ subtab or 'overview' }}' }" data-subtab="{{ subtab or 'overview' }}">
+  <nav class="subtab-nav">
+    <a class="subtab-btn{{ ' active' if (subtab or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/company/{{ ticker }}/insiders">Visão Geral</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'transactions' else '' }}"
+       data-nav-sub="transactions"
+       href="/webui/company/{{ ticker }}/insiders/movimentacoes">Movimentações</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'by_role' else '' }}"
+       data-nav-sub="by_role"
+       href="/webui/company/{{ ticker }}/insiders/por-cargo">Por Cargo</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'by_tipo' else '' }}"
+       data-nav-sub="by_tipo"
+       href="/webui/company/{{ ticker }}/insiders/por-tipo">Por Tipo</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'by_ativo' else '' }}"
+       data-nav-sub="by_ativo"
+       href="/webui/company/{{ ticker }}/insiders/por-ativo">Por Ativo</a>
+    <a class="subtab-btn{{ ' active' if subtab == 'monthly' else '' }}"
+       data-nav-sub="monthly"
+       href="/webui/company/{{ ticker }}/insiders/mensal">Mensal</a>
+  </nav>
+
+  {# ── Visão Geral subtab (loads on tab open — see initApp) ── #}
+  <div x-show="subtab === 'overview'" id="tab-ins-overview" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Movimentações ── #}
+  <div x-show="subtab === 'transactions'"{{ ' style="display: none;"' if (subtab or 'overview') != 'transactions' else '' }} id="tab-ins-transactions" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Por Cargo ── #}
+  <div x-show="subtab === 'by_role'"{{ ' style="display: none;"' if (subtab or 'overview') != 'by_role' else '' }} id="tab-ins-by_role" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Por Tipo [v1.26.1] — the by_role twin on the movement-type axis ── #}
+  <div x-show="subtab === 'by_tipo'"{{ ' style="display: none;"' if (subtab or 'overview') != 'by_tipo' else '' }} id="tab-ins-by_tipo" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Por Ativo [v1.28.6] — the by_tipo twin on the asset-class axis ── #}
+  <div x-show="subtab === 'by_ativo'"{{ ' style="display: none;"' if (subtab or 'overview') != 'by_ativo' else '' }} id="tab-ins-by_ativo" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── Mensal ── #}
+  <div x-show="subtab === 'monthly'"{{ ' style="display: none;"' if (subtab or 'overview') != 'monthly' else '' }} id="tab-ins-monthly" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+</div>

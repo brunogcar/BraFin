@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}{{ t("nav.dashboard") }} — Agent{% endblock %}
+{% block content %}
+<div class="page-dashboard">
+  {# [v1.28.3] The header row — the page title on the left, the ⚙️
+     Gerenciar Painel icon on the TOP-RIGHT corner ("make management box
+     with icon in the top right corner to settle painel settings"). The
+     modal manages the ticker KPI cards (home.ticker_kpis — arrange /
+     add / remove, any share-like instrument), the ranking boxes
+     (home.cards — which ones show and in what order) and the ⭐ Tickers
+     Observados (in the Painel now — no more detour through Carteira). #}
+  <div class="home-head-row">
+    <div>
+      <h1>🏠 {{ t("nav.dashboard") }}</h1>
+      <p class="subtitle">{{ t("dashboard.subtitle") }}</p>
+    </div>
+    {# [v2.2.0.9] the header 🔧 is RETIRED (the user's ask — 🔧 Gerenciar
+       Painel already lives in the ⚙️ right panel's rail; the Painel has
+       no page grids, so 🧩 hides here too). The ⭐ table's data-hm-open
+       doors keep working (the delegated handler answers them). #}
+  </div>
+
+  {# [v1.19] THE LANDING REDESIGN — the sync table that used to open this
+     page is GONE (the full panel lives on the Sincronização page; a
+     compact collapsed box now sits at the VERY BOTTOM), and so are the
+     three hardcoded company suggestions.
+     [v1.28.3] THREE separate sets, per the user's review: (1) KPIs
+     macro (small boxes), (2) KPIs de tickers (medium), (3) Cards de
+     ranking (full size) — painted by loadHomeData() from GET
+     /api/webui/home.
+     [v2.1.0] THE GRID PAINEL — the three sections are ONE GRID now
+     (the user's stated next direction, landed): every widget (macro ·
+     ticker · ranking · alert) places on ONE flat layout
+     (``painel.layout`` — {id, section, row, col, width}), rendered by
+     loadHomeData() into #home-grid; the ⠿ drag moves any card anywhere
+     (cross-section included), the size buckets (small/medium/large/
+     full) replace the old per-section height math, and the mobile
+     breakpoint stacks everything in the saved order. #}
+  {# [v2.1.1] THE NOTES RIDE ABOVE THE GRID (minimax 3 — the v2.1.0 note
+     lines were grid CHILDREN with no grid-row, so CSS Grid's
+     auto-placement pushed them UNDER every placed cell: the "sources
+     are down" warning landed at the very bottom, invisible exactly
+     when it mattered). renderHome fills this SIBLING; it stays empty
+     (and 0-height) when nothing degrades. #}
+  <div id="home-notes" class="home-notes"></div>
+
+  {# [v2.1.13] THE WHAT-CHANGED DIGEST — the top-of-page box answering
+     "what happened while I was away" in one glance: proventos
+     announced since the last visit, corporate events processed,
+     payments inside the confirmation window and the day's biggest
+     movers. renderHome fills it from data.digest; it stays hidden
+     when nothing changed. #}
+  <div id="home-digest" class="home-digest" hidden></div>
+
+  <div id="home-grid" class="home-painel-grid">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# [v1.21] Carteira widget — watched accounts + watchlist tickers
+     (GET /api/webui/portfolio/overview; loadPortfolioWidget() in app.js).
+     [v1.28.3] the ⭐ table gained the Máx/Mín 52 sem columns and its
+     "Gerenciar" opens the ⚙️ box above (data-hm-open="watch") instead of
+     navigating to /webui/carteira. Renders NOTHING when no account is
+     watched and the watchlist is empty. #}
+  <div id="home-portfolio" class="home-portfolio-slot"></div>
+
+  {# [v1.7] Pre-flight banner — one-line system diagnosis (DBs, schema,
+     WAL, vendor assets, adapters, config) linking to the Sync page for
+     the full panel. Loads once per view — checks don't change on a 30s
+     cadence and each run re-probes every DB. [v1.19] moved from the top
+     to the bottom — diagnostics no longer lead the landing page; they
+     close it, right above the sync box. #}
+  <div class="preflight-banner-slot"
+       hx-get="/api/webui/preflight/banner"
+       hx-trigger="load"
+       hx-target="this"
+       hx-swap="innerHTML">
+    <span class="loading">Diagnóstico…</span>
+  </div>
+
+  {# [v1.19] Sync status — the VERY BOTTOM slot. The old top ribbon
+     rendered the full freshness table here; now a compact collapsed
+     <details> (overall count in the summary, the table inside) refreshes
+     on the same 30s cadence. The full panel with the live SSE log stays
+     on the Sincronização page — the note inside the box links there. #}
+  <div class="sync-box-slot"
+       hx-get="/api/webui/sync/box"
+       hx-trigger="load, every 30s"
+       hx-target="this"
+       hx-swap="innerHTML">
+    <span class="loading">{{ t("sync.checking") }}</span>
+  </div>
+</div>
+
+{# ── [v1.28.3] ⚙️ Gerenciar Painel — the settings box. The carteira
+     manage-modal pattern (wide dialog, .cart-manage-body the ONE
+     scroller, pinned title + Fechar); initHomeManage() in app.js owns
+     the state, the delegated wiring and the immediate-save flow. ── #}
+{# ── [v2.2.0.7] the 🔧 Gerenciar Painel lives in the RIGHT
+     SIDE PANEL now (the modal is retired — the button and every
+     data-hm-open door call window.__spOpen('manage')). ── #}
+{% endblock %}

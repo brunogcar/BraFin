@@ -1,0 +1,90 @@
+{# webui/templates/partials/identity_card.html — persistent identity header.
+
+Shown on ALL company tabs. Just the identity card (ticker, name, price,
+market cap, shares). The registration tables live in the Visão Geral tab.
+#}
+<div class="identity-card">
+  <div class="identity-left">
+    {# [v1.28.6] Ticker pill — the ending's hue (ON yellow / PN green /
+       UNIT sky / BDR orange…; skills/_colors/vocab.py, the same scheme
+       as the Painel/carteira pills). Falls back to plain text. #}
+    {# [v2.2.1.18] THE COMPANY ICON (the user's ask — icones-b3): the
+       logo rides LEFT of the ticker pill; onerror hides it cleanly
+       (a ticker with no icon in the community base degrades to the
+       plain card — no broken-image glyph). #}
+    {# [v2.2.2.0] U7 — THE ICON/TICKER/NAME STACK (the user's ask:
+       "make it display the ticker - full name / icon - name. at the
+       moment its one in front of the other adding icon broke css"):
+       the icon sits LEFT as its own column and the ticker pill + the
+       full name STACK to its right (ticker on top, full name below,
+       one line with ellipsis) — the old single inline row (icon in
+       front of ticker in front of the name) wrapped/broke beside the
+       44px logo. The stack keeps the header the SAME height (the
+       two compact lines ride the icon's own 44px box — "no need to
+       make header higher, it should fit just fine"). #}
+    <div class="identity-icon-row">
+      {% if header.icon_url %}
+      <img class="identity-icon" src="{{ header.icon_url }}" alt=""
+           loading="lazy" width="44" height="44"
+           onerror="this.style.display='none'">
+      {% endif %}
+      <div class="identity-tk-block">
+        {% if header.ticker_color %}
+        <div class="ticker"><span class="v-pill v-pill-lg" style="border-color:{{ header.ticker_color }};color:{{ header.ticker_color }};background:{{ header.ticker_color }}14"{% if header.ticker_label %} title="{{ header.ticker }} — {{ header.ticker_label }}"{% endif %}>{{ header.ticker }}</span></div>
+        {% else %}
+        <div class="ticker">{{ header.ticker }}</div>
+        {% endif %}
+        {# [v2.2.2.1] openai's review on v2.2.2.0 — THE TRADE NAME RIDE THE
+           NAME LINE (the three-line stack could outgrow the 44px icon and
+           grow the header the round promised to keep flat): "Full name ·
+           nome de pregão" — ONE ellipsis line, the trade name in its
+           muted 13px tone as the line's own tail. The block stays TWO
+           lines, the header stays the same height, the info stays.
+           [v2.2.2.2] openai's follow-up LOW — THE EMPTY-NAME CASE: an
+           empty legal name with a trade name used to render a line
+           beginning with the bare separator "· trade" — the trade name
+           is the FALLBACK now (only both-present-and-different pairs
+           get the "· " join). #}
+        {% if header.name %}
+          {% if header.trade_name and header.trade_name != header.name %}
+          <div class="name">{{ header.name }} <span class="tn">· {{ header.trade_name }}</span></div>
+          {% else %}
+          <div class="name">{{ header.name }}</div>
+          {% endif %}
+        {% elif header.trade_name %}
+          <div class="name">{{ header.trade_name }}</div>
+        {% else %}
+          <div class="name"></div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="identity-right">
+    {% if header.last_close_str %}
+    <div class="metric">
+      <div class="label">Último Fechamento</div>
+      <div class="value price">R$ {{ header.last_close_str }}</div>
+      {# [v2.2.1.16] THE SESSION STAMP (the roadmap's snapshot ask): the
+         price's OWN session date rides NEXT TO the price — "fechamento:
+         dd/mm/aaaa" — the canonical snapshot's price_date (the same
+         two-tier price the Valuation tab reads); no date on the price →
+         the stamp simply doesn't render (never an invented session). #}
+      {% if header.price_date_br %}
+      <div class="label" style="opacity:.65;margin-top:2px">fechamento: {{ header.price_date_br }}</div>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if header.market_cap_str %}
+    <div class="metric">
+      <div class="label">Market Cap</div>
+      <div class="value">{{ header.market_cap_str }}</div>
+    </div>
+    {% endif %}
+    {% if header.total_shares_str %}
+    <div class="metric">
+      <div class="label">Total Ações</div>
+      <div class="value">{{ header.total_shares_str }}</div>
+    </div>
+    {% endif %}
+  </div>
+</div>

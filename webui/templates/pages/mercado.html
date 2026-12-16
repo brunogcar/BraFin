@@ -1,0 +1,574 @@
+{# [WebUI v2.0.2] THE URL CONTRACT, REVISED — the family + subtab pills
+   keep their real URLs but switch CLIENT-SIDE now (the toolsFamilyNav
+   pattern — the 2.0.1 full-page re-fetch per click re-rendered the
+   whole page on every switch): plain href (bookmarks, middle/ctrl-
+   click, no-JS) + data-nav-family/data-nav-sub (the internal ids —
+   app.js's deepNavApply switches the Alpine family:sub pane, boots
+   the loader and pushState's the URL; back/forward re-apply).
+   [v2.0.6] the data-lazy hover/focus prefetch is RETIRED — panes
+   load on click. The 2.0.1 focus-pane URL BUG is
+   fixed here too: the Focus subs are FAMILY-SCOPED (/webui/mercado/
+   focus/inflacao …) — the old short URLs collided with the inflacao/
+   juros FAMILY urls and 302'd back to the landing for the rest. The
+   pane visibility is SERVER-driven: only the non-initial family/sub
+   panes render style="display:none". #}
+{% extends "base.html" %}
+{% block title %}{{ t("nav.mercado") }} — Agent{% endblock %}
+{% block content %}
+{# webui/templates/pages/mercado.html — Mercado page [WebUI v1.12].
+
+The new home for the DDM dashboards (market-level data), next to Macro
+(realized BCB SGS indicators). Two levels, the company
+page's tab/subtab architecture on a standalone page (macro.html pattern,
+one level deeper):
+
+- FAMILY pills (level 1): the dashboard families. v1.12 shipped Focus
+  (Boletim Focus — the weekly expectations bulletin); v1.13 added Fluxo
+  (the B3 investment flow by investor type); v1.14 added Índices (B3 index
+  compositions — IBOV/SMLL/BDRX/IFIX/IDIV, from the B3 indexProxy API);
+  v1.15 added Inflação (the Brazilian price indices — IGP-M, IPCA e INPC);
+  v1.16 added Juros (the Brazilian interest rates — Selic, Meta Selic e
+  CDI); v1.17 added Ações (the B3 listed stocks — the current snapshot by
+  price range + the evolution of the distribution over time, fed by the
+  snapshots each sync accumulates); v1.18 adds Proventos (the agenda de
+  dividendos — family key "dividendos", display name "Proventos": the
+  B3 natives + the BDR split + the per-empresa and per-day aggregations);
+  v1.23 adds Poupança (the savings-account monthly yield — family key
+  "poupanca", placed BETWEEN Juros and Ações: renda fixa, after the
+  rates that drive the caderneta's rule, before the equity families).
+- Focus subtabs (level 2): the static focus_dashboard.html reorganized —
+  its 13 flat tabs (Focus overview with 4 year subtabs + 12 per-indicator
+  tabs) become 7 question-driven subtabs:
+
+  - Visão Geral: KPIs + o Boletim Focus (uma tabela por ano).
+  - Inflação: IPCA + IPCA Adm + IGP-M.
+  - Atividade: PIB Total.
+  - Juros: Selic.
+  - Câmbio: USD/BRL.
+  - Setor Externo: Conta corrente + Balança comercial + Investimento direto.
+  - Fiscal: Dívida líquida setor público + Resultado primário + nominal.
+
+- Fluxo subtabs (level 2, v1.13): the static fluxo_dashboard.html
+  reorganized — its 5 flat tabs (1 Fluxo + 4 per-investor ×
+  Diário/Mensal/Anual) become 4 comparison-driven subtabs:
+
+  - Visão Geral: KPIs + o fluxo diário de todos os investidores num
+    único chart + a tabela diária completa.
+  - Mensal: acumulado mensal COMPARADO (chart + tabela Mês × investidor).
+  - Anual: acumulado YTD corrente + totais por ano.
+  - Por Investidor: o chart diário verde/vermelho por sinal, um por tipo
+    (os 4 do estático + Outros).
+
+- Índices subtabs (level 2, v1.14): the static index_dashboard.html
+  reorganized — its 6 flat tabs (Resumo + 5 per-index tabs, chart capped
+  at the top 15 and table at 20) become 6 subtabs:
+
+  - Visão Geral: KPIs + índices sincronizados + presença em 2+ índices
+    (o cruzamento que o estático não tinha).
+  - IBOV/SMLL/BDRX/IFIX/IDIV: KPIs + o doughnut com TODOS os
+    constituintes + o doughnut por tipo de ativo + a tabela completa.
+
+- Inflação subtabs (level 2, v1.15): the static inflation_dashboard.html
+  reorganized — its 4 flat tabs (IGP-M, IPCA e INPC each with Histórico +
+  Matriz subtabs, plus a Comparativo tab) become 4 subtabs:
+
+  - Visão Geral: KPIs + a variação mensal e o acumulado 12m dos TRÊS
+    índices em dois charts (o Comparativo do estático, promovido a
+    visão de chegada) + a tabela comparativa Mês × índice.
+  - IGP-M/IPCA/INPC: a evolução mensal (variação + acumulado no ano +
+    12m) + a matriz ano × mês em heatmap ANTES do histórico completo,
+    que vem RECOLHIDO ([v1.23] — o ano inteiro num relance primeiro; o
+    Histórico mensal abre sob demanda) (as duas sub-abas do estático,
+    mescladas).
+
+- Juros subtabs (level 2, v1.16): the static juros_dashboard.html
+  reorganized — its 4 flat tabs (Selic, Meta Selic e CDI each with
+  Histórico + Matriz subtabs, plus a Comparativo tab) become 4 subtabs:
+
+  - Visão Geral: KPIs + a taxa efetiva e a média 12m dos TRÊS índices
+    em dois charts (o Comparativo do estático, promovido a visão de
+    chegada) + a tabela comparativa Mês × taxa.
+  - Selic/Meta Selic/CDI: a evolução mensal (taxa + média no ano +
+    média 12m) + a matriz ano × mês em heatmap ANTES do histórico
+    completo, que vem RECOLHIDO ([v1.23] — o ano inteiro num relance
+    primeiro; o Histórico mensal abre sob demanda) (as duas sub-abas
+    do estático, mescladas — SEM coluna 'Ano': taxas, não acumulados).
+
+- Poupança subtabs (level 2, v1.23): the static poupanca_dashboard.html
+  reorganized — its single Poupanca tab (Historico + Matriz subtabs)
+  becomes 2 subtabs:
+
+  - Visão Geral: o COMPARATIVO que o estático nunca desenhou — a
+    caderneta contra o IPCA (o rendimento real, mês a mês e no 12m) e
+    contra o CDI (o custo de oportunidade, composto para um retorno
+    de 12 meses na mesma unidade das outras linhas) + a tabela
+    mês a mês com a coluna Poupança − IPCA (negativos em vermelho —
+    os meses em que a caderneta perdeu poder de compra). Degrada para
+    poupança-quando-não-há-IPCA/CDI (cada fonte faltando é nomeada).
+  - Poupança: a evolução mensal (rendimento + acumulado no ano + 12m)
+    + a matriz ano × mês (COM a coluna 'Ano' — calculada do histórico,
+    a página da fonte não traz) ANTES do histórico completo, que vem
+    RECOLHIDO (a convenção v1.23, igual aos Juros e à Inflação).
+
+- Ações subtabs (level 2, v1.17): the static acoes_dashboard.html
+  reorganized — its single flat tab (4 KPIs + the price-distribution
+  bar chart + the sortable stocks table) becomes 2 subtabs:
+
+  - Visão Geral: o snapshot atual — 6 KPIs (os 4 do estático + Faixa
+    Mais Comum + Preço Mediano) + a distribuição nas 22 faixas da
+    paleta + o Top 10 Mais Negociadas (novo) + a tabela completa.
+  - Evolução: a distribuição AO LONGO DO TEMPO — a área 100% empilhada
+    (um ponto por snapshot diário acumulado em stocks_history pela v2
+    do sync; as faixas somam 100% em cada data) + a visão absoluta +
+    a tabela por data com bandas agrupadas. <2 snapshots degradam em
+    nota — o histórico ganha forma a cada sincronização.
+
+- Proventos subtabs (level 2, v1.18): the static dividends_dashboard.html
+  reorganized — its single flat tab (4 KPIs + the 8-bucket distribution
+  chart + the sortable agenda table over the WHOLE agenda, BDRs mixed
+  in) becomes 4 subtabs with the BDR SPLIT (tickers ending in 34 —
+  ~40% of the events, payouts R$ 1,70-6,32 vs natives topping at
+  ~R$ 1,13):
+
+  - Visão Geral: a agenda B3 — 6 KPIs (os 4 do estático, escopados às
+    ações B3 + Empresas Pagadoras + Valor Mediano) + a distribuição nas
+    8 faixas (Dividendo vs JCP) + o doughnut por tipo + a tabela
+    completa (sem BDRs).
+  - BDRs: o gêmeo *34 — os mesmos KPIs e a mesma escala de faixas para
+    os recibos (a distribuição estica para a direita — o universo de
+    valor por recibo) + a tabela BDR.
+  - Por Empresa: a agenda agregada por empresa (eventos, valor total/
+    média/máximo, último pagamento) + Top 10 por valor e por eventos
+    (barras coloridas por classe B3/BDR) + a tabela completa.
+  - Calendário: os pagamentos por data (pago vs a pagar) + a tabela por
+    dia com os principais pagadores (a agenda é uma janela móvel — cada
+    sync traz o mês corrente).
+
+Every subtab loads lazily through the ticker-less generic endpoint
+/api/webui/mercado/sections/<family>:<sub> (loadFocusSubtab /
+loadFluxoSubtab / loadIndicesSubtab / loadInflacaoSubtab /
+loadJurosSubtab / loadPoupancaSubtab / loadAcoesSubtab /
+loadDividendosSubtab in app.js) and renders through the SAME generic
+renderer as every tab since v1.8 (valKpisHtml + valSectionsHtml +
+mountValCharts).
+Data: DDM focus.db + fluxo.db + inflation.db + juros.db + poupanca.db +
+acoes.db + dividends.db — sincronize as fontes ddm-focus / ddm-fluxo /
+ddm-inflation / ddm-juros / ddm-poupanca / ddm-acoes / ddm-dividends na
+página Sincronização; índices: b3-index (B3 indexProxy).
+#}
+<div class="page-mercado tab-mercado" x-data="{ family: '{{ mercado_family or 'focus' }}', subtab: '{{ mercado_sub or 'overview' }}' }" data-family="{{ mercado_family or 'focus' }}" data-subtab="{{ mercado_sub or 'overview' }}">
+  {# [v2.0.7] THE OVERVIEW TEXT, REBALANCED + FULL WIDTH — the user's
+     ask ("the text doesnt use full length of the page and is mostly
+     related to focus"): the old one-paragraph intro led with Focus and
+     squeezed eight families into one 72ch column. Each family now gets
+     its own line at equal weight (Focus is FIRST among equals, the
+     dashboards' order). [v2.0.8] THE EIGHT BOXES FIT THE PAGE'S
+     LENGTH — the user's fix ask ("creating 8 boxes for famílias breaks
+     new line making page look strange, make the 8 boxes fit in the
+     page lenght"): the .mercado-subtitle-grid renders all EIGHT
+     families in ONE row of equal boxes across the full page width
+     (app.css owns the layout; narrower screens step down 4 → 2
+     columns). #}
+  <div class="macro-header">
+    <h1>📈 {{ t("nav.mercado") }}</h1>
+    <p class="macro-subtitle">
+      Dados de mercado em oito famílias — cada uma com sua visão geral,
+      sub-abas e histórico próprio, todas navegáveis por URL direta.
+    </p>
+    <ul class="mercado-subtitle-grid">
+      <li><strong>Focus</strong> — as expectativas semanais do
+        Boletim Focus (BCB) para inflação, atividade, juros, câmbio e
+        as contas externas e públicas, por ano de referência.</li>
+      <li><strong>Fluxo</strong> — o fluxo diário de investimento na B3
+        por tipo de investidor, com os acumulados por período.</li>
+      <li><strong>Índices</strong> — a composição dos índices B3 (IBOV,
+        SMLL, BDRX, IFIX e IDIV): todos os constituintes, em doughnut e
+        tabela.</li>
+      <li><strong>Inflação</strong> — a trajetória dos índices de preços
+        (IGP-M, IPCA e INPC): variação mensal, acumulados e a matriz
+        ano × mês.</li>
+      <li><strong>Juros</strong> — as taxas de juros (Selic, Meta Selic e
+        CDI): a taxa efetiva, as médias e a matriz ano × mês.</li>
+      <li><strong>Poupança</strong> — o rendimento da caderneta: a
+        caderneta contra o IPCA e o CDI — o rendimento real e o custo de
+        oportunidade — e a matriz ano × mês.</li>
+      <li><strong>Ações</strong> — as ações listadas na B3: o snapshot
+        atual por faixa de preço e a evolução da distribuição ao longo do
+        tempo, um snapshot por sincronização.</li>
+      <li><strong>Proventos</strong> — a agenda de dividendos e JCP das
+        ações B3 e dos BDRs, agregada por empresa e por data de
+        pagamento.</li>
+    </ul>
+  </div>
+
+  {# ── Family pills (level 1 — one per DDM dashboard family) ── #}
+  <nav class="subtab-nav mercado-family-nav" aria-label="Famílias do Mercado">
+    <a class="subtab-btn mercado-family-btn{{ ' active' if (mercado_family or 'focus') == 'focus' else '' }}"
+       data-nav-family="focus"
+       data-nav-sub="overview"
+       href="/webui/mercado">Focus</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'fluxo' else '' }}"
+       data-nav-family="fluxo"
+       data-nav-sub="overview"
+       href="/webui/mercado/fluxo">Fluxo</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'indices' else '' }}"
+       data-nav-family="indices"
+       data-nav-sub="overview"
+       href="/webui/mercado/indices">Índices</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'inflacao' else '' }}"
+       data-nav-family="inflacao"
+       data-nav-sub="overview"
+       href="/webui/mercado/inflacao">Inflação</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'juros' else '' }}"
+       data-nav-family="juros"
+       data-nav-sub="overview"
+       href="/webui/mercado/juros">Juros</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'poupanca' else '' }}"
+       data-nav-family="poupanca"
+       data-nav-sub="overview"
+       href="/webui/mercado/poupanca">Poupança</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'acoes' else '' }}"
+       data-nav-family="acoes"
+       data-nav-sub="overview"
+       href="/webui/mercado/acoes">Ações</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'dividendos' else '' }}"
+       data-nav-family="dividendos"
+       data-nav-sub="overview"
+       href="/webui/mercado/proventos">Proventos</a>
+  </nav>
+
+  {# ── Focus family panel ── #}
+  {# [v2.1.14] THE TWINS DISCLOSURE (deepseek P2) — this family and the
+     Macro page's Expectativas Focus tab read the SAME survey through
+     two sources (DDM scrape vs BCB Olinda): a small source line above
+     the pills names which twin this is and links the official one;
+     the Câmbio pointer rides here because this family's Câmbio subtab
+     is EXPECTATIONS — the spot PTAX rate lives on Macro. #}
+  <div x-show="family === 'focus'" id="family-focus">
+    <p class="fin-source-note">Fonte: DDM — leitura de mercado (scrape diário). O gêmeo oficial BCB Focus (Olinda) está em <a href="/webui/macro/expectativas-focus">Macro → Expectativas Focus</a>. Câmbio à vista (PTAX) → <a href="/webui/macro/cambio">Macro → Câmbio</a>.</p>
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas do Focus">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/mercado">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'inflacao' else '' }}"
+       data-nav-sub="inflacao"
+       href="/webui/mercado/focus/inflacao">Inflação</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'atividade' else '' }}"
+       data-nav-sub="atividade"
+       href="/webui/mercado/focus/atividade">Atividade</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'juros' else '' }}"
+       data-nav-sub="juros"
+       href="/webui/mercado/focus/juros">Juros</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'cambio' else '' }}"
+       data-nav-sub="cambio"
+       href="/webui/mercado/focus/cambio">Câmbio</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'externo' else '' }}"
+       data-nav-sub="externo"
+       href="/webui/mercado/focus/setor-externo">Setor Externo</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'fiscal' else '' }}"
+       data-nav-sub="fiscal"
+       href="/webui/mercado/focus/fiscal">Fiscal</a>
+    </nav>
+
+    {# ── Visão Geral (loads on page open — see initApp) ── #}
+    <div x-show="subtab === 'overview'" id="tab-focus-overview">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Inflação ── #}
+    <div x-show="subtab === 'inflacao'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'inflacao' else '' }} id="tab-focus-inflacao">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Atividade ── #}
+    <div x-show="subtab === 'atividade'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'atividade' else '' }} id="tab-focus-atividade">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Juros ── #}
+    <div x-show="subtab === 'juros'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'juros' else '' }} id="tab-focus-juros">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Câmbio ── #}
+    <div x-show="subtab === 'cambio'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'cambio' else '' }} id="tab-focus-cambio">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Setor Externo ── #}
+    <div x-show="subtab === 'externo'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'externo' else '' }} id="tab-focus-externo">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Fiscal ── #}
+    <div x-show="subtab === 'fiscal'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'fiscal' else '' }} id="tab-focus-fiscal">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── Fluxo family panel [v1.13] ── #}
+  <div x-show="family === 'fluxo'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'fluxo' else '' }} id="family-fluxo">
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas do Fluxo">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/mercado/fluxo">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'mensal' else '' }}"
+       data-nav-sub="mensal"
+       href="/webui/mercado/fluxo/mensal">Mensal</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'anual' else '' }}"
+       data-nav-sub="anual"
+       href="/webui/mercado/fluxo/anual">Anual</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'por_investidor' else '' }}"
+       data-nav-sub="por_investidor"
+       href="/webui/mercado/fluxo/por-investidor">Por Investidor</a>
+    </nav>
+
+    {# ── Visão Geral ── #}
+    <div x-show="subtab === 'overview'" id="tab-fluxo-overview">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Mensal ── #}
+    <div x-show="subtab === 'mensal'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'mensal' else '' }} id="tab-fluxo-mensal">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Anual ── #}
+    <div x-show="subtab === 'anual'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'anual' else '' }} id="tab-fluxo-anual">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Por Investidor ── #}
+    <div x-show="subtab === 'por_investidor'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'por_investidor' else '' }} id="tab-fluxo-por_investidor">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── Índices family panel [v1.14] ── #}
+  <div x-show="family === 'indices'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'indices' else '' }} id="family-indices">
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Índices">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/mercado/indices">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'ibov' else '' }}"
+       data-nav-sub="ibov"
+       href="/webui/mercado/indices/ibov">IBOV</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'smll' else '' }}"
+       data-nav-sub="smll"
+       href="/webui/mercado/indices/smll">SMLL</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'bdrx' else '' }}"
+       data-nav-sub="bdrx"
+       href="/webui/mercado/indices/bdrx">BDRX</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'ifix' else '' }}"
+       data-nav-sub="ifix"
+       href="/webui/mercado/indices/ifix">IFIX</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'idiv' else '' }}"
+       data-nav-sub="idiv"
+       href="/webui/mercado/indices/idiv">IDIV</a>
+    </nav>
+
+    {# ── Visão Geral ── #}
+    <div x-show="subtab === 'overview'" id="tab-indices-overview">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── IBOV ── #}
+    <div x-show="subtab === 'ibov'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'ibov' else '' }} id="tab-indices-ibov">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── SMLL ── #}
+    <div x-show="subtab === 'smll'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'smll' else '' }} id="tab-indices-smll">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── BDRX ── #}
+    <div x-show="subtab === 'bdrx'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'bdrx' else '' }} id="tab-indices-bdrx">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── IFIX ── #}
+    <div x-show="subtab === 'ifix'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'ifix' else '' }} id="tab-indices-ifix">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── IDIV ── #}
+    <div x-show="subtab === 'idiv'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'idiv' else '' }} id="tab-indices-idiv">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── Inflação family panel [v1.15] ── #}
+  {# [v2.1.14] THE TWINS DISCLOSURE (deepseek P2 — the Focus panel's
+     own note explains the pattern): this family reads the DDM scrape;
+     the official BCB SGS twin lives on Macro. #}
+  <div x-show="family === 'inflacao'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'inflacao' else '' }} id="family-inflacao">
+    <p class="fin-source-note">Fonte: DDM — leitura de mercado (scrape diário). O gêmeo oficial BCB SGS está em <a href="/webui/macro/inflacao">Macro → Inflação</a>.</p>
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas da Inflação">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/mercado/inflacao">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'igpm' else '' }}"
+       data-nav-sub="igpm"
+       href="/webui/mercado/inflacao/igp-m">IGP-M</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'ipca' else '' }}"
+       data-nav-sub="ipca"
+       href="/webui/mercado/inflacao/ipca">IPCA</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'inpc' else '' }}"
+       data-nav-sub="inpc"
+       href="/webui/mercado/inflacao/inpc">INPC</a>
+    </nav>
+
+    {# ── Visão Geral ── #}
+    <div x-show="subtab === 'overview'" id="tab-inflacao-overview">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── IGP-M ── #}
+    <div x-show="subtab === 'igpm'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'igpm' else '' }} id="tab-inflacao-igpm">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── IPCA ── #}
+    <div x-show="subtab === 'ipca'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'ipca' else '' }} id="tab-inflacao-ipca">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── INPC ── #}
+    <div x-show="subtab === 'inpc'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'inpc' else '' }} id="tab-inflacao-inpc">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── Juros family panel [v1.16] ── #}
+  {# [v2.1.14] THE TWINS DISCLOSURE (deepseek P2 — the Focus panel's
+     own note explains the pattern): this family reads the DDM scrape;
+     the official BCB SGS twin lives on Macro. #}
+  <div x-show="family === 'juros'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'juros' else '' }} id="family-juros">
+    <p class="fin-source-note">Fonte: DDM — leitura de mercado (scrape diário). O gêmeo oficial BCB SGS está em <a href="/webui/macro/juros">Macro → Juros</a>.</p>
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Juros">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/mercado/juros">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'selic' else '' }}"
+       data-nav-sub="selic"
+       href="/webui/mercado/juros/selic">Selic</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'meta_selic' else '' }}"
+       data-nav-sub="meta_selic"
+       href="/webui/mercado/juros/meta-selic">Meta Selic</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'cdi' else '' }}"
+       data-nav-sub="cdi"
+       href="/webui/mercado/juros/cdi">CDI</a>
+    </nav>
+
+    {# ── Visão Geral ── #}
+    <div x-show="subtab === 'overview'" id="tab-juros-overview">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Selic ── #}
+    <div x-show="subtab === 'selic'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'selic' else '' }} id="tab-juros-selic">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Meta Selic ── #}
+    <div x-show="subtab === 'meta_selic'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'meta_selic' else '' }} id="tab-juros-meta_selic">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── CDI ── #}
+    <div x-show="subtab === 'cdi'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'cdi' else '' }} id="tab-juros-cdi">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── Poupança family panel [v1.23] — between Juros and Ações (renda
+     fixa: the caderneta reads right after the rates that drive it).
+     Visão Geral = the COMPARISON (Poupança × IPCA × CDI); Poupança =
+     the per-index pattern (evolução + matriz before the collapsed
+     histórico — the v1.23 convention). #}
+  <div x-show="family === 'poupanca'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'poupanca' else '' }} id="family-poupanca">
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas da Poupança">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/mercado/poupanca">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'poupanca' else '' }}"
+       data-nav-sub="poupanca"
+       href="/webui/mercado/poupanca/poupanca">Poupança</a>
+    </nav>
+
+    {# ── Visão Geral (a caderneta contra o IPCA e o CDI) ── #}
+    <div x-show="subtab === 'overview'" id="tab-poupanca-overview">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Poupança (evolução + matriz + histórico recolhido) ── #}
+    <div x-show="subtab === 'poupanca'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'poupanca' else '' }} id="tab-poupanca-poupanca">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── Ações family panel [v1.17] ── #}
+  <div x-show="family === 'acoes'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'acoes' else '' }} id="family-acoes">
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas das Ações">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/mercado/acoes">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'evolucao' else '' }}"
+       data-nav-sub="evolucao"
+       href="/webui/mercado/acoes/evolucao">Evolução</a>
+    </nav>
+
+    {# ── Visão Geral ── #}
+    <div x-show="subtab === 'overview'" id="tab-acoes-overview">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Evolução ── #}
+    <div x-show="subtab === 'evolucao'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'evolucao' else '' }} id="tab-acoes-evolucao">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── Proventos family panel [v1.18] — family key "dividendos" (the data
+     source's name; the display name is Proventos — the company page owns
+     the proventos:* registry keys). The BDR SPLIT: Visão Geral carries the
+     B3 natives only; the *34 tickers live in BDRs. #}
+  <div x-show="family === 'dividendos'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'dividendos' else '' }} id="family-dividendos">
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Proventos">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/mercado/proventos">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'bdrs' else '' }}"
+       data-nav-sub="bdrs"
+       href="/webui/mercado/proventos/bdrs">BDRs</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'empresas' else '' }}"
+       data-nav-sub="empresas"
+       href="/webui/mercado/proventos/por-empresa">Por Empresa</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'calendario' else '' }}"
+       data-nav-sub="calendario"
+       href="/webui/mercado/proventos/calendario">Calendário</a>
+    </nav>
+
+    {# ── Visão Geral (B3 natives — the "main display") ── #}
+    <div x-show="subtab === 'overview'" id="tab-dividendos-overview">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── BDRs ── #}
+    <div x-show="subtab === 'bdrs'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'bdrs' else '' }} id="tab-dividendos-bdrs">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Por Empresa ── #}
+    <div x-show="subtab === 'empresas'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'empresas' else '' }} id="tab-dividendos-empresas">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Calendário ── #}
+    <div x-show="subtab === 'calendario'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'calendario' else '' }} id="tab-dividendos-calendario">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+</div>
+{% endblock %}

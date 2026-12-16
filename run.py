@@ -1,0 +1,150 @@
+"""run.py — BraFin's single-process launcher (the WebUI at the cut).
+
+[1.0.0.0 THE CUT — docs/webui/SPINOFF.md §5/§6 Phase 3, executed] This is
+the agent repo's ``webui.py`` launcher with the agent heritage removed:
+
+  - the AGENT GATEWAY MOUNT IS GONE: ``webui/app.py`` ships without the
+    ``core.gateway_backend.routes`` try-block (the §4.1 cut line) —
+    /chat, /task, /ws do not exist here, unauthenticated or otherwise;
+    there is no --standalone smoke flag because there is nothing to
+    skip;
+  - the DATA ROOT DEFAULTS TO ``<repo>/database`` (§5's rename — the
+    agent's memory_db name stays with the agent repo): a relative
+    ``WEBUI_DATA_ROOT`` in .env is absolutized against the repo root
+    before anything resolves it, and the ONE resolver chain
+    (data_sources/_base/catalog.resolve_data_root()) keeps answering
+    through the same precedence (.env WEBUI_DATA_ROOT > MEMORY_ROOT >
+    the database/ default);
+  - everything else rides as-is: the DB-source gate (WEBUI_DB_SOURCE —
+    file today, external refuses to start), the SQLite WAL pass over
+    the resolved root, and the uvicorn factory boot.
+
+Lineage: the agent repo's WebUI v2.2.2.6 (github.com/brunogcar/BraFin
+is the spin-off destination this file was planned for — the CHANGELOG's
+1.0.0.0 row records the cut).
+
+Usage:
+    python run.py                    # 127.0.0.1:8000, startup freshness check on
+    python run.py --port 7860        # custom port
+    python run.py --reload           # dev mode (auto-restart on change)
+    python run.py --no-sync          # skip the startup freshness walk
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+# ── Bootstrap sys.path (same as the old launcher) ──────────────────────────
+_REPO_ROOT = Path(__file__).resolve().parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+# ── .env first (the old config's import-time convention, kept): the
+# launcher itself reads WEBUI_DATA_ROOT / MEMORY_ROOT / WEBUI_DB_SOURCE
+# lines from the repo's .env, with override=True — .env beats the
+# process environment (the Windows shadowing fix the agent shipped).
+try:
+    from dotenv import load_dotenv
+    load_dotenv(_REPO_ROOT / ".env", override=True)
+except Exception:
+    pass
+
+# ── A RELATIVE data root rides the REPO root, not the boot cwd ──────────────
+# (the sandbox-verified convention: `WEBUI_DATA_ROOT=database` in .env means
+# <repo>/database however the process was started).
+_raw_root = (os.environ.get("WEBUI_DATA_ROOT") or "").strip()
+if _raw_root and not os.path.isabs(_raw_root):
+    os.environ["WEBUI_DATA_ROOT"] = str((_REPO_ROOT / _raw_root).resolve())
+
+
+def _data_source_gate() -> int:
+    """[v1.28.14 heritage] Validate the DB source contract BEFORE anything
+    touches the data (SPINOFF.md §9b). Returns 0 to proceed; 2 = refuse
+    (fail-loud beats a half-configured start)."""
+    from data_sources._base.catalog import DB_SOURCE_EXTERNAL, db_source, db_url_masked
+    try:
+        source, url = db_source()
+    except ValueError as e:
+        print(f"[startup] ERRO: {e}", file=sys.stderr)
+        return 2
+    if source == DB_SOURCE_EXTERNAL:
+        print("[startup] ERRO: WEBUI_DB_SOURCE=external — a leitura externa "
+              "(PostgreSQL) chega com a fase de migração "
+              "(docs/webui/SPINOFF.md §9b); hoje o BraFin lê os arquivos "
+              "SQLite. Use WEBUI_DB_SOURCE=file para iniciar.",
+              file=sys.stderr)
+        return 2
+    if url:
+        print(f"[startup] AVISO: WEBUI_DB_URL definido ({db_url_masked(url)}) "
+              "mas WEBUI_DB_SOURCE=file — a URL fica guardada para a fase "
+              "de migração (docs/webui/SPINOFF.md §9b); as leituras seguem "
+              "nos arquivos SQLite.", file=sys.stderr)
+    return 0
+
+
+def main() -> None:
+    import argparse
+    parser = argparse.ArgumentParser(description="BraFin — the Brazilian financial data WebUI")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8000, help="Port (default: 8000)")
+    parser.add_argument("--reload", action="store_true", help="Dev mode: auto-restart on file change")
+    parser.add_argument("--no-sync", action="store_true", help="Skip startup freshness check / auto-sync")
+    args = parser.parse_args()
+
+    try:
+        import uvicorn
+    except ImportError:
+        print("uvicorn not installed. Run: pip install -r requirements.txt", file=sys.stderr)
+        raise SystemExit(1)
+
+    # ── The DB source gate — BEFORE any data access ────────────────────────
+    if (rc := _data_source_gate()) != 0:
+        raise SystemExit(rc)
+
+    # ── Critical: SQLite WAL mode BEFORE any request ────────────────────────
+    # Concurrent reads (WebUI) + background sync writes need WAL or you get
+    # `database is locked`. Idempotent — safe to run on every startup.
+    # The root comes from the ONE catalog chain (the launcher's WAL pass
+    # walks the same tree the app reads — the v1.28.14 fix, kept).
+    try:
+        from core.db_wal import enable_wal_on_all_dbs
+        from data_sources._base.catalog import resolve_data_root
+        _wal_root, _root_label = resolve_data_root()
+        enabled, already, failed = enable_wal_on_all_dbs(
+            memory_root=_wal_root)
+        print(f"[startup] SQLite WAL: {enabled} enabled, {already} already "
+              f"WAL, {failed} failed (root: {_wal_root})", file=sys.stderr)
+        if failed:
+            print(f"[startup] WARNING: {failed} DBs failed WAL setup (may be read-only or locked)",
+                  file=sys.stderr)
+    except Exception as e:
+        print(f"[startup] WARNING: WAL setup failed: {e}", file=sys.stderr)
+
+    # ── Launch ────────────────────────────────────────────────────────────────
+    # --no-sync must reach create_app(), but uvicorn factory mode can't take
+    # arguments — and with --reload the app runs in a child process. An env
+    # var is the one channel that survives both. Consumer: webui/app.py.
+    if args.no_sync:
+        os.environ["WEBUI_NO_SYNC"] = "1"
+    display_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    if args.host not in ("127.0.0.1", "localhost", "::1") and os.environ.get("WEBUI_ALLOW_LAN") != "1":
+        print("[startup] WARNING: non-loopback bind requires WEBUI_ALLOW_LAN=1 — "
+              "TrustedHostMiddleware will reject requests.", file=sys.stderr)
+    print(f"[startup] BraFin on http://{display_host}:{args.port}", file=sys.stderr)
+    print(f"[startup] Docs:   http://{display_host}:{args.port}/docs", file=sys.stderr)
+    print(f"[startup] WebUI:  http://{display_host}:{args.port}/webui", file=sys.stderr)
+    print(f"[startup] Startup freshness check: {'disabled' if args.no_sync else 'enabled'}", file=sys.stderr)
+
+    uvicorn.run(
+        "webui.app:create_app",
+        host=args.host,
+        port=args.port,
+        factory=True,
+        reload=args.reload,
+        log_level="info",
+    )
+
+
+if __name__ == "__main__":
+    main()

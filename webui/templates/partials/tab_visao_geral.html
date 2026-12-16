@@ -1,0 +1,100 @@
+{# webui/templates/partials/tab_visao_geral.html — Visão Geral tab.
+
+[WebUI v1.2] Cotação Histórica now uses candlestick + MM20/50/100/200.
+Chart init via htmx:afterSettle in app.js (detects #price-chart canvas).
+#}
+<div class="tab-visao-geral">
+
+  {# ── Section 1: Registration tables (2×2 grid) ── #}
+  <div class="reg-grid">
+    <div class="reg-table">
+      <div class="reg-title">Identificação</div>
+      <table>
+        {# [v2.0.2] CNPJ — the CAD mask RENDERS as-is (33.000.167/0001-01).
+           The old line stripped the punctuation with Jinja replace filters
+           (the 2.0.1 fix claimed the template stripped it but never edited
+           this line — the bug the user re-reported: "33000167000101 — still
+           not displaying as 33.000.167/0001-01"). When CAD is unreachable
+           and the bridge row carries the digits-only fallback, mask it so
+           BOTH sources read masked. #}
+        {% if header.cnpj %}<tr><td>CNPJ</td><td>{% if header.cnpj|length == 14 and header.cnpj.isdigit() %}{{ header.cnpj[0:2] }}.{{ header.cnpj[2:5] }}.{{ header.cnpj[5:8] }}/{{ header.cnpj[8:12] }}-{{ header.cnpj[12:14] }}{% else %}{{ header.cnpj }}{% endif %}</td></tr>{% endif %}
+        {% if header.cd_cvm %}<tr><td>CD CVM</td><td>{{ header.cd_cvm }}</td></tr>{% endif %}
+        {% if header.isin %}
+        <tr><td>ISIN</td><td>
+          {# [v1.28.6] ISIN pill — the embedded security-type code (ACNOR/
+             ACNPR/CDAM/…) picks the hue; the code label rides the tooltip.
+             The color comes from skills/_colors/vocab.py (server palette,
+             single source of truth) — falls back to plain text when absent. #}
+          {% if header.isin_color %}
+          <span class="v-pill" style="border-color:{{ header.isin_color }};color:{{ header.isin_color }};background:{{ header.isin_color }}14"{% if header.isin_label %} title="{{ header.isin }} — {{ header.isin_label }}"{% endif %}>{{ header.isin }}</span>
+          {% else %}
+          {{ header.isin }}
+          {% endif %}
+        </td></tr>
+        {% endif %}
+      </table>
+    </div>
+    <div class="reg-table">
+      <div class="reg-title">Instrumento B3</div>
+      <table>
+        {# [v2.0.2] The three Instrumento B3 pills — the user's Google-Sheets
+           rules (upload/SgmtNm.png / MktNm.png / SctyCtgyNm.png): each
+           vocabulary value gets its own hue + the PT-BR label on the
+           tooltip (skills/_colors/vocab.py; falls back to plain text). #}
+        {% if header.market_name %}<tr><td>Mercado</td><td>{% if header.market_color %}<span class="v-pill" style="border-color:{{ header.market_color }};color:{{ header.market_color }};background:{{ header.market_color }}14"{% if header.market_label %} title="{{ header.market_label }}"{% endif %}>{{ header.market_name }}</span>{% else %}{{ header.market_name }}{% endif %}</td></tr>{% endif %}
+        {% if header.security_category %}<tr><td>Categoria</td><td>{% if header.security_category_color %}<span class="v-pill" style="border-color:{{ header.security_category_color }};color:{{ header.security_category_color }};background:{{ header.security_category_color }}14"{% if header.security_category_label %} title="{{ header.security_category_label }}"{% endif %}>{{ header.security_category }}</span>{% else %}{{ header.security_category }}{% endif %}</td></tr>{% endif %}
+        {% if header.b3_segment %}<tr><td>Segmento B3</td><td>{% if header.b3_segment_color %}<span class="v-pill" style="border-color:{{ header.b3_segment_color }};color:{{ header.b3_segment_color }};background:{{ header.b3_segment_color }}14"{% if header.b3_segment_label %} title="{{ header.b3_segment_label }}"{% endif %}>{{ header.b3_segment }}</span>{% else %}{{ header.b3_segment }}{% endif %}</td></tr>{% endif %}
+      </table>
+    </div>
+    <div class="reg-table">
+      <div class="reg-title">Classificação</div>
+      <table>
+        {% if header.sector %}<tr><td>Setor</td><td>{{ header.sector }}</td></tr>{% endif %}
+        {% if header.fiscal_year_end %}<tr><td>Fim Exerc.</td><td>{{ header.fiscal_year_end }}</td></tr>{% endif %}
+        {% if header.uf %}<tr><td>UF</td><td>{{ header.uf }}</td></tr>{% endif %}
+        {% if header.last_synced_trimester %}<tr><td>Último ITR</td><td>{{ header.last_synced_trimester }}</td></tr>{% endif %}
+      </table>
+    </div>
+    <div class="reg-table">
+      <div class="reg-title">Governança</div>
+      <table>
+        {% if header.control_type %}<tr><td>Controle</td><td>{{ header.control_type }}</td></tr>{% endif %}
+        {% if header.listing_segment %}<tr><td>Segmento Listagem</td><td>{{ header.listing_segment }}</td></tr>{% endif %}
+        {% if header.auditor %}<tr><td>Auditor</td><td>{{ header.auditor }}</td></tr>{% endif %}
+        {% if header.website and header.website.startswith('http') %}<tr><td>Website</td><td><a href="{{ header.website }}" target="_blank" rel="noopener noreferrer">{{ header.website }}</a></td></tr>{% endif %}
+      </table>
+    </div>
+  </div>
+
+  {# ── Section 2: Descrição da Atividade ── #}
+  {% if header.activity_description %}
+  <div class="activity">
+    <div class="reg-title">Descrição da Atividade</div>
+    <div class="activity-text">{{ header.activity_description }}</div>
+  </div>
+  {% endif %}
+
+  {# ── Section 3: Cotação Histórica (candlestick + MAs) ── #}
+  {# [WebUI v1.5] Range buttons carry data attributes only — the old
+     onclick="loadCandlestick('{{ ticker }}', …)" interpolated the ticker
+     into a JS-in-attribute context (XSS surface). One delegated listener
+     in app.js handles clicks on #price-range-bar. #}
+  <div class="chart-section">
+    <div class="chart-header">
+      <div class="reg-title">Cotação Histórica</div>
+      <div class="range-selector" id="price-range-bar" data-ticker="{{ ticker }}">
+        <button class="range-btn" data-range="Tudo">Tudo</button>
+        <button class="range-btn" data-range="10A">10A</button>
+        <button class="range-btn" data-range="5A">5A</button>
+        <button class="range-btn active" data-range="1A">1A</button>
+        <button class="range-btn" data-range="6M">6M</button>
+        <button class="range-btn" data-range="3M">3M</button>
+        <button class="range-btn" data-range="1M">1M</button>
+      </div>
+    </div>
+    <div class="chart-container" id="price-chart-wrap">
+      <canvas id="price-chart" data-ticker="{{ ticker }}" data-range="1A" data-chart-type="candlestick" aria-label="Gráfico de candles da cotação histórica"></canvas>
+    </div>
+    <div id="price-chart-msg"></div>
+  </div>
+</div>

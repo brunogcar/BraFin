@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ t("nav.sync") }} — Agent{% endblock %}
+{% block content %}
+<div class="page-sync">
+  <h1>{{ t("sync.sources") }}</h1>
+
+  {# [v1.7] Pre-flight diagnostics — DB existence/schema/WAL/rows, sync
+     coverage, system, adapter registry, config. Runs per request (cheap);
+     the card doubles as post-sync verification. The "Verificar novamente"
+     button re-fetches via the delegated .pf-rerun listener in app.js. #}
+  <div id="preflight-panel" data-preflight-root
+       hx-get="/api/webui/preflight/panel"
+       hx-trigger="load"
+       hx-target="this"
+       hx-swap="innerHTML">
+    <div class="loading">Executando diagnóstico…</div>
+  </div>
+
+  {# [v1.5 fix1] "Sincronizar tudo" — one POST to /api/webui/sync/all
+     (stale sources only). Placed OUTSIDE #sync-status on purpose: the
+     div's innerHTML is re-swapped every 30s by HTMX and would wipe the
+     button's disabled/"Iniciado (N fontes)" state mid-run. The click is
+     handled by the delegated .sync-all-btn listener in app.js.
+     [v2.0.10] "Forçar sincronização" — the same POST with ?force=1: the
+     user's ask ("option on sync page to force sync" — everything already
+     fresh within the window answered "Tudo atualizado" with no way to
+     re-run on demand). Both share the .sync-all-btn handler; the force
+     button rides data-force. #}
+  <div class="sync-actions">
+    <button class="sync-btn sync-all-btn"
+            title="Sincroniza apenas as fontes desatualizadas (&gt; {{ settings_stale_hours }}h)">Sincronizar tudo</button>
+    <button class="sync-btn sync-all-btn sync-force-btn" data-force="1"
+            title="Sincroniza TODAS as fontes, mesmo as atualizadas (ignora o limite de horas)">Forçar sincronização</button>
+  </div>
+
+  {# Freshness table + per-source "Sincronizar" buttons (HTML partial,
+     auto-refreshes via HTMX every 30s). [WebUI v1.5] was raw JSON swapped
+     as innerHTML — now a proper partial. #}
+  <div id="sync-status"
+       hx-get="/api/webui/sync/status"
+       hx-trigger="load, every 30s"
+       hx-target="this"
+       hx-swap="innerHTML">
+    <div class="loading">{{ t("sync.checking") }}</div>
+  </div>
+
+  {# Live sync log — [WebUI v1.5] native EventSource in app.js
+     (initSyncPage). The old hx-ext="sse" markup never worked: the HTMX
+     SSE extension was never vendored, so the log stayed empty forever. #}
+  <div class="sync-log-section">
+    <h3>Sync Log</h3>
+    <div class="sync-log" id="sync-log" data-sync-stream="/api/webui/sync/stream">
+      <div class="loading">Aguardando eventos…</div>
+    </div>
+  </div>
+</div>
+{% endblock %}
