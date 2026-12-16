@@ -466,3 +466,140 @@ def test_tab_events_carry_the_model_fields(tmp_path, monkeypatch):
 
 def _fmt_br(iso):
     return f"{iso[8:10]}/{iso[5:7]}/{iso[0:4]}"
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [1.0.0.4] THE PARTIAL-FINANCIALS REGRESSION — the 1.0.0.3 review's
+# P2 answered: the 1.0.0.3 fix made the partial block carry the
+# snapshot's own price_source + ev, but the coverage proved only the
+# price-UNAVAILABLE error path (test_company_ratios_partial_path_shapes
+# sets price=None — the mode returns BEFORE the partial block exists).
+# The pins below force the REAL partial state: price present, every
+# financial engine None (the DFP-present-but-empty machine's own world).
+# ══════════════════════════════════════════════════════════════════════════
+
+def _force_all_financial_engines_to_none(monkeypatch):
+    """The walk's twelve engine reads answer None — every engine misses,
+    the snapshot still resolving through its own patched reads (the
+    price/shares/cap/EV lanes)."""
+    import skills.cvm.valuation.modes.ratios as ratios_mod
+    for name in ("ttm_earnings_at", "revenue_at", "ebit_at", "pl_at",
+                 "debt_at", "cash_at", "da_at", "operating_cf_at",
+                 "investing_cf_at", "shares_at", "dividends_at",
+                 "total_assets_at"):
+        monkeypatch.setattr(ratios_mod, name, lambda *a, **k: None)
+
+
+def test_partial_financials_path_carries_the_snapshot_fields(monkeypatch):
+    """The 1.0.0.3 fix, finally protected: price present + every
+    financial engine None → status "partial", and the partial payload
+    carries the SNAPSHOT's own price_source and ev (a non-None EV rides
+    verbatim), plus the snapshot's market cap and share count — the
+    exact shape a no-DFP machine reads, the one that needs the source
+    label the most."""
+    _patch_snapshot_deps(monkeypatch)
+    _force_all_financial_engines_to_none(monkeypatch)
+    from skills.cvm.valuation.modes.ratios import ratios
+    out = ratios(company="PETR4")
+    snap = out["snapshot"]
+    assert out["ratios"]["status"] == "partial"
+    assert out["ratios"]["price"] == 38.5
+    assert out["ratios"]["price_source"] == \
+        snap["price_source"] == "b3_trades"
+    assert "ev" in out["ratios"]
+    assert out["ratios"]["ev"] == \
+        snap["enterprise_value"] == pytest.approx(570.5e9)
+    assert out["ratios"]["market_cap"] == pytest.approx(500.5e9)
+    assert out["ratios"]["total_shares"] == 13e9
+    # the walk's own reads are the honest "not found" block
+    assert out["sources"]["financials"]["status"] == "not_found"
+
+
+def test_partial_financials_path_carries_the_honest_none_ev(monkeypatch):
+    """The EV-None twin (the 1.0.0.3 review's required pin): a snapshot
+    that could not build the EV (a missing net-debt side — cash) must
+    answer ev=None in the partial shape — the SAME honest None the
+    main path pins at ratios_result["ev"], never a fabricated
+    market_cap fallback."""
+    _patch_snapshot_deps(monkeypatch, cash=None)
+    _force_all_financial_engines_to_none(monkeypatch)
+    from skills.cvm.valuation.modes.ratios import ratios
+    out = ratios(company="PETR4")
+    assert out["ratios"]["status"] == "partial"
+    assert out["ratios"]["price_source"] == "b3_trades"
+    assert "ev" in out["ratios"]
+    assert out["ratios"]["ev"] is None
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [1.0.0.4] THE DETERMINISTIC CALENDAR PAIR — the 1.0.0.3 review's
+# second P2 answered: test_tab_events_carry_the_model_fields answers
+# whatever the REAL cotahist calendar answers (a particular DB
+# exercises ONE outcome — resolved or unresolved, whichever it holds).
+# The pair below patches the calendar itself, so BOTH outcomes are
+# pinned deterministically; the real-DB integration test above stays
+# as the environmental check.
+# ══════════════════════════════════════════════════════════════════════════
+
+def _seed_one_mdl11_event(tmp_path, monkeypatch):
+    """One MDL11 dividend through the stock-table-bearing kit (the
+    b3 catalog pointed at the temp DB; the engine's own caches
+    cleared — the next-session cache included, so the patched calendar
+    is actually consulted)."""
+    _seed_b3_cash_and_stock(tmp_path, monkeypatch, [
+        ("MDL11", "DIVIDENDO", "BRMDL11ACNPR6", "2026-01-05",
+         "2026-01-10", 1.00, "", "2026-03-01", ""),
+    ], [])
+
+
+def test_the_data_ex_pair_when_the_calendar_resolves(tmp_path, monkeypatch):
+    """RESOLVED: the calendar answers the next session after the data
+    com — the model preserves it verbatim (never a day of its own
+    invention) and the surface's Data-ex row shows the formatted
+    date."""
+    _seed_one_mdl11_event(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "data_sources.b3.cotahist.query_engine.next_session_on_or_after",
+        lambda day: "2026-01-12")
+    from webui.services.proventos import ProventosService
+    svc = ProventosService()
+    monkeypatch.setattr(ProventosService, "_price_map",
+                        staticmethod(lambda tk, a, b: ([], [])))
+    events = svc._fetch_events("MDL11")
+    by = {(e["type_key"], e["data_com"]): e for e in events}
+    div = by[("div", "2026-01-10")]
+    assert div["data_ex"] == "2026-01-12"        # the calendar's own word
+    assert div["data_ex"] > div["data_com"]
+    res = svc.overview("MDL11")
+    resumo = next(s for s in res["sections"] if s["type"] == "two_column")
+    labels = {row["label"]: row["value"]
+              for row in resumo["left_rows"]}
+    assert labels["Data com"] == "10/01/2026"
+    assert labels["Data de pagamento"] == "01/03/2026"
+    assert labels["Data-ex"] == "12/01/2026"    # the formatted session
+
+
+def test_the_data_ex_pair_when_the_calendar_cannot_see_the_session(
+        tmp_path, monkeypatch):
+    """UNRESOLVED (the stale cotahist — no synced session on/after the
+    seeded date): the model passes the None THROUGH (never an invented
+    session) and the surface's Data-ex row renders the em-dash — the
+    1.0.0.3 truth, pinned deterministically at last instead of
+    whenever the real DB cooperates."""
+    _seed_one_mdl11_event(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "data_sources.b3.cotahist.query_engine.next_session_on_or_after",
+        lambda day: None)
+    from webui.services.proventos import ProventosService
+    svc = ProventosService()
+    monkeypatch.setattr(ProventosService, "_price_map",
+                        staticmethod(lambda tk, a, b: ([], [])))
+    events = svc._fetch_events("MDL11")
+    by = {(e["type_key"], e["data_com"]): e for e in events}
+    div = by[("div", "2026-01-10")]
+    assert div["data_ex"] is None                # the None survives whole
+    res = svc.overview("MDL11")
+    resumo = next(s for s in res["sections"] if s["type"] == "two_column")
+    labels = {row["label"]: row["value"]
+              for row in resumo["left_rows"]}
+    assert labels["Data-ex"] == "—"             # the honest em-dash

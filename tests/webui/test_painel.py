@@ -358,3 +358,30 @@ def test_prov_last_orders_by_data_ex_newest_first(
     assert items[1]["due_br"] == "03/12/2026"
     assert all("pago" not in i["due_br"] and "com " not in i["due_br"]
                for i in items)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [1.0.0.4] THE TEN-LINE WIDGET — the server's read-boundary half
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_the_height_read_boundary_accepts_ten_lines():
+    """[1.0.0.4] the user's ask ("on 🔧 Gerenciar Painel we can config
+    the widgets number of lines from 1 > 9 — make the max allowed 10"):
+    the layout read boundary answers 1,0–10,0 now (the 0,5 snap
+    intact) — 10 and 10,0 are KEPT, a 10,5 falls to the family default
+    exactly like every other out-of-range value, and the half-steps at
+    the old ceiling (9,0/9,5) still read verbatim. The client's twins
+    (the ⚙️ select's loop, the grid clamp, the settings page's own
+    loop) are pinned in test_static_assets.py; the string-form parse
+    rides settings.py's own range check."""
+    from webui.services.home import _height_units
+    assert _height_units({"section": "ticker", "height": 10}) == 10
+    assert _height_units({"section": "ticker", "height": "10"}) == 10
+    assert _height_units({"section": "ticker", "height": 9.5}) == 9.5
+    assert _height_units({"section": "ticker", "height": "9,5"}) == 9.5
+    assert _height_units({"section": "ticker",
+                          "height": 10.5}) == 3      # out — the default
+    assert _height_units({"section": "ticker", "height": 0}) == 3
+    # the family defaults ride untouched (macro 1 · ranking 4,5)
+    assert _height_units({"section": "macro"}) == 1
+    assert _height_units({"section": "ranking"}) == 4.5

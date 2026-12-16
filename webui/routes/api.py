@@ -106,7 +106,12 @@ Routes:
 from __future__ import annotations
 
 import re
-from typing import Annotated
+# [1.0.0.4] `Any` joins the import (the first lint gate's second
+# catch): the heatmap cells' local `list[Any]` read a name the module
+# never imported — a local annotation does not evaluate at runtime,
+# but the signature-level twin of the same typo would raise the day
+# someone lifts it into a def.
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse

@@ -328,15 +328,15 @@ SCHEMA: list[dict[str, Any]] = [
     # (keeping the user's order); the first drag/⚙️ save persists it
     # and the legacy lists sunset.
     # [v2.1.1] THE HEIGHT JOINS — every entry also carries `height`
-    # (the ROW UNITS it spans, 1–9 in 0,5 steps): the rows are a fixed
+    # (the ROW UNITS it spans, 1–10 in 0,5 steps): the rows are a fixed
     # unit so a card's height never auto-resizes when neighbors move
     # (the user's ratio chain: 3 📈 macro = 1 📊 ticker; 1,5 📊 tickers
     # = 1 🃏 ranking). A 5-field line still reads (the height falls
     # back to the family default: macro 1 · ticker 3 · ranking 4,5 ·
     # alert 2).
     # [v2.1.2] mistral L-O2 — the help copy teaches the SHIPPED
-    # contract (the four contradictions are gone): range 1,0–9,0 (a
-    # coerce validates 1–9), the family defaults 4,5/2 (the shipped
+    # contract (the four contradictions are gone): range 1,0–10,0 (a
+    # coerce validates 1–10), the family defaults 4,5/2 (the shipped
     # ones), and the POSITIONS ARE SAVED — the keepPositions pass
     # honors them when they fit at the live column count (the drag's
     # hand-built arrangement survives reloads; what doesn't fit flows
@@ -352,7 +352,7 @@ SCHEMA: list[dict[str, Any]] = [
                 "ticker,2,1,medium,3 · ranking:ibov,ranking,4,1,"
                 "medium,4,5 · alert:prov,alert,5,1,medium,3). Tamanhos: "
                 "small (1 coluna) · medium (2) · large (3) · full "
-                "(linha inteira); altura = linhas do grid (1,0–9,0 em "
+                "(linha inteira); altura = linhas do grid (1,0–10,0 em "
                 "passos de 0,5 — o padrão por família: macro 1 · "
                 "ticker 3 · ranking 4,5 · alert 2). Vazio = o Painel "
                 "migra as listas antigas na primeira carga. As "
@@ -954,7 +954,7 @@ class SettingsService:
                         height = 1.0
                     clean.append({"id": cid, "row": row, "col": col,
                                  "width": width,
-                                 "height": max(1.0, min(9.0, height)),
+                                 "height": max(1.0, min(10.0, height)),
                                  **({"hidden": True}
                                     if x.get("hidden") else {})})
                 if clean:
@@ -1138,7 +1138,7 @@ class SettingsService:
             # bad row); the ids are validated against the WIDGET UNIVERSE
             # at render time (home.py), not here.
             # [v2.1.1] (a) the HEIGHT field joins the line (row units
-            # 1,0–9,0 in 0,5 steps — the ⚙️ select's own language; a
+            # 1,0–10,0 in 0,5 steps — the ⚙️ select's own language; a
             # 5-field line still reads — the family default applies:
             # macro 1 · ticker 3 · ranking 4,5 · alert 2); (b)
             # minimax 5 — a NON-EMPTY input where NO line validated is
@@ -1242,11 +1242,19 @@ class SettingsService:
                 # [v2.1.5] opts field never collides: a bare "5"/"0"
                 # 7th part is the height tail, an opts field always
                 # reads "k:v[+k:v]".
-                if (len(parts) == 7 and re.fullmatch(r"[1-9]", parts[5])
+                # [1.0.0.4] the tail's integer half accepts "10" too
+                # (the ten-line widget: "…,10,5" is the 10,5 half-step,
+                # out of range but PARSEABLE — the range check below
+                # answers the family default, same as every other
+                # out-of-range value; without the widened pattern the
+                # "5" tail would masquerade as an opts field).
+                if (len(parts) == 7
+                        and re.fullmatch(r"(?:10|[1-9])", parts[5])
                         and parts[6] in ("5", "0")):
                     parts = parts[:5] + [parts[5] + "." + parts[6]]
                 # …and the 8-part case: height tail AND an opts field.
-                if (len(parts) == 8 and re.fullmatch(r"[1-9]", parts[5])
+                if (len(parts) == 8
+                        and re.fullmatch(r"(?:10|[1-9])", parts[5])
                         and parts[6] in ("5", "0")
                         and ":" in parts[7]):
                     parts = (parts[:5] + [parts[5] + "." + parts[6]]
@@ -1278,13 +1286,16 @@ class SettingsService:
                 # an invalid height falls back to the FAMILY DEFAULT (a
                 # typo in the height column never costs the whole widget
                 # — the minimax-5 class; the drag/⚙️ never write one).
+                # [1.0.0.4] the range tops at 10,0 now (the ten-line
+                # widget) — the ⚙️ select, the JS clamp and home.py's
+                # read boundary all answer the same 1,0–10,0.
                 height = None
                 if height_s:
                     try:
                         height = round(float(height_s.replace(",", ".")) * 2) / 2
                     except (TypeError, ValueError):
                         height = None
-                if height is None or not (1 <= height <= 9):
+                if height is None or not (1 <= height <= 10):
                     height = {"macro": 1, "ticker": 3, "ranking": 4.5,
                               "alert": 2, "star": 4.5}[sec]
                 try:

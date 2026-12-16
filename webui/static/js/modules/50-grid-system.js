@@ -42,7 +42,7 @@ function homeGridCols() {
 // The v2.0.18/v2.0.20 sibling-derived HEIGHT math (the three retired
 // --home-* height vars) RETIRES with the grid: the size buckets
 // own the width (small = 1 col · medium = 2 · large = 3 · full = the
-// row) and [v2.1.1] the HEIGHT buckets own the row span (1–8 row
+// row) and [v2.1.1] the HEIGHT buckets own the row span (1–10 row
 // units — the fixed 92px grid rows; the family defaults carry the
 // user's ratio chain: macro = 1 unit so 3 📈 stack beside 1 📊 ticker
 // · ticker = 3 · ranking = 6 so 2 📊 tickers stack beside 1 🃏 ·
@@ -65,13 +65,17 @@ function painelHeightFor(e) {
   // (1 linha = 92px, 0,5 steps) — the family defaults carry the
   // user's ratio sheet: macro 1 · ticker 3 · ranking 4,5 · alert 2
   // (the ranking's "extra space for top 10" is gone — 1 🃏 = 1,5 📊).
+  // [1.0.0.4] THE TEN-LINE WIDGET (the user's ask: the ⚙️ Gerenciar
+  // Painel height select tops at 10 now, was 9) — the clamp, the
+  // select's own loop (80-settings-boot) and the server's read
+  // boundary (home.py _height_units) all answer the same 1–10.
   var dflt = (e && e.section === 'macro') ? 1 :
     (e && e.section === 'ranking') ? 4.5 :
     // [v2.1.15.5] the ⭐ account card — the ranking's own band.
     (e && e.section === 'star') ? 4.5 :
     (e && e.section === 'alert') ? 2 : 3;
   var h = e ? parseFloat(e.height) : NaN;
-  return (isFinite(h) && h >= 1 && h <= 9) ? Math.round(h * 2) / 2 : dflt;
+  return (isFinite(h) && h >= 1 && h <= 10) ? Math.round(h * 2) / 2 : dflt;
 }
 
 // [v2.1.1 · the ratio rework] the TRACK count a height spans — the
@@ -1001,7 +1005,7 @@ function initPainelDrag() {
 // grip on the bottom-right corner drags the card's SIZE — the width
 // follows the column under the pointer (1..cols, clamped to the
 // grid's right edge), the height follows the pixel delta in row
-// units (0,5 steps, 1–9 — the ⚙️ select's own language). The card
+// units (0,5 steps, 1–10 — the ⚙️ select's own language). The card
 // claims its cell FIRST in the pack while resizing (an overlapped
 // earlier-in-order neighbor must not evict the card being resized);
 // the overlapped widgets flow live through the packer's own
@@ -1079,10 +1083,10 @@ function initPainelResize() {
     var colStart = (me.col || 1);
     var maxSpan = r.cols - colStart + 1;
     span = Math.max(1, Math.min(span, maxSpan));
-    // HEIGHT — the pixel delta in row units (0,5 steps), 1–9.
+    // HEIGHT — the pixel delta in row units (0,5 steps), 1–10.
     var dy = e.clientY - r.startY;
     var h = r.startH + Math.round((dy / r.unitPx) * 2) / 2;
-    h = Math.max(1, Math.min(9, h));
+    h = Math.max(1, Math.min(10, h));   // [1.0.0.4] the ten-line range
     var w = (span >= r.cols) ? 'full' : span;
     if (me.width !== w || me.height !== h) {
       me.width = w;
@@ -1301,7 +1305,7 @@ var PageGrids = (function() {
   function tracksFor(e) {
     var h = parseFloat(e.height);
     if (!isFinite(h) || h < 1) h = 1;
-    return Math.max(2, Math.round(Math.min(9, h) * 2));
+    return Math.max(2, Math.round(Math.min(10, h) * 2));
   }
 
   // The generic packer (0-based rows/cols; the RENDER boundary adds the
@@ -1921,7 +1925,7 @@ var PageGrids = (function() {
       // U4 — the pitch counts the gap (a 0.5 step = one more 38px
       // track + one more gap; the old /38 math undershot every step)
       var dh = (e.clientY - _rs.y) / (ROW_H + GAP);
-      var h = Math.max(1, Math.min(9, Math.round(((_rs.h + dh) * 2)) / 2));
+      var h = Math.max(1, Math.min(10, Math.round(((_rs.h + dh) * 2)) / 2));
       _rs.entry.width = span >= cols ? 'full' : String(span);
       _rs.entry.height = h;
       _live = { key: _rs.key, entries: _rs.entries, gid: _rs.gid };
@@ -2088,7 +2092,10 @@ var PageGrids = (function() {
         h += '</select>' +
           '<select class="settings-select" data-pgm-h="' + esc(key) + '|' +
           esc(c.id) + '">';
-        for (var i = 1; i <= 9; i += 0.5) {
+        // [1.0.0.4] the ten-line widget — the settings page's own
+        // height select tops at 10 too (the ⚙️ modal's twin loop in
+        // 80-settings-boot answers the same range).
+        for (var i = 1; i <= 10; i += 0.5) {
           h += '<option value="' + i + '"' + (Math.abs(hh - i) < 0.01
             ? ' selected' : '') + '>' + String(i).replace('.', ',') +
             '</option>';

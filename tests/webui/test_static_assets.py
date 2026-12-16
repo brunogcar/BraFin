@@ -32,24 +32,26 @@ TAB_PARTIALS = [
 # ── the cache-bust pins (the ?v= contract) ──────────────────────────────────
 
 def test_css_and_asset_versions():
-    """The live cache-bust versions ride base.html — [1.0.0.2] the
-    round bumped JS v=195 / CSS v=192 (the caixa edit prefill keeps its
-    type + the Lucro $ sign colors + the field-error cue ride this
-    bump)."""
-    assert "00-bootstrap.js?v=195" in _BASE
+    """The live cache-bust versions ride base.html — [1.0.0.4] the
+    round bumped JS v=196 (the ten-line widget: the ⚙️ Gerenciar
+    Painel height select tops at 10 now — the select's loop, the grid
+    clamp and the settings page's own select all answer 1–10; CSS
+    stays v=192, nothing style-side changed)."""
+    assert "00-bootstrap.js?v=196" in _BASE
     assert "app.css?v=192" in _BASE
     # the family of modules all ride the same bump
-    for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page"):
-        assert f"{name}.js?v=195" in _BASE
+    for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
+                 "50-grid-system", "80-settings-boot"):
+        assert f"{name}.js?v=196" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=192" in base
-    assert "00-bootstrap.js?v=195" in base
+    assert "00-bootstrap.js?v=196" in base
     # the stale versions never ride a live tag
     assert "app.css?v=191\"" not in base
-    assert "00-bootstrap.js?v=194\"" not in base
+    assert "00-bootstrap.js?v=195\"" not in base
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -276,8 +278,12 @@ class TestTheCaixaAndLucroFrontend:
         signed-value vocabulary as Lucro % — signedHtml()'s own
         val-pos/val-neg classes, the neutral zero."""
         js = self._js70()
-        # the row cell and the Total foot both route through signedHtml()
-        assert "signedHtml(" in js
+        # [1.0.0.4] the 1.0.0.3 review's P3 answered: the ONE loose
+        # assert ("at least one occurrence anywhere") claimed more than
+        # it proved — the ROW cell and the TOTAL foot are pinned as the
+        # exact shipped expressions now, each on its own.
+        assert "signedHtml(r.profit)" in js
+        assert "signedHtml(t.profit)" in js
         # the vocabulary itself: positive → val-pos, negative → val-neg,
         # unsigned/zero → val-zero (the CSS keeps zero neutral)
         assert "val-neg" in js and "val-pos" in js and "val-zero" in js
@@ -286,3 +292,53 @@ class TestTheCaixaAndLucroFrontend:
         assert ".val-neg {" in css or ".val-neg{" in css
         # zero stays neutral — never a colored zero
         assert "val-zero" in css
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [1.0.0.4] THE TEN-LINE WIDGET — the user's ask ("on 🔧 Gerenciar
+# Painel we can config the widgets number of lines from 1 > 9 — make
+# the max allowed 10"): the height range is 1,0–10,0 now, in 0,5
+# steps. The client's three doors are pinned here (the option loop that
+# builds the ⚙️ select, the grid's own clamp, the settings page's own
+# loop); the server's read-boundary twin lives in test_painel.py
+# (_height_units), and the string-form parse range rides settings.py.
+# ═════════════════════════════════════════════════════════════════════════════
+
+class TestTheTenLineWidget:
+
+    @staticmethod
+    def _js50() -> str:
+        return (REPO / "webui" / "static" / "js" / "modules"
+                / "50-grid-system.js").read_text(encoding="utf-8")
+
+    @staticmethod
+    def _js80() -> str:
+        return (REPO / "webui" / "static" / "js" / "modules"
+                / "80-settings-boot.js").read_text(encoding="utf-8")
+
+    def test_the_manage_modal_select_builds_to_ten(self):
+        """The ⚙️ Gerenciar Painel height select's option loop tops at
+        10,0 — 19 half-steps from 1,0 (the loop rides i=2..20, halves:
+        1,0 1,5 … 10,0)."""
+        assert "for (var i = 2; i <= 20; i++) {" in self._js80()
+
+    def test_the_grid_clamp_accepts_ten(self):
+        """The grid's own height clamp accepts exactly 1–10 (a saved 10
+        spans its ten tracks; an 11 answers the family default)."""
+        js50 = self._js50()
+        assert "h >= 1 && h <= 10" in js50
+        # the resize grip's live math answers the same ceiling
+        assert "Math.min(10, h)" in js50
+
+    def test_the_settings_page_loop_builds_to_ten(self):
+        """The ⚙️ page's own per-widget height select (the grid manager)
+        tops at 10 too — the second loop, same language."""
+        assert "for (var i = 1; i <= 10; i += 0.5) {" in self._js50()
+
+    def test_the_range_language_is_honest_everywhere(self):
+        """The help/hint copy teaches the shipped range — no stale
+        "9,0" claim rides a shipped string the user can read."""
+        js80 = self._js80()
+        assert "1,0–10,0 linhas em passos de 0,5" in js80
+        assert "1,0–9,0" not in js80
+        assert "1,0–9,0" not in self._js50()

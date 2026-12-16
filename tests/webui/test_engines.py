@@ -73,6 +73,31 @@ def test_the_config_default_is_the_repo_database(monkeypatch):
     assert root == REPO / "database"
 
 
+def test_a_machine_wide_database_root_does_not_poison_the_run():
+    """[1.0.0.4] THE USER'S OWN FAILURE, PINNED AT THE PROCESS LEVEL:
+    the Windows run broke the pin above with a poison riding the
+    PROCESS environment — cfg is an IMPORT-TIME singleton, so a
+    machine-wide DATABASE_ROOT set for the parent agent project
+    (observed: D:\\mcp\\agent\\memory_db) baked the agent's data root
+    in before the first test's _clean ever ran. The root conftest
+    purges the knob at ITS import time — before any test module — so
+    even a dirty shell bakes the default. This reruns the pin above in
+    a SUBPROCESS with the poison variable planted, proving the guard
+    holds process-wide (the exact failure, now impossible)."""
+    import subprocess
+    import sys
+    env = dict(os.environ)
+    env["DATABASE_ROOT"] = "D:/mcp/agent/memory_db"   # the observed leak
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest",
+         "tests/webui/test_engines.py",
+         "-k", "config_default_is_the_repo_database", "-q"],
+        cwd=str(REPO), env=env, capture_output=True, text=True,
+        timeout=300,
+    )
+    assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
+
+
 def test_a_relative_database_root_absolutizes_against_the_repo(
         monkeypatch):
     """[1.0.0.1] openai/claude P2 (adjudicated TRUE): a RELATIVE
@@ -106,6 +131,12 @@ def test_a_relative_database_root_absolutizes_against_the_repo(
         # POSIX: '/opt/…' rides untouched (the original pin); the
         # Windows drive form is RELATIVE here — no drive, two segments
         assert _absolutize("/opt/brafin-data") == Path("/opt/brafin-data")
+        # [1.0.0.4] the comment's own claim, pinned at last (the
+        # 1.0.0.3 review's "one small omission"): the drive form has
+        # no leading '/' on POSIX — it absolutizes REPO-RELATIVE (two
+        # segments under the repo root), never a cwd-relative ride
+        assert _absolutize("D:/opt/brafin-data") == \
+            (_REPO_ROOT / "D:/opt/brafin-data").resolve()
 
 
 def test_data_dir_follows_the_same_root(monkeypatch, tmp_path):

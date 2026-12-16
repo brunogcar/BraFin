@@ -929,9 +929,16 @@ def _proventos_service() -> Any:
 
 def _height_units(e: dict[str, Any]) -> float:
     """[v2.1.1] The entry's row units in the HUMAN scale (1 linha =
-    92px, 0,5 steps — 1,0 a 9,0) — a saved value kept, the family
+    92px, 0,5 steps — 1,0 a 10,0) — a saved value kept, the family
     default by section otherwise (macro 1 · ticker 3 · ranking 4,5 ·
-    alert 2 — the user's ratio sheet)."""
+    alert 2 — the user's ratio sheet).
+
+    [1.0.0.4] THE TEN-LINE WIDGET (the user's ask: the ⚙️ Gerenciar
+    Painel height select tops at 10 lines now, was 9): the read
+    boundary's clamp is the server-side half of the range — the JS
+    twins (the select's option loop + the grid's clamp) ride the same
+    bump, and the string-form parse in settings.py validates the same
+    range."""
     raw = e.get("height")
     if isinstance(raw, bool):
         raw = None
@@ -941,7 +948,7 @@ def _height_units(e: dict[str, Any]) -> float:
         h = float(raw) if raw not in (None, "") else None
     except (TypeError, ValueError):
         h = None
-    if h is not None and 1 <= h <= 9:
+    if h is not None and 1 <= h <= 10:
         return round(h * 2) / 2      # snap to the 0,5 step
     return _ROW_HEIGHT.get(str(e.get("section") or ""), 3)
 

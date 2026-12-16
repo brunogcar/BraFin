@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+# [1.0.0.4] the first lint gate's first catch: the except clause below
+# reads `sqlite3.OperationalError` with the module never imported — a
+# present-but-empty FRE database (the COUNT misses a table) raised the
+# REAL OperationalError only to die on NameError inside the handler
+# instead of answering the honest "tables not created" degrade.
+import sqlite3
+
 from data_sources.cvm._db import connect_fre, fre_db_path
 
 

@@ -784,7 +784,7 @@ function initHomeManage(fromPanel) {
     for (var i = 0; i < st.layout.length; i++) {
       if (st.layout[i] && st.layout[i].id === id) {
         var h = parseFloat(st.layout[i].height);
-        if (isFinite(h) && h >= 1 && h <= 9) return Math.round(h * 2) / 2;
+        if (isFinite(h) && h >= 1 && h <= 10) return Math.round(h * 2) / 2;
       }
     }
     return dflt;
@@ -1060,7 +1060,7 @@ function initHomeManage(fromPanel) {
   // buckets the grid wears). Same immediate-save flow as ▲▼.
   // [v2.1.1] THE HEIGHT SELECT JOINS IT (the user's ask: "on ⚙️ Gerenciar
   // Painel there is a way to manage the size in height, but not
-  // width" — both are managed now): the row units (1,0–9,0 in 0,5
+  // width" — both are managed now): the row units (1,0–10,0 in 0,5
   // steps — 1 linha = 92px; the family defaults ride the ⚙️ hints:
   // macro 1 · ticker 3 · ranking 4,5 · alert 2, the user's ratio sheet
   // that stacks 3 📈 beside 1 📊 and fits the 10 ranking rows in 1 🃏
@@ -1089,9 +1089,9 @@ function initHomeManage(fromPanel) {
   function heightSelect(id) {
     var cur = heightFor(id);
     var opts = [];
-    // 1,0 a 9,0 in 0,5 steps — the half unit the uploaded example asked
+    // 1,0 a 10,0 in 0,5 steps — the half unit the uploaded example asked
     // for (the value rides the dot form; the label reads pt-BR).
-    for (var i = 2; i <= 18; i++) {
+    for (var i = 2; i <= 20; i++) {   // [1.0.0.4] tops at 10,0 (was 9,0)
       var h = i / 2;
       var lbl = String(h).replace('.', ',');
       opts.push('<option value="' + h + '"' +
@@ -1191,7 +1191,7 @@ function initHomeManage(fromPanel) {
       'desktop a POSIÇÃO é a do grid: arraste o card no próprio Painel ' +
       '(as opções novas vêm das famílias do Mercado: CDI e Meta Selic ' +
       '(Juros), INPC (Inflação) e Poupança). Largura e altura do grid: ' +
-      'S/M/L/Full colunas × 1,0–9,0 linhas em passos de 0,5 (o padrão ' +
+      'S/M/L/Full colunas × 1,0–10,0 linhas em passos de 0,5 (o padrão ' +
       'macro é 1 linha — 3 📈 empilham ao lado de 1 📊 ticker; o padrão ' +
       'do 🃏 ranking é 4,5 — 1,5 📊 — os 10 itens cabem sem sobra). ' +
       'Adicionar/ocultar aqui NUNCA mexe nas posições do grid.</p>';
@@ -2188,7 +2188,7 @@ function initHomeManage(fromPanel) {
     if (cb.hasAttribute('data-hm-hsize')) {
       var hid = cb.getAttribute('data-hm-hsize');
       // [v2.1.1 · the ratio rework] the select's value is the DOT form
-      // of the human-unit height (1,0–9,0 in 0,5 steps — parseFloat, not
+      // of the human-unit height (1,0–10,0 in 0,5 steps — parseFloat, not
       // parseInt: "4,5"'s own select writes "4.5"). A FRESH grid (no
       // saved layout yet) rebuilds first — the entry must exist to
       // carry the choice (the size was silently lost before).
@@ -2196,7 +2196,7 @@ function initHomeManage(fromPanel) {
       var hval = parseFloat(String(cb.value).replace(',', '.'));
       for (var hi = 0; hi < st.layout.length; hi++) {
         if (st.layout[hi] && st.layout[hi].id === hid) {
-          st.layout[hi].height = (isFinite(hval) && hval >= 1 && hval <= 9)
+          st.layout[hi].height = (isFinite(hval) && hval >= 1 && hval <= 10)
             ? Math.round(hval * 2) / 2 : heightFor(hid);
           break;
         }

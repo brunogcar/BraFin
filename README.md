@@ -13,7 +13,16 @@ portfolio money engine behind a polished PT-BR dashboard.
 </p>
 
 <p align="center">
-  <em>No cloud. No API keys. No paid feeds. Your data never leaves the machine BraFin runs on.</em>
+  <em>No cloud. No account. No telemetry. Official CVM/B3/BCB data synced to
+  local SQLite — and honest about the one thing that does reach the
+  network: live quote lookups (see
+  [The network, named](#the-network-named)).</em>
+</p>
+
+<p align="center">
+  <a href="https://github.com/brunogcar/BraFin/actions/workflows/lint.yml">
+    <img src="https://github.com/brunogcar/BraFin/actions/workflows/lint.yml/badge.svg" alt="lint — the truth gate">
+  </a>
 </p>
 
 ---
@@ -35,15 +44,16 @@ refactor must never silently change.
 
 ## Why BraFin (the differentials)
 
-- **100% local, forever.** SQLite under `database/`, loopback-only by
-  default, cross-site mutations rejected at the ASGI layer. The sync
-  engines pull from the official public endpoints; nothing else talks
-  to the network. No account, no telemetry, no vendor lock.
-- **Official sources only, synced your way.** CVM DFP/ITR/FRE/FCA/
-  CGVN/IPE/CAD/bridge, B3 cotahist/proventos/índices/opções, BCB
-  SGS/Focus, and the DDM aggregates — one Sincronização page drives
-  them all, and a preflight panel tells you exactly what's fresh,
-  stale, or missing.
+- **Local-first, and honest about it.** SQLite under `database/`, the
+  app binds to `127.0.0.1`, no account, no telemetry, no vendor lock —
+  your portfolio, your transaction history and your cash ledger never
+  leave the machine. The full network story is named below
+  ([The network, named](#the-network-named)) — nothing hand-wavy.
+- **Official sources for the data that matters.** The sync engines
+  pull CVM DFP/ITR/FRE/FCA/CGVN/IPE/CAD/bridge, B3 cotahist/proventos/
+  índices/opções and BCB SGS/Focus from their **official public
+  endpoints** — one Sincronização page drives them all, and a
+  preflight panel tells you exactly what's fresh, stale, or missing.
 - **A money engine, not a spreadsheet.** The carteira replays your
   transaction book deterministically: preço médio with fee splits and
   mixed long/short legs, corporate-action re-bases (splits, bonus,
@@ -72,6 +82,31 @@ refactor must never silently change.
   (or a new contributor) can verify everything before touching
   anything. See [Built for AI, too](#built-for-ai-too).
 
+## The network, named
+
+BraFin is a local application: it stores and serves everything from
+your machine. Two kinds of traffic exist, and they are exactly these:
+
+1. **Sync engines — official endpoints, on demand.** When YOU run a
+   sync, the engines download from the official public sources (CVM,
+   B3, Banco Central) into local SQLite. Nothing syncs on its own
+   beyond the startup freshness walk over your local files.
+2. **Live quote lookups — public market-data providers, carrying only
+   ticker symbols.** The Painel/Carteira live-quote overlay and the
+   macro KPI cards fetch intraday prices while those surfaces are
+   open: **Yahoo Finance** first (`.SA` symbols for B3), then the
+   **TradingView** public scanner for Yahoo misses; for the macro
+   keys (FX, indices, commodities, crypto) the chain also knows
+   **Binance** (crypto), **Stooq** as the last resort, and
+   **brapi.dev** — only when you set `BRAPI_TOKEN` yourself.
+
+What those requests carry: **ticker symbols** of your holdings,
+watchlist and the fixed macro keys — nothing else. Positions,
+quantities, cash movements, account names and transaction history
+never go up, and no identifier, cookie or telemetry is sent. Block the
+egress and BraFin degrades honestly to the synced closes — the app
+keeps working.
+
 ## The WebUI tour
 
 | Page | What you get |
@@ -84,6 +119,22 @@ refactor must never silently change.
 | 🌎 **Macro** | BCB Focus, yield curve, real returns, inflation families — 20-year windows |
 | 🧰 **Ferramentas** | Company comparison, fundamentalist screener, the backtest simulator (8 strategies, editable thresholds) |
 | ⚙️ **Settings** | The schema-driven settings store, theme (dark/light), alerts, sync diagnostics |
+
+## Screenshots
+
+Real captures of a running app — a demo user with a live-quoted
+portfolio (the prices below were live when the shots were taken), a
+seeded price history, and the canonical proventos model doing what it
+does. The honest degrade you see (macro cards awaiting an SGS sync)
+is the product's own vocabulary, not a broken shot.
+
+| The Painel — the main grid | The Carteira — the money engine |
+|---|---|
+| ![The Painel grid — live quotes, the digest, IBOV top 10, movers](docs/webui/screenshots/painel.png) | ![The Carteira — positions with signed Lucro $/% and the totals](docs/webui/screenshots/carteira.png) |
+
+| The Proventos model — one ticker's agenda | The 🔧 Gerenciar Painel manager |
+|---|---|
+| ![PETR4's proventos — data-com/ex/pagamento, JCP basis, yield charts](docs/webui/screenshots/proventos.png) | ![The Gerenciar Painel modal — the height select now tops at 10 lines](docs/webui/screenshots/gerenciar.png) |
 
 ## Quick start
 
@@ -129,6 +180,14 @@ The cwd fallback (`database/` under the cwd, a loud warning) exists
 only when `core.config` itself cannot import — the #1 silent-DB-fork
 risk the resolver documents.
 
+> **Coming from the parent agent repo?** If your machine still exports
+> `DATABASE_ROOT` (or `WEBUI_DATA_ROOT`) machine-wide for the agent
+> project, BraFin honors it as its own data root — point it at
+> BraFin's `database` or clear it before the first boot, or your two
+> installs will quietly share one data root. The test suite is
+> immune: the root conftest purges both knobs at import time, before
+> the config singleton bakes.
+
 ## Configuration (.env)
 
 A fresh clone needs **no `.env` at all** — the defaults above are the
@@ -160,13 +219,23 @@ python -m pytest -q
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (428 passed / 2 skipped on an empty data root; with real
+fresh clone (438 passed / 2 skipped on an empty data root; with real
 DBs synced, the two DB-gated pins run too). The suite is also
 **portable**: the path pins answer each platform's own truth (the
 Windows run is as green as the POSIX one), the fixtures are
-clock-relative (no fixed calendar dates), and an autouse root guard
-clears `WEBUI_DATA_ROOT` for every collected test so no ambient
-export can divert the suite to the machine's real data root.
+clock-relative (no fixed calendar dates), and the root guard purges
+`WEBUI_DATA_ROOT` **and** `DATABASE_ROOT` at import time — before the
+config singleton bakes — so no ambient export (a machine-wide agent-era
+`DATABASE_ROOT` among them) can divert the suite to the machine's real
+data root; a subprocess pin replants the poison variable and stays
+green.
+
+**Lint is the machine-side twin** (`.github/workflows/lint.yml`, the
+badge up top): every push to `main` and every PR runs `ruff check .`
+under the curated truth gate (`ruff.toml` — syntax errors, undefined
+names, mistaken comparisons; the full E/F families join round by
+round as the legacy backlog burns down). Run it locally the same way:
+`pip install ruff==0.17.7 && ruff check .`.
 
 ## Contributing
 
@@ -179,7 +248,8 @@ start where it hurts:
   `docs/webui/SPINOFF.md` (the repo's own history), and this file.
 - **Run the suite before anything:** `python -m pytest -q` — green is
   the entry ticket, and the pins are executable specs: find the test
-  that pins the behavior you're about to change.
+  that pins the behavior you're about to change. CI runs the lint
+  twin on your push (`ruff check .` — same verdict locally).
 - **Adding a calculation metric?** One file under
   `skills/cvm/calculations/metrics/` registered via
   `register_metric()` — it appears in `compute_all_ratios()` and
@@ -220,6 +290,26 @@ human — the repo is navigable without tribal knowledge:
   TTL caches root-scoped, clocks pinned to Brasília — an agent
   re-running the suite gets the same answers you did.
 
+## Roadmap (the next rounds)
+
+- **API-first, then MCP.** The FastAPI app already speaks OpenAPI
+  (`/docs`); the next rounds harden the JSON surface (auth, paging,
+  stability contracts documented in `docs/webui/API.md`) and then wrap
+  the core engines as an **MCP server** — quotes, the painel digest,
+  the carteira money engine and the valuation snapshot as tools any
+  MCP client (Claude, LM Studio, the parent agent repo, Hermes-style
+  agents) can call. The engines are already seam-isolated for exactly
+  this (`webui/ports.py`); what's missing is the server shell and the
+  tool contracts, not a rewrite.
+- **Lint burn-down.** The truth gate is green on day one; the full
+  E4/E7/E9/F families join round by round (the ~574-finding legacy
+  backlog, 266 unused imports among them, with the side-effect
+  registry imports respected).
+- **Wiki guides.** The repo keeps the contract docs (API,
+  ARCHITECTURE, INSTRUCTIONS — they version with the code and ride
+  every commit); the GitHub wiki gets the living how-tos (walking
+  tours, recipes, FAQ).
+
 ## Lineage
 
 BraFin was **spun off from [brunogcar/agent](https://github.com/brunogcar/agent)**
@@ -247,8 +337,11 @@ core/             the shared root package (atomic_write, slim config,
                   br_validator, null tracer, db_wal)
 database/         the data root (gitignored state)
 tests/            the compact suite + the VLMO/B3 engine families
-                  (tests/conftest.py — the root env guard)
+                  (tests/conftest.py — the import-time env purge + guard)
 docs/webui/       SPINOFF.md (the plan that produced this repo), API,
                   ARCHITECTURE, INSTRUCTIONS, CHANGELOG (1.0.0.0 = the
-                  cut), ROADMAP
+                  cut), ROADMAP — and screenshots/ (the real captures
+                  this README embeds)
+ruff.toml         the lint gate's curated rules (the CI twin of the suite)
+.github/          workflows/lint.yml — ruff on every push/PR (the badge)
 ```

@@ -1,0 +1,39 @@
+# .github/workflows/lint.yml — [1.0.0.4] THE FIRST AUTOMATION.
+#
+# What this IS: GitHub Actions is GitHub's built-in CI — every push to
+# main (and every PR) gets a clean Linux VM, checks out the commit's
+# exact tree, installs the pinned ruff and runs the truth gate
+# (`ruff check .` — the rules curated in ruff.toml). The commit's check
+# icon on github.com goes green or red, and the Actions tab holds the
+# run's log. Free for public repositories; private ones bill from the
+# repo's included minutes (this job runs in well under a minute).
+#
+# What this is NOT: the test suite stays LOCAL by design — its DB-gated
+# pins are the fresh-clone contract (§16) and the suite is the
+# contributor's own green gate before a push. Lint is the machine-side
+# twin: fast, deterministic, needing nothing but the tree itself, so
+# every pushed commit is at least guaranteed to PARSE and NAME-CHECK
+# across all four trees.
+#
+# Local twin:  pip install ruff==0.17.7 && ruff check .
+# (the version is pinned so CI and the local run answer the same
+# verdict — bump BOTH together, deliberately.)
+
+name: lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ruff:
+    name: ruff — the truth gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install ruff==0.17.7
+      - run: ruff check .

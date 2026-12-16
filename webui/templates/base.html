@@ -1,5 +1,13 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[1.0.0.4] the JS family bump ?v=196: 50-grid-system.js +
+80-settings-boot.js — THE TEN-LINE WIDGET (the user's ask: the 🔧
+Gerenciar Painel height select tops at 10 lines now, was 9): the
+select's own option loop (1,0 a 10,0 in 0,5 steps), the grid's
+height clamp, the resize-grip math and the settings page's own height
+select all answer the same 1–10 — the server's read boundary
+(home.py _height_units) and the layout parse (settings.py) ride the
+same range bump. (CSS unchanged this round — app.css stays ?v=192.)
 [1.0.0.2] the JS family bump ?v=195: 70-carteira-page.js — the caixa
 edit prefill KEEPS ITS TYPE (the display 'aporte'/'retirada' vocabulary
 translated back to the select's own 'deposit'/'withdraw' — the old
@@ -1830,14 +1838,14 @@ options opening tabs" round):
      loads it — base.html's script order). The next installments split
      the two remaining giants (20-company-charts 6.7k · 70-carteira-page
      9.4k — initCarteiraPage is the single biggest construct). ── #}
-  <script src="/static/js/modules/00-bootstrap.js?v=195"></script>
-  <script src="/static/js/modules/10-flight-charts.js?v=195"></script>
-  <script src="/static/js/modules/20-company-charts.js?v=195"></script>
-  <script src="/static/js/modules/30-ticker-tools.js?v=195"></script>
-  <script src="/static/js/modules/40-sim-widgets.js?v=195"></script>
-  <script src="/static/js/modules/50-grid-system.js?v=195"></script>
-  <script src="/static/js/modules/60-alerts-global.js?v=195"></script>
-  <script src="/static/js/modules/70-carteira-page.js?v=195"></script>
-  <script src="/static/js/modules/80-settings-boot.js?v=195"></script>
+  <script src="/static/js/modules/00-bootstrap.js?v=196"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=196"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=196"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=196"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=196"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=196"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=196"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=196"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=196"></script>
 </body>
 </html>

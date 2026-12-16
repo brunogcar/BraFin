@@ -10,6 +10,20 @@ root conftest's autouse fixtures run for every test pytest collects
 under tests/, whichever tree it came from — the claim and the scope
 are the same thing again.
 
+[1.0.0.4] THE IMPORT-TIME PURGE rides above the fixture: the user's own
+Windows run broke the config-default pin with the poison arriving
+BEFORE any fixture could run — cfg is an IMPORT-TIME singleton (the
+first import of core.config constructs it from whatever the process
+environment carries, and collection imports the module long before the
+first test's setup), so a machine-wide DATABASE_ROOT set for the parent
+agent project (observed: D:\\mcp\\agent\\memory_db) baked the AGENT's
+data root into cfg and the per-test delenv below only cleaned up
+afterward. The purge at THIS file's import time — pytest imports the
+root conftest before any test module — makes the bake deterministic
+on every machine; the subprocess pin in tests/webui/test_engines.py
+reruns the config-default test with the poison variable planted and
+proves the guard holds process-wide.
+
 (The agent era's parent conftest — the dependency guard the webui
 docstring used to reference — died with the cut; this file is its
 first BraFin-native successor, born for the env guard alone. Keep it
@@ -18,23 +32,40 @@ conftest; what belongs here is what every collected test needs.)
 """
 from __future__ import annotations
 
+import os
+
 import pytest
+
+# ── [1.0.0.4] THE IMPORT-TIME PURGE ──────────────────────────────────────────
+# Runs the moment pytest loads this conftest — BEFORE any test module
+# (and therefore before the first import of core.config) — so the
+# config singleton bakes from the documented defaults, whatever the
+# shell carries. Tests that deliberately exercise the knobs set them in
+# their own bodies; the autouse fixture below keeps the runtime reads
+# clean per test.
+for _var in ("DATABASE_ROOT", "WEBUI_DATA_ROOT"):
+    os.environ.pop(_var, None)
 
 
 @pytest.fixture(autouse=True)
 def _isolate_database_root_env(monkeypatch):
-    """[1.0.0.2 → moved to the root 1.0.0.3] THE SUITE-WIDE DATA-ROOT
-    ENV GUARD (the 1.0.0.2 review's P1): WEBUI_DATA_ROOT beats EVERY
-    patched cfg.database_root — the ONE resolver chain reads the env
-    var first — so an ambient export (the committed .env's live agent
-    path among them, or any shell export) silently bypassed every
-    fixture that only patched cfg: sector_root, client, svc, fake_ddm…
-    each rode the machine's real data root instead of its temporary
-    one.
+    """[1.0.0.2 → root 1.0.0.3 → both knobs 1.0.0.4] THE SUITE-WIDE
+    DATA-ROOT ENV GUARD (the 1.0.0.2 review's P1): WEBUI_DATA_ROOT
+    beats EVERY patched cfg.database_root — the ONE resolver chain
+    reads the env var first — so an ambient export (the committed
+    .env's live agent path among them, or any shell export) silently
+    bypassed every fixture that only patched cfg: sector_root, client,
+    svc, fake_ddm… each rode the machine's real data root instead of
+    its temporary one.
 
-    The guard clears the env var for EVERY collected test (the ROOT
-    conftest runs it for all four testpaths trees — webui, vlmo, b3,
-    skills), before any fixture body; the dedicated tests that
-    deliberately exercise WEBUI_DATA_ROOT set it explicitly in the
-    test body (a later monkeypatch.setenv wins over this delenv)."""
+    [1.0.0.4] DATABASE_ROOT joins the sweep — the import-time
+    singleton's OWN knob (the poison observed on the user's machine:
+    a machine-wide DATABASE_ROOT from the parent agent project baked
+    the agent's memory_db into cfg before any fixture ran). The
+    fixture keeps the RUNTIME reads clean per test; the import-time
+    purge above keeps the BAKE clean for the whole process — the
+    dedicated tests that deliberately exercise either knob set it
+    explicitly in the test body (a later monkeypatch.setenv wins over
+    this delenv)."""
     monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.delenv("DATABASE_ROOT", raising=False)
