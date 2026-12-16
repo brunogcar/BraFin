@@ -94,6 +94,37 @@ def _month_floor_minus(months: int, brt_iso: str) -> str:
     return f"{idx // 12:04d}-{idx % 12 + 1:02d}-01"
 
 
+# [1.0.0.1] THE SUPERSEDE GUARDS — one shared fragment pair (minimax
+# P1-8 + openai P2, adjudicated TRUE: the windowed/history reads dedupe
+# superseded versions; the four AGGREGATE reads counted them anyway —
+# the same reference's v1 AND v2 both summed into the KPIs, +13-17%
+# over-count measured on the live 2025 file). Two universes, ONE home
+# so they cannot drift:
+#   _SUPERSEDE_MAX    — per (CNPJ, Data_Referencia) the highest Versao
+#                       wins, period (the FRE/shares house rule) — the
+#                       unbounded aggregate reads (by_role/by_tipo/
+#                       by_ativo, whose full-history semantics are the
+#                       documented 19k intent).
+#   _SUPERSEDE_DATED  — the same anti-join, but the superseding version
+#                       must ALSO be date-accepted (Data_Movimentacao
+#                       <= :brt) — the windowed family's own universe
+#                       (a future-dated v2 suppresses NOTHING; pinned
+#                       by the future-dated-v2 regression).
+_SUPERSEDE_MAX = (
+    "AND NOT EXISTS (\n"
+    "       SELECT 1 FROM vlmo_movements m2\n"
+    f"       WHERE {cnpj_norm_sql('m2')} = {cnpj_norm_sql('m')}\n"
+    "         AND m2.Data_Referencia = m.Data_Referencia\n"
+    "         AND CAST(m2.Versao AS INTEGER) > CAST(m.Versao AS INTEGER))\n")
+_SUPERSEDE_DATED = (
+    "AND NOT EXISTS (\n"
+    "       SELECT 1 FROM vlmo_movements m2\n"
+    f"       WHERE {cnpj_norm_sql('m2')} = {cnpj_norm_sql('m')}\n"
+    "         AND m2.Data_Referencia = m.Data_Referencia\n"
+    "         AND CAST(m2.Versao AS INTEGER) > CAST(m.Versao AS INTEGER)\n"
+    "         AND m2.Data_Movimentacao <= :brt)\n")
+
+
 # [v2.2.2.1] The once-per-process ensure state — [v2.2.2.2] openai's
 # MEDIUM fix: the flag latched BEFORE the attempt, so a TRANSIENT
 # SQLITE_BUSY/locked (a concurrent sync holding the write lock on the
@@ -574,6 +605,9 @@ def _query_by_role(conn, cnpj: str, company: str, limit: int) -> dict:
     "Venda à vista" rows. Prefix match is a strict superset of the exact
     match, so older rows stored as plain "Compra"/"Venda" keep counting.
     """
+    # [1.0.0.1] _SUPERSEDE_MAX — the full-history read keeps its
+    # documented unbounded semantics (19k: by_role deliberately dwarfs
+    # the 24-month KPIs) but a superseded version never counts twice.
     rows = conn.execute(
         f"""SELECT Tipo_Cargo,
                   COUNT(*) as transaction_count,
@@ -583,8 +617,9 @@ def _query_by_role(conn, cnpj: str, company: str, limit: int) -> dict:
                   SUM(CASE WHEN Tipo_Movimentacao LIKE 'Venda%' THEN Volume ELSE 0 END) as volume_sold,
                   MIN(Data_Movimentacao) as earliest_date,
                   MAX(Data_Movimentacao) as latest_date
-           FROM vlmo_movements
-           WHERE {cnpj_norm_sql()} = ?
+           FROM vlmo_movements m
+           WHERE {cnpj_norm_sql("m")} = ?
+             {_SUPERSEDE_MAX}
            GROUP BY Tipo_Cargo
            ORDER BY volume_bought + volume_sold DESC
            LIMIT ?""",
@@ -615,6 +650,7 @@ def _query_by_tipo(conn, cnpj: str, company: str, limit: int) -> dict:
     and date range. Volume/quantity only fill for movements that carry
     them (compras/vendas); posse/desligamento count but sum 0.
     """
+    # [1.0.0.1] _SUPERSEDE_MAX — see _query_by_role.
     rows = conn.execute(
         f"""SELECT Tipo_Movimentacao,
                   COUNT(*) as transaction_count,
@@ -622,8 +658,9 @@ def _query_by_tipo(conn, cnpj: str, company: str, limit: int) -> dict:
                   SUM(Volume) as total_volume,
                   MIN(Data_Movimentacao) as earliest_date,
                   MAX(Data_Movimentacao) as latest_date
-           FROM vlmo_movements
-           WHERE {cnpj_norm_sql()} = ?
+           FROM vlmo_movements m
+           WHERE {cnpj_norm_sql("m")} = ?
+             {_SUPERSEDE_MAX}
            GROUP BY Tipo_Movimentacao
            ORDER BY transaction_count DESC
            LIMIT ?""",
@@ -651,6 +688,7 @@ def _query_by_ativo(conn, cnpj: str, company: str, limit: int) -> dict:
     "DEBÊNTURES", "OPÇÃO DE COMPRA", "OPÇÃO DE VENDA", "OUTROS", …)
     with its count, total quantity, total volume and date range.
     """
+    # [1.0.0.1] _SUPERSEDE_MAX — see _query_by_role.
     rows = conn.execute(
         f"""SELECT Tipo_Ativo,
                   COUNT(*) as transaction_count,
@@ -658,8 +696,9 @@ def _query_by_ativo(conn, cnpj: str, company: str, limit: int) -> dict:
                   SUM(Volume) as total_volume,
                   MIN(Data_Movimentacao) as earliest_date,
                   MAX(Data_Movimentacao) as latest_date
-           FROM vlmo_movements
-           WHERE {cnpj_norm_sql()} = ?
+           FROM vlmo_movements m
+           WHERE {cnpj_norm_sql("m")} = ?
+             {_SUPERSEDE_MAX}
            GROUP BY Tipo_Ativo
            ORDER BY transaction_count DESC
            LIMIT ?""",
@@ -692,15 +731,15 @@ def _query_summary(conn, cnpj: str, company: str) -> dict:
     # edge; one value, one date universe).
     _brt = _brt_today()
     rows = conn.execute(
-        f"""SELECT substr(Data_Movimentacao, 1, 7) as month,
+        f"""SELECT substr(m.Data_Movimentacao, 1, 7) as month,
                   COUNT(*) as transaction_count,
-                  SUM(CASE WHEN Tipo_Movimentacao LIKE 'Compra%' THEN Quantidade ELSE 0 END) as bought,
-                  SUM(CASE WHEN Tipo_Movimentacao LIKE 'Venda%' THEN Quantidade ELSE 0 END) as sold,
-                  SUM(CASE WHEN Tipo_Movimentacao LIKE 'Compra%' THEN Volume ELSE 0 END) as volume_bought,
-                  SUM(CASE WHEN Tipo_Movimentacao LIKE 'Venda%' THEN Volume ELSE 0 END) as volume_sold
-           FROM vlmo_movements
-           WHERE {cnpj_norm_sql()} = :cnpj
-             AND Data_Movimentacao IS NOT NULL
+                  SUM(CASE WHEN m.Tipo_Movimentacao LIKE 'Compra%' THEN Quantidade ELSE 0 END) as bought,
+                  SUM(CASE WHEN m.Tipo_Movimentacao LIKE 'Venda%' THEN Quantidade ELSE 0 END) as sold,
+                  SUM(CASE WHEN m.Tipo_Movimentacao LIKE 'Compra%' THEN Volume ELSE 0 END) as volume_bought,
+                  SUM(CASE WHEN m.Tipo_Movimentacao LIKE 'Venda%' THEN Volume ELSE 0 END) as volume_sold
+           FROM vlmo_movements m
+           WHERE {cnpj_norm_sql("m")} = :cnpj
+             AND m.Data_Movimentacao IS NOT NULL
              /* [v2.1.11] openai 1.4 — the 24 rows were the 24 months
                 WITH events, which for an infrequently-traded company
                 spanned several YEARS while the KPIs said "24 meses".
@@ -714,14 +753,20 @@ def _query_summary(conn, cnpj: str, company: str) -> dict:
                 the old date('now','-3 hours','start of month',
                 '-23 months') — shift to the Brasília day, floor to
                 the month, step back 23 months). */
-             AND Data_Movimentacao >= :month_lo
+             AND m.Data_Movimentacao >= :month_lo
              /* [v2.2.2.5] THE FUTURE BOUND — a future-dated row must
                 never land as a future month bucket on the Mensal
                 table (the review's date-semantics residue).
                 [v2.2.2.6] THE BRASÍLIA DAY — both directions.
                 [1.0.0.0] the same :brt. */
-             AND Data_Movimentacao <= :brt
-           GROUP BY substr(Data_Movimentacao, 1, 7)
+             AND m.Data_Movimentacao <= :brt
+             /* [1.0.0.1] _SUPERSEDE_DATED (minimax P1-8): the
+                monthly KPIs counted a superseded version TWICE — the
+                same reference's v1 and v2 both summed into the month
+                buckets (+13% measured on the live file). The windowed
+                family's own date universe rides the fragment. */
+             {_SUPERSEDE_DATED}
+           GROUP BY substr(m.Data_Movimentacao, 1, 7)
            ORDER BY month DESC
            LIMIT 24""",
             {"cnpj": cnpj, "brt": _brt,

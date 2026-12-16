@@ -18,7 +18,7 @@ millions) so there is no information loss; and downstream chart + table
 builders benefit from clean numeric values (sortability, arithmetic for
 cumulative monthly/annual views).
 
-Storage: memory_db/ddm/fluxo.db (per-subdomain DB in the DDM base folder,
+Storage: database/ddm/fluxo.db (per-subdomain DB in the DDM base folder,
 mirroring ddm/focus.db + ddm/acoes.db + ddm/juros.db + ddm/poupanca.db +
 ddm/inflation/inflation.db side-by-side layout).
 

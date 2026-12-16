@@ -244,7 +244,7 @@ def _watch_columns_setting() -> list[str]:
 def _portfolio_path() -> Path:
     """memory_db/webui_portfolio.json — via ``data_sources/_base.catalog``
     ([v1.28.14] the ONE chain, same as _settings_path: WEBUI_DATA_ROOT
-    beats the agent config's MEMORY_ROOT, cwd fallback warns. The old
+    beats cfg.database_root (DATABASE_ROOT), cwd fallback warns. The old
     local copy ignored WEBUI_DATA_ROOT — the wave-2 external review
     proved the §9 handoff would move the SQLite DBs and leave the
     PORTFOLIO behind: the standalone would boot with an empty carteira

@@ -8,7 +8,7 @@ CNPJ links to B3 instruments. Primary use case: company resolution
 (ticker → CNPJ → CD_CVM → financial statements).
 
 Data source: https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv
-Storage: memory_db/cvm/cad.db
+Storage: database/cvm/cad.db
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ MANIFEST = {
         "Primary use: company resolution (ticker → CNPJ → CD_CVM → financials)."
     ),
     "source":  "dados.cvm.gov.br/cad_cia_aberta.csv -> cad.db",
-    "storage": "memory_db/cvm/cad.db",
+    "storage": "database/cvm/cad.db",
     "modes": {
         "sync": {
             "description": "Download cad_cia_aberta.csv and populate cad.db. Full replace (~1.5MB, ~2s).",

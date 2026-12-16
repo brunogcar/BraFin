@@ -1,8 +1,10 @@
-"""report_ops/formats.py — Number formatting for reports (BRL, %, compact).
+"""skills/_base/formats.py — Number formatting for reports (BRL, %, compact).
 
-Shared between two consumers:
-  1. Jinja2 filters registered in html.py (for HTML templates)
-  2. The xlsx exporter in export.py (native Excel number formats)
+[1.0.0.1 THE MOVE] This file is tools/report_ops/formats.py — the ONE
+part of the agent's tools tree BraFin used — integrated into the skills
+base kit (the 19 import sites: webui/ports.py's seam + every skills
+report builder). The tools/ folder itself is DELETED with the move; the
+format-spec vocabulary below is the product's own now.
 
 DESIGN
 ------

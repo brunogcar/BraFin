@@ -35,7 +35,7 @@ execution check below fails at import the moment one appears).
 overstated — the guard scanned for UNIQUENESS but never asserted the
 count, and the regex didn't recognize `async function NAME`). The
 regex covers the async form now, and the UNIQUE count is PINNED
-(`EXPECTED_TOP_NAMES == 543`): a deliberate add/rename must update
+(`EXPECTED_TOP_NAMES == 544`): a deliberate add/rename must update
 the pin in the same breath — an accidental one fails here, at
 import, before any test reads WEBUI_JS. The two same-module var
 redeclarations (recalcFib · corrSetWindow) are legal JS and stay
@@ -116,7 +116,7 @@ for _p, _tag in zip(JS_MODULES, _JS_TAGS):
                 f"lexical scope owns one name (last-wins is silent)")
         _NAME_HOME[_nm] = _p.name
 
-# [v2.2.2.6] THE PINNED COUNT — 543 unique top-level names across the
+# [1.0.0.1] THE PINNED COUNT — 544 unique top-level names across the
 # nine modules as of this round (the [v2.2.2.5] wording said "pinned"
 # while only uniqueness was checked; the count is the contract now:
 # adding or removing a top-level name is a deliberate act that must

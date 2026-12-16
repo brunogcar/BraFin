@@ -12,7 +12,7 @@ package's own map — it travels WITH the code at the spin-off.
 ## The layers (one direction: routes → services → engines)
 
 ```
-webui.py (repo root)      the launcher: sys.path, WAL setup, uvicorn
+run.py (repo root)        the launcher: sys.path, DB-source gate, WAL pass, uvicorn
 webui/app.py              the FastAPI factory + middleware + routers
 webui/routes/             thin HTTP handlers (pages, api, portfolio,
                           sync, system, preflight) — no data logic
@@ -115,7 +115,7 @@ webui/static/             app.css · app.js (the ONE client file) ·
 ## Running
 
 ```bash
-python webui.py            # http://127.0.0.1:8000/webui  (loopback-only
+python run.py              # http://127.0.0.1:8000/webui  (loopback-only
                            # by default; WEBUI_ALLOW_LAN=1 to bind out)
 ```
 

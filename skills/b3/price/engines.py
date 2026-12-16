@@ -28,7 +28,7 @@ def _cotahist_db() -> Path:
         from data_sources.cvm._db import cvm_db_path
         return cvm_db_path().parent / "b3" / "cotahist.db"
     except Exception:
-        return Path.cwd() / "memory_db" / "b3" / "cotahist.db"
+        return Path.cwd() / "database" / "b3" / "cotahist.db"
 
 
 def _connect() -> sqlite3.Connection:

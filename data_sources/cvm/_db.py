@@ -10,10 +10,10 @@ Used by: dfp/, itr/, and future sub-domains (fre, ipe).
 
 [Phase 4 C4] The path/connect helpers now delegate to
 ``data_sources._base.catalog`` (the cross-domain SQLite catalog layer).
-Resolution chain unified with DDM / BCB / B3: ``cfg.memory_root / "cvm"``
-first, ``cwd/memory_db/cvm`` fallback. The legacy 5-level walk-up in
-``cvm_db_path`` is dropped (dead code — ``cfg.memory_root`` is always set
-in production via the ``MEMORY_ROOT`` env var).
+Resolution chain unified with DDM / BCB / B3: ``cfg.database_root / "cvm"``
+first, ``cwd/database/cvm`` fallback. The legacy 5-level walk-up in
+``cvm_db_path`` is dropped (dead code — ``cfg.database_root`` is always set
+in production via the ``DATABASE_ROOT`` env var).
 """
 
 from __future__ import annotations
@@ -81,13 +81,13 @@ from core.br_validator import (  # noqa: E402, F401
 def cvm_db_path() -> Path:
     """Return the CVM database directory (base path for all CVM .db files).
 
-    Uses cfg.memory_root / "cvm" (co-located with ChromaDB + other data).
+    Uses cfg.database_root / "cvm" (co-located with the other data DBs).
 
     [Phase 4 C4] Delegates to data_sources._base.catalog.data_dir("cvm").
     Previously had a 5-level walk-up fallback that was dead code in
-    practice (cfg.memory_root is always set via MEMORY_ROOT env var, which
-    defaults to <agent_root>/memory_db). Dropped in favor of the unified
-    _base resolution chain (cfg.memory_root first, cwd/memory_db fallback).
+    practice (cfg.database_root is always set via DATABASE_ROOT env var,
+    which defaults to <repo>/database). Dropped in favor of the unified
+    _base resolution chain (cfg.database_root first, cwd/database fallback).
     """
     from data_sources._base.catalog import data_dir
     return data_dir("cvm")

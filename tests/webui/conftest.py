@@ -55,7 +55,7 @@ The per-area kits below, section by section:
      JS/CSS-pinning tests read.
   ── the bridge kit ──  the CNPJ constants + the _bridge() builder the
      ticker_map-backed bridge.db fixtures seed through.
-  ── the root kit ──  memory_root (a bare isolated root — every engine
+  ── the root kit ──  database_root (a bare isolated root — every engine
      degrades against it) and sector_root (the root + the concept
      trio's WHOLE sector in bridge.db, from the v1.28 screener suite:
      PETR3/PETR4 one CNPJ root, PRIO3, UGPA3, ITUB4 alone in Bancos,
@@ -64,7 +64,7 @@ The per-area kits below, section by section:
      with the portfolio no-op guards ([v1.22.4] no background metadata
      threads inside HTTP tests — the documented flaky-race fix). Files
      that need a seeded root or mocked engines define their own local
-     `client` on top of memory_root/sector_root.
+     `client` on top of database_root/sector_root.
   ── the portfolio kit ──  the money-engine scaffolding: the fake
      quotes factory (closes + per-ticker refdates + a call counter —
      the superset of the three shapes that had drifted between the
@@ -105,15 +105,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-# [v1.28.12] HERMETIC COLLECTION — external review proved it: on a fresh
-# clone with no .env, importing core.config raises RuntimeError
-# ("PLANNER_MODEL is required in .env") and the webui suite dies at
-# COLLECTION (60 failed / 175 errors before a single test runs). The
-# webui tests never use the LLM config — this default exists solely so
-# `import core.config` succeeds; a real .env always wins (setdefault).
-# It disappears at the spin-off cut (SPINOFF.md: _vendor/config.py has
-# no agent fields).
-os.environ.setdefault("PLANNER_MODEL", "webui-test-local-model")
+# [1.0.0.1] The agent-era PLANNER_MODEL setdefault is GONE (the slim
+# core.config needs nothing — deepseek LOW-4, the cut's own promise).
 
 # [v2.2.2.2] APP_JS retired with the app.js split — the test-side
 # read contract is tests/webui/js_bundle.py (base.html's script order
@@ -166,7 +159,7 @@ def _pristine_portfolio_singletons():
     contract extended to the singletons.
 
     Pure local resets (no network, no I/O); the per-test monkeypatched
-    ``cfg.memory_root`` makes the next read reload that test's own file.
+    ``cfg.database_root`` makes the next read reload that test's own file.
     """
     import webui.services.portfolio as pfmod
     sing = pfmod._portfolio_service
@@ -277,23 +270,24 @@ def _no_live_overlay_network(monkeypatch):
 
 
 @pytest.fixture()
-def memory_root(tmp_path, monkeypatch):
-    """An isolated memory_root (no synced DBs — every section degrades
-    alone against it).
+def database_root(tmp_path, monkeypatch):
+    """An isolated database_root (no synced DBs — every section degrades
+    alone against it). [1.0.0.1] the cfg attribute is database_root
+    (the agent heritage name died with the rename).
 
     [v1.28.14] WEBUI_DATA_ROOT is cleared too: the JSON stores ride the
-    ONE catalog chain now (env beats the patched cfg.memory_root), so an
+    ONE catalog chain now (env beats the patched cfg.database_root), so an
     ambient env var would silently break this fixture's isolation
     contract."""
     from core.config import cfg
     monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
-    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     return tmp_path
 
 
 @pytest.fixture()
 def sector_root(tmp_path, monkeypatch):
-    """An isolated memory_root with a bridge.db carrying a WHOLE SECTOR —
+    """An isolated database_root with a bridge.db carrying a WHOLE SECTOR —
     PETR3/PETR4 (one CNPJ root, two classes) + PRIO3 + UGPA3 in
     'Petróleo e Gás' (the concept dashboard's own trio); ITUB4 alone in
     'Bancos'; TEST4 with no sector. The other sources (DFP/ITR/
@@ -302,7 +296,7 @@ def sector_root(tmp_path, monkeypatch):
     from core.config import cfg
     cvm = tmp_path / "cvm"
     cvm.mkdir(parents=True)
-    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     b = sqlite3.connect(str(cvm / "bridge.db"))
     b.execute("""CREATE TABLE IF NOT EXISTS ticker_map (
         ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT, trading_name TEXT,
@@ -330,14 +324,14 @@ def sector_root(tmp_path, monkeypatch):
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    """A TestClient over the real app factory, memory_root isolated AND
+    """A TestClient over the real app factory, database_root isolated AND
     the portfolio background metadata threads neutralized ([v1.22.4]:
     the boot-time backfill + the per-ticker spawn hit the REAL cvm
     bridge DBs from daemon threads and save the store mid-test — a
     flaky reload race; both the service class AND the router's
     singleton get the no-op)."""
     from core.config import cfg
-    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     import webui.services.portfolio as pfmod
     monkeypatch.setattr(pfmod, "_quotes_for", _fake_quotes_factory({}, {}))
     monkeypatch.setattr(pfmod.PortfolioService,
@@ -381,7 +375,7 @@ def svc(tmp_path, monkeypatch):
     the background CVM metadata threads neutralized (network + daemon
     threads have no place in a deterministic money suite)."""
     from core.config import cfg
-    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     import webui.services.portfolio as pfmod
     quotes: dict[str, float] = {}
     refdates: dict[str, str] = {}
@@ -647,7 +641,7 @@ def _isolated_settings(tmp_path, monkeypatch):
     per-key degradation path is what the suite exercises; the one
     dedicated live-card test patches its own fake."""
     from core.config import cfg
-    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     import webui.services.home as homemod
     monkeypatch.setattr(homemod, "_quotes_for",
                         lambda s: {"status": "not_synced"})

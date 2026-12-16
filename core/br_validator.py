@@ -2,9 +2,16 @@
 core/br_validator.py — Brazilian financial data validation and parsing.
 Internal utility module (NOT an MCP tool).
 
-Used by skills/b3, skills/cvm, skills/investsite, and LLM-generated pandas
-scripts to safely parse BRL currency, BR dates, BOVESPA tickers, CVM escala,
-and percentages without schema drift.
+Used by the skills tree (38 modules), the DDM parsers and the CVM DB
+layer to safely parse BRL currency, BR dates, BOVESPA tickers, CVM
+escala, and percentages without schema drift.
+
+[1.0.0.1 THE HOME DECISION] This file stays at ``core/`` DELIBERATELY:
+it sits BELOW both consumers in the layering (data_sources/ and skills/
+import it — skills/_base/formats.py included), so a home inside either
+tree would invert the dependency. In BraFin ``core/`` is no longer the
+agent's compat chain — it is the product's own root-level shared
+package, and this is its most-shared member.
 
 [v1.2] Added: parse_escala() (CVM ESCALA_MOEDA), format_brl(), parse_percentage().
        Fixed: validate_ticker() now accepts futures/options suffixes.

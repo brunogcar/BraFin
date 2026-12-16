@@ -17,7 +17,7 @@ language is pt-BR; en-US covers the shell only).
     </span>
     <button class="sync-btn pf-rerun" title="Executa as verificações novamente">Verificar novamente</button>
   </div>
-  <div class="pf-meta">memory_db: {{ report.memory_root }} · {{ report.duration_ms }} ms</div>
+  <div class="pf-meta">database: {{ report.database_root }} · {{ report.duration_ms }} ms</div>
 
   {% for group in report.groups %}
   <div class="pf-group">

@@ -14,7 +14,7 @@ median, mean, min, max + respondent count.
 summary, status.
 
 Data source: olinda.bcb.gov.br (live OData REST API, no auth)
-Storage:     memory_db/bcb/focus.db
+Storage:     database/bcb/focus.db
 
 The route() dispatcher follows the sgs pattern: lazy-imports each mode's
 module on first dispatch, filters kwargs by the target function's signature,
@@ -36,7 +36,7 @@ MANIFEST = {
         "concurrent fetcher (Semaphore(5))."
     ),
     "source":  "olinda.bcb.gov.br (live OData REST API, no auth)",
-    "storage": "memory_db/bcb/focus.db",
+    "storage": "database/bcb/focus.db",
     "modes": {
         "sync_all": {
             "description": (

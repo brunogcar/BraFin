@@ -4,7 +4,7 @@ B3 market data via the new paginated JSON API (the old 3-step CSV download
 flow is broken — B3 migrated to a React SPA with a JSON table API).
 
 Data source: https://arquivos.b3.com.br/tabelas/table/{tableName}/{date}/{page}
-Storage: memory_db/b3/{table}.db
+Storage: database/b3/{table}.db
 
 Tables:
   instruments  → tickers, ISIN, company names, segment, governance
@@ -24,7 +24,7 @@ MANIFEST = {
         "after_hours + derivatives also available."
     ),
     "source":  "arquivos.b3.com.br/tabelas/table/ -> b3/{table}.db",
-    "storage": "memory_db/b3/{table}.db",
+    "storage": "database/b3/{table}.db",
     "modes": {
         "sync": {
             "description": "Download B3 data via JSON API and store to SQLite. Default: instruments for today.",

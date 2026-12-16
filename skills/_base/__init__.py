@@ -27,7 +27,6 @@ PACKAGE STRUCTURE (split from the original skills/_base.py in Phase 3 Commit 2):
                            + list_modes + get_mode + auto_discover_modes
   ├── route.py           — make_route + _route_with_sync_guard + _dispatch
                            + _SYNC_CHECKED (re-entrancy ContextVar)
-  ├── html_gen.py        — _auto_generate_html (dashboard-mode HTML writer)
   ├── engine_cache.py    — _ENGINE_CACHE + engine_cached + engine_cache_scope
                            (3-layer cache: in-memory + DB + real fn)
   └── sync_guard.py      — SYNC_FRESHNESS_HOURS + _BRIDGE_SYNCED_TICKERS
@@ -109,9 +108,6 @@ from .route import (
     _route_with_sync_guard,
     _dispatch,
 )
-
-# HTML generation for dashboard mode
-from .html_gen import _auto_generate_html
 
 # Engine cache: decorator + scope + ContextVar
 from .engine_cache import (

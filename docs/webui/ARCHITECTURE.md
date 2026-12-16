@@ -17,7 +17,7 @@ agent/
 │   └── db_wal.py                     # SQLite WAL mode setup (concurrent read/write)
 ├── webui/                            # WebUI package
 │   ├── __init__.py                   # Package marker
-│   ├── app.py                        # FastAPI app factory (mounts routes + static + gateway)
+│   ├── app.py                        # FastAPI app factory (routes + static — no gateway at the cut)
 │   ├── templating.py                 # ONE shared Jinja2Templates env (__file__-relative)
 │   ├── adapters/                     # [v1.7] Section payload contract + subtab registry
 │   │   ├── contract.py               # Payload/section shapes + builders + validation
@@ -111,7 +111,7 @@ agent/
 | `webui/ports.py` | [v1.28.11] THE seam — the only `core.*`/`tools.*` import site (atomic_write, cfg, the report formatters); at the spin-off cut only this file's import lines repoint (see [SPINOFF.md](SPINOFF.md)) |
 | `webui/services/_fmt.py` | [v1.28.11] The ONE home of the shared PT-BR cell formatters (fmt_date/br_month/pct/brl2/brl4) + the documented variant list (the domain display helpers stay with their domains — SPINOFF.md §4.5) |
 | `core/db_wal.py` | Sets `PRAGMA journal_mode=WAL` on every SQLite DB at startup |
-| `webui/app.py` | FastAPI app factory — mounts routes, static files, existing gateway; [v1.22] `CrossSiteGuardMiddleware` (pure ASGI, every router): cross-site mutations rejected (`Sec-Fetch-Site: cross-site` always; non-loopback `Origin` unless `WEBUI_ALLOW_LAN=1`) + JSON bodies must be `application/json` |
+| `webui/app.py` | FastAPI app factory — mounts routes, static files (the gateway is gone with the cut); [v1.22] `CrossSiteGuardMiddleware` (pure ASGI, every router): cross-site mutations rejected (`Sec-Fetch-Site: cross-site` always; non-loopback `Origin` unless `WEBUI_ALLOW_LAN=1`) + JSON bodies must be `application/json` |
 | `webui/adapters/contract.py` | [v1.7] Section payload contract — shapes, builders, validation |
 | `webui/adapters/registry.py` | [v1.7] Subtab adapter registry + `dispatch()` + memoized service singletons |
 | `webui/i18n.py` | JSON i18n — `t()` function, locale negotiation, `available_locales()` |
@@ -211,7 +211,7 @@ class CompanyService:
 
 ### 4. SSE for Sync Progress (NOT WebSocket)
 
-**Decision:** Server-Sent Events for sync progress streaming. WebSocket only for the existing agent `/ws` route.
+**Decision:** Server-Sent Events for sync progress streaming. (The agent's `/ws` WebSocket died with the cut — SSE is the one live-connection surface.)
 
 **Rationale:**
 - SSE is one-way (server→client) — perfect for sync progress
@@ -481,13 +481,13 @@ DRE, DFC, DVA, P/L, P/VPA, ROE, EBITDA, CNPJ, CD CVM — these are proper nouns 
                        │
                        ▼
                   ┌─────────┐
-                  │ FastAPI │  (extends core/gateway_backend/)
+                  │ FastAPI │  (BraFin's own app — no gateway backend)
                   └────┬────┘
                        │
         ┌──────────────┼───────────────┐
         ▼              ▼               ▼
       WebUI           REST          MCP/Gateway
-    Jinja/HTMX       /api/webui     existing (/chat, /task, /ws)
+    Jinja/HTMX       /api/webui     (the whole app — /chat //task //ws are gone)
         │              │
         └──────┬───────┘
                ▼

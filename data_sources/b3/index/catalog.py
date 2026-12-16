@@ -9,7 +9,7 @@ CURRENT composition. This catalog stores ALL available indices (25) but
 only 5 are marked active for sync. More can be activated by setting
 active=1 in INDEX_CATALOG.
 
-Storage: memory_db/b3/index.db
+Storage: database/b3/index.db
 """
 from __future__ import annotations
 

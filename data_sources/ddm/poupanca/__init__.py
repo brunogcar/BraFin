@@ -11,7 +11,7 @@ NO "Ano" acumulado column.
 8 modes: sync_all, sync_index, series, last, matrix, search, summary, status.
 
 Data source: www.dadosdemercado.com.br/indices/poupanca (HTML scrape)
-Storage:     memory_db/ddm/poupanca.db
+Storage:     database/ddm/poupanca.db
 
 Because the page only ships the monthly matrix, the historical series is
 DERIVED from it at parse time (see fetcher.flatten_matrix_to_observations):
@@ -54,7 +54,7 @@ MANIFEST = {
         "syncer (3 workers)."
     ),
     "source":  "www.dadosdemercado.com.br/indices/poupanca (HTML scrape, no auth)",
-    "storage": "memory_db/ddm/poupanca.db",
+    "storage": "database/ddm/poupanca.db",
     "modes": {
         "sync_all": {
             "description": (

@@ -8,7 +8,7 @@ It contains 5 tables: documentos, posicao_acionaria, distribuicao_capital,
 remuneracao_orgao, capital_social.
 
 Data source: dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FRE/DADOS/
-Storage: memory_db/cvm/fre.db
+Storage: database/cvm/fre.db
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ MANIFEST = {
         "stock capital. 5 tables from 50+ in the ZIP."
     ),
     "source":  "dados.cvm.gov.br FRE ZIPs -> fre.db",
-    "storage": "memory_db/cvm/fre.db",
+    "storage": "database/cvm/fre.db",
     "modes": {
         "sync": {
             "description": (

@@ -31,7 +31,7 @@ cache eliminates that redundancy.
     └────────────────────┬────────────────────────────────┘
                          │ reads/writes
     ┌────────────────────▼────────────────────────────────┐
-    │  memory_db/cache/engine_cache.db                    │
+    │  database/cache/engine_cache.db                     │
     │  ├── engine_cache        (cached values)            │
     │  ├── engine_cache_meta   (invalidation fingerprints)│
     │  └── sync_versions       (current data versions)    │
@@ -90,9 +90,9 @@ def cache_data_dir() -> Path:
 
     [Phase 4 C4] Delegates to data_sources._base.catalog.data_dir("cache").
     Previously mirrored the cvm_db_path() 5-level walk-up fallback (dead
-    code — cfg.memory_root is always set in production via MEMORY_ROOT).
+    code — cfg.database_root is always set in production via DATABASE_ROOT).
     The cross-domain _base.data_dir gives us the canonical resolution chain
-    (cfg.memory_root first, cwd/memory_db fallback) for free, so we drop
+    (cfg.database_root first, cwd/database fallback) for free, so we drop
     the local copy. tests/data_sources/test_cache_smoke.py monkeypatches
     this module attribute directly — the name + signature stay.
     """

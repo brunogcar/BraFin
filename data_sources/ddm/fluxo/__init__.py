@@ -19,7 +19,7 @@ ticker.
 
 Data source: www.dadosdemercado.com.br/fluxo (HTML scrape,
 CloudFront-protected - fetcher sends full Chrome 127 browser headers)
-Storage:     memory_db/ddm/fluxo.db
+Storage:     database/ddm/fluxo.db
 
 The route() dispatcher follows the ddm/focus pattern: lazy-imports each
 mode's module on first dispatch, filters kwargs by the target function's
@@ -48,7 +48,7 @@ MANIFEST = {
         "cache (5-min TTL, Semaphore(5))."
     ),
     "source":  "www.dadosdemercado.com.br/fluxo (HTML scrape, browser headers)",
-    "storage": "memory_db/ddm/fluxo.db",
+    "storage": "database/ddm/fluxo.db",
     "modes": {
         "sync_all": {
             "description": (

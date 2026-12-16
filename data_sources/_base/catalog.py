@@ -26,7 +26,7 @@ Functions:
   - resolve_data_root()  -> (Path, str)  [v1.28.14] the ONE chain (root +
                             source label from the same call — no consumer
                             can ever disagree about which rule won)
-  - data_dir(domain)     -> Path  (memory_db/<domain>/ via resolve_data_root)
+  - data_dir(domain)     -> Path  (database/<domain>/ via resolve_data_root)
   - data_file(filename)  -> Path  [v1.28.14] a root-level data file (the
                             JSON stores) — no mkdir (diagnostics contract)
   - db_path(domain, filename) -> Path
@@ -113,17 +113,18 @@ def resolve_data_root() -> tuple[Path, str]:
     preflight panel and the launcher's WAL pass can never disagree about
     which rule won (the wave-2 reviews proved the private copies drift).
 
-    Resolution order (unchanged since v1.28.12 — the copies die, not the
-    chain):
+    Resolution order (the copies die, not the chain):
       1. ``WEBUI_DATA_ROOT`` env var — the explicit, fail-closed knob
          ([v1.28.12] the standalone spin-off's documented data root; it
          beats everything so a wrong cwd/env can never shadow it).
-      2. ``core.config.cfg.memory_root`` (canonical — always set in
-         production via the ``MEMORY_ROOT`` env var in .env, same way
-         the agent does it; defaults to ``<agent_root>/memory_db``).
-      3. ``cwd / "memory_db"`` (fallback when ``core.config`` can't be
-         imported — e.g. standalone scripts without the agent package
-         on sys.path) — WARNS LOUDLY once per process: a cwd-resolved
+      2. ``core.config.cfg.database_root`` (canonical — set via the
+         ``DATABASE_ROOT`` env var in .env, absolutized against the repo
+         root when relative; defaults to ``<repo>/database`` — the
+         product's own name, [1.0.0.1] the agent ``memory_root``
+         heritage renamed).
+      3. ``cwd / "database"`` (fallback when ``core.config`` can't be
+         imported — e.g. standalone scripts without the package on
+         sys.path) — WARNS LOUDLY once per process: a cwd-resolved
          root is the #1 silent-DB-fork risk (empty app, forked syncs)
          and must never pass silently.
 
@@ -140,11 +141,11 @@ def resolve_data_root() -> tuple[Path, str]:
         return Path(env_root), "env"
     try:
         from core.config import cfg
-        memory_root = getattr(cfg, "memory_root", None)
+        database_root = getattr(cfg, "database_root", None)
     except Exception:
-        memory_root = None
-    if memory_root:
-        return Path(memory_root), "agent-config"
+        database_root = None
+    if database_root:
+        return Path(database_root), "config"
     # the last resort: warn LOUDLY, once per process (a silent cwd root
     # is how the DBs fork — see data_root_source's docstring)
     if not getattr(resolve_data_root, "_warned_cwd_fallback", False):
@@ -152,20 +153,20 @@ def resolve_data_root() -> tuple[Path, str]:
         print(
             "[data_sources] AVISO: core.config indisponível — resolvendo o "
             "data root a partir do DIRETÓRIO ATUAL ("
-            + str(Path.cwd() / "memory_db") + "). Set WEBUI_DATA_ROOT para "
+            + str(Path.cwd() / "database") + "). Set WEBUI_DATA_ROOT para "
             "fixar o caminho. Um cwd errado significa DBs vazios/forkados "
             "— veja docs/webui/SPINOFF.md §9b.",
             file=sys.stderr)
-    return Path.cwd() / "memory_db", "cwd-fallback"
+    return Path.cwd() / "database", "cwd-fallback"
 
 
 def data_root_source() -> str:
     """[v1.28.12] Which resolution rule wins for the data root — the
     preflight panel shows this so a cwd-fallback root is VISIBLE, not
-    silent. Returns one of ``env`` / ``agent-config`` / ``cwd-fallback``.
+    silent. Returns one of ``env`` / ``config`` / ``cwd-fallback``.
 
     External review proved the fork scenario: run from a directory with
-    no ``memory_db/`` and the cwd fallback mkdirs a fresh EMPTY tree —
+    no ``database/`` and the cwd fallback mkdirs a fresh EMPTY tree —
     the app then shows empty pages, and a sync writes to a FORKED set of
     DBs. The fallback stays (standalone scripts without the agent
     package rely on it) but it is never silent again.
@@ -182,7 +183,8 @@ def data_dir(domain: str) -> Path:
 
     Resolution: ``resolve_data_root()`` — the ONE chain ([v1.28.12] the
     chain was born here; [v1.28.14] the last private copies — preflight's
-    ``_memory_root`` and the JSON stores' own — route through it too, so
+    private data-root copies and the JSON stores' own — route through it
+    too, so
     a ``WEBUI_DATA_ROOT`` can never again move the SQLite DBs and leave
     ``webui_settings.json`` / ``webui_portfolio.json`` behind).
 
@@ -191,8 +193,9 @@ def data_dir(domain: str) -> Path:
 
     [Phase 4 C4 bugfix, kept for the record] This function used to
     consult a ``MEMORY_DB_ROOT`` env var that nothing ever set (tests
-    patching ``cfg.memory_root`` were silently ignored); the chain has
-    been unified on ``cfg.memory_root`` ever since.
+    patching ``cfg.database_root`` were silently ignored); the chain has
+    been unified on the config's data-root attribute ever since
+    (``cfg.database_root`` since [1.0.0.1]).
     """
     d = resolve_data_root()[0] / domain
     d.mkdir(parents=True, exist_ok=True)

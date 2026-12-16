@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tools.report_ops.formats import fmt_num, fmt_int, _is_missing
+from skills._base.formats import fmt_num, fmt_int, _is_missing
 
 
 _COLOR_BID = "#0d9488"     # teal (per task spec)

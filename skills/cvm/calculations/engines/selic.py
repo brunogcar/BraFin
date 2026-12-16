@@ -41,7 +41,7 @@ def _sgs_db() -> Path:
         from data_sources.bcb.sgs.catalog import db_path as _sgs_db_path
         return _sgs_db_path()
     except Exception:
-        return Path.cwd() / "memory_db" / "bcb" / "sgs.db"
+        return Path.cwd() / "database" / "bcb" / "sgs.db"
 
 
 def _connect() -> sqlite3.Connection:

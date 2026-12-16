@@ -11,9 +11,9 @@ DERIVED from the matrix at fetch-time (see fetcher.flatten_matrix_to_observation
   - media_no_ano  = AVERAGE of all months in same year UP TO that month
   - media_12m     = AVERAGE of the last 12 months (rolling)
 
-Storage: memory_db/ddm/juros.db (per-subdomain DB, mirrors the bcb/focus
+Storage: database/ddm/juros.db (per-subdomain DB, mirrors the bcb/focus
 pattern of one DB per subdomain. Sits alongside inflation.db in the
-shared memory_db/ddm/ folder.)
+shared database/ddm/ folder.)
 
 [Phase 3, Commit 1] Refactored to inherit from `data_sources/ddm/_base/`
 (BaseDDMCatalog). The shared ddm_data_dir() / connect() / ensure_schema()

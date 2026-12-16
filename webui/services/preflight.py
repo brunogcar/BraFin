@@ -18,7 +18,7 @@ Side-effect policy: diagnostics must not mutate anything ([v1.28.14]
 the write probe included — ``os.access`` replaced the
 ``.preflight_probe`` write/delete). The ONE chain is
 ``data_sources._base.catalog.resolve_data_root()`` ([v1.28.14] — this
-service's private ``_memory_root`` copy is gone; the canonical resolver
+service's private data-root copy is gone; the canonical resolver
 does NOT mkdir, so a missing DB never leaves empty domain folders
 behind), and the JSON stores ride the same chain now (the panel checks
 them below — the wave-2 review proved the runbook's instrument panel
@@ -424,7 +424,7 @@ class PreflightService:
             free = shutil.disk_usage(root).free
             gb = free / (1024 ** 3)
             checks.append(self._check(
-                "sys:disk", "Espaço em disco (memory_db)",
+                "sys:disk", "Espaço em disco (database)",
                 _OK if gb >= _MIN_FREE_GB else _WARN,
                 f"{gb:.1f} GB livres",
                 hint="" if gb >= _MIN_FREE_GB
@@ -436,18 +436,18 @@ class PreflightService:
             # run at once).
             if os.access(root, os.W_OK):
                 checks.append(self._check(
-                    "sys:write", "Escrita no memory_db", _OK,
+                    "sys:write", "Escrita no database", _OK,
                     "permissão de escrita confirmada"))
             else:
                 checks.append(self._check(
-                    "sys:write", "Escrita no memory_db", _FAIL,
+                    "sys:write", "Escrita no database", _FAIL,
                     "sem permissão (os.access)",
                     hint="syncs precisam gravar nesta pasta"))
         else:
             checks.append(self._check(
-                "sys:disk", "Espaço em disco (memory_db)", _FAIL,
+                "sys:disk", "Espaço em disco (database)", _FAIL,
                 f"raiz inexistente: {root}",
-                hint="a pasta memory_db será criada no primeiro sync"))
+                hint="a pasta database será criada no primeiro sync"))
 
         # [v2.2.0.5] SGS transport + the OData migration countdown (BCB
         # Comunicado Nº 46.468): the new platform goes live 15/12/2026;
@@ -666,7 +666,7 @@ class PreflightService:
             hint="fontes não são sincronizadas automaticamente"
                  if no_sync else ""))
         checks.append(self._check(
-            "cfg:root", "Raiz de dados (memory_db)",
+            "cfg:root", "Raiz de dados (database)",
             _OK if root.exists() else _FAIL,
             str(root)))
         # [v1.28.12] WHICH rule resolved the root — a cwd-fallback root
@@ -681,7 +681,7 @@ class PreflightService:
             "cfg:rootsrc", "Origem da raiz de dados",
             _OK if src != "cwd-fallback" else _WARN,
             {"env": "WEBUI_DATA_ROOT (variável de ambiente)",
-             "agent-config": "core.config (MEMORY_ROOT / padrão do repo)",
+             "config": "core.config (DATABASE_ROOT / padrão do repo)",
              "cwd-fallback": "diretório atual (fallback)"}[src],
             hint="core.config indisponível — a raiz caiu no fallback do "
                  "cwd. Fixe WEBUI_DATA_ROOT para não arriscar DBs "
@@ -724,7 +724,7 @@ class PreflightService:
         """Run every check. Cheap (<1s), stateless, side-effect free."""
         t0 = time.perf_counter()
         # [v1.28.14] the ONE resolver call — the root AND its source
-        # label from the same call (the private _memory_root copy is
+        # label from the same call (the private data-root copy is
         # gone; a root from one call + a label from another is exactly
         # the two-implementations drift the wave-2 review killed).
         from data_sources._base.catalog import resolve_data_root
@@ -754,7 +754,7 @@ class PreflightService:
             "status": {0: _OK, 1: _WARN, 2: _FAIL}[worst],
             "generated_at": datetime.now().isoformat(timespec="seconds"),
             "duration_ms": int((time.perf_counter() - t0) * 1000),
-            "memory_root": str(root),
+            "database_root": str(root),
             "summary": {"ok": counts[_OK], "warn": counts[_WARN],
                         "fail": counts[_FAIL],
                         "total": len(all_checks)},

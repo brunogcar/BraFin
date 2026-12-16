@@ -13,25 +13,30 @@ the WebUI consumes from the agent world splits in two families:
     through THIS module, the seam.
 
 [1.0.0.0 THE CUT, AS LANDED] BraFin's §4.7 decision was "preserved
-import path": the repo root carries the small compat packages
-(``core/`` — atomic_write, the slim config, br_validator, the null
-tracer, db_wal; ``tools/report_ops/formats``) so this file's import
-lines below are UNCHANGED — no ``webui._vendor`` repoint was needed,
-and no service file changed.
+import path": the repo root carries the small compat package (``core/``
+— atomic_write, the slim config, br_validator, the null tracer, db_wal)
+so the core imports below are UNCHANGED — no ``webui._vendor`` repoint
+was needed, and no service file changed.
+
+[1.0.0.1 THE FORMATS MOVE] ``tools/report_ops/formats`` — the ONE part
+of the agent's tools tree BraFin used — moved into the moving-tree
+side as ``skills/_base/formats`` and the tools/ folder is DELETED; this
+seam imports it from its new home (a moving-tree import, allowed
+anywhere; the core-only rule below shrinks to ``core.*``).
 
 The rules (enforced by tests/webui/test_boundary.py):
-  1. WebUI may import ``core.*`` / ``tools.*`` ONLY here — the gateway
-     mount (``core.gateway_backend.routes``) is GONE in BraFin (the
-     cut landed; webui/app.py carries no agent machinery at all).
+  1. WebUI may import ``core.*`` ONLY here — the gateway mount
+     (``core.gateway_backend.routes``) is GONE in BraFin (the cut
+     landed; webui/app.py carries no agent machinery at all).
   2. Every external import must belong to the inventory in
      docs/webui/SPINOFF.md; new coupling fails the suite until the
-     plan (and this file, when core/tools) grows with it.
+     plan (and this file, when core) grows with it.
 """
 from __future__ import annotations
 
 from core.atomic_write import atomic_write
 from core.config import cfg
-from tools.report_ops.formats import (
+from skills._base.formats import (
     apply_fmt,
     excel_format,
     fmt_brl,

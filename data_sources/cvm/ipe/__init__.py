@@ -8,7 +8,7 @@ This is the EVENT INDEX — not the document content itself. Link_Download
 points to the actual PDF/XML on CVM's servers.
 
 Data source: dados.cvm.gov.br/dados/CIA_ABERTA/DOC/IPE/DADOS/
-Storage: memory_db/cvm/ipe.db
+Storage: database/cvm/ipe.db
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ MANIFEST = {
         "Single table (eventos) with metadata + download link."
     ),
     "source":  "dados.cvm.gov.br IPE ZIPs -> ipe.db",
-    "storage": "memory_db/cvm/ipe.db",
+    "storage": "database/cvm/ipe.db",
     "modes": {
         "sync": {
             "description": "Download CVM IPE ZIPs and populate ipe.db. Default: current year.",

@@ -36,7 +36,7 @@ TRANSPORT 2 — ODATA (new platform, from 15/12/2026):
 All `valor` fields may arrive as STRINGS -- the fetcher parses them to
 float and normalizes dates to YYYY-MM-DD at the ingest boundary.
 
-Storage: memory_db/bcb/sgs.db
+Storage: database/bcb/sgs.db
 """
 
 from __future__ import annotations

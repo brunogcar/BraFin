@@ -20,8 +20,8 @@ from skills._base import engine_cached  # [v1.8 F7]
 def _cotahist_db() -> Path:
     """Return the path to cotahist.db.
 
-    CVM DBs are at memory_db/cvm/ (cvm_db_path()).
-    B3 DBs are at memory_db/b3/ — one level up from cvm/, then into b3/.
+    CVM DBs are at database/cvm/ (cvm_db_path()).
+    B3 DBs are at database/b3/ — one level up from cvm/, then into b3/.
     So: cvm_db_path().parent / "b3" / "cotahist.db"
     """
     from data_sources.cvm._db import cvm_db_path

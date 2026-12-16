@@ -20,7 +20,6 @@ from contextvars import ContextVar
 from typing import Callable
 
 from .registry import ModeSpec
-from .html_gen import _auto_generate_html
 from .sync_guard import ensure_fresh
 
 
@@ -119,9 +118,6 @@ def _route_with_sync_guard(
         result = _dispatch(manifest_key, skill_name, MODES, mode, kwargs)
         if sync_report is not None:
             result["_sync"] = sync_report
-        # [v5] Auto-generate HTML for dashboard mode (outer call only —
-        # inner calls return early from the _SYNC_CHECKED guard above).
-        _auto_generate_html(skill_name, mode, kwargs, result)
         return result
     finally:
         _SYNC_CHECKED.reset(token)

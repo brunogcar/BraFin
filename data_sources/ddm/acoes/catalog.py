@@ -9,7 +9,7 @@ Unlike the other DDM sub-domains (inflation/juros/poupanca), acoes has NO
 INDEX_CATALOG: there is only ONE page (/acoes), and the table is a flat
 list of stocks (not a per-index historical series).
 
-Storage: memory_db/ddm/acoes.db (per-subdomain DB in the DDM base folder,
+Storage: database/ddm/acoes.db (per-subdomain DB in the DDM base folder,
 mirroring ddm/juros.db + ddm/poupanca.db side-by-side layout).
 
 [Phase 3, Commit 1] Refactored to inherit from `data_sources/ddm/_base/`

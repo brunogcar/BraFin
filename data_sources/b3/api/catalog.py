@@ -26,7 +26,7 @@ CSV format: semicolon-separated (;), ISO-8859-1 encoding.
 3 of 4 tables have a "Status do Arquivo: Final" line before the header
 (derivatives does NOT — its first line IS the header).
 
-Storage: memory_db/b3/{table}.db
+Storage: database/b3/{table}.db
 
 FUTURE: B3 announced that the public data pages (cotações, dados públicos)
 were decommissioned on 2026-03-31 and migrated to the BDI portal

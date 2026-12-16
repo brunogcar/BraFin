@@ -837,6 +837,46 @@ def _brazil_today_iso() -> str:
         return (_dt.now(_tz.utc) - _td(hours=3)).date().isoformat()
 
 
+def _twin_evidence(rows: list[dict], cand: dict, ev: dict,
+                   type_key: str) -> bool:
+    """[1.0.0.1] Does ANOTHER agenda row prove to be this B3 event's own
+    DDM counterpart? — the sibling scan at the B3 absorption site.
+
+    The [1.0.0.0] sibling check (minimax's order-dependent F3 + the
+    pay-less-twin F4 + the too-loose P1-4 hijack, all adjudicated)
+    reworked: the evidence must be PROVEN — the sibling shares the B3
+    event's exact PAY DATE or its exact EX DATE (== the B3 com anchor),
+    with a close rate, and no ex CONTRADICTION (an unrelated row that
+    merely shares the pay date has an ex >5 days from the B3 ex and
+    fails here). The scan reads the RAW agenda rows (not the appended
+    events), so the answer is the same in every processing order —
+    which row is the twin is a property of the DATA, not of the
+    rowid order the merge happens to walk.
+    """
+    ev_ex = ev.get("ex_date") or ""
+    ev_pay = ev.get("pay_date") or ""
+    ev_rate = ev.get("rate")
+    for r2 in rows:
+        if r2 is cand:
+            continue
+        if _DDM_TYPES.get((str(r2.get("tipo") or "").strip()),
+                          ("", "outros"))[1] != type_key:
+            continue
+        r2_ex = _iso(r2.get("ex_date"))
+        r2_pay = _iso(r2.get("payment_date"))
+        r2_rate = _num_or_none(r2.get("value"))
+        pay_eq = bool(r2_pay and ev_pay and r2_pay == ev_pay)
+        ex_eq = bool(r2_ex and ev_ex and r2_ex == ev_ex)
+        ex_far = bool(r2_ex and ev_ex
+                      and abs(_days_between(ev_ex, r2_ex)) > 5)
+        close = (ev_rate is None or r2_rate is None
+                 or abs(ev_rate - r2_rate)
+                 <= max(0.0005, abs(ev_rate) * 0.02))
+        if (pay_eq or ex_eq) and close and not ex_far:
+            return True
+    return False
+
+
 def _merge_ddm(tk: str, events: list[dict],
                dates: list[str], closes: list[float],
                today_iso: str) -> list[dict]:
@@ -853,6 +893,27 @@ def _merge_ddm(tk: str, events: list[dict],
     [v2.2.1.16] DDM rows carry their own ex_date (the agenda's own
     truth — data_ex IS it, no calendar resolution needed; data_com
     reads record_date when shipped).
+
+    [1.0.0.1] THE MERGE'S OWN CONTRACT (the five external reviews'
+    residuals closed together):
+      - comparisons are PER-FIELD (ex↔ex, com↔com, pay↔pay) — the old
+        generic event_date fallback could dress a pay date as an ex;
+      - DDM-vs-DDM pairs that DISAGREE (both ex >5 days apart, or both
+        pay different) are DISTINCT declarations — the com/proximity
+        bridges belong to B3-vs-DDM pairs only (same-source pairs do
+        not drift by convention);
+      - a missing field NEVER disagrees (the partial-field rule) and
+        the RICHER row's missing-half is back-filled (pay, ex) — the
+        first-vs-last asymmetry is gone;
+      - the B3 twin signature is EXACT (pay equal or ex equal); a
+        candidate that is NOT the twin survives when another row
+        PROVES the twin (_twin_evidence) — order-independent by
+        construction (the scan reads the raw rows);
+      - the B3 row GAINS the agenda's payment date when the
+        announcement shipped none (the old enrich filled rate only
+        and silently lost the real pay date);
+      - the read is ORDERED (com, tipo, pay) — the answer is a
+        property of the data, never of the rowid order.
     """
     try:
         from data_sources.ddm.dividends.catalog import connect as ddm_connect
@@ -860,9 +921,14 @@ def _merge_ddm(tk: str, events: list[dict],
         return events
     try:
         conn = ddm_connect(read_only=True)
+        # [1.0.0.1] ORDER BY — the merge's decision must not ride the
+        # table's rowid order (minimax P1-7: same inputs, two answers
+        # depending on insertion order). Com, then type, then pay.
         rows = [dict(r) for r in conn.execute(
             "SELECT tipo, value, record_date, ex_date, payment_date "
-            "FROM dividends WHERE ticker = ?", (tk,)).fetchall()]
+            "FROM dividends WHERE ticker = ? "
+            "ORDER BY record_date, tipo, payment_date",
+            (tk,)).fetchall()]
         conn.close()
     except Exception:
         return events
@@ -875,155 +941,125 @@ def _merge_ddm(tk: str, events: list[dict],
             ((r.get("tipo") or "").strip().title() or "—", "outros"))
         rate = _num_or_none(r.get("value"))
         # [v2.2.2.4] F2 — NO record_date substitute for the ex-date: the
-        # agenda's record_date IS the data-com (the model's own docstring
-        # — the doc below kept the truth all along); a row that ships no
-        # ex_date reads an honest None data_ex ("—" on every surface)
-        # instead of wearing its com as its ex. The dedupe's 5-day
-        # window guards both sides' dates now (the pay match alone
-        # rides a None ex).
-        # [v2.2.2.5] THE REVIEW'S TWO MERGE RESIDUES (claude P2 ×2):
-        # (a) an agenda row that ships ONLY a record_date (announced,
-        # nothing scheduled yet) hit `if not event_date: continue`
-        # and VANISHED from Próximos — event_date falls back to the
-        # com now (the future window's own anchor semantics);
-        # (b) the dedupe never compared the COM anchors — a DDM row
-        # without ex_date and with a different/missing pay_date could
-        # duplicate the B3 row of the SAME com; near_date rides the
-        # com pair too now.
+        # agenda's record_date IS the data-com (the model's own
+        # docstring); a row that ships no ex_date reads an honest None
+        # data_ex ("—" on every surface) instead of wearing its com as
+        # its ex. [v2.2.2.5] event_date falls back to the com so an
+        # announced-but-unscheduled row still rides the future window.
         ex_date = _iso(r.get("ex_date"))
         data_com = _iso(r.get("record_date"))
         pay_date = _iso(r.get("payment_date"))
         event_date = ex_date or pay_date or data_com
         if not event_date or rate is None:
             continue
-        # [1.0.0.0] openai P2 — THE B3-FIRST BYPASS, closed by a
-        # PRE-SCAN: the distinct-event guard below fires only when the
-        # candidate is COMPARED against an existing DDM event, but the
-        # B3 events sit EARLIER in the list — a distinct DDM declaration
-        # could be absorbed by a B3 twin through the convention bridge
-        # BEFORE the loop ever reached the DDM twin it disagrees with
-        # (the review's exact scenario: B3 knows event A; the agenda
-        # carries A + a distinct installment B sharing A's ex and rate
-        # but not its pay date — B matched B3-A first and vanished,
-        # never reaching DDM-A's guard). The pre-scan settles the
-        # question FIRST: if an existing DDM event would match this
-        # candidate by proximity (ex, com, or pay) AND disagrees with
-        # it (ex more than 5 days apart, or both pay dates present and
-        # different), the candidate IS a distinct declaration — nothing
-        # may absorb it, not even a B3 twin.
-        distinct_ddm = False
-        for ev in events:
-            if (ev.get("type_key") != type_key
-                    or (ev.get("source") or "b3") != "ddm"):
-                continue
-            ev_ex = ev.get("ex_date") or ev.get("event_date") or ""
-            _near = ((ex_date and ev_ex
-                      and abs(_days_between(ev_ex, ex_date)) <= 5)
-                     or (data_com and ev_ex
-                         and abs(_days_between(ev_ex, data_com)) <= 5)
-                     or (pay_date and ev.get("pay_date") == pay_date))
-            _disagree = ((ex_date and ev_ex
-                          and abs(_days_between(ev_ex, ex_date)) > 5)
-                         or (pay_date and ev.get("pay_date")
-                             and ev.get("pay_date") != pay_date))
-            if _near and _disagree:
-                distinct_ddm = True
-                break
-        # a distinct declaration skips EVERY bridge (the merge loop
-        # below is gated on it) and survives whole to the append.
         dup = False
-        if not distinct_ddm:
-            for ev in events:
-                if ev.get("type_key") != type_key:
+        for ev in events:
+            if ev.get("type_key") != type_key:
+                continue
+            ev_ex = ev.get("ex_date") or ""
+            ev_com = ev.get("data_com") or ""
+            ev_pay = ev.get("pay_date") or ""
+            ev_rate = ev.get("rate")
+            # [1.0.0.1] PER-FIELD SIGNALS (openai P2 / minimax P2-15):
+            # compare ex to ex, com to com, pay to pay — the old generic
+            # ``event_date`` fallback could dress a PAY date up as an ex
+            # and manufacture a disagreement that never existed. A
+            # missing field on either side contributes NOTHING (the
+            # partial-field rule — it defers, never disagrees).
+            ex_near = bool(ex_date and ev_ex
+                           and abs(_days_between(ev_ex, ex_date)) <= 5)
+            com_near = bool(data_com and ev_com
+                            and abs(_days_between(ev_com, data_com)) <= 5)
+            pay_eq = bool(pay_date and ev_pay and pay_date == ev_pay)
+            ex_eq = bool(ex_date and ev_ex and ex_date == ev_ex)
+            near = ex_near or com_near or pay_eq
+            close_rate = (ev_rate is None or rate is None or rate == 0
+                          or abs(ev_rate - rate)
+                          <= max(0.0005, abs(ev_rate) * 0.02))
+            if not (near and close_rate):
+                continue
+            if (ev.get("source") or "b3") == "ddm":
+                # ── DDM-vs-DDM (same source — dates are NOT convention
+                # drift here): a pair the two rows DISAGREE on — both
+                # ex and >5 days apart, or both pay and different —
+                # reads as two DISTINCT declarations (two installments,
+                # two filings) and this candidate skips the merge (the
+                # com/proximity bridges below belong to the B3-vs-DDM
+                # twins only). A MISSING field never disagrees (the
+                # [1.0.0.0] partial-field rule, now on true per-field
+                # reads): near-com + no other differing field = the
+                # same declaration, the v2.2.2.5 pin.
+                if (ex_date and ev_ex
+                        and abs(_days_between(ev_ex, ex_date)) > 5):
                     continue
-                ev_ex = ev.get("ex_date") or ev.get("event_date") or ""
-                # [v2.2.2.6] openai P2 — THE DISTINCT-EVENT GUARD: the com
-                # anchor must never collapse two DIFFERENT DDM declarations.
-                # When the candidate is itself a DDM row (this loop appends
-                # DDM rows onto B3 rows + earlier DDM rows), a pair the two
-                # DDM rows DISAGREE on — ex dates more than 5 days apart, or
-                # both owning pay dates that differ — reads as two distinct
-                # declarations (two installments of one announcement, or
-                # two filings), and this candidate is skipped: the com/
-                # proximity bridges below belong to the B3-vs-DDM twins
-                # (those two sources disagree on dates BY CONVENTION — the
-                # v2.2.2.5 com-pair case; the same-convention rule must not
-                # eat a same-source pair that disagrees with itself).
-                #
-                # [1.0.0.0] THE PARTIAL-FIELD RULE (deepseek LOW,
-                # adjudicated): the guard compares only fields BOTH
-                # sides carry — a DDM pair where one side owns a pay
-                # date and the other does NOT is NOT a disagreement:
-                # a missing field DEFERS to the bridge (the same
-                # declaration with incomplete data; the richer row
-                # enriches the poorer — the v2.1.14 ENRICH contract).
-                # The same rule owns the com-only pair: two DDM rows
-                # with near com dates and no ex/pay at all MERGE (the
-                # com bridge is the identity for com-only rows — the
-                # agenda's PRIMARY KEY makes a literal same-com pair
-                # impossible; near-com + no other field = the same
-                # declaration, pinned by test below).
-                if (ev.get("source") or "b3") == "ddm":
-                    if (ex_date and ev_ex
-                            and abs(_days_between(ev_ex, ex_date)) > 5):
-                        continue
-                    if (pay_date and ev.get("pay_date")
-                            and ev.get("pay_date") != pay_date):
-                        continue
-                near_date = ((ex_date and abs(_days_between(ev_ex, ex_date)) <= 5)
-                             or (data_com and ev_ex
-                                 and abs(_days_between(ev_ex, data_com)) <= 5)
-                             or (pay_date and ev.get("pay_date") == pay_date))
-                ev_rate = ev.get("rate")
-                close_rate = (ev_rate is not None and
-                              abs(ev_rate - rate) <= max(0.0005, abs(ev_rate) * 0.02))
-                if near_date and (close_rate or ev_rate is None or rate == 0):
-                    # [1.0.0.0] openai P2 — THE B3-FIRST SIBLING CHECK
-                    # (the guard above never sees this case: the
-                    # disagreeing DDM twin was ABSORBED into the B3
-                    # event, so no DDM twin sits in `events` for the
-                    # pre-scan or the in-loop guard to find). When the
-                    # candidate's pay DISAGREES with the B3 twin's own
-                    # pay but a same-type sibling row AGREES with it,
-                    # THAT sibling is the convention twin the bridge
-                    # was meant for — THIS candidate is the distinct
-                    # installment the agenda published, and it survives:
-                    # the B3-first absorption (B matching B3-A before
-                    # ever reaching its DDM twin) is dead.
-                    if (pay_date and ev.get("pay_date")
-                            and ev.get("pay_date") != pay_date
-                            and (ev.get("source") or "b3") != "ddm"):
-                        _twin_pay = ev.get("pay_date")
-                        if any(
-                                r2 is not r
-                                and _iso(r2.get("payment_date")) == _twin_pay
-                                and _DDM_TYPES.get(
-                                    (str(r2.get("tipo") or "")).strip(),
-                                    ("", "outros"))[1] == type_key
-                                for r2 in rows):
-                            distinct_ddm = True
-                            break
-                    # [v2.1.14] openai P1 1.4 — ENRICH, don't discard: the
-                    # B3 twin carries NO rate (ev_rate is None) while the DDM
-                    # row HAS one — "B3 wins" used to drop BOTH. The B3 row
-                    # keeps its approved_on / remarks / share-class detail
-                    # and GAINS the DDM rate (+ its yield-at-ex, recomputed
-                    # on the same price map).
-                    if ev_rate is None and rate is not None and rate != 0:
-                        ev["rate"] = rate
-                        ev["rate_adj"] = _split_adjusted_rate(
-                            tk, ev.get("ex_date") or ev.get("event_date"), rate)
-                        if dates and ex_date:
-                            px = _last_close_before(dates, closes, ex_date)
-                            if px is not None and px > 0:
-                                ev["yield_ex"] = rate / px
-                        rem = (ev.get("remarks") or "").strip()
-                        if "Dados de Mercado" not in rem:
-                            ev["remarks"] = (
-                                (rem + " · " if rem else "")
-                                + "valor por ação: Dados de Mercado (agenda)")
-                    dup = True
-                    break
+                if (pay_date and ev_pay and ev_pay != pay_date):
+                    continue
+                # the same declaration: the poorer row GAINS the
+                # richer's missing fields (minimax P2-15 — the old
+                # first-vs-last asymmetry kept the first row's shape
+                # and LOST the second's pay date)
+                if not ev_pay and pay_date:
+                    ev["pay_date"] = ev["pagamento"] = pay_date
+                    ev["future"] = bool(pay_date > today_iso)
+                if not ev.get("data_ex") and ex_date:
+                    # a DDM event's ex_date alias IS its own ex — the
+                    # declaration's richer half owns one, both fields ride
+                    ev["data_ex"] = ev["ex_date"] = ex_date
+                dup = True
+                break
+            # ── B3-vs-DDM (the CONVENTION bridge — the two sources
+            # disagree on dates BY CONVENTION, so a disagreement alone
+            # never blocks the merge). The TWIN signature: the
+            # candidate's pay equals the B3 pay (the strongest — an
+            # exact-pay twin absorbs even when its ex drifts), or its
+            # ex equals the B3 ex AND the pays do not disagree (the
+            # pinned scenario: a DISTINCT installment carries the same
+            # ex as its twin and a DIFFERENT pay — ex equality alone is
+            # NOT twinship when the pays disagree).
+            pay_disagree = bool(pay_date and ev_pay and pay_date != ev_pay)
+            if not (pay_eq or (ex_eq and not pay_disagree)):
+                # TWIN EVIDENCE (the [1.0.0.0] sibling check, reworked
+                # [1.0.0.1] to be both PROVEN and order-independent):
+                # another agenda row proves to be this B3 event's own
+                # counterpart — exact pay or exact ex + close rate, no
+                # ex contradiction (the minimax P1-4 hijack: an
+                # unrelated row sharing only the pay date has an ex
+                # >5 days away and fails) — so THIS candidate is the
+                # DISTINCT installment and survives.
+                if _twin_evidence(rows, r, ev, type_key):
+                    continue
+            # the twin absorbs: ENRICH the rate when the B3 row lacks
+            # one ([v2.1.14] openai — keep approved_on/remarks/class
+            # detail, GAIN the agenda's rate + yield) and BACK-FILL the
+            # payment date the B3 announcement did not carry yet
+            # (minimax P1-6: the old enrich filled rate only — the
+            # agenda's real pay date was silently LOST and the event
+            # read as announced-but-unscheduled).
+            if ev_rate is None and rate is not None and rate != 0:
+                ev["rate"] = rate
+                ev["rate_adj"] = _split_adjusted_rate(
+                    tk, ev.get("ex_date") or ev.get("event_date"), rate)
+                if dates and ex_date:
+                    px = _last_close_before(dates, closes, ex_date)
+                    if px is not None and px > 0:
+                        ev["yield_ex"] = rate / px
+                rem = (ev.get("remarks") or "").strip()
+                if "Dados de Mercado" not in rem:
+                    ev["remarks"] = (
+                        (rem + " · " if rem else "")
+                        + "valor por ação: Dados de Mercado (agenda)")
+            if not ev_pay and pay_date:
+                ev["pay_date"] = ev["pagamento"] = pay_date
+                ev["future"] = bool(pay_date > today_iso)
+                rem = (ev.get("remarks") or "").strip()
+                if "pagamento: Dados de Mercado" not in rem:
+                    ev["remarks"] = (
+                        (rem + " · " if rem else "")
+                        + "pagamento: Dados de Mercado (agenda)")
+            if not ev.get("data_ex") and ex_date:
+                ev["data_ex"] = ex_date
+            dup = True
+            break
         if dup:
             continue
         yield_ex = None

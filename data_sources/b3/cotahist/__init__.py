@@ -5,7 +5,7 @@ every B3-listed security (stocks, bonds, funds, options, FIIs) since 1986.
 We sync 2010-present (matching CVM DFP).
 
 Source: https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_A{year}.ZIP
-Storage: memory_db/b3/cotahist.db
+Storage: database/b3/cotahist.db
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ MANIFEST = {
         "Best for backtesting, historical analysis, instrument metadata."
     ),
     "source":  "bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_A{year}.ZIP",
-    "storage": "memory_db/b3/cotahist.db",
+    "storage": "database/b3/cotahist.db",
     "modes": {
         "sync": {
             "description": "Download + parse COTAHIST for one or more years (2010-present). ~87MB ZIP per year.",

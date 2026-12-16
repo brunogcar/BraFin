@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tools.report_ops.formats import fmt_compact, fmt_int, _is_missing
+from skills._base.formats import fmt_compact, fmt_int, _is_missing
 
 
 _COLOR_UP = "#22c55e"

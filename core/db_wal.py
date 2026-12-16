@@ -51,16 +51,16 @@ def _set_wal_pragmas(db_path: Path) -> str:
         return "failed"
 
 
-def enable_wal_on_all_dbs(memory_root: Path | None = None) -> tuple[int, int, int]:
-    """Enable WAL mode + pragmas on every SQLite DB under memory_root.
+def enable_wal_on_all_dbs(database_root: Path | None = None) -> tuple[int, int, int]:
+    """Enable WAL mode + pragmas on every SQLite DB under database_root.
 
-    Walks memory_db/ recursively, finds every *.db file, sets WAL pragmas.
+    Walks the data root recursively, finds every *.db file, sets WAL pragmas.
     Idempotent — safe to call on every startup.
 
     Returns: (enabled_count, already_wal_count, failed_count)
     """
     from core.config import cfg
-    root = memory_root or getattr(cfg, "memory_root", None)
+    root = database_root or getattr(cfg, "database_root", None)
     if not root:
         return (0, 0, 0)
     root = Path(root)

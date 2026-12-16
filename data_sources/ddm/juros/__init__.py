@@ -13,7 +13,7 @@ acumulado column (these are daily rates, not cumulative variations).
 8 modes: sync_all, sync_index, series, last, matrix, search, summary, status.
 
 Data source: www.dadosdemercado.com.br/indices/{slug} (HTML scrape)
-Storage:     memory_db/ddm/juros.db
+Storage:     database/ddm/juros.db
 
 Because the page only ships the monthly matrix, the historical series is
 DERIVED from it at parse time (see fetcher.flatten_matrix_to_observations):
@@ -49,7 +49,7 @@ MANIFEST = {
         "BeautifulSoup). Thread-safe concurrent syncer (3 workers)."
     ),
     "source":  "www.dadosdemercado.com.br/indices/{slug} (HTML scrape, no auth)",
-    "storage": "memory_db/ddm/juros.db",
+    "storage": "database/ddm/juros.db",
     "modes": {
         "sync_all": {
             "description": (

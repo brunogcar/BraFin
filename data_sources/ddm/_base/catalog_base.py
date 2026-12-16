@@ -4,7 +4,7 @@ Common building blocks for all 7 DDM sub-domain catalogs (inflation, juros,
 poupanca, acoes, dividends, fluxo, focus):
 
   - API_BASE constant (https://www.dadosdemercado.com.br).
-  - ddm_data_dir() -- the memory_db/ddm/ base folder (creates it if missing).
+  - ddm_data_dir() -- the database/ddm/ base folder (creates it if missing).
     Byte-for-byte identical in all 7 catalogs before extraction.
     [Phase 4 C4] Now a 1-line wrapper around data_sources._base.catalog.data_dir("ddm").
   - connect(db_filename, source_name, read_only) -- open a SQLite connection.
@@ -39,14 +39,14 @@ API_BASE = "https://www.dadosdemercado.com.br"
 def ddm_data_dir():
     """Return the DDM base data directory (creates it if missing).
 
-    All DDM DBs live in the SAME base folder (memory_db/ddm/), not
+    All DDM DBs live in the SAME base folder (database/ddm/), not
     per-subdomain subfolders. So inflation.db, acoes.db, juros.db,
     poupanca.db, focus.db, fluxo.db, and dividends.db all sit side-by-side
-    in memory_db/ddm/.
+    in database/ddm/.
 
     [Phase 4 C4] Delegates to data_sources._base.catalog.data_dir("ddm") —
-    the canonical resolution chain (cfg.memory_root first, then
-    cwd/memory_db/ fallback). The previous per-domain copy is replaced by
+    the canonical resolution chain (cfg.database_root first, then
+    cwd/database/ fallback). The previous per-domain copy is replaced by
     this 1-line wrapper so the resolution is unified across DDM / BCB / B3 /
     CVM.
     """

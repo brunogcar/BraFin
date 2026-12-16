@@ -695,17 +695,38 @@ class TestTheCutLandedNoGatewayRoutes:
     smoke-mode proof became the standing default."""
 
     def test_gateway_routes_never_exist_here(self):
+        """[1.0.0.1] version-tolerant (the user's machine + mistral F2 +
+        claude P2, adjudicated TRUE): newer FastAPI (0.168+) lists lazy
+        ``_IncludedRouter`` wrappers in ``app.routes`` with no ``.path``
+        attribute — the old comprehension crashed the test itself. The
+        route-level check now skips wrapper objects (the HTTP-level 404
+        assert below carries the behavioral half), and the plural
+        variants (/chats, /tasks) ride pinned too."""
         from fastapi.testclient import TestClient
         from webui.app import create_app
         app = create_app()
-        paths = {r.path for r in app.routes}
-        for gone in ("/chat", "/task", "/ws"):
+        paths = {r.path for r in app.routes
+                 if hasattr(r, "path")}
+        for gone in ("/chat", "/chats", "/task", "/tasks", "/ws",
+                     "/websocket", "/health", "/metrics", "/traces"):
             assert gone not in paths, (
                 f"{gone} mounted — the cut landed; the agent gateway "
                 "must not exist in BraFin")
         # the WebUI itself answers (the app is whole without the mount)
         client = TestClient(app, base_url="http://127.0.0.1:8000")
         assert client.get("/webui").status_code in (200, 307, 302)
+
+    def test_the_gateway_routes_404_over_http(self):
+        """The behavioral half: the gateway routes answer 404 over real
+        HTTP — a route mounted under a different path shape (the
+        lazy-router wrappers of newer FastAPI included) still answers
+        as gone."""
+        from fastapi.testclient import TestClient
+        from webui.app import create_app
+        client = TestClient(create_app(), base_url="http://127.0.0.1:8000")
+        for gone in ("/chat", "/task", "/ws"):
+            assert client.post(gone, json={}).status_code == 404, gone
+            assert client.get(gone).status_code == 404, gone
 
     def test_the_gateway_import_is_gone_from_the_source(self):
         """app.py carries neither the mount block nor the smoke-mode

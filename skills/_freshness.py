@@ -20,7 +20,7 @@ The DDM family currently has 6 sub-domains:
   - ddm-focus    (Boletim Focus - market expectations survey) -> focus.db
   - ddm-fluxo    (B3 investment flow by investor type)        -> fluxo.db
 
-All 6 DBs live in the shared ``memory_db/ddm/`` folder. The sync guard
+All 6 DBs live in the shared ``database/ddm/`` folder. The sync guard
 (``skills/_base._trigger_sync.sync_map``) has a separate entry per
 sub-domain so the dashboard can refresh only what's stale.
 """

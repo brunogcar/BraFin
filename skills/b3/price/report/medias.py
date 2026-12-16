@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tools.report_ops.formats import fmt_brl, fmt_num
+from skills._base.formats import fmt_brl, fmt_num
 
 
 # MA line colors — kept in sync with cotacao.py.

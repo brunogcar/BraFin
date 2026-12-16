@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tools.report_ops.formats import apply_fmt
+from skills._base.formats import apply_fmt
 
 # [v3] Shared tooltip registry — provides PT-BR formula explanations for
 # standard financial metrics. Used to populate column_tooltips on the

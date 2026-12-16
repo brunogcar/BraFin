@@ -9,12 +9,12 @@ the agent repo's ``webui.py`` launcher with the agent heritage removed:
     there is no --standalone smoke flag because there is nothing to
     skip;
   - the DATA ROOT DEFAULTS TO ``<repo>/database`` (§5's rename — the
-    agent's memory_db name stays with the agent repo): a relative
-    ``WEBUI_DATA_ROOT`` in .env is absolutized against the repo root
-    before anything resolves it, and the ONE resolver chain
-    (data_sources/_base/catalog.resolve_data_root()) keeps answering
-    through the same precedence (.env WEBUI_DATA_ROOT > MEMORY_ROOT >
-    the database/ default);
+    agent's memory_db name stays with the agent repo): the ONE resolver
+    chain (data_sources/_base/catalog.resolve_data_root()) answers
+    through the precedence .env WEBUI_DATA_ROOT > DATABASE_ROOT
+    (cfg.database_root — a RELATIVE value is absolutized against the
+    repo root inside core.config, the one normalization every consumer
+    shares) > the database/ default;
   - everything else rides as-is: the DB-source gate (WEBUI_DB_SOURCE —
     file today, external refuses to start), the SQLite WAL pass over
     the resolved root, and the uvicorn factory boot.
@@ -41,7 +41,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 # ── .env first (the old config's import-time convention, kept): the
-# launcher itself reads WEBUI_DATA_ROOT / MEMORY_ROOT / WEBUI_DB_SOURCE
+# launcher itself reads WEBUI_DATA_ROOT / WEBUI_DB_SOURCE (DATABASE_ROOT
 # lines from the repo's .env, with override=True — .env beats the
 # process environment (the Windows shadowing fix the agent shipped).
 try:
@@ -52,7 +52,10 @@ except Exception:
 
 # ── A RELATIVE data root rides the REPO root, not the boot cwd ──────────────
 # (the sandbox-verified convention: `WEBUI_DATA_ROOT=database` in .env means
-# <repo>/database however the process was started).
+# <repo>/database however the process was started). [1.0.0.1] core.config
+# absolutizes DATABASE_ROOT itself (the second load_dotenv could otherwise
+# put a relative string back); the launcher's own absolutize stays for
+# WEBUI_DATA_ROOT, which core.config deliberately does not touch.
 _raw_root = (os.environ.get("WEBUI_DATA_ROOT") or "").strip()
 if _raw_root and not os.path.isabs(_raw_root):
     os.environ["WEBUI_DATA_ROOT"] = str((_REPO_ROOT / _raw_root).resolve())
@@ -112,7 +115,7 @@ def main() -> None:
         from data_sources._base.catalog import resolve_data_root
         _wal_root, _root_label = resolve_data_root()
         enabled, already, failed = enable_wal_on_all_dbs(
-            memory_root=_wal_root)
+            database_root=_wal_root)
         print(f"[startup] SQLite WAL: {enabled} enabled, {already} already "
               f"WAL, {failed} failed (root: {_wal_root})", file=sys.stderr)
         if failed:

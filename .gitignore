@@ -21,3 +21,6 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
+# the delivery's commit-message artifact — never repo content
+# (the zip carries it; a tracked copy is a cut-process leftover)
+.git-commit-message.txt

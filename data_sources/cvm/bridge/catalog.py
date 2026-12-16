@@ -59,7 +59,7 @@ SCHEMA DECISIONS
   synced. The bridge is for identity resolution, not market data.
 - sync_log records every sync action for auditability.
 
-Storage: memory_db/cvm/bridge.db  (co-located with dfp.db, itr.db, cad.db)
+Storage: database/cvm/bridge.db  (co-located with dfp.db, itr.db, cad.db)
 """
 
 from __future__ import annotations

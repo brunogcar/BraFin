@@ -13,7 +13,7 @@ parse_br_number / parse_brl helpers. This enables numeric SQL operations
 (sorting, aggregation, charting) and eliminates the need for display-layer
 parsing on every query.
 
-Storage: memory_db/ddm/focus.db (per-subdomain DB in the DDM base folder,
+Storage: database/ddm/focus.db (per-subdomain DB in the DDM base folder,
 mirroring ddm/acoes.db + ddm/juros.db + ddm/poupanca.db side-by-side layout).
 
 [Phase 3, Commit 1] Refactored to inherit from `data_sources/ddm/_base/`

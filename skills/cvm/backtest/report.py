@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 from typing import Any
-from tools.report_ops.formats import apply_fmt
+from skills._base.formats import apply_fmt
 
 _EQUITY_COLOR = "#0d9488"
 

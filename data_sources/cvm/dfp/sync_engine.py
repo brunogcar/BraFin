@@ -23,7 +23,7 @@ DATA FLOW
 
 STORAGE
 -------
-dfp.db in cfg.memory_root / "cvm/".
+dfp.db in cfg.database_root / "cvm/".
 One table per entity: empresas, contas, sync_state.
 """
 

@@ -7,9 +7,9 @@ Single page, single table (class "normal-table"), ~200 rows.
 Columns: Codigo | Tipo | Valor (R$) | Registro | Ex | Pagamento
 Tipos:   Dividendo | JCP (Juros sobre Capital Proprio)
 
-Storage: memory_db/ddm/dividends.db (per-subdomain DB, mirrors the
+Storage: database/ddm/dividends.db (per-subdomain DB, mirrors the
 bcb/focus + ddm/juros + ddm/poupanca pattern of one DB per subdomain.
-Sits alongside inflation.db / juros.db / poupanca.db in memory_db/ddm/.)
+Sits alongside inflation.db / juros.db / poupanca.db in database/ddm/.)
 
 [Phase 3, Commit 1] Refactored to inherit from `data_sources/ddm/_base/`
 (BaseDDMCatalog). The shared ddm_data_dir() / connect() / ensure_schema()

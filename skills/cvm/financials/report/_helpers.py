@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tools.report_ops.formats import apply_fmt
+from skills._base.formats import apply_fmt
 
 # [v1.16.1] Shared builders extracted to skills/cvm/_shared_report/ so all
 # CVM skills can reuse them. Financials re-exports them for backward

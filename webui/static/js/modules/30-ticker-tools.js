@@ -3655,10 +3655,18 @@ var _alertTabState = {};   // card key → active tab key
 // highlights nothing (never a wrong-day highlight).
 function _todayBR() {
   try {
-    return new Intl.DateTimeFormat('en-GB', {
+    var fmt = new Intl.DateTimeFormat('en-GB', {
       timeZone: 'America/Sao_Paulo',
       day: '2-digit', month: '2-digit', year: 'numeric'
-    }).format(new Date());
+    });
+    // [1.0.0.1] the resolvedOptions guard (the reviews' 19f): an
+    // engine that silently IGNORES the timeZone option answers the
+    // LOCAL day — a wrong-day highlight, the exact bug the catch
+    // exists to prevent. The option must have actually TAKEN.
+    if (fmt.resolvedOptions().timeZone !== 'America/Sao_Paulo') {
+      return '';
+    }
+    return fmt.format(new Date());
   } catch (e) { return ''; }
 }
 
@@ -3785,10 +3793,13 @@ function homeAlertBodyHtml(card, list) {
               volCls = (String(it.type_label || '') === 'compra')
                 ? ' val-neg' : ' val-pos';
             }
-          } else if (String(it.vol_br || '').indexOf('R$ 0,00') < 0) {
-            volCls = (String(it.type_label || '') === 'compra')
-              ? ' val-pos' : ' val-neg';
           }
+          // [1.0.0.1] 19o — the STRING fallback is PLAIN now: the old
+          // branch colored it with the POSITIVE-side rule without the
+          // negative inversion (a string 'compra' read GREEN where the
+          // server's own rule could say RED), and a missing volume
+          // should never wear a side color at all. The numeric path is
+          // the only one that carries a sign.
           return '<div class="home-alert-row">' +
             '<a class="home-alert-item home-alert-cluster" href="' +
             (it.href || card.href || '/webui/carteira') + '" title="' +

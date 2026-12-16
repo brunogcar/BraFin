@@ -23,7 +23,7 @@ Response fields (per row):
   numeroRespondentes   -- survey participant count
   baseCalculo          -- 0 (current month) or 1 (next month onward)
 
-Storage: memory_db/bcb/focus.db
+Storage: database/bcb/focus.db
 """
 
 from __future__ import annotations

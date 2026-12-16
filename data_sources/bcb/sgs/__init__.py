@@ -16,7 +16,7 @@ Data source (v2.2.0.5): dual transport — OData
 (www3.bcb.gov.br/sgspub/rest/odata, live 15/12/2026 per Comunicado
 Nº 46.468) first + BCData REST (api.bcb.gov.br) fallback, auto mode;
 AGENT_SGS_TRANSPORT=auto|odata|legacy pins it. SOAP dies 15/01/2027.
-Storage:     memory_db/bcb/sgs.db
+Storage:     database/bcb/sgs.db
 
 The route() dispatcher follows the CVM itr pattern: lazy-imports each mode's
 module on first dispatch, filters kwargs by the target function's signature,
@@ -36,7 +36,7 @@ MANIFEST = {
     ),
     "source":  ("OData www3.bcb.gov.br/sgspub/rest/odata (15/12/2026) "
                 "+ BCData api.bcb.gov.br fallback (auto)"),
-    "storage": "memory_db/bcb/sgs.db",
+    "storage": "database/bcb/sgs.db",
     "modes": {
         "sync_all": {
             "description": (

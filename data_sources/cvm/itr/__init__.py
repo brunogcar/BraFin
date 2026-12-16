@@ -5,7 +5,7 @@ Filed 3x per year (Q1, H1, 9M — cumulative periods).
 Contains same statement groups as DFP but with meses=3/6/9.
 
 Data source: dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ITR/DADOS/
-Storage: memory_db/cvm/itr.db
+Storage: database/cvm/itr.db
 
 NOTE: ITR data is CUMULATIVE (Jan→Mar, Jan→Jun, Jan→Sep), NOT standalone
 quarters. Standalone quarter computation (T2=H1−Q1, T3=9M−H1, T4=DFP−9M)
@@ -23,7 +23,7 @@ MANIFEST = {
         "Data is CUMULATIVE, NOT standalone quarters."
     ),
     "source":  "dados.cvm.gov.br ITR ZIPs -> itr.db",
-    "storage": "memory_db/cvm/itr.db",
+    "storage": "database/cvm/itr.db",
     "modes": {
         "sync": {
             "description": (

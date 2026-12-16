@@ -108,7 +108,7 @@ _CONS_KEYS = {"type", "title", "classification", "classification_note",
 def kpi(label: str, value: Any, tooltip: str = "",
         tone: str | None = None) -> dict[str, Any]:
     """One KPI card / table row cell pair. `value` should be a formatted
-    string (use tools.report_ops.formats.apply_fmt specs upstream).
+    string (use skills._base.formats.apply_fmt specs).
     [v2.2.0.8] `tone` ('pos'|'neg'|'zero') — the signed cards' own
     color: the client's cardHtml wraps the value in a val-pos/val-neg
     span when present (green positive, red negative)."""

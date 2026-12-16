@@ -7,7 +7,7 @@ API: https://sistemaswebb3-listados.b3.com.br/listedCompaniesProxy/
       CompanyCall/GetListedSupplementCompany/{base64}
   base64 = base64({"issuingCompany":"PETR","language":"pt-br"})
 
-Storage: memory_db/b3/dividends.db (3 tables)
+Storage: database/b3/dividends.db (3 tables)
 """
 
 from __future__ import annotations
@@ -95,11 +95,11 @@ def db_path():
 
     [Phase 4 C4] Delegates to data_sources._base.catalog.data_dir("b3").
     [Bugfix] Previously inlined a path resolution that fell back to
-    ``Path.cwd() / "b3"`` (NOT ``Path.cwd() / "memory_db" / "b3"`` like
-    every other B3 catalog) when ``cfg.memory_root`` was missing. The
+    ``Path.cwd() / "b3"`` (NOT ``Path.cwd() / "database" / "b3"`` like
+    every other B3 catalog) when ``cfg.database_root`` was missing. The
     migration to _base.data_dir("b3") unifies the fallback to
-    ``cwd/memory_db/b3`` — matching cotahist/brapi/api/index. No test
-    caught the old bug because every test sets ``cfg.memory_root``.
+    ``cwd/database/b3`` — matching cotahist/brapi/api/index. No test
+    caught the old bug because every test sets ``cfg.database_root``.
     """
     from data_sources._base.catalog import data_dir
     return data_dir("b3") / "dividends.db"

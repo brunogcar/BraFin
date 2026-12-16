@@ -394,7 +394,7 @@ Every entry answers the same three questions, always in this order:
   - **Status (v2.2.1.15)**: 🔕 OPEN.
 
   - **Where**: the WebUI's own tab bar (a ninth tab).
-  - **What changes**: embedded chat using the existing `/chat` + `/ws` endpoints.
+  - **What changes**: (RETIRED at the cut — the `/chat` + `/ws` endpoints do not exist in BraFin; the WebUI is the standalone product).
   - **Result**: talk to the agent without leaving the app.
 
 - [ ] **Task history** `[ux]`
@@ -408,7 +408,7 @@ Every entry answers the same three questions, always in this order:
 
 ## 🚫 Deferred / Out of Scope
 
-- **User authentication / multi-user** — the WebUI is a local single-user tool; the gateway's Bearer token is sufficient.
+- **User authentication / multi-user** — the WebUI is a local single-user tool; loopback-only binding is the guard.
 - **Real-time price streaming** — daily COTAHIST + the LIVE chain on load; no websocket feed.
 - **Custom chart builder / plugin system** — Chart.js with predefined configs is enough.
 - **Offline PWA** — the Python server must run.

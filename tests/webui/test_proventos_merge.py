@@ -1,0 +1,628 @@
+"""tests/webui/test_proventos_merge.py — THE DDM↔B3 MERGE, the
+compact suite's own home ([1.0.0.1] the reduction: the 69-test
+proventos battery is retired; what lives here is the merge contract
+itself — the two-source union the whole proventos family rides on —
+every round's pins and the five external reviews' adjudicated
+residuals).
+
+Run:  python -m pytest tests/webui/test_proventos_merge.py -q"""
+
+from __future__ import annotations
+
+from data_sources.b3.dividends.catalog import SCHEMA_SQL as B3DIV_SCHEMA
+from data_sources.ddm.dividends.catalog import SCHEMA_SQL as DDM_SCHEMA
+import pytest
+import sqlite3
+
+from tests.webui.conftest import PETR, _seed_b3_events, fake_ddm
+
+_DUAL_B3 = [
+    # (label, isin, approved, ldp, rate, payment)
+    ("DIVIDENDO", "BRDUALACNPR3", "2024-01-15", "2024-02-01", 1.00, "2024-03-01"),
+    ("DIVIDENDO", "BRDUALACNPR6", "2024-01-15", "2024-02-01", 1.00, "2024-03-01"),
+    ("JRS CAP PROPRIO", "BRDUALACNPR3", "2025-01-10", "2025-02-01", 0.50, "2025-03-01"),
+    ("JRS CAP PROPRIO", "BRDUALACNPR6", "2025-01-10", "2025-02-01", 0.80, "2025-03-01"),
+]
+_DUAL_DDM = [
+    # (tipo, value, record, ex, payment)
+    ("Dividendo", 2.00, "2026-01-10", "2026-01-15", "2026-02-01"),
+    ("JCP", 0.81, "2025-02-01", "2025-02-02", "2025-03-02"),
+]
+
+
+
+def _rows(p, rows):
+    conn = sqlite3.connect(p)
+    conn.executemany("INSERT INTO dividends VALUES (?,?,?,?,?,?,?)",
+                     [(*r, "2026-11-01") for r in rows])
+    conn.commit()
+    conn.close()
+
+
+def _events(tmp_path, monkeypatch, fake_ddm):
+    from webui.services.proventos import ProventosService
+    return ProventosService()._fetch_events("PETR4")
+
+
+@pytest.fixture()
+def div_root(tmp_path, monkeypatch):
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    b3 = tmp_path / "b3"
+    ddm = tmp_path / "ddm"
+    b3.mkdir(parents=True, exist_ok=True)
+    ddm.mkdir(parents=True, exist_ok=True)
+
+    c = sqlite3.connect(str(b3 / "dividends.db"))
+    c.executescript(B3DIV_SCHEMA)
+    for label, isin, ap, ldp, rate, pay in _DUAL_B3:
+        c.execute("INSERT INTO cash_dividends (ticker, label, isin_code, "
+                  "approved_on, last_date_prior, rate, payment_date) "
+                  "VALUES (?,?,?,?,?,?,?)",
+                  ("DUAL4", label, isin, ap, ldp, rate, pay))
+    c.commit()
+    c.close()
+
+    # cotahist — DUAL4's class ISIN (the PR6 preferred share)
+    k = sqlite3.connect(str(b3 / "cotahist.db"))
+    k.execute("CREATE TABLE cotahist (symbol TEXT, isin TEXT)")
+    k.execute("INSERT INTO cotahist VALUES ('DUAL4', 'BRDUALACNPR6')")
+    k.commit()
+    k.close()
+
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.executescript(DDM_SCHEMA)
+    for tipo, value, rec, ex, pay in _DUAL_DDM:
+        d.execute("INSERT INTO dividends (ticker, tipo, value, record_date, "
+                  "ex_date, payment_date) VALUES (?,?,?,?,?,?)",
+                  ("DUAL4", tipo, value, rec, ex, pay))
+    d.commit()
+    d.close()
+
+    # fresh merged-events memo (module-level 60s TTL cache)
+    from skills.cvm.calculations.engines import dividends as _div
+    _div._events_memo.clear()
+    return tmp_path
+
+
+
+def test_ddm_merge_adds_and_dedupes(tmp_path, monkeypatch, fake_ddm):
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "JRS CAP PROPRIO", "BRPETRACNPR6", "2026-05-10",
+         "2026-06-04", 0.30, "", "2026-06-30", "AGO 2026"),
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
+         "2026-05-02", 1.10, "", "2026-05-30", ""),
+    ])
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    kinds = [(e["type"], e["ex_date"], round(e["rate"], 4), e["source"])
+             for e in events]
+    # B3 rows kept verbatim (2), DDM-only Dividendo added (1), the
+    # DDM JCP duplicate dropped (same type, 1 day apart, same rate).
+    assert ("JCP", "2026-06-04", 0.30, "b3") in kinds
+    assert ("Dividendo", "2026-05-02", 1.10, "b3") in kinds
+    assert ("Dividendo", "2026-09-02", 0.90, "ddm") in kinds
+    assert ("Dividendo", "2026-06-05", 0.55, "ddm") in kinds
+    assert len([k for k in kinds if k[0] == "JCP"]) == 1   # no dup
+    assert len(events) == 4
+
+
+def test_ddm_only_when_b3_missing(tmp_path, monkeypatch, fake_ddm):
+    # No B3 dividends.db at all → the DDM events still surface.
+    import data_sources.b3.dividends.catalog as b3cat
+
+    def _missing(read_only=True):
+        raise FileNotFoundError("no b3 dividends.db")
+
+    monkeypatch.setattr(b3cat, "connect", _missing)
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    assert {e["source"] for e in events} == {"ddm"}
+    assert len(events) == 3
+
+
+def test_historico_source_counts(tmp_path, monkeypatch, fake_ddm):
+    """[v2.1.15.8] the roadmap's "Source filter on the company Histórico"
+    (mistral's v2.1.7 review): the payload carries the per-source
+    counts the client pill row (Todas · B3 · Agenda) reads — the events
+    already carry `source`; the filter exposes what each source alone
+    knows."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "JRS CAP PROPRIO", "BRPETRACNPR6", "2026-05-10",
+         "2026-06-04", 0.30, "", "2026-06-30", "AGO 2026"),
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
+         "2026-05-02", 1.10, "", "2026-05-30", ""),
+    ])
+    from webui.services.proventos import ProventosService
+    out = ProventosService().historico("PETR4")
+    assert out["status"] == "ok"
+    # 2 B3 rows + 2 DDM-only rows (the duplicate JCP folded)
+    assert out["source_counts"] == {"b3": 2, "ddm": 2}
+    assert {e["source"] for e in out["events"]} == {"b3", "ddm"}
+    # a one-source book still answers the counts (the client hides the
+    # pill row when a source has no rows)
+    assert sum(out["source_counts"].values()) == len(out["events"])
+
+
+# ── 3. The payload shapes — decimals, colors, the self-heal ──────────────────
+
+
+def test_dpa_dual_class_not_doubled(div_root):
+    """E1 exists as TWO class rows (PR3 + PR6, same rate 1,00) — the old
+    SUM(rate) counted 2,00; the class-corrected merge counts ONCE."""
+    from skills.cvm.calculations.engines.dividends import dividends_at
+    assert dividends_at("DUAL4", "2024-06-30") == pytest.approx(1.00)
+
+
+def test_dpa_class_rate_picked_by_isin(div_root):
+    """E2 carries DIFFERENT rates per class (0,50 ON vs 0,80 PN) — the
+    ticker's ISIN (...PR6, from cotahist) wins: 0,80, not 1,30."""
+    from skills.cvm.calculations.engines.dividends import dividends_at
+    assert dividends_at("DUAL4", "2025-06-30") == pytest.approx(0.80)
+
+
+def test_dpa_ddm_merge_and_dedupe(div_root):
+    """E3 (DDM-only, 2,00) counts in the TTM window ending 2026-06-30 —
+    the 'DPA missing while the company pays' fix. E4 (the DDM duplicate
+    of E2: 1 day off, rate within 2%) must NOT add on top of E2."""
+    from skills.cvm.calculations.engines.dividends import dividends_at
+    # window 2025-06-30..2026-06-30: only E3 (DDM-only)
+    assert dividends_at("DUAL4", "2026-06-30") == pytest.approx(2.00)
+    # window 2024-06-30..2025-06-30: E2 (0,80) + E4 duplicate NOT added
+    assert dividends_at("DUAL4", "2025-06-30") == pytest.approx(0.80)
+
+
+def test_dpa_periods_cover_merged_sources(div_root):
+    """[v2.2.1.16] the periods ride the EX-ANCHOR dates (data com / the
+    DDM ex-date — the documented TTM basis): the DPA step function
+    changes when an event's ANCHOR crosses the trailing window, not
+    when its payment lands (the old payment-preferred dates 2024-03-01 /
+    2025-03-01 are the OLD basis's artifact).
+    """
+    from skills.cvm.calculations.engines.dividends import dividends_periods
+    dates = [p["date"] for p in dividends_periods("DUAL4")]
+    # the events' own anchors: B3 data com (2024-02-01, 2025-02-01) +
+    # the DDM-only ex date — and NOTHING else (E4 stays a duplicate).
+    assert dates == ["2024-02-01", "2025-02-01", "2026-01-15"]
+
+
+def test_dpa_no_data_returns_none(div_root):
+    """A ticker with nothing in EITHER source → None (no data), the
+    contract the ratios mode distinguishes from 0.0."""
+    from skills.cvm.calculations.engines import dividends as _div
+    _div._events_memo.clear()
+    assert _div.dividends_at("NOTHR4", "2025-06-30") is None
+
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# FROM test_ddm_series.py
+# ══════════════════════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════════
+# tests/webui/test_ddm_series.py — the DDM/BCC series-math area.
+#
+# [v2.0.11] The DISSOLUTION round (the user's standing rule: no generic
+# per-round test files — one file per AREA): every series-math test the
+# three external-review rounds shipped (the v2.0.8 annualization/
+# rolling-12m fixes, the v2.0.9 DDM fetcher YTD-continuity fixes, the
+# v2.0.10 ytd_months/full_12m_window rules) now lives in its ONE topical
+# home, merged with the same area's future tests:
+#
+# - juros/macro annualization compounds on base 252 (never d*252)
+# - the rolling 12m acumulado compounds AND demands 12 CONSECUTIVE
+# calendar months (a gap poisons the window, no silent bridging)
+# - the skill helper and the webui service agree (no forked numerics)
+# - the poupança/CDI 12m lines ride the same compounded basis
+# - a missing month inside a year NULLS the fetchers' acumulados
+# (média no ano / acumulado no ano / the site's own acumulado)
+# - ytd_months starts in JANUARY; full_12m_window spans EXACTLY 12
+# - [v2.0.11] a month whose own observation failed to parse poisons
+# the window too (dates alone are not continuity — openai 1.5)
+#
+# Run:  python -m pytest tests/webui/test_ddm_series.py -v
+# ══════════════════════════════════════════════════════════════════════════
+
+# ── 1. the annualization compounds (the v2.0.8 round, openai P1) ────────────
+
+
+def test_the_ddm_merge_never_substitutes_record_date(
+        tmp_path, monkeypatch, fake_ddm):
+    """The agenda's record_date IS the data-com; a row shipping NO
+    ex_date reads data_ex None (every surface reads "—"), and the
+    merge's dedupe window guards the None (the pay match alone rides
+    it — the old `or record_date` substitute presented the com as the
+    data-ex AND indexed the dedupe on the invented date)."""
+    import sqlite3
+    # the fixture's db plus ONE record_date-only row
+    db = fake_ddm
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO dividends VALUES "
+        "('PETR4','Rendimento',0.20,'2026-10-06',NULL,"
+        "'2026-11-15','2026-11-01')")
+    conn.commit()
+    conn.close()
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    no_ex = [e for e in events
+             if e["source"] == "ddm" and e["rate"] == 0.20]
+    assert len(no_ex) == 1
+    ev = no_ex[0]
+    # the honest empty (None or "" — the engine's _iso form) —
+    # record_date never wears the ex costume
+    assert ev["data_ex"] in (None, "")
+    # the com stays the com (the model's own field)
+    assert ev["data_com"] == "2026-10-06"
+    # the event anchors on the payment when no ex exists
+    assert ev["event_date"] == "2026-11-15"
+    # the ex_date alias (the entitlement anchor the surfaces read)
+    # reads empty too — the honest "—" everywhere
+    assert ev["ex_date"] in (None, "")
+
+
+def test_ddm_record_date_only_row_survives_and_com_dedupe(
+        tmp_path, monkeypatch, fake_ddm):
+    """[v2.2.2.5] the merge's two review residues (claude P2 x2):
+    (a) an agenda row that ships ONLY a record_date (announced,
+    nothing scheduled yet) kept hitting `not event_date: continue`
+    and VANISHING from Proximos — event_date falls back to the com
+    now; (b) a DDM row without ex_date and a different pay_date could
+    duplicate the B3 row of the SAME com — the dedupe compares the
+    com anchors too."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "JRS CAP PROPRIO", "BRPETRACNPR6", "2026-05-10",
+         "2026-06-04", 0.30, "", "2026-06-30", "AGO 2026"),
+    ])
+    # extend the fake_ddm db with the two residue rows
+    import sqlite3 as _sq
+    p = tmp_path / "ddm-dividends.db"
+    conn = _sq.connect(p)
+    conn.execute(
+        "INSERT INTO dividends VALUES (?,?,?,?,?,?,?)",
+        ("PETR4", "Dividendo", 1.50, "2027-01-10", None, None,
+         "2026-11-01"))      # (a) record_date-ONLY, no ex, no pay
+    conn.execute(
+        "INSERT INTO dividends VALUES (?,?,?,?,?,?,?)",
+        ("PETR4", "JCP", 0.30, "2026-06-05", None, "2027-01-01",
+         "2026-11-01"))      # (b) same com as the B3 JCP (±1d), no
+                             # ex, a DIFFERENT pay date
+    conn.commit()
+    conn.close()
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    kinds = [(e["type"], e["ex_date"], round(e["rate"], 4), e["source"])
+             for e in events]
+    # (a) the record_date-only row SURVIVES — event_date falls back
+    # to the com (2027-01-10), ex_date stays the honest None/empty
+    row = next(e for e in events
+               if (e.get("rate") or 0) == 1.50 and e["source"] == "ddm")
+    assert not row["ex_date"]            # no ex on the source
+    assert not row["pay_date"]           # no pay on the source
+    assert row["event_date"] == "2027-01-10"   # the com fallback
+    assert row["data_com"] == "2027-01-10"
+    # (b) the same-com twin is a DUPLICATE of the B3 row (dropped) —
+    # only ONE JCP around 2026-06-04/05 exists
+    jcps = [k for k in kinds if k[0] == "JCP" and k[1] is not None
+            and str(k[1]).startswith("2026-06")]
+    assert jcps == [("JCP", "2026-06-04", 0.30, "b3")]
+
+
+def test_two_distinct_same_com_ddm_declarations_survive(
+        tmp_path, monkeypatch, fake_ddm):
+    """[v2.2.2.6] openai's P2 — the CONVERSE pin the v2.2.2.5 test
+    lacked: two DISTINCT near-com DDM declarations must BOTH survive.
+    The DDM source's own PRIMARY KEY (ticker, record_date, tipo)
+    already forbids literal same-com same-type twins — so the real
+    hazard is the com-bridge eating PK-legal rows that DISAGREE with
+    each other: a second filing three days apart (its com sits within
+    the 5-day window of the first row's ex) and an installment twin
+    (the first row's own ex, a later pay). The com-anchor bridge is
+    for the B3-vs-DDM twins (the sources disagree on dates BY
+    CONVENTION); the same bridge must not eat a DDM-vs-DDM pair that
+    disagrees with itself.
+
+    Three rows, one type, one rate, three coms (03-01 · 03-03 · 03-05
+    — PK-legal): A (ex 03-02, pay 03-20) · B (ex 03-25, pay 04-20 —
+    the second filing) · C (A's own ex 03-02, pay 05-20 — the
+    installment twin). All three ride the merged events.
+
+    Without the guard the bridge collapsed B and C into A (B's com
+    03-03 within 5d of A's ex; C's ex == A's ex): the agenda
+    published three declarations and the merge answered one."""
+    import sqlite3
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "JRS CAP PROPRIO", "BRPETRACNPR6", "2026-05-10",
+         "2026-06-04", 0.30, "", "2026-06-30", "AGO 2026"),
+    ])
+    p = fake_ddm
+    conn = sqlite3.connect(p)
+    conn.executemany(
+        "INSERT INTO dividends VALUES (?,?,?,?,?,?,?)",
+        [
+            # A — the first declaration
+            ("PETR4", "Dividendo", 0.40, "2027-03-01", "2027-03-02",
+             "2027-03-20", "2026-11-01"),
+            # B — the SECOND FILING: its com (03-03) sits 1 day from
+            # A's ex — the com bridge alone used to eat it
+            ("PETR4", "Dividendo", 0.40, "2027-03-03", "2027-03-25",
+             "2027-04-20", "2026-11-01"),
+            # C — the INSTALLMENT twin: A's own ex, a different pay —
+            # the ex match alone used to eat it too
+            ("PETR4", "Dividendo", 0.40, "2027-03-05", "2027-03-02",
+             "2027-05-20", "2026-11-01"),
+        ])
+    conn.commit()
+    conn.close()
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    trio = [e for e in events
+            if e["source"] == "ddm" and e["rate"] == 0.40]
+    # all THREE distinct declarations survive — none collapsed
+    assert len(trio) == 3
+    exes = sorted(e["ex_date"] for e in trio)
+    pays = sorted(e["pay_date"] for e in trio)
+    assert exes == ["2027-03-02", "2027-03-02", "2027-03-25"]
+    assert pays == ["2027-03-20", "2027-04-20", "2027-05-20"]
+
+
+def test_a_distinct_ddm_declaration_survives_the_b3_bridge_first(
+        tmp_path, monkeypatch, fake_ddm):
+    """[1.0.0.0] openai P2 — THE B3-FIRST BYPASS, closed by the
+    sibling check: B3 knows event A; the agenda carries A (the DDM
+    twin — same ex, same pay: the B3-vs-DDM convention bridge merges
+    it) + the distinct installment B (A's own ex and rate, a DIFFERENT
+    pay). B matched B3-A FIRST (ex + rate, near) and used to vanish
+    before the loop ever reached a DDM twin to disagree with — there
+    WAS no appended DDM twin to find (A itself was absorbed). The
+    sibling check settles it at the absorption site: B's pay
+    disagrees with the B3 twin's own pay while sibling A agrees with
+    it — B is the distinct declaration and survives."""
+    import sqlite3
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-07-10",
+         "2026-08-04", 0.40, "", "2026-08-30", "AGO 2026"),
+    ])
+    p = fake_ddm
+    conn = sqlite3.connect(p)
+    conn.executemany(
+        "INSERT INTO dividends VALUES (?,?,?,?,?,?,?)",
+        [
+            # the DDM twin of the B3 event — same ex 08-04, same pay
+            # 08-30 (the convention bridge merges it)
+            ("PETR4", "Dividendo", 0.40, "2026-08-04", "2026-08-04",
+             "2026-08-30", "2026-07-01"),
+            # the DISTINCT installment — A's own ex + rate, a
+            # different pay: the B3-first absorption is dead
+            ("PETR4", "Dividendo", 0.40, "2026-08-06", "2026-08-04",
+             "2026-09-30", "2026-07-02"),
+        ])
+    conn.commit()
+    conn.close()
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.40]
+    # only the TWIN merged; the distinct installment SURVIVES as its
+    # own event (the old loop absorbed it into the B3 row: 1 event)
+    assert len(ddm) == 1
+    assert ddm[0]["pay_date"] == "2026-09-30"
+    # and the B3 twin still answers (enriched, not replaced)
+    b3 = [e for e in events if e["source"] == "b3" and e["rate"] == 0.40]
+    assert len(b3) == 1
+
+
+def test_two_com_only_ddm_rows_merge_by_the_com_bridge(
+        tmp_path, monkeypatch, fake_ddm):
+    """[1.0.0.0] openai's com-only edge, RULE pinned (documented in
+    _merge_ddm's partial-field note): two DDM rows with near com dates
+    and NO ex/pay at all MERGE — the com bridge is the identity for
+    com-only rows (the agenda's PRIMARY KEY (ticker, record_date,
+    tipo) makes a literal same-com pair impossible, so near-com with
+    no other differing field reads as the same declaration)."""
+    import sqlite3
+    _seed_b3_events(tmp_path, monkeypatch, [])
+    p = fake_ddm
+    conn = sqlite3.connect(p)
+    conn.executemany(
+        "INSERT INTO dividends VALUES (?,?,?,?,?,?,?)",
+        [
+            ("PETR4", "Dividendo", 0.10, "2027-03-01", None, None,
+             "2026-11-01"),
+            ("PETR4", "Dividendo", 0.10, "2027-03-04", None, None,
+             "2026-11-02"),
+        ])
+    conn.commit()
+    conn.close()
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.10]
+    assert len(ddm) == 1
+
+
+def test_a_missing_pay_defers_to_the_bridge_partial_field_rule(
+        tmp_path, monkeypatch, fake_ddm):
+    """[1.0.0.0] deepseek LOW, adjudicated — THE PARTIAL-FIELD RULE
+    pinned: a DDM pair where one side owns a pay date and the other
+    does NOT is NOT a disagreement — the missing field DEFERS to the
+    bridge (the same declaration with incomplete data; the richer row
+    enriches the poorer per the v2.1.14 ENRICH contract)."""
+    import sqlite3
+    _seed_b3_events(tmp_path, monkeypatch, [])
+    p = fake_ddm
+    conn = sqlite3.connect(p)
+    conn.executemany(
+        "INSERT INTO dividends VALUES (?,?,?,?,?,?,?)",
+        [
+            # the poorer row: com only, no pay yet
+            ("PETR4", "Dividendo", 0.20, "2027-04-01", "2027-04-02",
+             None, "2026-12-01"),
+            # the richer twin: same ex, a pay date — merges (enriches),
+            # never splits
+            ("PETR4", "Dividendo", 0.20, "2027-04-03", "2027-04-02",
+             "2027-05-10", "2026-12-02"),
+        ])
+    conn.commit()
+    conn.close()
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.20]
+    assert len(ddm) == 1
+
+
+def test_f3_the_distinct_installment_is_order_independent(
+        tmp_path, monkeypatch, fake_ddm):
+    """minimax F3 (execution-proven on the OLD code): B3 knows event A
+    (ex 11-10, pay 12-01); the agenda carries the twin A' (same ex,
+    same pay) + the distinct installment B (same rate, ex 2 days off,
+    a different pay). The OLD pre-scan's distinct verdict — earned
+    against the WRONG twin when B was appended first — made A' skip
+    every bridge and duplicate B3-A. The rework answers the same 2
+    events whichever physical order the rows sit in the table."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-10-01",
+         "2026-11-10", 0.50, "", "2026-12-01", "DEZ 2026"),
+    ])
+    twin = ("PETR4", "Dividendo", 0.50, "2026-11-09", "2026-11-10",
+            "2026-12-01")
+    inst = ("PETR4", "Dividendo", 0.50, "2026-11-11", "2026-11-12",
+            "2027-01-15")
+    for order in (["twin", "inst"], ["inst", "twin"]):
+        import sqlite3 as sq
+        conn = sq.connect(fake_ddm)
+        conn.execute("DELETE FROM dividends")
+        conn.commit()
+        conn.close()
+        _rows(fake_ddm, [twin if order[0] == "twin" else inst,
+                         inst if order[0] == "twin" else twin])
+        evs = _events(tmp_path, monkeypatch, fake_ddm)
+        got = [(e["source"], e["ex_date"], e["pay_date"])
+               for e in evs if (e.get("rate") or 0) == 0.50]
+        # B3-A (with the twin absorbed) + the distinct installment —
+        # never a third (the old B-first order answered 3)
+        assert got == [("b3", "2026-11-10", "2026-12-01"),
+                      ("ddm", "2026-11-12", "2027-01-15")], order
+
+
+def test_f4_a_payless_twin_still_protects_the_installment(
+        tmp_path, monkeypatch, fake_ddm):
+    """minimax F4: the agenda ships the twin with NO payment date — the
+    old sibling check required a row whose pay equals the B3 twin's pay
+    and found none, so the distinct installment was absorbed and
+    VANISHED. The reworked evidence accepts the EX-EXACT twin (the
+    agenda's own ex == the B3 entitlement anchor) as the proof."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-10-01",
+         "2026-11-10", 0.50, "", "2026-12-01", "DEZ 2026"),
+    ])
+    _rows(fake_ddm, [
+        # the twin: same ex, NO pay date
+        ("PETR4", "Dividendo", 0.50, "2026-11-09", "2026-11-10", None),
+        # the distinct installment: different ex, different pay
+        ("PETR4", "Dividendo", 0.50, "2026-11-11", "2026-11-12",
+         "2027-01-15"),
+    ])
+    evs = _events(tmp_path, monkeypatch, fake_ddm)
+    got = [(e["source"], e["pay_date"]) for e in evs
+           if (e.get("rate") or 0) == 0.50]
+    assert got == [("b3", "2026-12-01"), ("ddm", "2027-01-15")]
+
+
+def test_p1_6_the_b3_row_gains_the_agendas_payment_date(
+        tmp_path, monkeypatch, fake_ddm):
+    """minimax P1-6: a B3 twin with NO payment date used to absorb the
+    DDM twin and silently LOSE the agenda's real pay date (the event
+    read announced-but-unscheduled). The back-fill lands the pay (+
+    the disclosure remark) on the B3 row."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        # B3 knows the event — payment_date EMPTY (null until scheduled)
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-10-01",
+         "2026-11-10", 0.50, "", None, "DEZ 2026"),
+    ])
+    _rows(fake_ddm, [
+        # the agenda twin: the same declaration WITH the pay date
+        ("PETR4", "Dividendo", 0.50, "2026-11-09", "2026-11-10",
+         "2026-12-15"),
+    ])
+    evs = _events(tmp_path, monkeypatch, fake_ddm)
+    b3 = [e for e in evs if e["source"] == "b3"
+          and (e.get("rate") or 0) == 0.50]
+    assert len(b3) == 1
+    assert b3[0]["pay_date"] == "2026-12-15"
+    assert b3[0]["pagamento"] == "2026-12-15"
+    assert "pagamento: Dados de Mercado" in (b3[0]["remarks"] or "")
+    # and the one event is ALL that exists (the twin merged, not doubled)
+    assert len([e for e in evs if (e.get("rate") or 0) == 0.50]) == 1
+
+
+def test_p1_4_the_hijack_row_is_not_sibling_evidence(
+        tmp_path, monkeypatch, fake_ddm):
+    """minimax P1-4: an UNRELATED same-type row that merely shares the
+    B3 twin's payment date (its own ex is a month away, its rate 4x
+    off) used to hijack the sibling check and flip the TRUE twin into
+    a 'distinct' event — the B3 declaration counted TWICE. The
+    reworked evidence demands a close rate and no ex contradiction."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-07-01",
+         "2026-08-04", 0.40, "", "2026-08-30", "AGO 2026"),
+    ])
+    _rows(fake_ddm, [
+        # the TRUE twin: same ex, pay a day off (convention drift)
+        ("PETR4", "Dividendo", 0.40, "2026-08-04", "2026-08-04",
+         "2026-08-29"),
+        # the unrelated row: shares the B3 PAY date, ex 33 days away,
+        # rate 4x off — NOT twin evidence
+        ("PETR4", "Dividendo", 0.10, "2026-07-02", "2026-07-02",
+         "2026-08-30"),
+    ])
+    evs = _events(tmp_path, monkeypatch, fake_ddm)
+    twins = [e for e in evs if (e.get("rate") or 0) == 0.40]
+    # the twin MERGED into the B3 row (no duplicate), the unrelated
+    # declaration survives as its own event
+    assert len(twins) == 1 and twins[0]["source"] == "b3"
+    assert [e for e in evs if (e.get("rate") or 0) == 0.10]
+
+
+def test_openai_the_missing_ex_never_manufactures_a_disagreement(
+        tmp_path, monkeypatch, fake_ddm):
+    """openai P2 (the missing-ex case): an existing DDM row with NO ex
+    and a pay date; the old guard read its ``event_date`` fallback (the
+    PAY) as an ex and compared the candidate's real ex against it —
+    a manufactured disagreement split one declaration into two. The
+    per-field reads compare ex↔ex only."""
+    _seed_b3_events(tmp_path, monkeypatch, [])
+    _rows(fake_ddm, [
+        # row 1: no ex, pay 08-30, com 07-01
+        ("PETR4", "Dividendo", 0.30, "2026-07-01", None, "2026-08-30"),
+        # row 2: THE SAME declaration, richer — ex 08-04 (the com's
+        # own ex), same pay 08-30, com 07-03
+        ("PETR4", "Dividendo", 0.30, "2026-07-03", "2026-08-04",
+         "2026-08-30"),
+    ])
+    evs = _events(tmp_path, monkeypatch, fake_ddm)
+    got = [e for e in evs if e["source"] == "ddm"
+           and e["data_com"] in ("2026-07-01", "2026-07-03")]
+    # ONE declaration — never two
+    assert len(got) == 1
+    # the surviving row owns BOTH halves (the back-fill: the poorer
+    # row's shape gains the richer's ex)
+    assert got[0]["pay_date"] == "2026-08-30"
+    assert got[0]["ex_date"] == "2026-08-04"
+
+
+def test_p2_15_the_ddm_ddm_merge_backfills_the_pay(
+        tmp_path, monkeypatch, fake_ddm):
+    """minimax P2-15 (first-vs-last asymmetry): the poorer DDM row (no
+    pay) appended first used to keep its shape and LOSE the richer
+    twin's payment date. The back-fill keeps every field the
+    declaration actually owns."""
+    _seed_b3_events(tmp_path, monkeypatch, [])
+    _rows(fake_ddm, [
+        ("PETR4", "Dividendo", 0.20, "2026-04-01", "2026-04-02", None),
+        ("PETR4", "Dividendo", 0.20, "2026-04-03", "2026-04-02",
+         "2026-05-10"),
+    ])
+    evs = _events(tmp_path, monkeypatch, fake_ddm)
+    got = [e for e in evs if e["source"] == "ddm"
+           and (e.get("rate") or 0) == 0.20]
+    assert len(got) == 1
+    assert got[0]["pay_date"] == "2026-05-10"

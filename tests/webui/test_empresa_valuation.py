@@ -179,7 +179,7 @@ def test_company_header_and_identity_card_consume_the_snapshot(
     the identity card renders the SESSION STAMP — "fechamento:
     dd/mm/aaaa" next to the price — from the snapshot's price_date."""
     from core.config import cfg
-    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     _patch_snapshot_deps(monkeypatch)
     from skills.cvm._shared_report.company_header import build_company_header
     header = build_company_header("PETR4")

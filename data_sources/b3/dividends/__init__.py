@@ -4,7 +4,7 @@ B3 corporate actions / dividends via per-ticker JSON API.
 Returns cash dividends, stock dividends, and subscription rights.
 
 Data source: sistemaswebb3-listados.b3.com.br (per-ticker JSON, not paginated)
-Storage: memory_db/b3/dividends.db
+Storage: database/b3/dividends.db
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ MANIFEST = {
         "Per-ticker JSON API (not paginated). Sync by ticker."
     ),
     "source":  "sistemaswebb3-listados.b3.com.br -> dividends.db",
-    "storage": "memory_db/b3/dividends.db",
+    "storage": "database/b3/dividends.db",
     "modes": {
         "sync": {
             "description": "Download dividends for a specific ticker. Per-ticker (not bulk).",

@@ -47,9 +47,9 @@ Wiring (every setting below actually does something — no dead knobs):
   - logs.level            → SystemLog minimum captured level
   - logs.buffer           → SystemLog ring-buffer size (applies live)
 
-Storage: ONE JSON file (``memory_db/webui_settings.json`` — the same
-memory_root every data_source DB lives under, resolved through the ONE
-catalog chain since v1.28.14: WEBUI_DATA_ROOT > MEMORY_ROOT > cwd),
+Storage: ONE JSON file (``database/webui_settings.json`` — the same
+data root every data_source DB lives under, resolved through the ONE
+catalog chain since v1.28.14: WEBUI_DATA_ROOT > DATABASE_ROOT > cwd),
 written via core.atomic_write (temp file + os.replace — readers never
 see a partial file). Reads are an in-memory dict refreshed on mtime
 change; the file is tiny so a full re-read per change is free.
@@ -104,9 +104,9 @@ def _theme_options() -> list[dict[str, str]]:
 
 # ── storage path (the ONE catalog chain — v1.28.14) ──────────────────────────
 def _settings_path() -> Path:
-    """memory_db/webui_settings.json — via ``data_sources/_base.catalog``
+    """database/webui_settings.json — via ``data_sources/_base.catalog``
     ([v1.28.14] the ONE chain: WEBUI_DATA_ROOT beats the agent config's
-    MEMORY_ROOT, cwd fallback warns. The old local copy ignored
+    DATABASE_ROOT, cwd fallback warns. The old local copy ignored
     WEBUI_DATA_ROOT — the wave-2 external review proved the §9 handoff
     would move the SQLite DBs and leave this file behind, silently
     forking every setting)."""
@@ -823,7 +823,7 @@ class SettingsService:
             # [v2.2.0.6] openai F9 — ONE captured path for the whole
             # write transaction: the old code evaluated _settings_path()
             # three times (write, mtime stamp, identity stamp) — a
-            # memory_root change mid-save could write to root A while
+            # data-root change mid-save could write to root A while
             # stamping root B as the loaded identity, then keep serving
             # A's values as if B were current.
             path = _settings_path()

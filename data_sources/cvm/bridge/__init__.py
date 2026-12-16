@@ -14,7 +14,7 @@ Resolution chain:
 The bridge.db is consumed by data_sources/cvm/_bridge.py (resolve_company),
 which all CVM sub-domains (dfp, itr, fre, ipe) use to accept ticker input.
 
-Storage: memory_db/cvm/bridge.db  (co-located with dfp.db, itr.db, cad.db)
+Storage: database/cvm/bridge.db  (co-located with dfp.db, itr.db, cad.db)
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ MANIFEST = {
         "No bulk downloads, no instruments dependency."
     ),
     "source":  "b3/dividends (codeCVM) + cvm/cad (CNPJ) -> bridge.db",
-    "storage": "memory_db/cvm/bridge.db",
+    "storage": "database/cvm/bridge.db",
     "modes": {
         "sync": {
             "description": "Bridge one or more tickers: fetch dividends (if needed) + join CAD + upsert bridge.db.",

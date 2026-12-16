@@ -778,7 +778,7 @@ class ValuationService:
         "effective_tax_rate": "Taxa de Tributação Efetiva",
     }
 
-    # Format spec sets (tools.report_ops.formats.apply_fmt specs).
+    # Format spec sets (skills/_base/formats.apply_fmt specs).
     _PCT_KEYS = {
         "roe", "roa", "roi", "roic", "dupont", "earnings_yield",
         "dividend_yield", "effective_tax_rate", "capex_revenue",

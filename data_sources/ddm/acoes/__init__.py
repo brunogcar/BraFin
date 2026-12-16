@@ -21,7 +21,7 @@ and `ticker` modes return the most-recent snapshot for a single ticker
 `last_value` query function, just a more memorable name).
 
 Data source: www.dadosdemercado.com.br/acoes (HTML scrape)
-Storage:     memory_db/ddm/acoes.db
+Storage:     database/ddm/acoes.db
 
 The route() dispatcher follows the bcb/sgs + ddm/inflation pattern:
 lazy-imports each mode's module on first dispatch, filters kwargs by the
@@ -48,7 +48,7 @@ MANIFEST = {
         "data-value attribute for accurate sorting."
     ),
     "source":  "www.dadosdemercado.com.br/acoes (HTML scrape, no auth)",
-    "storage": "memory_db/ddm/acoes.db",
+    "storage": "database/ddm/acoes.db",
     "modes": {
         "sync_all": {
             "description": (

@@ -4,7 +4,7 @@ DFP = Demonstrações Financeiras Padronizadas (annual financial statements).
 Filed once per year. Contains BPA, BPP, DRE, DFC, DVA, DMPL.
 
 Data source: dados.cvm.gov.br/dados/CIA_ABERTA/DOC/DFP/DADOS/
-Storage: memory_db/cvm/dfp.db
+Storage: database/cvm/dfp.db
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ MANIFEST = {
         "Annual filings from 2010-present. Query by ticker, name, or CNPJ."
     ),
     "source":  "dados.cvm.gov.br DFP ZIPs -> dfp.db",
-    "storage": "memory_db/cvm/dfp.db",
+    "storage": "database/cvm/dfp.db",
     "modes": {
         "sync": {
             "description": (

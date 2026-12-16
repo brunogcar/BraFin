@@ -15,7 +15,7 @@ which join to produce {isin: cnpj} — 300k+ entries covering ALL B3 instruments
 
 CACHING
 -------
-The parsed index is cached in memory_db/b3/isin_index.db (SQLite, ~15MB).
+The parsed index is cached in database/b3/isin_index.db (SQLite, ~15MB).
 A sync_state row tracks the download date. If the cache is < 24h old, the
 download is skipped. This avoids re-downloading the 6.9MB ZIP on every lookup.
 
@@ -69,16 +69,16 @@ def _progress(msg: str) -> None:
 # ── Path ─────────────────────────────────────────────────────────────────────
 
 def _b3_data_dir() -> Path:
-    """Return the B3 data directory (shared with dividends, api)."""
-    from core.config import cfg
-    memory_root = getattr(cfg, "memory_root", None)
-    if memory_root:
-        d = Path(memory_root) / "b3"
-        d.mkdir(parents=True, exist_ok=True)
-        return d
-    d = Path.cwd() / "memory_db" / "b3"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    """Return the B3 data directory (shared with dividends, api).
+
+    [1.0.0.1] THE ONE CHAIN (minimax P2): this used to read cfg directly
+    — so WEBUI_DATA_ROOT (the documented override knob) never moved
+    isin_index.db while every other B3 catalog followed it. It rides
+    ``data_sources._base.catalog.data_dir("b3")`` now — the same
+    resolver + mkdir contract the rest of the family owns.
+    """
+    from data_sources._base.catalog import data_dir
+    return data_dir("b3")
 
 
 def isin_db_path() -> Path:

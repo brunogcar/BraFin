@@ -26,11 +26,22 @@ def _month_ago(months: int, day: int = 15) -> str:
     """A fixture date on the `day` of the month `months` back — the
     clock-relative form of the old fixed literals. Month-anchored on
     purpose: same-month/different-month relations (the monthly
-    buckets, the delivery clamp) stay deterministic at every clock."""
-    t = date.today()
+    buckets, the delivery clamp) stay deterministic at every clock.
+
+    [1.0.0.1] The clock is the ENGINE's own (minimax P2-9): the
+    production bound rides the Brasília day (_brt_today), so the
+    fixtures must too — a host-local month could sit one month ahead
+    of the Brasília month at every month-edge, and the month-23
+    filler would fall OUTSIDE the window (the perf pins going
+    vacuous). The day clamps to the target month's length (a future
+    day=31 fixture can never emit an impossible date)."""
+    from data_sources.cvm.vlmo.query_engine import _brt_today
+    t = date.fromisoformat(_brt_today())
     idx = t.year * 12 + (t.month - 1) - months
     y, m = idx // 12, idx % 12 + 1
-    return f"{y:04d}-{m:02d}-{day:02d}"
+    import calendar
+    _day = min(day, calendar.monthrange(y, m)[1])
+    return f"{y:04d}-{m:02d}-{_day:02d}"
 
 from data_sources.cvm.vlmo.catalog import SCHEMA_SQL
 
@@ -110,11 +121,69 @@ class TestQueryEngine:
         from data_sources.cvm.vlmo.query_engine import query
         r = query(company="33000167000101", summary=True)
         assert r["status"] == "ok"
-        assert len(r["monthly"]) == 2  # July 2026 + June 2026
+        assert len(r["monthly"]) == 2  # the two seeded months (clock-relative)
         july = next(m for m in r["monthly"] if m["month"] == _month_ago(5, 15)[:7])
         assert july["bought"] == 10000
         assert july["sold"] == 5000
         assert july["net_shares"] == 5000  # 10000 - 5000
+
+    def test_the_aggregate_reads_dedupe_superseded_versions(
+            self, tmp_path, monkeypatch):
+        """[1.0.0.1] minimax P1-8 / openai P2 (adjudicated TRUE —
+        +13-17% over-count measured on the live file): the four
+        AGGREGATE reads (summary/by_role/by_tipo/by_ativo) counted a
+        superseded version TWICE — the same reference's v1 AND v2 both
+        summed — while the windowed/history reads deduped it. The
+        shared supersede fragments now own every read: a
+        reapresentação's v1 never counts, v2 once, in EVERY surface.
+        """
+        import sqlite3
+        from data_sources.cvm.vlmo import query_engine as qe
+        PETR = "33000167000101"
+        db = tmp_path / "vlmo.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(SCHEMA_SQL)
+        rows = [
+            # v1 of reference R — superseded by the v2 twin below
+            (PETR, _month_ago(1, 2), "Compra", 1.0, 100.0,
+             _month_ago(1, 3), 1),
+            # the REAPRESENTAÇÃO: the SAME filing key at Versao 2
+            (PETR, _month_ago(1, 2), "Compra", 1.0, 100.0,
+             _month_ago(1, 3), 2),
+            # an independent declaration (different reference) — counts
+            (PETR, _month_ago(2, 10), "Compra", 4.0, 400.0,
+             _month_ago(2, 11), 1),
+        ]
+        conn.executemany(
+            "INSERT INTO vlmo_movements (CNPJ_Companhia, "
+            "Data_Movimentacao, Tipo_Movimentacao, Quantidade, Volume, "
+            "Data_Referencia, Versao) VALUES (?,?,?,?,?,?,?)", rows)
+        conn.commit()
+        conn.close()
+        monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: db)
+        _idx_reset()
+        try:
+            s = qe.query(company=PETR, summary=True)
+            assert s["status"] == "ok"
+            total_bought = sum(m["bought"] or 0 for m in s["monthly"])
+            total_vol = sum(m["volume_bought"] or 0 for m in s["monthly"])
+            # ONE row per declaration: the v2 (qty 1, vol 100) + the
+            # independent (qty 4, vol 400) — the superseded v1 NEVER
+            # counts (the old read answered qty 6 / vol 600)
+            assert total_bought == 5.0
+            assert total_vol == 500.0
+            role = qe.query(company=PETR, by_role=True)
+            d = role["by_role"][0]
+            assert d["transaction_count"] == 2
+            assert d["total_bought"] == 5.0
+            tipo = qe.query(company=PETR, by_tipo=True)
+            td = next(x for x in tipo["by_tipo"]
+                      if x["Tipo_Movimentacao"] == "Compra")
+            assert td["transaction_count"] == 2
+            ativo = qe.query(company=PETR, by_ativo=True)
+            assert ativo["by_ativo"][0]["transaction_count"] == 2
+        finally:
+            _idx_reset()
 
     def test_query_not_found(self, vlmo_db):
         from data_sources.cvm.vlmo.query_engine import query
@@ -856,9 +925,23 @@ class TestV2225FutureBoundAndOneCnpjHome:
         ordering to respect)."""
         from datetime import datetime, timedelta, timezone
         from data_sources.cvm.vlmo import query_engine as qe
+        # [1.0.0.1] the midnight guard the Brasília-day sibling owns
+        # (the pin's own clock reads must never straddle 00h00 BRT —
+        # within 30s of the boundary it defers to the next run)
+        _utc = datetime.now(timezone.utc)
+        _sod = (_utc - _utc.replace(hour=0, minute=0, second=0,
+                                    microsecond=0)).total_seconds()
+        if abs(_sod - 3 * 3600) < 30 or abs(_sod - 3 * 3600) > 86400 - 30:
+            pytest.skip("BRT-day boundary (00h00 Brasília) — the pin "
+                        "defers to the next run")
         _bnow = datetime.now(timezone.utc) - timedelta(hours=3)
         brt_today = _bnow.date().isoformat()
         brt_tomorrow = (_bnow.date() + timedelta(days=1)).isoformat()
+        # [1.0.0.1] 19j — the reference varies INDEPENDENTLY of the
+        # movement date: the SECOND db below carries a DIFFERENT
+        # Data_Referencia for its same-day pair, so a pin keyed on
+        # Data_Movimentacao alone would fail an anti-join keyed on the
+        # wrong column.
         ref = brt_today                      # the SAME Data_Referencia
         db = self._db_with_rows(tmp_path, [
             (self.PETR, brt_today, "Compra", 100.0, ref, 1),
@@ -924,10 +1007,23 @@ class TestV2225FutureBoundAndOneCnpjHome:
 
         monkeypatch.setattr(qe, "connect_vlmo", _tracing_connect)
         try:
+            # [1.0.0.1] ONE captured bound (the 19p fix — the assert
+            # used to re-read _brt_today() AFTER the queries; a
+            # midnight rollover mid-test failed it): every expectation
+            # below rides the value the queries THEMSELVES answered
+            # against, captured once, before the calls.
+            _brt = qe._brt_today()
             r = qe.purchases_window(self.PETR, "2000-01-01")
             assert r["status"] == "ok"
             h = qe.query(company=self.PETR, limit=10)
             assert h["status"] == "ok"
+            # [1.0.0.1] the MONTHLY read joins the traced family
+            # (minimax P2-16: the trace pin never called summary=True —
+            # the ONLY read that carries :month_lo — so the 24-month
+            # window start could regress to a literal or date('now')
+            # with nothing failing)
+            s = qe.query(company=self.PETR, summary=True)
+            assert s["status"] == "ok"
             import re as _re
             joined = "\n".join(seen)
             # the comments ride the statements (the historical record);
@@ -936,8 +1032,11 @@ class TestV2225FutureBoundAndOneCnpjHome:
             stripped = _re.sub(r"--[^\n]*", "", stripped)
             # the SQL clock never ran — the day is a bound VALUE
             assert "date('now'" not in stripped
-            # the bound value IS the Brasília day the helper computed
-            assert f"'{qe._brt_today()}'" in stripped
+            # the bound value IS the captured Brasília day
+            assert f"'{_brt}'" in stripped
+            # and the month floor is a bound VALUE too (not computed
+            # in SQL): _month_floor_minus(23, brt) rides as :month_lo
+            assert f"'{qe._month_floor_minus(23, _brt)}'" in stripped
         finally:
             _idx_reset()
         # and the helper's own policy shape (ZoneInfo first, fixed −3h

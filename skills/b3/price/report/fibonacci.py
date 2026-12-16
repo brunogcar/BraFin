@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tools.report_ops.formats import fmt_brl, fmt_pct, _is_missing
+from skills._base.formats import fmt_brl, fmt_pct, _is_missing
 
 
 # Swing timeframes (calendar days for the lookback window).

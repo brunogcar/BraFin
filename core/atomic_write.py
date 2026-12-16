@@ -14,9 +14,10 @@ the tempfile is created — callers don't need to `mkdir -p` themselves.
 
 WHY THIS EXISTS
 ---------------
-Extracted from 4 duplicated implementations across the autocode + autoresearch
-workflows (Phase A of the centralize-workflow-utils refactor — v1.5 of
-`core/standalone`):
+[1.0.0.1 heritage note] BraFin carries this file for its ONE consumer
+family (webui/ports.py's seam — the JSON stores' safe writes). The
+extraction history below belongs to the agent repo the file came from
+(the workflow trees named there are NOT in BraFin):
 
 1. `workflows/autoresearch_impl/nodes/modify.py::_atomic_write` — the
    original implementation (tempfile.mkstemp + os.fdopen + fsync + os.replace

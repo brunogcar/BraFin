@@ -16,9 +16,9 @@ IMPORTANT: Poupanca uses SUM (not AVERAGE like juros) because the monthly
 yield is already a percentage return - summing them produces the cumulative
 return. This matches the analyst's Google Sheet layout.
 
-Storage: memory_db/ddm/poupanca.db (per-subdomain DB, mirrors the juros +
+Storage: database/ddm/poupanca.db (per-subdomain DB, mirrors the juros +
 inflation pattern of one DB per subdomain. Sits alongside inflation.db +
-juros.db in the shared memory_db/ddm/ folder.)
+juros.db in the shared database/ddm/ folder.)
 
 [Phase 3, Commit 1] Refactored to inherit from `data_sources/ddm/_base/`
 (BaseDDMCatalog). The shared ddm_data_dir() / connect() / ensure_schema()

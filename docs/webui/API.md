@@ -2,7 +2,7 @@
 
 # 🔌 WebUI API Reference
 
-> All HTTP routes exposed by the WebUI. Routes are prefixed `/webui` (HTML pages) or `/api/webui` (JSON/SSE). The existing gateway routes (`/chat`, `/task`, `/ws`, `/health`) are also mounted on the same app.
+> All HTTP routes exposed by the WebUI. Routes are prefixed `/webui` (HTML pages) or `/api/webui` (JSON/SSE) — that is the WHOLE app in BraFin (the agent gateway routes are gone with the cut).
 
 Last updated: 2026-11-26 (v1.27 — the Ferramentas main tab + the Comparação tool routes; v1.22.3 — the whole money roadmap: corporate actions, proventos/YOC, TWR/XIRR vs CDI/IBOV, allocation/alerts/what-if, ledger pagination+undo+backup, engine perf; v1.22.2 — nota de corretagem PDF import + IR/DARF helper; v1.21 — directory route, shorts/bonificações, overview by user; v1.21 carteira/portfolio routes; v1.20 system log + settings; v1.7 adapter dispatch + pre-flight)
 
@@ -605,28 +605,18 @@ Every number is a PRE-FORMATTED PT-BR string (the house rule — the client only
 
 ---
 
-## Existing Gateway Routes (Mounted on Same App)
+## The gateway routes (REMOVED at the cut)
 
-The WebUI app also mounts the existing gateway routes, so the agent's MCP-to-HTTP bridge is available on the same port:
+[1.0.0.0 THE CUT, documented honestly — the 1.0.0.1 docs sweep] The
+agent's MCP-to-HTTP bridge (`/chat`, `/task`, `/result/{trace_id}`,
+`/ws`, `/health`, `/health/models`, `/tools`, `/metrics`, `/traces`,
+`/api/reports`, `/reports/{trace_id}`) does NOT exist in BraFin — the
+WebUI's own surface (above) is the whole app. What remains live:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/chat` | Synchronous chat (submit + wait) |
-| POST | `/task` | Async task submission |
-| GET | `/result/{trace_id}` | Poll for task result |
-| GET | `/ws` | WebSocket for live task progress |
-| GET | `/health` | Health check |
-| GET | `/health/models` | LLM model health |
-| GET | `/tools` | List available MCP tools |
-| GET | `/metrics` | Telemetry metrics |
-| GET | `/traces` | List traces |
-| GET | `/traces/{trace_id}` | Get trace detail |
-| GET | `/api/reports` | List generated reports |
-| GET | `/reports/{trace_id}` | Serve a generated HTML report |
 | GET | `/docs` | FastAPI Swagger docs |
 | GET | `/openapi.json` | OpenAPI schema |
-
----
 
 ## Service Layer Contract
 
@@ -666,9 +656,14 @@ class PreflightService:
 
 ## Authentication
 
-The existing gateway routes use Bearer token auth (`GATEWAY_SECRET` in `.env`). The WebUI routes (`/webui/*`, `/api/webui/*`) do NOT require auth by default — they're designed for localhost access.
+The WebUI routes (`/webui/*`, `/api/webui/*`) do NOT require auth —
+they're designed for loopback-only access (TrustedHostMiddleware rejects
+non-loopback binds unless `WEBUI_ALLOW_LAN=1`). There is no
+`GATEWAY_SECRET` anymore: the gateway routes that used it do not exist
+here.
 
-To expose the WebUI on a network, bind to `0.0.0.0` and add auth middleware to the WebUI routes.
+To expose the WebUI on a network, bind to `0.0.0.0.0` is refused — set
+`WEBUI_ALLOW_LAN=1` and add auth middleware to the WebUI routes.
 
 ---
 

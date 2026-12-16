@@ -38,7 +38,7 @@
 
 15. **Never invent a new payload shape for the generic renderer.** Payloads rendered by the generic section renderer MUST satisfy `webui/adapters/contract.py` (flat `{kpis, sections}` / grouped `{groups}` / error `{_error}`; section types: chart, table, two_column, ratio_grid, heatmap). The dispatcher validates and logs violations — build sections with the `contract.py` helpers instead of hand-rolling dicts.
 
-16. **Never import `core.*` or `tools.*` outside `webui/ports.py` (v1.28.11+).** The WebUI will spin off the agent repo (docs/webui/SPINOFF.md) and those two trees move only in PARTS — every such import flows through the one seam module, so at the cut only ports.py's import lines repoint. `webui/app.py`'s gateway mount (`core.gateway_backend.routes`) is the single documented exception (the cut line itself). `data_sources.*`/`skills.*` move wholesale — import them directly, but `tests/webui/test_boundary.py` pins the exact module list (new coupling = update the SPINOFF.md inventory + the test's INVENTORY, consciously).
+16. **Never import `core.*` outside `webui/ports.py`.** ([1.0.0.1] the tools tree is DELETED — its one used file lives as `skills/_base/formats.py` now.) `data_sources.*`/`skills.*` move wholesale — import them directly, but `tests/webui/test_boundary.py` pins the exact module list (new coupling = update the SPINOFF.md inventory + the test's INVENTORY, consciously).
 
 17. **Never re-fork a shared cell formatter (v1.28.11+).** `fmt_date`/`br_month`/`pct`/`brl2`/`brl4` live ONLY in `webui/services/_fmt.py` — import the underscore alias (`from webui.services._fmt import fmt_date as _fmt_date`); do not copy-paste a def (they were 7x `_fmt_date` + 6x `_br_month` twins before v1.28.11). If the None/input contract genuinely differs, write a DISTINCTLY-NAMED function and document it in `_fmt.py`'s variant list (the way `proventos._fmt_date`'s None→"-" placeholder and the portfolio family's None-preserving `_pct_br` are). The one-home guard in `tests/webui/test_boundary.py` fails the suite on a re-fork.
 
@@ -80,7 +80,7 @@
 
 9. **Always use `PRAGMA journal_mode=WAL` on SQLite connections.** The startup `db_wal.py` sets this persistently, but if you open a new connection manually, set WAL + `busy_timeout=5000`.
 
-10. **Always run `python webui.py` to test.** Not `uvicorn webui.app:create_app`. The entry point sets up sys.path, runs WAL setup, and configures uvicorn correctly.
+10. **Always run `python run.py` to test.** Not `uvicorn webui.app:create_app` — the launcher sets up sys.path, runs the DB-source gate + WAL pass, and configures uvicorn correctly.
 
 11. **Always add a new tab through the adapter registry (v1.7+).** The recipe: (1) a service method returning a contract payload — use the `contract.py` builders (`chart_section`, `table_section`, `kpi`, …); (2) ONE `register("options:overview", _bind(OptionsService, "overview"), family="options", label="…")` call in `webui/adapters/registry.py`; (3) a tab shell partial + a client loader fetching `/api/webui/company/{ticker}/sections/options:overview`. Register with `generic=False` only when the subtab has its own client renderer (like Preço/Financeiro do).
 

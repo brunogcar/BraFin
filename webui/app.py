@@ -6,16 +6,17 @@
   - /api/webui/sync/* → sync status + SSE stream
   - /static/*        → CSS, JS, vendor (HTMX, Alpine, Chart.js)
 
-Also mounts the existing gateway routes (/chat, /task, /ws, /health, etc.)
-on the same app — one process, one port. LM Studio / Claude Desktop
-continue to use server.py (MCP stdio) separately.
+[1.0.0.0 THE CUT] The agent gateway mount (/chat, /task, /ws, /health,
+…) does NOT exist here — the WebUI's own surface above is the whole
+app (one process, one port, loopback-only). There is no MCP bridge, no
+agent tool execution, and no WebSocket anywhere (the live-connection
+surface is SSE).
 
 [WebUI v1.5] HARDENING:
   - TrustedHostMiddleware: loopback-only by default (127.0.0.1, localhost,
-    ::1). The gateway routers (/task, /chat, /ws) execute agent tools
-    unauthenticated — binding --host 0.0.0.0 used to expose them to the
-    whole LAN. Non-loopback binds now require WEBUI_ALLOW_LAN=1. This
-    keeps the "no auth" constraint while closing the accidental-LAN hole.
+    ::1) — the whole app answers without authentication, so binding
+    --host 0.0.0.0 requires WEBUI_ALLOW_LAN=1 (the accidental-LAN hole
+    stays closed at the cut).
   - CORS: origin regex covers any localhost port (was hardcoded to
     :8000/:3000 — a custom --port silently broke the allow-list).
   - --no-sync is honored via the WEBUI_NO_SYNC env var (set by webui.py;

@@ -1472,3 +1472,70 @@ SQL bound (v2.2.2.6) is superseded here by the parameterized Brasília
 day — same semantics today (no DST since 2019), policy-correct
 tomorrow. The agent repo's own copy keeps its SQL bound (the two repos
 own their bounds now — Phase 4's governance question).
+
+---
+
+## §18 — [1.0.0.1] THE FIRST POST-CUT ROUND (the five reviews + the name)
+
+The 1.0.0.0 cut drew five external reviews (minimax + deepseek + openai
++ mistral + claude, all read and adjudicated in the code this round).
+The verdict that shaped it: **the cut was clean, the shipped artifact
+wasn't** — and this round is the reconciliation.
+
+**The confirmed P1s, fixed:**
+- **`.env:13`'s live `MEMORY_ROOT=D:/mcp/agent/memory_db`** (all five
+  reviews): the standalone was reading AND writing the agent repo's
+  live DBs. The fix is the RENAME the user asked for: the knob is
+  **DATABASE_ROOT** now (`cfg.database_root`), the .env line ships
+  commented (the default IS `<repo>/database`), the resolver's
+  label is `config`, and the cwd fallback is `database/`. A RELATIVE
+  value absolutizes INSIDE core.config (the openai/claude P2 —
+  run.py's normalization used to be undone by the second
+  load_dotenv).
+- **The DDM merge's residuals** (minimax F3/F4/P1-4/P1-6/P2-15 +
+  openai's missing-ex case): the merge is reworked — per-field
+  comparisons (ex↔ex, com↔com, pay↔pay — the generic event_date
+  fallback dressed pay dates as ex), ORDER BY on the read, the
+  twin-evidence sibling scan reading the RAW rows (order-independent
+  by construction: exact pay OR exact ex + close rate + no ex
+  contradiction), and the pay/ex BACK-FILL on every absorbed twin.
+- **The VLMO aggregate reads' version double-count** (minimax P1-8 +
+  openai P2, +13-17% KPI inflation measured): the shared
+  `_SUPERSEDE_MAX` / `_SUPERSEDE_DATED` fragments now own summary /
+  by_role / by_tipo / by_ativo — the same anti-join the windowed
+  family rides, one home, no drift.
+- **The gateway docs** (minimax P1-3 + deepseek LOW + claude P3): the
+  API.md route table, ARCHITECTURE/ROADMAP lines and app.py's own
+  docstring no longer document routes that do not exist.
+
+**The user's own asks:** the digest's proventos groups are TODAY-scoped
+alerts (anunciados hoje · pagamento hoje · data ex hoje — never a
+repeat of the 💰/📅 widgets); `tools/` is DELETED (formats →
+`skills/_base/formats.py`, its 19 import sites repointed, the dead
+html_gen machinery removed); `br_validator.py` stays in `core/`
+deliberately (38 skills importers + 2 data_sources importers — a home
+inside either tree would invert the layering; core/ is the product's
+own shared root package now); and the test suite is MASSIVELY reduced
+(2.117 → ~420 collected: the per-round micro-pin batteries are
+retired — the compact suite pins the current contracts: the cut, the
+data-root chain, the DDM merge, the VLMO supersede guards, the digest,
+the money-engine spine, the insiders color vocabulary, the static
+surface; the uncollected helper trees bcb/sgs + skills/cvm are deleted
+outright — minimax's P1-2, the "import helpers" claim was false).
+
+**The user's machine's 4 failures, fixed:** the route comprehension is
+version-tolerant (FastAPI 0.168's lazy `_IncludedRouter` wrappers carry
+no `.path` — the test now guards with hasattr + an HTTP-level 404 pin
+on /chat /task /ws, plural variants included); the node harness reads
+UTF-8 (the cp1252 decode of the ✓-carrying output died on Windows);
+the red_flags annual-patch test retired with the fundamentos battery
+(its machine-DB dependence died with it).
+
+**Adjudicated FALSE/already-fixed (not retried):** the digest
+empty-note claim (the v2.2.2.6 renderer paints g.note with empty items
+— openai reviewed the stale claim); the wheel/`__init__` risk is fixed
+though (`skills/cvm/calculations` + `skills/b3/index/modes` carry
+`__init__.py`, the stale `tools*` include died). The "2.112 passed"
+number is superseded by the honest compact count (README documents the
+bare `pytest -q` command — the 1.0.0.0 README's `pytest tests`
+bypassed testpaths and collected a different suite).

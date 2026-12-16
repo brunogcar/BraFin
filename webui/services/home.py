@@ -3014,7 +3014,10 @@ class HomeService:
             from webui.ports import brazil_now as _brazil_now
             today = _brazil_now().date().isoformat()
         except Exception:
-            today = date.today().isoformat()
+            # the belt's own belt: the FIXED −3 offset (never the host's
+            # local date — a UTC host would roll the agenda a day early)
+            from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+            today = (_dt.now(_tz.utc) - _td(hours=3)).date().isoformat()
 
         def _row(tk: str, ev: dict[str, Any]) -> dict[str, Any] | None:
             rate = ev.get("rate")
@@ -3029,7 +3032,7 @@ class HomeService:
             # ex_date · None when unresolved) — the Data ex column
             # and the ordering read THAT.
             dex = str(ev.get("data_ex") or "")[:10]
-            pay = str(ev.get("pay_date") or "")
+            pay = str(ev.get("pay_date") or "")[:10]
             # upcoming = entitlement (data com) or payment still to come
             if not ((ex and ex >= today) or (pay and pay >= today)):
                 return None
@@ -5214,7 +5217,10 @@ class HomeService:
             from webui.ports import brazil_now as _brazil_now
             today = _brazil_now().date().isoformat()
         except Exception:
-            today = date.today().isoformat()
+            # [1.0.0.1] the FIXED −3 offset (never the host's local date —
+            # a UTC host would roll the digest's "hoje" a day early)
+            from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+            today = (_dt.now(_tz.utc) - _td(hours=3)).date().isoformat()
         first = not since
         groups: list[dict[str, Any]] = []
 
@@ -5239,11 +5245,12 @@ class HomeService:
             # 1) proventos ANNOUNCED for held tickers since the stamp
             ann: list[dict[str, Any]] = []
             pay_in: list[dict[str, Any]] = []
-            # [v2.2.2.4-fix1] the user's digest asks: the 📅 Próximos
-            # proventos group (the upcoming events with the DATA EX
-            # as the item's own date) rides the same held walk — the
-            # digest answers "what changed" AND "what's coming" for
-            # the carteiras' own papers now
+            # [v2.2.2.4-fix1 → 1.0.0.1] the digest's proventos groups
+            # are TODAY-SCOPED ALERTS (the user's ask: "only if today
+            # has announced proventos or today is ex data or pay day,
+            # not just repeat the other widget") — the 💰/📅 widgets
+            # already own the full windows; the digest carries an
+            # entry ONLY on the day it happens.
             upcoming: list[dict[str, Any]] = []
             try:
                 svc = _proventos_service()
@@ -5261,19 +5268,19 @@ class HomeService:
                         # never the com anchor the ex_date alias
                         # carries; the same F1 rule the cards own)
                         dex = str(ev.get("data_ex") or "")[:10]
-                        if (rate is not None and ap and since <= ap
-                                and ap <= today):
+                        # [1.0.0.1] TODAY-SCOPED: announced TODAY,
+                        # paid TODAY, data-ex TODAY — the three digest
+                        # alerts (the since-stamp window belongs to the
+                        # cluster/corp groups, not these)
+                        if rate is not None and ap and ap == today:
                             ann.append((ap, tk, rate,
                                         str(ev.get("type_key") or "")))
-                        if (rate is not None and pd_ and since <= pd_
-                                and pd_ <= today and (not ex or ex <= today)):
+                        if rate is not None and pd_ and pd_ == today:
                             pay_in.append((pd_, tk, rate,
                                            str(ev.get("type_key") or "")))
-                        # upcoming = the com/ex/pay still ahead — the
-                        # 📅 group's item date is the DATA EX
-                        if (rate is not None
-                                and ((ex and ex >= today)
-                                     or (pd_ and pd_ >= today))):
+                        # data-ex TODAY (the TRUE data-ex vocabulary —
+                        # "—" unresolved never claims the day)
+                        if rate is not None and dex and dex == today:
                             upcoming.append((dex, ex, pd_, tk, rate,
                                              str(ev.get("type_key")
                                                 or "")))
@@ -5293,7 +5300,7 @@ class HomeService:
             if ann[:5]:
                 groups.append({
                     "flag": "💰", "title": "Proventos anunciados",
-                    "note": f"desde {_fmt_date(since)}",
+                    "note": "anunciados hoje",
                     "items": [{"code": tk,
                                "value_br": "R$ " + fmt_num(
                                    float(r), decimals=6
@@ -5412,7 +5419,7 @@ class HomeService:
             if pay_in[:5]:
                 groups.append({
                     "flag": "💰", "title": "Últimos proventos",
-                    "note": "dia de pagamento",
+                    "note": "pagamento hoje",
                     # [v2.2.0.2] the user's report ("GRND3 R$ 0,060001"):
                     # the per-share DPA carried SIX decimals of float
                     # artifact — the read is now 2 decimals (4 when the
@@ -5430,7 +5437,7 @@ class HomeService:
             if upcoming[:5]:
                 groups.append({
                     "flag": "📅", "title": "Próximos proventos",
-                    "note": "dia data ex",
+                    "note": "data ex hoje",
                     "items": [{"code": tk,
                                "value_br": _dpa_digest_br(float(r)),
                                "chip": _dpa_chip_for(float(r)),

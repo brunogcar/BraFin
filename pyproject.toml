@@ -1,4 +1,4 @@
-# pyproject.toml — BraFin 1.0.0.0 (the cut: the standalone's own root file)
+# pyproject.toml — BraFin 1.0.0.1
 #
 # The agent repo carried webui/pyproject.toml as an INERT packaging seed
 # (SPINOFF.md §13.2 — "pinned BEFORE the cut, not discovered during it");
@@ -16,7 +16,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "brafin"
-version = "1.0.0.0"
+version = "1.0.0.1"
 description = "BraFin — the Brazilian financial data WebUI (the agent repo's WebUI, spun off)"
 requires-python = ">=3.10"
 dependencies = [
@@ -41,8 +41,12 @@ test = ["pytest"]
 [tool.setuptools]
 include-package-data = true
 
+# [1.0.0.1] minimax P2-12: skills/cvm/calculations + skills/b3/index/
+# modes carry __init__.py files now — find_packages() descends into
+# them, so a wheel would not ship without the CVM calculations engine
+# (BPA/BPP/CF/DRE/DVA). The stale tools* include died with the folder.
 [tool.setuptools.packages.find]
-include = ["webui*", "data_sources*", "skills*", "core*", "tools*"]
+include = ["webui*", "data_sources*", "skills*", "core*"]
 
 [tool.setuptools.package-data]
 webui = ["templates/**/*", "static/**/*", "locales/**/*", "themes/**/*"]

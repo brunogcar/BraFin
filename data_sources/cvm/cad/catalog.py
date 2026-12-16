@@ -10,7 +10,7 @@ CNPJ links to B3 instruments. The primary use case is company resolution:
 ticker → CNPJ → CD_CVM → financial statements.
 
 Source: https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv
-Storage: memory_db/cvm/cad.db
+Storage: database/cvm/cad.db
 """
 
 from __future__ import annotations

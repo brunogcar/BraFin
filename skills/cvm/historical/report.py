@@ -5,7 +5,7 @@
 from __future__ import annotations
 from datetime import datetime
 from typing import Any
-from tools.report_ops.formats import apply_fmt
+from skills._base.formats import apply_fmt
 from skills.cvm._shared_report.tooltips import get_tooltip as _get_shared_tooltip
 from skills.cvm.calculations._registry import resolve_metric
 from skills.cvm.historical.helpers import _months_ago

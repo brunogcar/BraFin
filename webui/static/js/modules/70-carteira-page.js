@@ -4657,7 +4657,10 @@ function initCarteiraPage() {
             else if (r.vol < 0) { volCls = buy ? 'val-neg' : 'val-pos'; }
             else { volCls = ''; }
           } else {
-            volCls = buy ? 'val-pos' : 'val-neg';
+            // [1.0.0.1] 19o — the STRING fallback is PLAIN (the old
+            // branch colored it with the un-inverted positive rule;
+            // the numeric path is the only one that carries a sign)
+            volCls = '';
           }
           return '<tr>' +
             '<td><a class="cart-tk" href="' + esc(r.href ||

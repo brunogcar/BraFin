@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 from datetime import date
 
-from tools.report_ops.formats import apply_fmt
+from skills._base.formats import apply_fmt
 
 
 # ── Staleness warning helper ──────────────────────────────────────────────────

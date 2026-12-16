@@ -37,7 +37,7 @@ MANIFEST = {
         "the existing macros.html sortTable() can sort columns client-side."
     ),
     "source":  "www.dadosdemercado.com.br/agenda-de-dividendos (HTML scrape, no auth)",
-    "storage": "memory_db/ddm/dividends.db",
+    "storage": "database/ddm/dividends.db",
     "modes": {
         "sync_all": {
             "description": (

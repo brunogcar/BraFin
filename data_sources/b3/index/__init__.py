@@ -25,7 +25,7 @@ MANIFEST = {
         "Historical compositions preserved for tracking changes."
     ),
     "source":  "https://sistemaswebb3-listados.b3.com.br/indexProxy",
-    "storage": "memory_db/b3/index.db",
+    "storage": "database/b3/index.db",
     "modes": {
         "sync_index":  {"description": "Sync a single index", "include_in_all": False},
         "sync_all":    {"description": "Sync all active indices", "include_in_all": True},

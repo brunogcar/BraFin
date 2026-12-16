@@ -57,8 +57,10 @@ INVENTORY: dict[str, set[str]] = {
     # [1.0.0.0 THE CUT] the gateway-mount row is GONE with the mount —
     # webui/app.py no longer imports core.gateway_backend.routes (the
     # §4.1 cut line, dropped exactly as planned).
-    # tools — the report formatters, via the seam
-    "tools.report_ops.formats": {"webui.ports"},
+    # [1.0.0.1] THE FORMATS MOVE — tools/ is DELETED; the report
+    # formatters live in the moving-tree side (skills/_base/formats)
+    # and the seam imports them from their new home.
+    "skills._base.formats": {"webui.ports"},
     # data_sources — ported wholesale at the cut
     # [WebUI 2.0.3] + webui.services.historical — the 4 subtab payloads
     # ride webui_payloads now (the every-visit rebuild fix; the same

@@ -6,7 +6,7 @@ Each index has its own page at /indices/{slug} with 2 HTML tables:
   2. Historical monthly (class "normal-table") -- DESC monthly rows with
      month_value / year_acumulado / acumulado_12m
 
-Storage: memory_db/ddm/inflation.db (per-subdomain DB in the DDM base folder)
+Storage: database/ddm/inflation.db (per-subdomain DB in the DDM base folder)
 the bcb/focus pattern of one DB per subdomain).
 
 [Phase 3, Commit 1] Refactored to inherit from `data_sources/ddm/_base/`

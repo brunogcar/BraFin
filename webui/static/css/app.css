@@ -1690,6 +1690,14 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   .home-alert-item.home-alert-has-ex .alert-due {
     font-size: 10px;
   }
+  /* [1.0.0.1] 19g — the amber HOJE chip's own padding rides 0 at the
+     narrow budget (the 0 4px padding pushed a highlighted 15/12/2026
+     past the 36px-min tail and ellipsized to 15/12/2…); the amber
+     tint + weight carry the highlight on their own. */
+  .home-alert-item .alert-ex.alert-today,
+  .home-alert-item .alert-due.alert-today {
+    padding: 0 1px;
+  }
 }
 /* [v2.1.1] The "+N em atraso" overflow line — the card's honest cap
    disclosure (pinned under the scroll wrapper, not scrolling with the

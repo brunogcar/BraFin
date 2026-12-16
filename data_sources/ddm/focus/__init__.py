@@ -14,7 +14,7 @@ indicator.
 
 Data source: www.dadosdemercado.com.br/boletim-focus (HTML scrape,
 CloudFront-protected - fetcher sends full browser headers)
-Storage:     memory_db/ddm/focus.db
+Storage:     database/ddm/focus.db
 
 The route() dispatcher follows the ddm/acoes pattern: lazy-imports each
 mode's module on first dispatch, filters kwargs by the target function's
@@ -41,7 +41,7 @@ MANIFEST = {
         "Thread-safe cache (5-min TTL, Semaphore(5))."
     ),
     "source":  "www.dadosdemercado.com.br/boletim-focus (HTML scrape, browser headers)",
-    "storage": "memory_db/ddm/focus.db",
+    "storage": "database/ddm/focus.db",
     "modes": {
         "sync_all": {
             "description": (

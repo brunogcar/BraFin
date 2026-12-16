@@ -9,7 +9,7 @@ Size: ~87MB ZIP → ~765MB TXT per year
 
 Layout spec: https://www.b3.com.br/data/files/65/50/AD/26/29C8B51095EE46B5790D8AA8/HistoricalQuotations_B3.pdf
 
-Storage: memory_db/b3/cotahist.db
+Storage: database/b3/cotahist.db
 """
 
 from __future__ import annotations
