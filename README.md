@@ -116,6 +116,14 @@ exist, and they are exactly these:
    sync, the engines download from the official public sources (CVM,
    B3, Banco Central) into local SQLite. Nothing syncs on its own
    beyond the startup freshness walk over your local files.
+   [1.0.0.7] The B3 instruments catalog's own story: the legacy
+   `InstrumentsConsolidated` file was **retired by B3** (the download
+   endpoint answers 400 for it since ~2026-11-14 while the trades
+   family still works); the sync now tries the **BDI portal**
+   (arquivos.b3.com.br/bdi — the successor) and, on a fresh install
+   with both down, composes the catalog locally from the synced
+   cotahist (the rows are named `cotahist-compose` in the data — a
+   degraded-but-working day one).
 2. **Live quote lookups — public market-data providers.** While the
    Painel/Carteira are open, the live overlay fetches intraday prices:
    **Yahoo Finance** first (`.SA` symbols; a cookie session bootstrapped
@@ -178,17 +186,21 @@ two doors:
 
 - **REST, `/api/v1`** — while the app runs:
   `curl http://127.0.0.1:8000/api/v1/quote/PETR4`,
+  `/api/v1/company/PETR4/financeiro`,
   `/api/v1/company/PETR4/valuation`, `/api/v1/company/PETR4/proventos`,
-  `/api/v1/macro`, `/api/v1/painel`, `/api/v1/health`. The surface is
+  `/api/v1/macro`, `/api/v1/mercados`, `/api/v1/painel`,
+  `/api/v1/health`. The surface is
   JSON-only, honest-degrading (`status: not_synced` + a sync hint, not
   a 500), and rides the app's own loopback posture. It documents
   itself: the routes are in the OpenAPI schema at `/docs`.
 - **MCP, `python mcp_server.py`** — a stdio Model Context Protocol
-  server exposing the same seven reads as tools (`brafin_quote`,
-  `brafin_company_profile`, `brafin_company_valuation`,
-  `brafin_company_proventos`, `brafin_macro`, `brafin_painel`,
-  `brafin_health`). Register it with Claude / LM Studio / the parent
-  agent repo:
+  server exposing the same builders as tools, [1.0.0.7] the user's
+  own set and naming: the company trio — `financeiro`, `valuation`,
+  `proventos` — plus `quote`, `macro` and `mercados` (no prefix: the
+  server's identity rides the handshake's serverInfo; `health` and
+  `painel` stay the REST door's own surfaces — an MCP client that
+  wants them reads `/api/v1`). Register it with Claude / LM Studio /
+  the parent agent repo:
 
   ```json
   { "command": "python",
@@ -198,14 +210,21 @@ two doors:
 
   Zero new dependencies (a hand-rolled newline-delimited JSON-RPC 2.0
   loop implementing the spec's tools subset) and hermetic to run: the
-  tools answer from the synced local databases. Part two (live-quote
-  tools, write surfaces, auth/paging) rides the roadmap.
+  tools answer from the synced local databases — strictly offline
+  ([1.0.0.7]: even the valuation diagnosis probe keeps the bridge's
+  network self-heal OFF behind both doors; the browser page keeps its
+  own). Both doors share ONE input contract too: the same
+  `webui.validators` ticker rule the WebUI routes pin (the MCP door
+  answers JSON-RPC `-32602` invalid-params where REST answers 422),
+  and the stdout channel is guarded (a builder that prints never
+  corrupts the JSON-RPC stream). Part two (live-quote tools, write
+  surfaces, auth/paging) rides the roadmap.
 
   **Standalone, honest [1.0.0.6]:** a bare `python mcp_server.py`
   WAITS on stdin by design — the "runs but nothing happens" report
   was the protocol working — a TTY-only stderr banner now says so
   (piped clients never see it), and `python mcp_server.py --list-tools`
-  prints the seven tools and exits 0 without touching a DB
+  prints the six tools and exits 0 without touching a DB
   (`--version` and `-h/--help` answer too).
 
 The full contract lives in
@@ -296,9 +315,10 @@ ruff check .                 # the lint truth gate — CI's exact verdict
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (1495 passed / 3 skipped no clone limpo — a suíte
-inteira do testpaths, os 3 skips são os pins §16 DB-gated; com os
-DBs: 1498/0). The suite is also
+fresh clone (**1170 passed / 2 skipped** — `python -m pytest -q` from
+the repo root on the 1.0.0.7 tree; the 2 skips are the environment-
+dependent §16 pins — DB-gated reads that need real synced DBs). The
+suite is also
 **portable**: the path pins answer each platform's own truth (the
 Windows run is as green as the POSIX one), the fixtures are
 clock-relative (no fixed calendar dates), and the root guard purges

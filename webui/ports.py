@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from core.atomic_write import atomic_write
 from core.config import cfg
+from core.version import __version__ as BRAFIN_VERSION
 from skills._base.formats import (
     apply_fmt,
     excel_format,

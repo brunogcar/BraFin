@@ -10,7 +10,7 @@ a slim, pinned attribute surface, NO agent fields, NO PLANNER_MODEL.
 
 [1.0.0.1 THE NAME IS THE PRODUCT'S OWN] the data-root attribute is
 ``cfg.database_root`` (the user's ask — the agent heritage name
-``memory_root`` died with the rename): read from the ``DATABASE_ROOT``
+the agent-era name died with the rename): read from the ``DATABASE_ROOT``
 env var (.env), defaulting to BraFin's ``<repo>/database``. A RELATIVE
 value is absolutized against the repo root HERE — the one place — so the
 launcher's normalization can never be undone by this module's own second
@@ -31,6 +31,7 @@ parent's parent).
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -64,13 +65,35 @@ class Config:
     def __init__(self) -> None:
         self.repo_root = _REPO_ROOT
         # database_root: the product's OWN name ([1.0.0.1] — the agent's
-        # memory_root heritage is gone). The DEFAULT is BraFin's
+        # agent-era heritage is gone). The DEFAULT is BraFin's
         # database/ (§5's rename); a relative DATABASE_ROOT value is
         # absolutized against the repo root. WEBUI_DATA_ROOT (the .env
         # knob) still beats this through the ONE resolver chain —
         # data_sources/_base/catalog.resolve_data_root().
         _db = os.environ.get("DATABASE_ROOT", "").strip()
         self.database_root = _absolutize(_db) if _db else _REPO_ROOT / "database"
+        # [1.0.0.7] deepseek's P3 — an OUTSIDE-the-repo data root (the
+        # agent-heritage machine's .env leftover) is the #1 silent-DB-
+        # fork risk: the app reads a foreign tree while the user points
+        # at the repo's own. One stderr warning names it (the default
+        # and any repo-inside value stay silent).
+        if _db and not (self._inside_repo(self.database_root)):
+            print(
+                f"[core.config] DATABASE_ROOT={self.database_root} — "
+                f"a data root OUTSIDE the repo ({_REPO_ROOT}); the app "
+                f"reads THAT tree (databases, settings, portfolio). "
+                f"If this is an agent-era .env leftover, remove the "
+                f"DATABASE_ROOT line from {_ENV_FILE}.",
+                file=sys.stderr,
+            )
+
+    @staticmethod
+    def _inside_repo(p: Path) -> bool:
+        try:
+            p.resolve().relative_to(_REPO_ROOT)
+            return True
+        except ValueError:
+            return False
 
     # The old config's .get() surface — kept because callers may treat
     # cfg as a mapping-ish read (defaults answered, never raises).

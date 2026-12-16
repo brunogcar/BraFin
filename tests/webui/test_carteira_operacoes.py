@@ -133,7 +133,7 @@ Líquido para 13/02/2026 27.890,44 C
 @pytest.fixture()
 def nota_svc(tmp_path, monkeypatch):
     from core.config import cfg
-    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: cfg.memory_root → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
+    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: the agent-era root attribute → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     monkeypatch.setattr(pfmod, "_quotes_for",
                         lambda tickers: {"status": "ok", "session_date":

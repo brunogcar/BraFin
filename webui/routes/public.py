@@ -57,6 +57,14 @@ def company_profile(ticker: Ticker):
     return JSONResponse(public_api.company_profile_payload(ticker))
 
 
+@router.get("/company/{ticker}/financeiro",
+            summary="The company's financial statements overview")
+def company_financeiro(ticker: Ticker):
+    # [1.0.0.7] the company trio the user named — financeiro / valuation
+    # / proventos — one REST route per tab of the company page.
+    return JSONResponse(public_api.financeiro_payload(ticker))
+
+
 @router.get("/company/{ticker}/valuation",
             summary="The full valuation ratios snapshot (all metrics)")
 def company_valuation(ticker: Ticker):
@@ -72,6 +80,15 @@ def company_proventos(ticker: Ticker):
 @router.get("/macro", summary="The macro digest (SGS/Focus-backed KPIs)")
 def macro():
     return JSONResponse(public_api.macro_payload())
+
+
+@router.get("/mercados",
+            summary="The market overview (synced B3 indices + cross-walk)")
+def mercados():
+    # [1.0.0.7] the user's ask: "besides macro we should have mercados
+    # as well" — the macro digest covers Selic/IPCA/câmbio, this covers
+    # the índices surface. The MCP door grew the twin tool this round.
+    return JSONResponse(public_api.mercados_payload())
 
 
 @router.get("/painel", summary="The Painel digest + today's KPI row")

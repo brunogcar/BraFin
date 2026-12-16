@@ -130,11 +130,11 @@ _CGVN_FILINGS = [
 ]
 
 
-# [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: cfg.memory_root → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
+# [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: the agent-era root attribute → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
 @pytest.fixture()
 def database_root(tmp_path, monkeypatch):
     """Isolated database_root (the v123/v124 recipe) with synthetic
-    ipe.db + cgvn.db + bridge.db — never touches the real memory_db."""
+    ipe.db + cgvn.db + bridge.db — never touches the real database/ tree."""
     from core.config import cfg
     cvm = tmp_path / "cvm"
     cvm.mkdir(parents=True)

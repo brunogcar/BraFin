@@ -120,7 +120,7 @@ def resolve_data_root() -> tuple[Path, str]:
       2. ``core.config.cfg.database_root`` (canonical — set via the
          ``DATABASE_ROOT`` env var in .env, absolutized against the repo
          root when relative; defaults to ``<repo>/database`` — the
-         product's own name, [1.0.0.1] the agent ``memory_root``
+         product's own name, [1.0.0.1] the agent-era root attribute
          heritage renamed).
       3. ``cwd / "database"`` (fallback when ``core.config`` can't be
          imported — e.g. standalone scripts without the package on

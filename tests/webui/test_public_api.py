@@ -12,6 +12,7 @@ behaviors — the tests exercise the degrade paths instead).
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
@@ -48,11 +49,36 @@ def test_health_answers_the_machine_state(client):
     data = res.json()
     assert data["status"] == "ok"
     assert data["app"] == "BraFin"
-    assert data["version"] == "1.0.0.6"
+    assert data["version"] == "1.0.0.7"     # [1.0.0.7] core/version.py — the one stamp
     assert isinstance(data["data_root"], str) and data["data_root"]
     db = data["database"]
     assert db["status"] in ("ok", "warn", "fail")
     assert set(db["summary"]) == {"ok", "warn", "fail", "total"}
+
+
+def test_health_says_error_when_the_root_cannot_resolve(monkeypatch):
+    """[1.0.0.7] deepseek's P2 — the payload's own body must not lie:
+    a data root that cannot resolve answers status "error" (the old
+    shape said "ok" while carrying data_root_error — a machine
+    consumer would read healthy off the status field alone).
+
+    Pinned at the BUILDER (not through the route): the app's own
+    middleware reads settings through the same root chain on every
+    request, so a root-resolver patch breaks the whole app — the
+    route itself is a one-line pass-through (pinned by the happy path
+    above); the honest-status contract is the payload's own."""
+    import data_sources._base.catalog as catalog
+
+    def _boom():
+        raise RuntimeError("root gone")
+
+    monkeypatch.setattr(catalog, "resolve_data_root", _boom)
+    from webui.services import public_api as papi
+    data = papi.health_payload()
+    assert data["status"] == "error"
+    assert data["data_root"] is None
+    assert "root gone" in data["data_root_error"]
+    assert data["app"] == "BraFin"      # the identity survives the degrade
 
 
 def test_the_v1_surface_is_documented_in_the_openapi(client):
@@ -63,9 +89,10 @@ def test_the_v1_surface_is_documented_in_the_openapi(client):
     paths = res.json()["paths"]
     for path in ("/api/v1/health", "/api/v1/quote/{ticker}",
                 "/api/v1/company/{ticker}",
+                "/api/v1/company/{ticker}/financeiro",
                 "/api/v1/company/{ticker}/valuation",
                 "/api/v1/company/{ticker}/proventos",
-                "/api/v1/macro", "/api/v1/painel"):
+                "/api/v1/macro", "/api/v1/mercados", "/api/v1/painel"):
         assert path in paths, path
 
 
@@ -146,6 +173,41 @@ def test_valuation_rides_the_engines_own_error_vocabulary(
     assert "Price unavailable" in data["ratios"]["error"]
 
 
+def test_the_valuation_door_stays_offline(monkeypatch):
+    """[1.0.0.7] openai's P2 — the casca's LOCAL-DATA-ONLY contract was
+    contradicted by the mode's diagnosis probe (resolve_company with
+    auto_sync=True: the bridge's one-shot network self-heal could fire
+    from an API/MCP read). The door passes offline=True — the probe's
+    auto_sync rides OFF (the browser page keeps its own self-heal).
+
+    The probe only runs when the PRICE resolves, the financials don't,
+    AND a DFP connection is openable — the snapshot is patched to a
+    synthetic price and connect_dfp to a dummy so the empty root takes
+    exactly that branch (fin_status != ok → the diag → resolve_company)."""
+    import skills.cvm.valuation.modes.ratios as rmod
+    monkeypatch.setattr(
+        rmod, "resolve_snapshot",
+        lambda tk: {"ticker": tk, "price": 34.5, "price_date": "2026-12-16",
+                    "price_source": "cotahist", "shares": 1e9,
+                    "market_cap": 34.5e9, "enterprise_value": 30e9})
+    import data_sources.cvm._db as cvmdb
+    monkeypatch.setattr(cvmdb, "connect_dfp", lambda **kw: object())
+    seen: list = []
+    import data_sources.cvm._bridge as bridge
+
+    def _recorder(conn, query, auto_sync=True):
+        seen.append(auto_sync)
+        return [], ""
+
+    monkeypatch.setattr(bridge, "resolve_company", _recorder)
+    import webui.services.public_api as papi
+    out = papi.valuation_payload("PETR4")
+    assert out.get("ticker") == "PETR4"
+    # the probe ran (the price-only branch) and answered offline —
+    # auto_sync False, never the network heal.
+    assert seen and seen[-1] is False
+
+
 def test_proventos_answers_the_honest_no_data(client):
     """The agenda door: an unsynced dividends tree answers `no_data`
     with a zero count and an empty list — the casca's LOCAL-ONLY read
@@ -159,7 +221,7 @@ def test_proventos_answers_the_honest_no_data(client):
     assert data["events"] == []
 
 
-# ── macro / painel ────────────────────────────────────────────────────────────
+# ── macro / mercados / painel ────────────────────────────────────────────────────
 
 def test_macro_carries_the_sync_hint(client):
     """The macro door: an unsynced SGS tree answers the service's own
@@ -169,6 +231,30 @@ def test_macro_carries_the_sync_hint(client):
     data = res.json()
     assert "_error" in data
     assert "sgs" in data["_error"].lower()
+
+
+def test_mercados_carries_the_sync_hint(client):
+    """[1.0.0.7] The user's ask — "besides macro we should have
+    mercados as well": the market-overview door (the synced B3 indices
+    cross-walk). An unsynced index tree answers the service's own
+    degrade — machine-readable, never a 500."""
+    res = client.get("/api/v1/mercados")
+    assert res.status_code == 200
+    data = res.json()
+    assert ("_error" in data) or ("status" in data)
+
+
+def test_financeiro_answers_the_honest_degrade(client, monkeypatch):
+    """[1.0.0.7] The company trio's financeiro door: the Financeiro
+    tab's own overview payload, degrading honestly on an empty root
+    (never a 500) — the same builder the MCP `financeiro` tool serves."""
+    _no_net(monkeypatch)
+    res = client.get("/api/v1/company/PETR4/financeiro")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["ticker"] == "PETR4"
+    # the payload's own degrade vocabulary rides through untouched
+    assert isinstance(data, dict) and len(data) >= 1
 
 
 def test_painel_serves_the_digest(client, monkeypatch):

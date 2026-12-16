@@ -67,7 +67,7 @@ CREATE TABLE sync_state (
 
 ### Layout
 
-- `memory_root` is read from `core.config.cfg.memory_root` when available
+- the agent-era root attribute is read from `core.config.cfg.database_root` when available
   (mirrors `bcb/sgs/catalog.bcb_data_dir` + `ddm/inflation`).
 - Fallback: `memory_db/ddm/` relative to cwd.
 - `ensure_schema()` is idempotent — runs `CREATE TABLE IF NOT EXISTS` +

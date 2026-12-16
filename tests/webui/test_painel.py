@@ -458,10 +458,14 @@ def test_the_first_run_seed_is_the_minimal_grid(tmp_path, monkeypatch):
     """[1.0.0.6] THE USER'S FIRST-RUN SPEC (the fresh-machine report:
     "you added almost every single widget there — reduce to just a few
     important ones"): a fresh grid seeds EXACTLY 2 macro KPIs (IBOV ·
-    USD/BRL), 3 ticker cards (BOVA11 · SMAL11 · IVVB11), 2 rankings
-    (Maiores Altas · Maiores Baixas) and ONE alert widget — 📊
-    Indicadores macro at its 3×3 default. The other ~40 widgets stay
-    one click away in the ⚙️ box (the catalog rides the payload).
+    USD/BRL), 4 ticker cards, 2 rankings (Maiores Altas · Maiores
+    Baixas) and ONE alert widget — 📊 Indicadores macro at its 3×3
+    default. The other ~40 widgets stay one click away in the ⚙️ box
+    (the catalog rides the payload).
+
+    [1.0.0.7] the ticker cards are the user's own four — IVVB11 kept,
+    BOVA11/SMAL11 traded for PETR4/NVDC34/MXRF11 ("better initial
+    examples": one share, one BDR unit, one FII and one ETF).
 
     The seed reads the three settings lists through the singleton, so
     the pin rides the file's own isolation discipline
@@ -472,7 +476,7 @@ def test_the_first_run_seed_is_the_minimal_grid(tmp_path, monkeypatch):
     seed = _seed_layout()
     assert [e["id"] for e in seed] == [
         "macro:ibov", "macro:usd_brl",
-        "ticker:BOVA11", "ticker:SMAL11", "ticker:IVVB11",
+        "ticker:IVVB11", "ticker:PETR4", "ticker:NVDC34", "ticker:MXRF11",
         "ranking:altas", "ranking:baixas",
         "alert:macro",
     ]

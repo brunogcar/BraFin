@@ -11,7 +11,7 @@ LM Studio, Hermes-style agents. Part one's shape:
     tools/list / tools/call (+ the empty lists Claude probes with:
     prompts/list, resources/list, resources/templates/list,
     logging/setLevel);
-  - seven tools, all read-only, all local data (webui/services/
+  - six tools, all read-only, all local data (webui/services/
     public_api.py — the ONE builder set both doors share);
   - ZERO new dependencies: the loop is stdlib json/sys only (the
     agent repo's MCP stack was a deliberate SPINOFF §13.2 omission;
@@ -40,7 +40,7 @@ contract (stdout stays JSON-RPC only):
   - a TTY-only stderr banner (a real MCP client pipes stdin — never
     a terminal — so clients never see it; a human at the prompt now
     reads what the server is waiting FOR, in the first second);
-  - `--list-tools` — the 7 tools on stdout, then exit 0 (no DB touched:
+  - `--list-tools` — the 6 tools on stdout, then exit 0 (no DB touched:
     the engines stay asleep); `-h/--help` prints the usage.
 
 Tool errors answer `isError: true` results (the spec's tool-error
@@ -50,6 +50,7 @@ protocol's own vocabulary, never a stack trace.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -60,22 +61,32 @@ _REPO_ROOT = str(Path(__file__).resolve().parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+# [1.0.0.7] ONE ticker rule for BOTH doors — the same webui.validators
+# definition the REST boundary pins (openai's P2). Importing it here is
+# deliberately cheap (webui/__init__ is a docstring; the module is pure
+# `re`) — the heavy webui.services chain stays lazy inside _payload.
+from webui.validators import TICKER_PATTERN as _TICKER_PATTERN
+from webui.validators import TICKER_RE as _TICKER_RE
+
 # The protocol versions this server speaks (echo the client's own when
 # it asks for one of these; otherwise answer the latest we support).
 _SUPPORTED_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 _LATEST_PROTOCOL = "2025-06-18"
 
 _TOOLS = [
+    # [1.0.0.7] THE TOOL SET, the user's own naming: "do we really need
+    # to name them all brafin_?" — no prefix (the server's own identity
+    # rides serverInfo; a client's tool list is already namespaced by
+    # the server). The company trio the user asked for — financeiro /
+    # valuation / proventos — plus quote, macro and the new mercados
+    # ("besides macro we should have mercados as well"). brafin_health
+    # and brafin_painel are gone (the user: "i dont see the relevance";
+    # /api/v1/health and /api/v1/painel stay the REST door's own
+    # surface), and brafin_company_profile folds away — financeiro is
+    # the company door now. Carteira stays out by design (read-only
+    # casca; the user: "for now carteira stays out as well").
     {
-        "name": "brafin_health",
-        "description": "BraFin's machine state: version, the resolved "
-                       "data root, and the database inventory verdict "
-                       "(which synced source trees are present/missing).",
-        "inputSchema": {"type": "object", "properties": {},
-                        "additionalProperties": False},
-    },
-    {
-        "name": "brafin_quote",
+        "name": "quote",
         "description": "Last SYNCED close for one B3 ticker (the "
                        "cotahist session's own truth — source named; "
                        "variation, volume, day range).",
@@ -83,29 +94,31 @@ _TOOLS = [
             "type": "object",
             "properties": {
                 "ticker": {"type": "string",
-                           "description": "B3 ticker (PETR4)"},
+                           "description": "B3 ticker (PETR4)",
+                           "pattern": _TICKER_PATTERN},
             },
             "required": ["ticker"],
             "additionalProperties": False,
         },
     },
     {
-        "name": "brafin_company_profile",
-        "description": "One company's identity + the ONE market "
-                       "snapshot: name/sector/CNPJ/ISIN, last close, "
-                       "market cap, enterprise value, class prices.",
+        "name": "financeiro",
+        "description": "One company's financial statements: the "
+                       "Financeiro tab's own overview — TTM tables, the "
+                       "latest DRE periods, margins.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "ticker": {"type": "string",
-                           "description": "B3 ticker (PETR4)"},
+                           "description": "B3 ticker (PETR4)",
+                           "pattern": _TICKER_PATTERN},
             },
             "required": ["ticker"],
             "additionalProperties": False,
         },
     },
     {
-        "name": "brafin_company_valuation",
+        "name": "valuation",
         "description": "The full valuation ratios snapshot for one "
                        "company: P/L, P/VPA, EV/EBITDA, dividend yield, "
                        "ROE/ROA/ROIC, all 37 registry metrics, the "
@@ -114,14 +127,15 @@ _TOOLS = [
             "type": "object",
             "properties": {
                 "ticker": {"type": "string",
-                           "description": "B3 ticker (PETR4)"},
+                           "description": "B3 ticker (PETR4)",
+                           "pattern": _TICKER_PATTERN},
             },
             "required": ["ticker"],
             "additionalProperties": False,
         },
     },
     {
-        "name": "brafin_company_proventos",
+        "name": "proventos",
         "description": "The canonical proventos agenda for one ticker: "
                        "data-com/data-ex/pagamento, split-adjusted "
                        "rates, JCP gross/net basis.",
@@ -129,30 +143,36 @@ _TOOLS = [
             "type": "object",
             "properties": {
                 "ticker": {"type": "string",
-                           "description": "B3 ticker (PETR4)"},
+                           "description": "B3 ticker (PETR4)",
+                           "pattern": _TICKER_PATTERN},
             },
             "required": ["ticker"],
             "additionalProperties": False,
         },
     },
     {
-        "name": "brafin_macro",
+        "name": "macro",
         "description": "The macro digest: SGS/Focus-backed KPIs "
                        "(CDI, Selic, IPCA, câmbio) with their series.",
         "inputSchema": {"type": "object", "properties": {},
                         "additionalProperties": False},
     },
     {
-        "name": "brafin_painel",
-        "description": "The Painel digest: today's announced/paid/ex "
-                       "proventos, insider clusters, corporate events, "
-                       "the day's movers — plus the KPI row.",
+        "name": "mercados",
+        "description": "The market overview: the synced B3 indices "
+                       "side by side (levels, KPIs, the cross-index "
+                       "presence walk).",
         "inputSchema": {"type": "object", "properties": {},
-                        "additionalProperties": False,
-                        },
+                        "additionalProperties": False},
     },
 ]
 _TOOL_NAMES = {t["name"] for t in _TOOLS}
+
+# [1.0.0.7] the SAME ticker rule the REST door pins at its boundary —
+# ONE definition for both doors (openai's P2: the two doors shared the
+# builders but not the input contract; a malformed symbol reached the
+# engines through MCP while REST answered 422). TICKER_RE rides the
+# module import above (pure `re` — no webui.services cost).
 
 
 def _payload(tool: str, arguments: dict) -> dict:
@@ -160,21 +180,18 @@ def _payload(tool: str, arguments: dict) -> dict:
     with no DBs and no webui import cost; a tools/call is where the
     engines wake up)."""
     from webui.services import public_api as papi
-    if tool == "brafin_health":
-        return papi.health_payload()
-    if tool == "brafin_quote":
+    if tool == "quote":
         return papi.quote_payload(str(arguments.get("ticker", "")))
-    if tool == "brafin_company_profile":
-        return papi.company_profile_payload(
-            str(arguments.get("ticker", "")))
-    if tool == "brafin_company_valuation":
+    if tool == "financeiro":
+        return papi.financeiro_payload(str(arguments.get("ticker", "")))
+    if tool == "valuation":
         return papi.valuation_payload(str(arguments.get("ticker", "")))
-    if tool == "brafin_company_proventos":
+    if tool == "proventos":
         return papi.proventos_payload(str(arguments.get("ticker", "")))
-    if tool == "brafin_macro":
+    if tool == "macro":
         return papi.macro_payload()
-    if tool == "brafin_painel":
-        return papi.painel_payload()
+    if tool == "mercados":
+        return papi.mercados_payload()
     raise KeyError(tool)
 
 
@@ -238,8 +255,25 @@ def handle(msg: dict) -> dict | None:
             if not tk or not isinstance(tk, str):
                 return _err(msg_id, -32602,
                             "Invalid params: missing required 'ticker'")
+            # [1.0.0.7] the boundary twin of the REST door's 422 — the
+            # SAME webui.validators rule, answered as the protocol's own
+            # invalid-params code (a malformed symbol never reaches an
+            # engine or a SQL string through this door either).
+            if _TICKER_RE.match(tk) is None:
+                return _err(
+                    msg_id, -32602,
+                    f"Invalid params: ticker {tk!r} is not a B3 symbol "
+                    f"(expected e.g. PETR4 / BOVA11 / NVDC34)")
         try:
-            return _ok(msg_id, _text_result(_payload(str(name), args)))
+            # [1.0.0.7] STDOUT IS THE PROTOCOL — deepseek's P2: any
+            # builder (or an engine it wakes) that print()s to stdout
+            # would corrupt the line-delimited JSON-RPC stream a strict
+            # client parses. Every tools/call executes with stdout
+            # redirected to stderr; the response itself is written by
+            # serve() AFTER this guard closes, to the real stdout.
+            with contextlib.redirect_stdout(sys.stderr):
+                result = _payload(str(name), args)
+            return _ok(msg_id, _text_result(result))
         except Exception as e:        # the spec's isError channel
             return _ok(msg_id, {
                 "content": [{"type": "text",
@@ -268,11 +302,11 @@ def _tool_schema_required(name: str) -> set:
 
 
 def _version() -> str:
-    try:
-        from webui.services.public_api import BRAFIN_VERSION
-        return BRAFIN_VERSION
-    except Exception:
-        return "0.0.0-dev"
+    # [1.0.0.7] the ONE stamp — core/version.py (the reviews' drift
+    # finding: no second hard-coded copy; the agreement test pins it
+    # against pyproject and the REST door's builder).
+    from core.version import __version__
+    return __version__
 
 
 def serve() -> None:
@@ -301,7 +335,7 @@ _USAGE = """BraFin MCP server (stdio, JSON-RPC 2.0 — one line per message).
                                     MCP stdio transport — an MCP client
                                     drives it: Claude, LM Studio, the
                                     parent agent repo)
-  python mcp_server.py --list-tools   the 7 brafin_* tools, then exit
+  python mcp_server.py --list-tools   the 6 tools, then exit
   python mcp_server.py --version      the version the handshake answers
 
 A bare run in a TERMINAL prints a one-screen banner to stderr (what

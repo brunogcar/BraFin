@@ -27,28 +27,28 @@ HTML, CVM downloads ZIPs, B3 downloads daily files, BCB queries the SGS API.
 
 ### `data_dir(domain: str) -> Path`
 
-Returns `memory_db/<domain>/` (via `cfg.memory_root`, which reads the
-`MEMORY_ROOT` env var — defaults to `<agent_root>/memory_db`). Creates the
+Returns `database/<domain>/` (via `cfg.database_root`, which reads the
+the agent-era `MEMORY_ROOT` env var (gone in BraFin — see below)). Creates the
 directory if missing (idempotent — safe to call on every read or write path).
 
 Resolution chain (unified across all 4 domains as of Phase 4 C4):
 
-1. `core.config.cfg.memory_root / <domain>` — canonical, always set in
+1. `core.config.cfg.database_root / <domain>` — canonical, always set in
    production (the `MEMORY_ROOT` env var defaults to
-   `<agent_root>/memory_db` via `core/config_backend/paths.py:38`).
+   `<data root>` via `core/config_backend/paths.py:38`).
 2. `cwd / "memory_db" / <domain>` — fallback for standalone scripts that
    can't import `core.config` (rare; mostly hypothetical).
 
 ```python
 from data_sources._base import data_dir
-p = data_dir("cvm")    # → memory_db/cvm/
+p = data_dir("cvm")    # → database/cvm/
 ```
 
 > **[Phase 4 C4 bugfix]** Previously `data_dir()` consulted a
 > `MEMORY_DB_ROOT` env var that was never set anywhere in the repo —
-> meaning tests that patched `cfg.memory_root = tmp_path` (the standard
+> meaning tests that patched `cfg.database_root = tmp_path` (the standard
 > test pattern) were silently ignored by `_base.data_dir()`. Now it
-> consults `cfg.memory_root` (the same source every domain already uses),
+> consults `cfg.database_root` (the same source every domain already uses),
 > so the resolution chain is unified across DDM / BCB / B3 / CVM / cache.
 
 ### `db_path(domain: str, filename: str) -> Path`
@@ -57,7 +57,7 @@ Returns `data_dir(domain) / filename`. Convenience wrapper.
 
 ```python
 from data_sources._base import db_path
-p = db_path("sgs", "sgs.db")    # → memory_db/bcb/sgs.db
+p = db_path("sgs", "sgs.db")    # → database/bcb/sgs.db
 ```
 
 ### `connect(path: Path, source_name: str, read_only: bool = True) -> sqlite3.Connection`
@@ -112,11 +112,11 @@ the cross-domain engine cache (`data_sources/_cache.py`). Each domain's
   open part still delegates to `_base.connect`.
 - The `b3/dividends/catalog.py:db_path()` had a latent bug (fell back to
   `Path.cwd() / "b3"` instead of `Path.cwd() / "memory_db" / "b3"` when
-  `cfg.memory_root` was missing). Migration to `_base.data_dir("b3")`
+  `cfg.database_root` was missing). Migration to `_base.data_dir("b3")`
   fixes this — consistent fallback matching cotahist/api/index. No
-  test caught it because tests always set `cfg.memory_root`.
+  test caught it because tests always set `cfg.database_root`.
 - The `cvm_db_path()` 5-level walk-up fallback (dead code —
-  `cfg.memory_root` is always set in production) is dropped.
+  `cfg.database_root` is always set in production) is dropped.
 
 **Loc delta:** ~-110 LOC across the 10 source files (smaller than the
 investigation's -276 estimate because each wrapper retains an expanded
@@ -132,4 +132,4 @@ docstring annotating the migration + the bugfixes).
 
 ---
 
-*Last updated: 2026-09-15 (Phase 4 C1 — initial creation; Phase 4 C4 — adopted by all 4 domains + cache; `MEMORY_DB_ROOT` env var dropped in favor of `cfg.memory_root`).*
+*Last updated: 2026-09-15 (Phase 4 C1 — initial creation; Phase 4 C4 — adopted by all 4 domains + cache; `MEMORY_DB_ROOT` env var dropped in favor of `cfg.database_root`).*

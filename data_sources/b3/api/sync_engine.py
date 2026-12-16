@@ -127,6 +127,13 @@ def sync(
         # ── Step 1: Get the download token ────────────────────────────────
         # B3 publishes trade data with a delay — today's data is usually
         # not available until the next business day. Try up to 7 days back.
+        # [1.0.0.7] FOR INSTRUMENTS the legacy file itself is GONE (B3
+        # retired InstrumentsConsolidated from this endpoint around
+        # 2026-11-14 — verified live: HTTP 400 for every date while
+        # TradeInformationConsolidated still answers tokens), so the
+        # no-token exits below hand instruments over to the rescue: the
+        # BDI successor first, the cotahist compose for a fresh install
+        # (see data_sources/b3/api/instruments_bdi.py).
         token = None
         actual_date = date_str
 
@@ -137,6 +144,10 @@ def sync(
 
             if _user_specified_date:
                 # User specified a date — don't fall back.
+                if table == "instruments":
+                    res = _instruments_rescue(conn, actual_date)
+                    if res is not None:
+                        return res
                 return {"status": "no_data", "table": table, "date": actual_date,
                         "error": f"B3 API returned no data for {actual_date}. "
                                  f"Market may be closed or data not yet published."}
@@ -146,6 +157,10 @@ def sync(
             actual_date = dt.strftime("%Y-%m-%d")
             _progress(f"[b3_sync] No data for {date_str}, trying {actual_date}")
             if actual_date < (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d"):
+                if table == "instruments":
+                    res = _instruments_rescue(conn, actual_date)
+                    if res is not None:
+                        return res
                 return {"status": "no_data", "table": table, "date": date_str,
                         "error": "No data from B3 API for any date tried (today + 7 days back)."}
 
@@ -211,123 +226,177 @@ def sync(
 
         _progress(f"[b3_sync] CSV parsed: {len(rows):,} rows, {len(columns)} columns, status={file_status or 'N/A'} ({elapsed_download:.1f}s download)")
 
-        # ── Create/update schema + insert all rows ────────────────────────
-        # [v2 fix] ensure_schema now handles schema migration (adds missing
-        # columns via ALTER TABLE ADD COLUMN). This fixes the "no such column"
-        # error when upgrading from the old 4-column JSON API schema.
-        ensure_schema(conn, table, columns)
-        db_table = B3_TABLES[table]["table"]
-
-        # Delete old data for this date (full refresh).
-        # [v2 fix] Commit the DELETE before the INSERT to avoid "cannot start
-        # a transaction within a transaction" — sqlite3 Python opens an
-        # implicit transaction on the DELETE, and conn.execute("BEGIN")
-        # would conflict with it. Instead, just do DELETE + INSERT + COMMIT.
-        # [v2.2.1.1] FULL-SNAPSHOT TABLES DELETE EVERYTHING — the B3
-        # instruments CSV is the WHOLE catalog each day (never a per-date
-        # delta), so the old date-keyed DELETE (`WHERE RptDt LIKE …` — the
-        # file carries no RptDt, and the first-column fallback matched
-        # nothing) left every previous day's rows standing: each daily
-        # sync INSERTED the full ~169K rows again and the same instrument
-        # read 2×, 3× … on every Extra surface (the user's report:
-        # "some of the data seems doubled"). A full-table DELETE + the
-        # whole-file INSERT is the honest replace for a snapshot file;
-        # the RptDt-keyed append tables (trades / after_hours /
-        # derivatives) keep the per-date refresh.
-        # [v2.2.1.2] THE ATOMIC REPLACE (deepseek #3 / openai — the old
-        # flow committed the DELETE and the INSERT SEPARATELY, so a
-        # reader between the two commits saw an EMPTY catalog and an
-        # insert failure left it empty for good): the full-snapshot
-        # replace now requires the file to be FINAL and non-empty
-        # first, then DELETE + INSERT land in ONE transaction (sqlite3's
-        # implicit transaction spans both statements — the separate
-        # middle commit is simply GONE) with a rollback on any failure.
-        if B3_TABLES[table].get("full_snapshot"):
-            if file_status != "Final" or not rows:
-                _progress(
-                    f"[b3_sync] Keeping previous {table} snapshot — the "
-                    f"file is not a Final one (status="
-                    f"{file_status or 'N/A'}, rows={len(rows)}).")
-                existing = conn.execute(
-                    "SELECT * FROM sync_state WHERE table_name=? AND date=?",
-                    (table, actual_date),
-                ).fetchone()
-                return {
-                    "status": "skipped_partial",
-                    "table": table, "date": actual_date,
-                    "rows": (existing["row_count"] if existing else 0),
-                    "message": ("A full-snapshot table only replaces on a "
-                                "Final non-empty file — previous snapshot "
-                                "preserved."),
-                }
-            conn.execute(f"DELETE FROM {db_table}")
-        else:
-            date_col = "RptDt" if "RptDt" in columns else columns[0]
-            conn.execute(f"DELETE FROM {db_table} WHERE {date_col} LIKE ?", (f"%{actual_date}%",))
-
-        # Bulk insert in the SAME transaction as the DELETE above (the
-        # [v2.2.1.2] atomic replace — one commit for both).
-        col_str = ", ".join(columns) + ", _ingested_at"
-        placeholders = ", ".join(["?"] * (len(columns) + 1))
-        insert_sql = f"INSERT INTO {db_table} ({col_str}) VALUES ({placeholders})"
-
-        now = datetime.now().isoformat()
-        n_cols = len(columns)
-        batch = []
-        for row in rows:
-            # Pad/truncate to match column count
-            vals = list(row) + [""] * (n_cols - len(row))
-            vals = vals[:n_cols] + [now]
-            batch.append(tuple(vals))
-
-        t_insert = time.time()
-        try:
-            conn.executemany(insert_sql, batch)
-            conn.commit()
-        except Exception as exc:
-            # the atomic replace's rollback — a failed INSERT never
-            # leaves the post-DELETE/pre-INSERT state standing.
-            try:
-                conn.rollback()
-            except Exception:
-                pass
-            return {"status": "error", "table": table,
-                    "date": actual_date,
-                    "error": f"Insert failed after delete — rolled back: {exc}"}
-        elapsed_insert = time.time() - t_insert
-
-        total_rows = len(batch)
-
-        # ── Record sync state ──────────────────────────────────────────────
-        synced_at = datetime.now().isoformat()
-        conn.execute(
-            "INSERT OR REPLACE INTO sync_state "
-            "(table_name, date, synced_at, row_count, page_count, last_page) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (table, actual_date, synced_at, total_rows, 1, 1),
-        )
-        conn.commit()
-
-        elapsed_total = time.time() - t0
-        _progress(f"[b3_sync] Done: {total_rows:,} rows in {elapsed_total:.1f}s "
-                  f"(download {elapsed_download:.1f}s + insert {elapsed_insert:.1f}s)")
-
-        return {
-            "status": "ok",
-            "table": table,
-            "date": actual_date,
-            "rows": total_rows,
-            "columns": len(columns),
-            "synced_at": synced_at,
-            "elapsed_s": round(elapsed_total, 1),
-            "download_s": round(elapsed_download, 1),
-            "insert_s": round(elapsed_insert, 1),
-        }
+        return _upsert_table(conn, table, columns, rows, actual_date,
+                              file_status)
 
     except Exception as e:
         return {"status": "error", "table": table, "date": date_str, "error": str(e)}
     finally:
         conn.close()
+
+
+# ── [1.0.0.7] the shared insert path + the instruments rescue ───────────────
+
+def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
+                  rows: list[list[str]], actual_date: str,
+                  file_status: str = "Final") -> dict:
+    """[1.0.0.7] The shared create-schema + replace/append + sync_state
+    path — extracted verbatim from sync()'s CSV flow so the BDI
+    instruments route lands through the SAME machinery (the atomic
+    full-snapshot replace, the per-date refresh for the append tables,
+    the honest row_count state). ``file_status`` is the CSV's own
+    Status-do-Arquivo line; the BDI route passes the default "Final"
+    (a BDI page IS the published snapshot)."""
+    # [v2 fix] ensure_schema now handles schema migration (adds missing
+    # columns via ALTER TABLE ADD COLUMN). This fixes the "no such column"
+    # error when upgrading from the old 4-column JSON API schema.
+    ensure_schema(conn, table, columns)
+    db_table = B3_TABLES[table]["table"]
+
+    # [v2.2.1.1] FULL-SNAPSHOT TABLES DELETE EVERYTHING — the B3
+    # instruments CSV is the WHOLE catalog each day (never a per-date
+    # delta); a full-table DELETE + the whole-file INSERT is the honest
+    # replace for a snapshot file; the RptDt-keyed append tables (trades
+    # / after_hours / derivatives) keep the per-date refresh.
+    # [v2.2.1.2] THE ATOMIC REPLACE (deepseek #3 / openai): the full-
+    # snapshot replace requires a FINAL non-empty payload first, then
+    # DELETE + INSERT land in ONE transaction with a rollback on any
+    # failure.
+    if B3_TABLES[table].get("full_snapshot"):
+        if file_status != "Final" or not rows:
+            _progress(
+                f"[b3_sync] Keeping previous {table} snapshot — the "
+                f"payload is not a Final one (status="
+                f"{file_status or 'N/A'}, rows={len(rows)}).")
+            existing = conn.execute(
+                "SELECT * FROM sync_state WHERE table_name=? AND date=?",
+                (table, actual_date),
+            ).fetchone()
+            return {
+                "status": "skipped_partial",
+                "table": table, "date": actual_date,
+                "rows": (existing["row_count"] if existing else 0),
+                "message": ("A full-snapshot table only replaces on a "
+                            "Final non-empty file — previous snapshot "
+                            "preserved."),
+            }
+        conn.execute(f"DELETE FROM {db_table}")
+    else:
+        date_col = "RptDt" if "RptDt" in columns else columns[0]
+        conn.execute(f"DELETE FROM {db_table} WHERE {date_col} LIKE ?",
+                     (f"%{actual_date}%",))
+
+    # Bulk insert in the SAME transaction as the DELETE above (the
+    # [v2.2.1.2] atomic replace — one commit for both).
+    col_str = ", ".join(columns) + ", _ingested_at"
+    placeholders = ", ".join(["?"] * (len(columns) + 1))
+    insert_sql = f"INSERT INTO {db_table} ({col_str}) VALUES ({placeholders})"
+
+    now = datetime.now().isoformat()
+    n_cols = len(columns)
+    batch = []
+    for row in rows:
+        # Pad/truncate to match column count
+        vals = list(row) + [""] * (n_cols - len(row))
+        vals = vals[:n_cols] + [now]
+        batch.append(tuple(vals))
+
+    t_insert = time.time()
+    try:
+        conn.executemany(insert_sql, batch)
+        conn.commit()
+    except Exception as exc:
+        # the atomic replace's rollback — a failed INSERT never
+        # leaves the post-DELETE/pre-INSERT state standing.
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"status": "error", "table": table,
+                "date": actual_date,
+                "error": f"Insert failed after delete — rolled back: {exc}"}
+    elapsed_insert = time.time() - t_insert
+
+    total_rows = len(batch)
+
+    # ── Record sync state ──────────────────────────────────────────
+    synced_at = datetime.now().isoformat()
+    conn.execute(
+        "INSERT OR REPLACE INTO sync_state "
+        "(table_name, date, synced_at, row_count, page_count, last_page) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (table, actual_date, synced_at, total_rows, 1, 1),
+    )
+    conn.commit()
+
+    _progress(f"[b3_sync] Done: {total_rows:,} rows in {elapsed_insert:.1f}s "
+              f"(insert {elapsed_insert:.1f}s)")
+    return {
+        "status": "ok",
+        "table": table,
+        "date": actual_date,
+        "rows": total_rows,
+        "columns": len(columns),
+        "synced_at": synced_at,
+        "elapsed_s": round(elapsed_insert, 1),
+        "insert_s": round(elapsed_insert, 1),
+    }
+
+
+def _instruments_rescue(conn: sqlite3.Connection, date_str: str) -> dict | None:
+    """[1.0.0.7] THE INSTRUMENTS' OWN EXITS — the legacy
+    InstrumentsConsolidated file is retired, so a no-token sync tries,
+    in order:
+
+      1. THE BDI SUCCESSOR — the portal's InstrumentsEquities pages
+         (the same column family; the full catalog as a snapshot). A
+         successful walk replaces the table wholesale through the SAME
+         _upsert_table the CSV flow uses (full_snapshot semantics).
+      2. THE COTAHIST COMPOSE — only when the local table is EMPTY (a
+         fresh install: the user's diagnostics — "tabelas ausentes:
+         instruments" / "fontes jamais sincronizadas"). The composed
+         rows carry `_fallback = 'cotahist-compose'` — the degraded
+         mode is named in the data, and the diagnostics' "never synced"
+         row ends the day SYNCED (an honest one).
+
+    Returns None when neither path yields rows (the caller's own
+    no_data answer rides — a machine with an EXISTING instruments
+    table keeps its catalog; only the date's refresh failed).
+    """
+    from data_sources.b3.api import instruments_bdi as bdi
+    try:
+        got = bdi.fetch_bdi_instruments(date_str)
+    except Exception as e:
+        _progress(f"[b3_sync] BDI instruments falhou ({type(e).__name__}: {e})")
+        got = None
+    if got is not None:
+        columns, rows = got
+        _progress(f"[b3_sync] BDI instruments: {len(rows):,} rows, "
+                  f"{len(columns)} columns — full snapshot replace")
+        return _upsert_table(conn, "instruments", columns, rows, date_str)
+    if not bdi.instruments_has_rows(conn):
+        n = bdi.compose_from_cotahist(conn)
+        if n:
+            synced_at = datetime.now().isoformat()
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_state "
+                "(table_name, date, synced_at, row_count, page_count, last_page) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                ("instruments", date_str, synced_at, n, 1, 1))
+            conn.commit()
+            return {
+                "status": "ok",
+                "table": "instruments",
+                "date": date_str,
+                "rows": n,
+                "source": "cotahist-compose",
+                "synced_at": synced_at,
+                "message": ("O arquivo InstrumentsConsolidated saiu do ar "
+                            "(o BDI é o sucessor); a tabela foi composta do "
+                            "cotahist sincronizado — o próximo catálogo real "
+                            "substitui tudo."),
+            }
+    return None
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────

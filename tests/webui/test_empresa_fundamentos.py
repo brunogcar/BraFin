@@ -74,7 +74,7 @@ def test_fin_overview_payload_cache_roundtrip(tmp_path, monkeypatch):
     double-build). The hit carries the ⚡ cache_note; the fresh build
     doesn't."""
     from core.config import cfg
-    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: cfg.memory_root → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
+    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: the agent-era root attribute → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from webui.services.financials import FinancialsService
 
@@ -546,8 +546,8 @@ def test_financials_red_flags_view_full_detail_and_explanations(database_root,
     explanation column ("explain eventual warnings" — the user's ask),
     and the KPI trio counts the checks.
 
-    [v2.2.1.8] review — the fixture: memory_root ISOLATED now. This
-    test used to run against the REAL memory_root: red_flags_view
+    [v2.2.1.8] review — the fixture: the data-root ISOLATED now. This
+    test used to run against the REAL data root: red_flags_view
     computed a live fingerprint off the machine's own synced DBs and
     STORED this hand-built x*400 payload into the real engine_cache.db
     — the row then leaked into every later same-fp read (the v2.0.15

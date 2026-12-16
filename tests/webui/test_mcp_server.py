@@ -1,11 +1,12 @@
-"""tests/webui/test_mcp_server.py — [1.0.0.5] THE CASCA'S MCP DOOR.
+"""tests/webui/test_mcp_server.py — [1.0.0.5→1.0.0.7] THE CASCA'S MCP DOOR.
 
 mcp_server.py (the repo-root stdio server): pinned in three layers —
 the pure handler (the JSON-RPC contract: handshake, tools/list,
 tools/call, the probe lists, the error codes), the tool semantics
-(health + a quote's honest degrade, the builder set shared with the
-REST door), and one REAL subprocess round-trip (stdin lines in, stdout
-lines out — the transport any MCP client actually speaks).
+(the company trio + the market pair, the builder set shared with the
+REST door, the boundary validation, the stdout guard), and one REAL
+subprocess round-trip (stdin lines in, stdout lines out — the
+transport any MCP client actually speaks).
 """
 from __future__ import annotations
 
@@ -48,6 +49,7 @@ def test_initialize_answers_the_clients_own_protocol():
     assert resp["id"] == 1
     assert resp["result"]["protocolVersion"] == "2025-03-26"
     assert resp["result"]["serverInfo"]["name"] == "BraFin"
+    assert resp["result"]["serverInfo"]["version"] == mcps._version()
     assert resp["result"]["capabilities"]["tools"] == {}
 
 
@@ -86,34 +88,38 @@ def test_unknown_method_answers_32601():
 
 # ── the tools surface ─────────────────────────────────────────────────────────
 
-def test_tools_list_answers_seven_tools_with_schemas():
+def test_tools_list_answers_the_user_named_six_tools():
+    """[1.0.0.7] THE TOOL SET — the user's own naming: no brafin_
+    prefix; the company trio (financeiro / valuation / proventos) plus
+    quote, macro and the new mercados. brafin_health, brafin_painel and
+    brafin_company_profile are gone (health/painel stay the REST door's
+    own surfaces; financeiro owns the company door)."""
     resp = mcps.handle({"jsonrpc": "2.0", "id": 7, "method": "tools/list"})
     tools = resp["result"]["tools"]
     names = {t["name"] for t in tools}
-    assert names == {
-        "brafin_health", "brafin_quote", "brafin_company_profile",
-        "brafin_company_valuation", "brafin_company_proventos",
-        "brafin_macro", "brafin_painel",
-    }
+    assert names == {"quote", "financeiro", "valuation",
+                     "proventos", "macro", "mercados"}
     for t in tools:
         assert t["description"]
         assert t["inputSchema"]["type"] == "object"
+        assert not t["name"].startswith("brafin_")
     # the four ticker tools carry the required argument
     for t in tools:
         if "ticker" in t["inputSchema"].get("properties", {}):
             assert t["inputSchema"]["required"] == ["ticker"]
 
 
-def test_a_health_call_answers_text_json():
-    resp = mcps.handle({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
-                        "params": {"name": "brafin_health",
-                                   "arguments": {}}})
-    content = resp["result"]["content"]
-    assert content[0]["type"] == "text"
-    data = json.loads(content[0]["text"])
-    assert data["status"] == "ok"
-    assert data["app"] == "BraFin"
-    assert resp["result"]["isError"] is False
+def test_the_ticker_schemas_carry_the_boundary_pattern():
+    """[1.0.0.7] openai's P2 — ONE input contract for BOTH doors: the
+    ticker tools' JSON Schemas carry the SAME webui.validators pattern
+    the REST boundary pins (a client-side validator sees the rule, not
+    just the server-side -32602)."""
+    from webui.validators import TICKER_PATTERN
+    resp = mcps.handle({"jsonrpc": "2.0", "id": 71, "method": "tools/list"})
+    tools = {t["name"]: t for t in resp["result"]["tools"]}
+    for name in ("quote", "financeiro", "valuation", "proventos"):
+        prop = tools[name]["inputSchema"]["properties"]["ticker"]
+        assert prop["pattern"] == TICKER_PATTERN
 
 
 def test_a_quote_call_degrades_not_synced_hermetically():
@@ -121,7 +127,7 @@ def test_a_quote_call_degrades_not_synced_hermetically():
     empty database/) answers `not_synced` — the same vocabulary the
     REST door serves, from the same builder."""
     resp = mcps.handle({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
-                        "params": {"name": "brafin_quote",
+                        "params": {"name": "quote",
                                    "arguments": {"ticker": "PETR4"}}})
     data = json.loads(resp["result"]["content"][0]["text"])
     assert data["ticker"] == "PETR4"
@@ -130,16 +136,66 @@ def test_a_quote_call_degrades_not_synced_hermetically():
 
 def test_a_quote_call_without_a_ticker_answers_32602():
     resp = mcps.handle({"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+                        "params": {"name": "quote",
+                                   "arguments": {}}})
+    assert resp["error"]["code"] == -32602
+
+
+def test_a_malformed_ticker_answers_32602_at_the_boundary():
+    """[1.0.0.7] THE BOUNDARY TWIN — the REST door answers 422 for a
+    malformed symbol before any engine sees it; the MCP door answers
+    the protocol's own invalid-params for the same input (openai's P2:
+    the two doors share the builders AND the input contract now)."""
+    for bad in ("XXXX", "petr", "PETR4;", "A very long ticker string",
+                "PETR11T?"):
+        resp = mcps.handle({"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+                            "params": {"name": "quote",
+                                       "arguments": {"ticker": bad}}})
+        assert resp["error"]["code"] == -32602, bad
+        assert "ticker" in resp["error"]["message"]
+    # …and the boundary guards every ticker tool, not just quote
+    for tool in ("financeiro", "valuation", "proventos"):
+        resp = mcps.handle({"jsonrpc": "2.0", "id": 12, "method": "tools/call",
+                            "params": {"name": tool,
+                                       "arguments": {"ticker": "garbage"}}})
+        assert resp["error"]["code"] == -32602, tool
+
+
+def test_an_unknown_tool_answers_32602():
+    resp = mcps.handle({"jsonrpc": "2.0", "id": 13, "method": "tools/call",
                         "params": {"name": "brafin_quote",
                                    "arguments": {}}})
     assert resp["error"]["code"] == -32602
 
 
-def test_an_unknown_tool_answers_32602():
-    resp = mcps.handle({"jsonrpc": "2.0", "id": 11, "method": "tools/call",
-                        "params": {"name": "brafin_nope",
-                                   "arguments": {}}})
-    assert resp["error"]["code"] == -32602
+def test_the_stdout_guard_keeps_the_jsonrpc_channel_clean(capsys):
+    """[1.0.0.7] deepseek's P2 — STDOUT IS THE PROTOCOL: a builder (or
+    an engine it wakes) that print()s to stdout would corrupt the
+    line-delimited JSON-RPC stream. The handler redirects stdout to
+    stderr around every tools/call; a noisy builder's text lands on
+    stderr and the response still parses as one JSON line."""
+    from webui.services import public_api as papi
+    noisy = {"status": "ok", "ticker": "PETR4", "note": "noisy"}
+
+    def _loud(ticker):
+        print("A LOUD BUILDER PRINTING TO STDOUT")
+        print("SECOND LINE", file=sys.stderr)
+        return noisy
+
+    orig = papi.quote_payload
+    papi.quote_payload = _loud
+    try:
+        resp = mcps.handle({"jsonrpc": "2.0", "id": 14,
+                            "method": "tools/call",
+                            "params": {"name": "quote",
+                                       "arguments": {"ticker": "PETR4"}}})
+    finally:
+        papi.quote_payload = orig
+    captured = capsys.readouterr()
+    assert "A LOUD BUILDER PRINTING TO STDOUT" not in captured.out
+    assert "A LOUD BUILDER PRINTING TO STDOUT" in captured.err
+    data = json.loads(resp["result"]["content"][0]["text"])
+    assert data == noisy
 
 
 # ── the transport itself ──────────────────────────────────────────────────────
@@ -173,8 +229,40 @@ def test_the_stdio_round_trip_speaks_line_delimited_json():
     first = json.loads(out[0])
     second = json.loads(out[1])
     assert first["result"]["serverInfo"]["name"] == "BraFin"
-    assert {t["name"] for t in second["result"]["tools"]} >= {"brafin_quote",
-                                                             "brafin_painel"}
+    assert {t["name"] for t in second["result"]["tools"]} >= {"quote",
+                                                              "mercados"}
+
+
+def test_the_stdio_round_trip_keeps_stdout_json_only():
+    """[1.0.0.7] The subprocess-level stdout discipline: EVERY stdout
+    line of a handshake + tools/call session parses as JSON-RPC (a
+    strict client never sees a stray line — the guard's own end-to-end
+    pin). A quote tools/call against an empty root answers its honest
+    degrade as ONE clean line."""
+    lines = "\n".join([
+        json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                    "params": {"protocolVersion": "2025-06-18"}}),
+        json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "quote",
+                               "arguments": {"ticker": "PETR4"}}}),
+    ]) + "\n"
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        env = dict(os.environ)
+        env["WEBUI_DATA_ROOT"] = td
+        proc = subprocess.run(
+            [sys.executable, "mcp_server.py"],
+            input=lines, cwd=str(REPO), env=env,
+            capture_output=True, text=True, timeout=180,
+        )
+    assert proc.returncode == 0, proc.stderr
+    out = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    assert len(out) == 2
+    for ln in out:
+        parsed = json.loads(ln)        # every line parses, no strays
+        assert parsed["jsonrpc"] == "2.0"
+    payload = json.loads(json.loads(out[1])["result"]["content"][0]["text"])
+    assert payload["status"] == "not_synced"
 
 
 # ── [1.0.0.6] the standalone friendlies — the CLI flags ─────────────────────
@@ -191,8 +279,9 @@ def test_list_tools_flag_prints_the_surface_and_exits():
     )
     assert proc.returncode == 0, proc.stderr
     out = [ln for ln in proc.stdout.splitlines() if ln.strip()]
-    assert len(out) == 8          # the 7 tools + the footer line
-    for name in ("brafin_health", "brafin_quote", "brafin_painel"):
+    assert len(out) == 7          # the 6 tools + the footer line
+    for name in ("quote", "financeiro", "valuation", "proventos",
+                 "macro", "mercados"):
         assert any(ln.startswith(name) for ln in out), name
 
 
@@ -205,3 +294,15 @@ def test_help_flag_answers_the_usage():
     )
     assert proc.returncode == 0, proc.stderr
     assert "--list-tools" in proc.stdout
+
+
+def test_the_version_flag_answers_the_one_stamp():
+    """[1.0.0.7] --version reads core/version.py — the ONE stamp (the
+    agreement test pins it against pyproject and the REST door)."""
+    from core.version import __version__
+    proc = subprocess.run(
+        [sys.executable, "mcp_server.py", "--version"],
+        cwd=str(REPO), capture_output=True, text=True, timeout=180,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == __version__

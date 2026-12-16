@@ -263,7 +263,8 @@ SCHEMA: list[dict[str, Any]] = [
         "type": "list",
         # [1.0.0.6] THE FIRST-RUN SEED SHRANK (the user's report: a
         # fresh machine opened the Painel with ALMOST EVERY SINGLE
-        # WIDGET — the seed was the full 31-key catalog wall). The
+        # WIDGET — the seed was the full 29-key catalog wall [1.0.0.7:
+        # never 31 — 17 base + 5 FX + 2 crypto + 5 commodities]). The
         # DEFAULT is now the user's own two picks (IBOV + USD/BRL —
         # both live-quoted); the other twenty-nine stay ONE click away
         # in the ⚙️ Gerenciar Painel box (the catalog rides the payload
@@ -292,13 +293,25 @@ SCHEMA: list[dict[str, Any]] = [
     {
         "key": "home.ticker_kpis", "section": "Painel",
         "label": "KPIs de tickers (semente do grid)",
-        "type": "list", "default": ["BOVA11", "SMAL11", "IVVB11"],
+        "type": "list",
+        # [1.0.0.7] THE USER'S OWN PICKS — "leave IVVB11, remove BOVA11
+        # SMAL11 and add PETR4, NVDC34, MXRF11 — that will give better
+        # initial examples": one of each kind (a share, a BDR unit, a
+        # FII and an ETF), instead of two ETFs nobody's first pick. A
+        # stored copy of the retired 1.0.0.6 trio upgrades to the new
+        # four on read (the virtual-migration rule — GATED by the
+        # _saved_keys provenance: a list the user deliberately saved,
+        # even one that exactly matches the retired trio, rides verbatim).
+        "default": ["IVVB11", "PETR4", "NVDC34", "MXRF11"],
         "help": "Os cards de cotação do Painel, em ordem — aceita ações, "
                 "FIIs, ETFs e BDRs (ex.: PETR4, HGBS11, BOVA11, AAPL34). "
                 "Gerencie pelo ⚙️ no canto superior direito do Painel. "
                 "[v2.1.1] SEMENTE DO GRID: com um layout salvo, quem "
                 "manda é o painel.layout — esta lista volta a valer se "
-                "você apagar o layout (reset).",
+                "você apagar o layout (reset). [1.0.0.7] a semente de "
+                "fábrica trocou o par de ETFs (BOVA11/SMAL11) por IVVB11 "
+                "+ PETR4 + NVDC34 + MXRF11 — um de cada tipo, melhores "
+                "exemplos iniciais.",
     },
     {
         "key": "home.cards", "section": "Painel",
@@ -526,14 +539,30 @@ _SCHEMA_BY_KEY: dict[str, dict[str, Any]] = {s["key"]: s for s in SCHEMA}
 # BDR cards always did.
 # [1.0.0.6] THE FIRST SHRINKING DEFAULT — the seeds moved DOWN (the
 # user's first-run report: a fresh machine opened the Painel with
-# almost every single widget), so the retired 31-key kpis wall and the
+# almost every single widget), so the retired 29-key kpis wall and the
 # retired 18-key cards wall join the lists below: a stored copy of
 # EITHER upgrades to the CURRENT minimal default (a user running on
 # the old default seed never chose those keys — a fresh install
 # handed them over). The permutation branch keeps its guard: a
 # DRAGGED list (set-equal) is an arrangement the user made and rides
 # verbatim; a TRIMMED list always did too.
+# [1.0.0.7] THE PROVENANCE GATE — the 1.0.0.5→.6 external reviews'
+# shared P1/P2: content equality alone cannot tell an untouched
+# factory default from a DELIBERATE recreation of it (a user who
+# trims the 18-key wall to exactly the old 8-key default, or curates
+# their kpis to exactly the retired 29-key wall, is "custom" by
+# every measure except the byte comparison). The store now records
+# which keys the user has explicitly SAVED (the `_saved_keys` marker
+# written by SettingsService.update); `_upgraded` consults it — an
+# exact match of a retired default upgrades ONLY when the key was
+# NEVER saved (factory-inherited). A deliberately saved list, even
+# one that exactly matches a retired default, rides verbatim — the
+# same house rule as every custom list.
 _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
+    # [1.0.0.7] the retired 1.0.0.6 ticker trio (two ETFs + the S&P 500
+    # ETF) — a stored, never-saved copy upgrades to the user's new four
+    # (IVVB11 stays; PETR4/NVDC34/MXRF11 join — one of each kind).
+    "home.ticker_kpis": [["BOVA11", "SMAL11", "IVVB11"]],
     "home.cards": [[
         "ibov", "smll", "negocios", "volumes", "altas", "baixas",
         "altas_bdr", "baixas_bdr"], [
@@ -581,9 +610,10 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
         "igpm_12m", "usd_brl", "eur_brl", "ibov", "sp500",
         "nasdaq", "btc", "eth", "gold", "silver", "brent", "dxy"], [
-        # [1.0.0.6] the v2.2.1.18 default — the 31-key wall (the FX
+        # [1.0.0.6] the v2.2.1.18 default — the 29-key wall (the FX
         # majors, ADA/SOL and the five commodities appended); a stored
         # copy upgrades to the minimal two (IBOV + USD/BRL).
+        # [1.0.0.7] the historical count corrected: 29, never 31.
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
         "igpm_12m", "usd_brl", "eur_brl", "ibov", "sp500",
         "nasdaq", "btc", "eth", "gold", "silver", "brent", "dxy",
@@ -605,7 +635,8 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
 }
 
 
-def _upgraded(key: str, stored: Any, spec: dict[str, Any]) -> Any:
+def _upgraded(key: str, stored: Any, spec: dict[str, Any],
+               saved_keys: dict[str, bool] | None = None) -> Any:
     """The stored value — or the CURRENT default when it equals a
     previous release's default ([v1.28.10] — see _DEFAULT_UPGRADES).
 
@@ -620,6 +651,15 @@ def _upgraded(key: str, stored: Any, spec: dict[str, Any]) -> Any:
     list (same keys minus some — a deliberate ⚙️ removal) and a truly
     custom list (any key outside every old default) still ride
     verbatim — the house rule: what the user decided stays decided.
+
+    [1.0.0.7] THE PROVENANCE GATE — saved_keys is the store's own
+    record of which keys the user has explicitly SAVED
+    (SettingsService.update writes the marker). A key that was saved
+    rides VERBATIM even when it exactly matches a retired default —
+    the deliberate-recreation case the 1.0.0.5→.6 reviews both
+    flagged (content equality cannot tell a factory-inherited list
+    from a deliberately rebuilt one; the marker can). Keys never
+    saved (factory-inherited rides) keep the upgrade behavior.
 
     [v2.1.1] painel.layout's OWN default evolution (the ratio rework):
     the heights a store carries from the rejected first cut of the
@@ -651,6 +691,11 @@ def _upgraded(key: str, stored: Any, spec: dict[str, Any]) -> Any:
     if not isinstance(stored, list):
         return stored
     current = spec["default"]
+    # [1.0.0.7] the provenance gate — a key the user has explicitly
+    # saved rides verbatim, whatever its content (the deliberate-
+    # recreation-of-a-default case; see the docstring).
+    if saved_keys and key in saved_keys:
+        return stored
     for old in _DEFAULT_UPGRADES.get(key) or ():
         if stored == old:
             return current
@@ -665,6 +710,27 @@ def _upgraded(key: str, stored: Any, spec: dict[str, Any]) -> Any:
     return stored
 
 
+def _same_decision(new: Any, served: Any) -> bool:
+    """[1.0.0.7] The box-save decision test — same SET = the same
+    content decision. The ⚙️ Gerenciar Painel save PUTs ALL its keys
+    every time (home.kpis / ticker_kpis / cards ride along with the
+    layout), so a save that merely echoes the currently-served lists
+    (the user only moved a WIDGET) must NOT mark the keys as decided;
+    a save whose SET differs (keys added/removed) is a content
+    decision and marks the key. A pure REORDER (same set, new order)
+    is an arrangement, not content — it stays unmarked (the v2.0.19
+    append-the-new-keys walk keeps serving dragged lists)."""
+    if isinstance(new, list) and isinstance(served, list):
+        try:
+            return set(new) == set(served)
+        except TypeError:      # unhashable items (painel.layout dicts)
+            return bool(new == served)
+    try:
+        return bool(new == served)
+    except Exception:
+        return False
+
+
 class SettingsService:
     """Schema-driven settings store — one JSON file, in-memory cache."""
 
@@ -675,6 +741,14 @@ class SettingsService:
         # plain Lock. Reentrant defuses the armed trap.
         self._lock = threading.RLock()
         self._values: dict[str, Any] = {}       # stored overrides only
+        # [1.0.0.7] THE PROVENANCE MAP — which keys the user has
+        # explicitly SAVED (written through update()). Read from the
+        # file's `_saved_keys` marker; written back on every save. This
+        # is the migration store's honesty: an exact match of a retired
+        # default upgrades ONLY when the key was never saved (see
+        # _upgraded — the 1.0.0.5→.6 reviews' deliberate-recreation
+        # finding).
+        self._saved_keys: dict[str, bool] = {}
         # [v1.22.1] st_mtime_ns (int nanoseconds): the float st_mtime
         # loses precision on fast successive saves — a same-second
         # atomic_write could read as "unchanged" and serve stale values.
@@ -714,6 +788,7 @@ class SettingsService:
             self._loaded_mtime = None
             self._loaded_path = None
             self._load_failed = False
+            self._saved_keys = {}
             return
         except OSError as e:
             # [v2.2.0.7] openai F5 + mistral 5 — a stat failure that is
@@ -736,6 +811,7 @@ class SettingsService:
             self._load_failed = True
             self._loaded_mtime = None
             self._loaded_path = None
+            self._saved_keys = {}
             print(f"[webui] configurações ilegíveis (stat: {e}) — "
                   f"mantendo os últimos valores bons", file=sys.stderr)
             return
@@ -767,6 +843,15 @@ class SettingsService:
                           f"arquivo ({v!r}) — usando o padrão",
                           file=sys.stderr)
             self._values = clean
+            # [1.0.0.7] the provenance marker rides the file itself
+            # (`_saved_keys`: {key: true} for every key the user has
+            # explicitly saved) — absent in legacy files, which means
+            # "nothing was ever marked" (the migration's old
+            # behavior, exactly the honest reading of a legacy store).
+            mk = data.get("_saved_keys") if isinstance(data, dict) else None
+            self._saved_keys = ({k: True for k, v in mk.items()
+                                 if k in _SCHEMA_BY_KEY and v}
+                                if isinstance(mk, dict) else {})
             self._loaded_mtime = mtime
             self._loaded_path = path
             self._load_failed = False   # [v2.2.0.6] the file parses again
@@ -795,7 +880,8 @@ class SettingsService:
         with self._lock:
             self._maybe_reload()
             if key in self._values:
-                return _upgraded(key, self._values[key], spec)
+                return _upgraded(key, self._values[key], spec,
+                                 self._saved_keys)
         return spec["default"]
 
     def values(self) -> dict[str, Any]:
@@ -807,9 +893,10 @@ class SettingsService:
         with self._lock:
             self._maybe_reload()
             stored = dict(self._values)
+            saved = dict(self._saved_keys)
         for spec in SCHEMA:
             k = spec["key"]
-            out[k] = (_upgraded(k, stored[k], spec) if k in stored
+            out[k] = (_upgraded(k, stored[k], spec, saved) if k in stored
                       else spec["default"])
         return out
 
@@ -852,6 +939,28 @@ class SettingsService:
                                         "webui_settings.json."}}
             merged = dict(self._values)
             merged.update(coerced)
+            # [1.0.0.7] THE PROVENANCE WRITE — a key joins the marker
+            # when this save expresses a CONTENT decision for it (the
+            # saved set differs from what the store was serving when
+            # the UI rendered the save). The ⚙️ box-save echoes its
+            # whole vocabulary every save — an unchanged echo rides
+            # unmarked (future default migrations still apply); a
+            # changed set (the deliberate recreation of a retired wall
+            # included) marks the key, and marked keys ride verbatim
+            # forever (see _upgraded). The marker rides the file
+            # alongside the values — legacy files without it keep the
+            # pre-marker migration behavior (every store in the wild
+            # today is exactly that).
+            new_marks: dict[str, bool] = {}
+            for k in coerced:
+                spec = _SCHEMA_BY_KEY[k]
+                served = (_upgraded(k, self._values[k], spec,
+                                   self._saved_keys)
+                          if k in self._values else spec["default"])
+                if not _same_decision(coerced[k], served):
+                    new_marks[k] = True
+            markers = {**self._saved_keys, **new_marks}
+            merged["_saved_keys"] = markers
             # [v2.2.0.6] openai F9 — ONE captured path for the whole
             # write transaction: the old code evaluated _settings_path()
             # three times (write, mtime stamp, identity stamp) — a
@@ -860,7 +969,12 @@ class SettingsService:
             # A's values as if B were current.
             path = _settings_path()
             atomic_write(path, json.dumps(merged, indent=2, ensure_ascii=False))
-            self._values = merged
+            # [1.0.0.7] the marker rides the FILE, never the in-memory
+            # values map (get()/values() read _values — the marker would
+            # surface as a phantom key in any direct consumer).
+            self._values = {k: v for k, v in merged.items()
+                           if k != "_saved_keys"}
+            self._saved_keys = markers
             # The atomic write's mtime becomes the new baseline.
             try:
                 self._loaded_mtime = path.stat().st_mtime_ns

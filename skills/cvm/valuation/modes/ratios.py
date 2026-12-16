@@ -103,7 +103,7 @@ from skills.cvm.calculations.snapshot import resolve_snapshot
         'skill(domain="cvm", sub_domain="valuation", mode="ratios", params=\'{"company":"PETR4"}\')',
     ],
 )
-def ratios(company: str = "") -> dict:
+def ratios(company: str = "", offline: bool = False) -> dict:
     """Compute valuation ratios from b3 price + CVM financials + FRE shares.
 
     [v1.5] All calculations-backed metrics now come from compute_all_ratios().
@@ -122,6 +122,12 @@ def ratios(company: str = "") -> dict:
       - DPA (per-share, TTM) from dividends engine
       - Manual market-cap-based ratios use price x total_shares (NOT in the
         calculations registry). [v2.2] investsite fallback removed.
+
+    [1.0.0.7] offline=True (the casca's doors — /api/v1 and the MCP server):
+      the empty-financials DIAGNOSIS probe keeps the bridge's one-shot
+      network self-heal OFF (auto_sync=False) — an API/MCP read answers
+      from what is already synced. The default False keeps the browser
+      page's own self-heal exactly as it was.
 
     Returns: P/L, P/VPA, EV, P/EBIT, P/FCO, PSR, EV/EBITDA, DPA, Div Yield,
     ROIC, Graham Number, ROE, ROA, Margins, D/PL, Asset Turnover, Current
@@ -273,7 +279,8 @@ def ratios(company: str = "") -> dict:
             from data_sources.cvm._bridge import resolve_company
             _c = connect_dfp(read_only=True)
             try:
-                _ids, _nome = resolve_company(_c, ticker, auto_sync=True)
+                _ids, _nome = resolve_company(
+                    _c, ticker, auto_sync=not offline)
                 if not _ids:
                     diag = (" (companhia não encontrada no DFP — "
                             "sincronize DFP/ITR)")

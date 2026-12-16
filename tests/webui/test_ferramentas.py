@@ -67,7 +67,7 @@ from tests.webui.conftest import PETR, PETR_ENTRY, PETR_ENTRY as CONCEPT_PETR_EN
 # ══════════════════════════════════════════════════════════════════════════
 
 # ── shared fixtures ──────────────────────────────────────────────────────────
-# [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: cfg.memory_root → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
+# [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: the agent-era root attribute → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
 # The comparison pair's OWN root — PETR4 + TEST4 only, NOT conftest's
 # sector trio: the search test pins results[0] == PETR4, and a PETR3
 # row would sort ahead of it (the local fixture shadows conftest's
@@ -1607,7 +1607,7 @@ def test_downsample_indices():
 @pytest.fixture()
 def backtest_client(tmp_path, monkeypatch):
     # [v1.28.12] HERMETIC — external review proved the old fixture's
-    # hole: it pointed memory_root at REPO/"memory_db" (the REAL synced
+    # hole: it pointed the old agent-era root at REPO/"memory_db" (the REAL synced
     # DBs — read-only), so on a fresh clone with no cotahist.db the
     # meta endpoint degraded to the "_error" payload and test_http_meta
     # died at KeyError: 'status' (60 failed / 175 errors at collection

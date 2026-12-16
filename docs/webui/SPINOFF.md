@@ -202,7 +202,7 @@ the current number is the move you actually stage.
 | module | consumer(s) | at the cut |
 |---|---|---|
 | `core.atomic_write` | `webui.ports` | port as `webui/_vendor/atomic_write.py` (or a tiny util) — 2 call sites, zero agent deps |
-| `core.config` (`cfg`) | `webui.ports` | port the config class MINUS the agent fields (memory_root stays — the DB root; agent paths drop); `_vendor/config.py` |
+| `core.config` (`cfg`) | `webui.ports` | port the config class MINUS the agent fields (the DB root stays — the product's own name; agent paths drop); `_vendor/config.py` |
 
 | `core.gateway_backend.routes` | `webui.app` (the cut line) | DROPS — the standalone WebUI has no MCP gateway mount |
 | `core.db_wal` | `webui.py` (the launcher — OUTSIDE `webui/`, so the boundary test never saw it; the wave-2 review did) | [v1.28.14] the launcher resolves the root via the ONE chain and passes it in; the ~30-line stdlib pragma pass ports into `run.py` at the cut |
@@ -456,7 +456,7 @@ from webui._vendor.report_fmt import apply_fmt, fmt_brl, fmt_int, fmt_num, fmt_p
   sync-status paths, verify templates/static/themes/locales ship IN
   the artifact, and verify `WEBUI_DATA_ROOT` points at the intended
   tree with no fallback dir created. Also: `_vendor/config.py` lands
-  here (slim memory_root + webui settings, no agent fields, no
+  here (slim data-root + webui settings, no agent fields, no
   PLANNER_MODEL — a pinned attribute contract, not "the config class
   minus some fields") — the conftest shim of v1.28.12 retires with
   it.
@@ -520,7 +520,7 @@ from webui._vendor.report_fmt import apply_fmt, fmt_brl, fmt_int, fmt_num, fmt_p
    Phase 2 audit covers it.
 4. **WAL setup.** [v1.28.14 — corrected] The launcher runs the WAL pass
    over the ONE chain's resolved root (`resolve_data_root()` →
-   `core.db_wal.enable_wal_on_all_dbs(memory_root=root)`); the
+   `core.db_wal.enable_wal_on_all_dbs(database_root=root)`); the
    `core.db_wal` import itself is launcher-owned and ports into
    `run.py` (§4.1). The wave-2 review caught the old claim being wrong
    in BOTH directions: the import was real (not a preflight hint), and
@@ -1428,7 +1428,7 @@ next diff starts from the user's true HEAD.
 **The target landed.** github.com/brunogcar/BraFin (D:\github\brafin on the
 user's machine) is this repository: `webui/` + `data_sources/` + `skills/`
 moved wholesale, the §4.7 compat chain preserved as import paths at the
-repo root (`core/` — atomic_write, the SLIM config (memory_root default
+repo root (`core/` — atomic_write, the SLIM config (the data-root default
 `<repo>/database`, no PLANNER_MODEL), br_validator as-is, the null tracer,
 db_wal; `tools/report_ops/formats`), the gateway mount's try-block DELETED
 from webui/app.py (the §4.1 cut line — /chat, /task, /ws do not exist

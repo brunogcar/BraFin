@@ -16,8 +16,17 @@ returns the full column set (17-52 columns vs the JSON API's 4).
 
 API base: https://arquivos.b3.com.br
 
+[1.0.0.7] THE INSTRUMENTS FILE IS RETIRED from that endpoint (verified
+live 2026-12-16: requestname answers HTTP 400 for InstrumentsConsolidated
+on EVERY date — including dates it served until 2026-11-14 — while
+TradeInformationConsolidated still answers tokens). The successor is the
+BDI portal (https://arquivos.b3.com.br/bdi/tabelas — "Cadastro de
+instrumentos", the InstrumentsEquities table, 31 columns of the same
+family); the BDI paging client + the cotahist fresh-install compose live
+in data_sources/b3/api/instruments_bdi.py.
+
 Tables:
-  InstrumentsConsolidated          → instruments (52 cols, ~169K rows)
+  InstrumentsConsolidated          → instruments (52 cols, ~169K rows) [RETIRED]
   TradeInformationConsolidated     → trades (15 cols, ~162K rows)
   TradeInformationConsolidatedAfterHours → after_hours (15 cols, ~630 rows)
   DerivativesOpenPosition          → derivatives (17 cols, ~46K rows)
@@ -50,6 +59,11 @@ DOWNLOAD_CSV_URL = f"{API_BASE}/api/download/"
 B3_TABLES = {
     "instruments": {
         "api_name":   "InstrumentsConsolidated",
+        # [1.0.0.7] RETIRED from the legacy endpoint (see the header) —
+        # the bdi_table successor + the cotahist compose ride
+        # instruments_bdi.py; the api_name stays (the legacy flow keeps
+        # trying it first — if B3 ever restores the file, it wins again).
+        "bdi_table":  "InstrumentsEquities",
         "db_file":    "instruments.db",
         "table":      "instruments",
         "pk":         "TckrSymb",

@@ -1098,8 +1098,10 @@ def _seed_layout() -> list[dict[str, Any]]:
     home.cards → Maiores Altas + Maiores Baixas — a stored copy of
     either retired wall upgrades on read), and the alert band plants
     ONE widget: 📊 Indicadores macro at its 3×3 default (large · 3
-    row units). A fresh grid opens with 8 widgets — the rest is the
-    ⚙️ box's own catalog, one click away."""
+    row units). [1.0.0.7] the ticker band is the user's own four —
+    IVVB11 · PETR4 · NVDC34 · MXRF11 (one of each kind: ETF, share,
+    BDR, FII) — so a fresh grid opens with NINE widgets; the rest is
+    the ⚙️ box's own catalog, one click away."""
     entries: list[dict[str, Any]] = []
     for k in _kpis_setting():
         entries.append({"id": f"macro:{k}", "section": "macro",

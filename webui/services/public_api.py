@@ -19,16 +19,22 @@ Design contracts (the rules the next rounds must keep):
     side effect is the Painel digest's own `painel.last_visit` stamp
     (HomeService.overview()'s documented write-on-read — the browser
     page does the same).
-  - LOCAL DATA ONLY (part one). Every builder answers from the synced
-    SQLite trees — no live-provider calls. The quote is the synced
-    cotahist close with its source named; the live overlay joins the
-    API in a later round, behind its own explicit flag.
+  - LOCAL DATA ONLY — [1.0.0.7] now literally true for EVERY builder.
+    The quote is the synced cotahist close; the valuation ratios ride
+    `ratios(ticker, offline=True)` — the engine's one network seam (the
+    bridge's diagnosis auto_sync) stays OFF behind this door (the
+    browser page keeps its own self-heal; an API/MCP read answers
+    from what is already synced, instantly); the proventos agenda rides
+    offline=True as it has since 1.0.0.5.
   - HONEST DEGRADE, machine-readable. The services' own vocabulary
     rides through untouched: `status: "ok" | "not_synced" |
     "not_found" | "partial" | "error"` and the PT-BR `_error`/hint
     fields the WebUI renders. An agent gets the same honest "—"
     the browser gets, as JSON. A builder never raises — a failure
     degrades to `{"_error": ...}` (the contract's own convention).
+    [1.0.0.7] /health answers `status: "error"` when its own data
+    root cannot resolve (the old shape said ok while the payload
+    itself carried data_root_error — deepseek's P2).
   - NO NEW DEPENDENCIES. FastAPI routes + the MCP server ride
     stdlib + what requirements.txt already ships (the MCP half is a
     hand-rolled newline-delimited JSON-RPC 2.0 loop — the spec's
@@ -38,9 +44,11 @@ from __future__ import annotations
 
 from typing import Any
 
-# The repo's own version stamp — the ONE place the casca answers from
-# (pyproject's version field stays untouched, its own 1.0.0.0 stratum).
-BRAFIN_VERSION = "1.0.0.6"      # [1.0.0.6] the minimal-first-run round
+# [1.0.0.7] THE ONE VERSION STAMP — core/version.py through the ports
+# seam (the boundary gate's own rule; the 1.0.0.5→.6 reviews' drift
+# finding: two hard-coded copies could disagree — now one importable
+# source, pinned against pyproject by the agreement test).
+from webui.ports import BRAFIN_VERSION
 
 
 def _svc(cls):
@@ -67,8 +75,12 @@ def health_payload() -> dict[str, Any]:
         root, _src = resolve_data_root()
         out["data_root"] = str(root)
     except Exception as e:  # never raise — the root is diagnostic
+        # [1.0.0.7] deepseek's P2: a payload that carries data_root_error
+        # must not answer status "ok" — the machine consumer of /health
+        # would read healthy while its own body says the root is gone.
         out["data_root"] = None
         out["data_root_error"] = str(e)
+        out["status"] = "error"
     try:
         from webui.services.preflight import PreflightService
         pre = _svc(PreflightService).run()
@@ -155,10 +167,18 @@ def valuation_payload(ticker: str) -> dict[str, Any]:
     P/VPA, EV/EBITDA, all 37 registry metrics + the aliases), the
     snapshot it computed from, and the freshness stamp. The honest
     `partial` (price present, financials absent) and `error` states
-    ride through untouched — the same vocabulary the browser sees."""
+    ride through untouched — the same vocabulary the browser sees.
+
+    [1.0.0.7] OFFLINE — openai's P2: the mode's own diagnosis probe
+    called resolve_company(auto_sync=True), which can fire the
+    bridge's one-shot network self-heal (and write the fetched
+    metadata into local storage) — contradicting this module's
+    LOCAL-DATA-ONLY contract. The casca's door passes offline=True:
+    the diagnosis answers from what is already synced; the browser
+    page keeps the self-heal. """
     try:
         from skills.cvm.valuation.modes.ratios import ratios
-        return ratios(ticker.upper())
+        return ratios(ticker.upper(), offline=True)
     except Exception as e:
         return {"ticker": ticker.upper(), "_error": str(e)}
 
@@ -195,6 +215,37 @@ def macro_payload() -> dict[str, Any]:
     try:
         from webui.services.macro import MacroService
         return _svc(MacroService).overview()
+    except Exception as e:
+        return {"_error": str(e)}
+
+
+def financeiro_payload(ticker: str) -> dict[str, Any]:
+    """[1.0.0.7] The company's OWN financial statements payload —
+    the Financeiro tab's `overview` (view "main": the TTM tables,
+    the DRE waterfall's latest periods, the margins chips) as data.
+    The user's own casca naming: the company tools are financeiro /
+    valuation / proventos — one door per tab of the company page.
+    The FinancialsService payload is presentation-shaped (labels,
+    series, note vocabulary) but machine-consumable as-is — the same
+    JSON the browser renders, per the casca contract. """
+    tk = ticker.upper()
+    try:
+        from webui.services.financials import FinancialsService
+        return _svc(FinancialsService).overview(tk, view="main")
+    except Exception as e:
+        return {"ticker": tk, "_error": str(e)}
+
+
+def mercados_payload() -> dict[str, Any]:
+    """[1.0.0.7] The market overview — the Índices family's own
+    general-view payload (the synced B3 indices side by side, their
+    KPIs, the cross-index presence walk). The user's ask: "besides
+    macro we should have mercados as well" — the macro digest covers
+    Selic/IPCA/câmbio; this covers the índices surface. The empty-root
+    `_error` (sync hint) rides through untouched."""
+    try:
+        from webui.services.indexes import IndexesService
+        return _svc(IndexesService).overview()
     except Exception as e:
         return {"_error": str(e)}
 

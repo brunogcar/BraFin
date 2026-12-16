@@ -50,7 +50,11 @@ _BASE = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
 def test_schema_carries_the_painel_settings():
     from webui.services.settings import SCHEMA
     by_key = {s["key"]: s for s in SCHEMA}
-    assert by_key["home.ticker_kpis"]["default"] == ["BOVA11", "SMAL11", "IVVB11"]
+    # [1.0.0.7] the user's own picks — one of each kind (IVVB11 ETF,
+    # PETR4 share, NVDC34 BDR, MXRF11 FII); the retired 1.0.0.6 trio
+    # rides _DEFAULT_UPGRADES (pinned below).
+    assert by_key["home.ticker_kpis"]["default"] == \
+        ["IVVB11", "PETR4", "NVDC34", "MXRF11"]
     # [1.0.0.6] the first-run seed shrank to the user's picks (the
     # fresh-machine report: a fresh grid opened with almost every
     # widget): the cards DEFAULT is the two rankings now — the retired
@@ -61,9 +65,10 @@ def test_schema_carries_the_painel_settings():
     assert by_key["home.kpis"]["type"] == "list"
     # [1.0.0.6] the first-run seed shrank here too: the DEFAULT is the
     # two live-quoted macro KPIs (IBOV + USD/BRL) — the v2.0.x →
-    # v2.2.1.18 growth chain that closed the 31-key wall described the
+    # v2.2.1.18 growth chain that closed the 29-key wall described the
     # RETIRED list, so it left with it (the wall itself rides
-    # _DEFAULT_UPGRADES, pinned below).
+    # _DEFAULT_UPGRADES, pinned below; [1.0.0.7] the count corrected —
+    # 17 base + 5 FX + 2 crypto + 5 commodities, never 31).
     assert by_key["home.kpis"]["default"] == ["ibov", "usd_brl"]
     # [v2.0.18] home.watch_columns — the ⭐ column manager
     assert by_key["home.watch_columns"]["type"] == "list"
@@ -86,7 +91,7 @@ def test_list_settings_coerce_strings_lists_and_caps(tmp_path, monkeypatch):
     """The list type accepts the ⚙️ box's real list OR the settings page's
     comma/space string; dedupes, caps at 40, keeps order."""
     from core.config import cfg
-    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: cfg.memory_root → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
+    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: the agent-era root attribute → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from webui.services.settings import settings_service
     res = settings_service().update({"home.ticker_kpis": "BOVA11, SMAL11 PETR4"})
@@ -104,6 +109,16 @@ def test_list_settings_coerce_strings_lists_and_caps(tmp_path, monkeypatch):
 
 # ── 3. The default evolution ─────────────────────────────────────────────────
 
+def _write_settings_file(tmp_path, content: dict) -> None:
+    """[1.0.0.7] The honest way to model a STORE: write the file's own
+    bytes (a legacy pre-1.0.0.7 file carries no `_saved_keys` marker —
+    update()-ing through the NEW code would stamp one and model the
+    wrong generation)."""
+    import json
+    (tmp_path / "webui_settings.json").write_text(
+        json.dumps(content, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def test_old_default_upgrades_to_the_new_one(tmp_path, monkeypatch):
     """[v1.28.10] A stored value EQUAL to a previous release's default
     upgrades to the CURRENT default on read (the home.cards 8-key list
@@ -111,7 +126,10 @@ def test_old_default_upgrades_to_the_new_one(tmp_path, monkeypatch):
     appear, the way the BDR cards always did); a CUSTOM list is served
     verbatim, and the file itself is never rewritten.
     [1.0.0.6] the first SHRINKING default joins the walk: a stored
-    copy of the RETIRED 18-key wall upgrades to the minimal two too."""
+    copy of the RETIRED 18-key wall upgrades to the minimal two too.
+    [1.0.0.7] the stored files are modeled as their own BYTES (a
+    legacy store carries no provenance marker — update() through the
+    new code would stamp one and model the wrong generation)."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from webui.services.settings import settings_service
@@ -123,7 +141,8 @@ def test_old_default_upgrades_to_the_new_one(tmp_path, monkeypatch):
     assert new_default == ["altas", "baixas"]
 
     # the stored OLD default → serves the NEW one (get + values)
-    svc.update({"home.cards": old_default})
+    _write_settings_file(tmp_path, {"home.cards": old_default})
+    svc._loaded_mtime = None                       # force the reload
     assert svc.get("home.cards") == new_default
     assert svc.values()["home.cards"] == new_default
     # …but the FILE still carries the stored list (a virtual migration —
@@ -135,7 +154,8 @@ def test_old_default_upgrades_to_the_new_one(tmp_path, monkeypatch):
 
     # a CUSTOM list (never was a default) is served verbatim
     custom = ["ibov", "negocios_etf", "baixas_fii"]
-    svc.update({"home.cards": custom})
+    _write_settings_file(tmp_path, {"home.cards": custom})
+    svc._loaded_mtime = None
     assert svc.get("home.cards") == custom
 
     # [1.0.0.6] the first SHRINKING default — the wall a fresh install
@@ -146,8 +166,127 @@ def test_old_default_upgrades_to_the_new_one(tmp_path, monkeypatch):
                     "volumes", "volumes_etf", "volumes_fii", "volumes_bdr",
                     "altas", "altas_etf", "altas_fii", "altas_bdr",
                     "baixas", "baixas_etf", "baixas_fii", "baixas_bdr"]
-    svc.update({"home.cards": retired_wall})
+    _write_settings_file(tmp_path, {"home.cards": retired_wall})
+    svc._loaded_mtime = None
     assert svc.get("home.cards") == new_default
+
+
+# ── [1.0.0.7] the provenance gate — the reviews' regression set ───────────────
+
+def test_the_retired_ticker_trio_upgrades_for_a_legacy_store(
+        tmp_path, monkeypatch):
+    """[1.0.0.7] THE USER'S OWN PICKS ride the migration: a legacy store
+    carrying the retired 1.0.0.6 trio (BOVA11/SMAL11/IVVB11 — never
+    marked) upgrades to the new four (IVVB11 stays, PETR4/NVDC34/
+    MXRF11 join) — an untouched factory seed never blocked an upgrade."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+
+    _write_settings_file(tmp_path,
+                          {"home.ticker_kpis": ["BOVA11", "SMAL11", "IVVB11"]})
+    svc._loaded_mtime = None
+    assert svc.get("home.ticker_kpis") == \
+        ["IVVB11", "PETR4", "NVDC34", "MXRF11"]
+
+
+def test_a_deliberately_saved_list_rides_verbatim_forever(
+        tmp_path, monkeypatch):
+    """[1.0.0.7] THE PROVENANCE GATE — the 1.0.0.5→.6 reviews' P1/P2:
+    a DELIBERATE recreation of a retired default is 'custom' by every
+    measure except the byte comparison. A store that SAVED the retired
+    18-key wall (the `_saved_keys` marker rides the file) serves it
+    verbatim on every read — never the silent minimal-two stomp the
+    content-equality rule alone would do."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+
+    retired_wall = ["ibov", "smll",
+                    "negocios", "negocios_etf", "negocios_fii", "negocios_bdr",
+                    "volumes", "volumes_etf", "volumes_fii", "volumes_bdr",
+                    "altas", "altas_etf", "altas_fii", "altas_bdr",
+                    "baixas", "baixas_etf", "baixas_fii", "baixas_bdr"]
+    _write_settings_file(tmp_path, {"home.cards": retired_wall,
+                                    "_saved_keys": {"home.cards": True}})
+    svc._loaded_mtime = None
+    assert svc.get("home.cards") == retired_wall
+
+
+def test_a_reversed_retired_wall_rides_verbatim(tmp_path, monkeypatch):
+    """[1.0.0.7] deepseek's P1 twin — a DRAGGED (set-equal) copy of the
+    retired wall is the user's own arrangement: it rides verbatim (the
+    exact-match upgrade never fires for a permutation — the shrink
+    branch appends nothing the old wall doesn't already have)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+
+    reversed_wall = list(reversed(["ibov", "smll",
+                                   "negocios", "negocios_etf",
+                                   "negocios_fii", "negocios_bdr",
+                                   "volumes", "volumes_etf",
+                                   "volumes_fii", "volumes_bdr",
+                                   "altas", "altas_etf", "altas_fii",
+                                   "altas_bdr", "baixas", "baixas_etf",
+                                   "baixas_fii", "baixas_bdr"]))
+    _write_settings_file(tmp_path, {"home.cards": reversed_wall})
+    svc._loaded_mtime = None
+    assert svc.get("home.cards") == reversed_wall
+
+
+def test_the_box_save_echo_does_not_mark_the_keys(tmp_path, monkeypatch):
+    """[1.0.0.7] The box-save decision rule — the ⚙️ save PUTs ALL its
+    keys (home.kpis / ticker_kpis / cards ride the layout): an UNCHANGED
+    echo (the user only moved a widget) must NOT freeze the keys (the
+    future default migrations keep applying); a CHANGED set (keys
+    added/removed — the deliberate content decision) DOES mark the key
+    and rides verbatim from then on. A pure REORDER is an arrangement,
+    not content — it stays unmarked."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+
+    # the echo: saving exactly what the store serves (the box's own
+    # behavior when nothing was touched) leaves NO marker behind.
+    res = svc.update({"home.cards": ["altas", "baixas"],
+                      "home.kpis": ["ibov", "usd_brl"]})
+    assert res["ok"]
+    import json
+    stored = json.loads((tmp_path / "webui_settings.json").read_text(
+        encoding="utf-8"))
+    marks = stored.get("_saved_keys") or {}
+    assert "home.cards" not in marks
+    assert "home.kpis" not in marks
+
+    # the content decision: a set that differs from what the store
+    # serves marks the key — and the marked key rides verbatim, even
+    # when it happens to equal a retired default (the deliberate
+    # recreation the reviews flagged).
+    res = svc.update({"home.cards": ["ibov", "smll", "negocios",
+                                     "volumes", "altas", "baixas",
+                                     "altas_bdr", "baixas_bdr"]})
+    assert res["ok"]
+    stored = json.loads((tmp_path / "webui_settings.json").read_text(
+        encoding="utf-8"))
+    assert stored["_saved_keys"]["home.cards"] is True
+    svc._loaded_mtime = None
+    assert svc.get("home.cards") == ["ibov", "smll", "negocios",
+                                     "volumes", "altas", "baixas",
+                                     "altas_bdr", "baixas_bdr"]
+
+    # the pure reorder: same set, new order — an arrangement, not a
+    # content decision (no NEW mark is written for it); the marker that
+    # already exists never un-marks (conservative direction).
+    res = svc.update({"home.cards": ["baixas", "altas"]})
+    assert res["ok"]
+    stored = json.loads((tmp_path / "webui_settings.json").read_text(
+        encoding="utf-8"))
+    assert stored["_saved_keys"].get("home.cards") is True  # the prior mark
 
 
 # ═════════════════════════════════════════════════════════════════════════════

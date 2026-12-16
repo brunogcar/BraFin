@@ -73,7 +73,7 @@ _IPE_PROV_ROWS = [
 @pytest.fixture()
 def ipe_root(tmp_path, monkeypatch):
     from core.config import cfg
-    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: cfg.memory_root → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
+    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: the agent-era root attribute → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     cvm = tmp_path / "cvm"
     cvm.mkdir(parents=True, exist_ok=True)

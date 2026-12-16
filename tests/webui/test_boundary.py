@@ -54,6 +54,12 @@ INVENTORY: dict[str, set[str]] = {
     # core — the parts that travel through the seam
     "core.atomic_write": {"webui.ports"},
     "core.config": {"webui.ports"},
+    # [1.0.0.7] the ONE version stamp (the reviews' drift finding) —
+    # rides the ports seam like every core import; the casca's builder
+    # re-exports it (webui.services.public_api.BRAFIN_VERSION) and the
+    # MCP server (repo root, outside this gate) imports core.version
+    # directly.
+    "core.version": {"webui.ports"},
     # [1.0.0.0 THE CUT] the gateway-mount row is GONE with the mount —
     # webui/app.py no longer imports core.gateway_backend.routes (the
     # §4.1 cut line, dropped exactly as planned).

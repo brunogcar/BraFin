@@ -755,12 +755,12 @@ def test_backfill_targets_incomplete_meta(tmp_path, monkeypatch):
     import time as _time
     from core.config import cfg
     # [v1.28.8] monkeypatch, never a bare assignment — the direct
-    # `cfg.memory_root =` leaked past pytest's revert and broke every
+    # the old agent-era root attribute leaked past pytest's revert and broke every
     # LATER test that resolves a DB through cfg (the ddm/focus suite
     # run after tests/webui saw a deleted tmp_path and its dashboard
     # degraded to empty tabs — the order-dependence v1.28.7 killed in
     # tests/webui, same disease).
-    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: cfg.memory_root → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
+    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: the agent-era root attribute → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     monkeypatch.setattr(pfmod, "_quotes_for", _fake_quotes_factory({}, {}))
     svc = PortfolioService()

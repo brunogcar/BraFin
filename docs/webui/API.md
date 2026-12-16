@@ -619,18 +619,22 @@ routes ride in the OpenAPI schema (`/docs`).
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/v1/health` | App state: version, resolved data root, preflight inventory summary |
+| GET | `/api/v1/health` | App state: version, resolved data root, preflight inventory summary ([1.0.0.7] `status: "error"` when the root itself cannot resolve) |
 | GET | `/api/v1/quote/{ticker}` | Last SYNCED close (cotahist's own last session) + variation/volume/day range |
 | GET | `/api/v1/company/{ticker}` | The canonical identity card as data + the ONE market snapshot (price, market cap, EV, class prices) |
+| GET | `/api/v1/company/{ticker}/financeiro` | [1.0.0.7] The Financeiro tab's own overview (TTM tables, latest DRE periods, margins) as data |
 | GET | `/api/v1/company/{ticker}/valuation` | The ratios MODE's own dict: every ratio + all 37 registry metrics, the snapshot it computed from, freshness |
 | GET | `/api/v1/company/{ticker}/proventos` | The canonical proventos agenda (data-com/data-ex/pagamento, split-adjusted rates, JCP basis) |
 | GET | `/api/v1/macro` | The macro digest (SGS/Focus-backed KPIs + series) |
+| GET | `/api/v1/mercados` | [1.0.0.7] The market overview (synced B3 indices side by side + the cross-index presence walk) |
 | GET | `/api/v1/painel` | The 🕰️ digest (today's announced/paid/ex proventos, clusters, movers) + the KPI row |
 
 Notes: the quote is the local synced close — the live overlay is part
-two (behind an explicit flag). `/api/v1/company/{t}/valuation` rides
-the mode's own one-shot metadata self-heal on a data-less machine (the
-same fetch the browser tab makes). The proventos door reads offline
+two (behind an explicit flag). [1.0.0.7] **The casca is strictly
+offline now**: the valuation door rides `ratios(ticker, offline=True)`
+(the mode's one-shot metadata self-heal — the same fetch the browser
+tab makes — stays OFF behind the API/MCP doors; the browser page
+keeps its own). The proventos door reads offline
 (the page's self-heal never fires from an API call). `/api/v1/painel`
 carries the digest's one documented write-on-read (the
 `painel.last_visit` stamp — the browser page does the same).
@@ -653,18 +657,25 @@ answer `-32601`, unknown tools `-32602`, a tool failure answers the
   "cwd": "/path/to/BraFin" }
 ```
 
-The seven tools (each returns the same JSON the REST door serves, as a
-text content block): `brafin_health`, `brafin_quote` (required
-argument `ticker`), `brafin_company_profile`, `brafin_company_valuation`,
-`brafin_company_proventos`, `brafin_macro`, `brafin_painel`. Pinned by
+The six tools (each returns the same JSON the REST door serves, as a
+text content block), [1.0.0.7] the user's own set and naming — the
+company trio plus the market pair and the one-ticker quote:
+`quote`, `financeiro`, `valuation`, `proventos` (the four carry the
+required argument `ticker`, validated at the boundary against the
+SAME `webui.validators` rule the REST door pins — a malformed symbol
+answers JSON-RPC `-32602` where REST answers 422), `macro` and
+`mercados`. No `brafin_` prefix: the server's identity rides the
+handshake's `serverInfo`; `health` and `painel` stay the REST door's
+own surfaces. Pinned by
 `tests/webui/test_mcp_server.py` (the JSON-RPC contract, the honest
-degrade, and a real stdin→stdout subprocess round-trip).
+degrade, the boundary validation, the stdout guard, and real
+stdin→stdout subprocess round-trips).
 
 **Standalone (terminal) [1.0.0.6]** — a bare `python mcp_server.py`
 WAITS for JSON-RPC on stdin by design (the "runs but nothing happens"
 report was the protocol working): a TTY-only stderr banner says what
 it's waiting for (piped clients never see it), and the flags answer
-and exit 0 without touching a DB — `--list-tools` (the 7 tools on
+and exit 0 without touching a DB — `--list-tools` (the 6 tools on
 stdout, engines asleep), `--version`, `-h/--help`:
 
 ```bash
@@ -672,8 +683,12 @@ python mcp_server.py --list-tools
 python mcp_server.py --help
 ```
 
-Stdout discipline: stdout is JSON-RPC only, always — the banner is
-stderr; the flags exit before the loop.
+Stdout discipline [1.0.0.7]: stdout is JSON-RPC only, always — the
+banner is stderr, the flags exit before the loop, and every
+`tools/call` executes with stdout redirected to stderr (a builder —
+or an engine it wakes — that print()s can never corrupt the
+called line-delimited JSON-RPC stream; the subprocess round-trip pins
+every stdout line parses).
 
 ## The gateway routes (REMOVED at the cut)
 

@@ -454,7 +454,7 @@ def test_overview_tables_untouched_by_collapse():
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
-    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: cfg.memory_root → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
+    # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: the agent-era root attribute → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
     # database_root isolated to tmp_path (the v1224 recipe — an app boot
     # against the real memory_db would leave global state that breaks
     # OTHER suites' mocked engines: the focus dashboard tests).

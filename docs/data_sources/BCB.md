@@ -50,7 +50,7 @@ data_source(domain="bcb", sub_domain="focus", mode="last", params='{"indicador":
 | SGS API | `https://api.bcb.gov.br/dados/serie/bcdata.sgs.{code}/dados` |
 | Focus API | `https://olinda.bcb.gov.br/olinda/servico/Expectativas/versao/v1/odata/` |
 
-No env vars required — data sources use the existing `cfg.memory_root` from `core/config`.
+No env vars required — data sources use the existing `cfg.database_root` from `core/config`.
 
 ---
 

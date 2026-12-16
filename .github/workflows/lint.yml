@@ -1,26 +1,29 @@
 # .github/workflows/lint.yml — [1.0.0.4] THE FIRST AUTOMATION.
 #
-# [1.0.0.6] THE CHECKOUT ROOT-CAUSED — both runs the gate ever had
-# (#1 · 1.0.0.4, #2 · 1.0.0.5) died BEFORE ruff ever ran, and not a
-# ref race after all: this repository's object format is SHA-256 (the
-# commit ids are 64-hex — the same fact the GitHub contents API
-# answers any caller with "malformed blob SHA"), and actions/
-# checkout@v4 fetches the event's commit BY SHA, which the remote
-# answers with "couldn't find remote ref <64-hex>" (exit 128) every
-# time — systematic, never transient. The fix is two-sided:
-#   - actions/checkout@v5 (the Node-24 major — kills the "Node.js 20
-#     is deprecated" annotation the runner stamped on both runs), and
-#   - ref: ${{ github.ref }} — checkout the BRANCH (refs/heads/main
-#     on push, refs/pull/N/merge on PR) instead of the bare object
-#     id: a real named ref the server can always serve, immune to the
-#     sha-fetch limitation entirely (and to any force-push re-race
-#     between the event and the job).
-# A CORRECTION THIS ROUND: the first read of this file crossed a
-# display layer that strips ANSI-style escape sequences, which made
-# the trigger LOOK like `branches: ain]` — the served bytes were
-# always `branches: [main]` (verified at the byte level: 91 109 97
-# 105 110 93). The trigger was never broken; the sha-fetch above is
-# the whole story.
+# [1.0.0.7] THE CHECKOUT, ROOT-CAUSED FOR REAL — run #3 (1.0.0.6) died
+# with `fatal: mismatched algorithms: client sha1; server sha256`:
+# actions/checkout@v5 + ref: ${{ github.ref }} was the right CLASS of
+# fix (the v4 sha-fetch "couldn't find remote ref" is gone), but the
+# ACTION still `git init`s a SHA-1 repository before fetching, and this
+# repository's object format is SHA-256 — the fetch itself can never
+# negotiate (openai's P1: the action's Node-side git init cannot be
+# configured into sha256; no version of actions/checkout supports a
+# SHA-256 repo today). The action is REPLACED by a manual checkout
+# that inits the WORKING COPY with the right object format:
+#
+#     git init --object-format=sha256
+#     git remote add origin https://github.com/<repo>.git
+#     git fetch --depth=1 origin +<the event's named ref>
+#     git checkout ${{ github.sha }}          (fails loudly if the ref moved)
+#     test "$(git rev-parse HEAD)" = "${{ github.sha }}"   (the pin)
+#
+# The ref fetched is the EVENT's named ref (refs/heads/main on push,
+# refs/pull/N/merge on pull_request) — a real named ref the server
+# always serves; the checkout of ${{ github.sha }} then asserts the
+# event's exact commit was what got fetched (a branch that advanced
+# between the event and the job FAILS the checkout rather than linting
+# a different tree — the review's own demand). setup-python stays, now
+# pinned by full SHA (supply-chain hygiene).
 #
 # What this IS: GitHub Actions is GitHub's built-in CI — every push to
 # main (and every PR) gets a clean Linux VM, checks out the commit's
@@ -53,12 +56,16 @@ jobs:
     name: ruff — the truth gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-        with:
-          # [1.0.0.6] the named ref, never the bare object id (see the
-          # header) — the deterministic checkout for a SHA-256 repo.
-          ref: ${{ github.ref }}
-      - uses: actions/setup-python@v5
+      - name: Checkout (SHA-256 repository — manual)
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git fetch --no-tags --prune --no-recurse-submodules --depth=1 \
+            origin "+${{ github.ref }}"
+          git checkout --progress --force "${{ github.sha }}"
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.11"
       - run: pip install ruff==0.17.7
