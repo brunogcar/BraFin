@@ -660,6 +660,21 @@ argument `ticker`), `brafin_company_profile`, `brafin_company_valuation`,
 `tests/webui/test_mcp_server.py` (the JSON-RPC contract, the honest
 degrade, and a real stdin→stdout subprocess round-trip).
 
+**Standalone (terminal) [1.0.0.6]** — a bare `python mcp_server.py`
+WAITS for JSON-RPC on stdin by design (the "runs but nothing happens"
+report was the protocol working): a TTY-only stderr banner says what
+it's waiting for (piped clients never see it), and the flags answer
+and exit 0 without touching a DB — `--list-tools` (the 7 tools on
+stdout, engines asleep), `--version`, `-h/--help`:
+
+```bash
+python mcp_server.py --list-tools
+python mcp_server.py --help
+```
+
+Stdout discipline: stdout is JSON-RPC only, always — the banner is
+stderr; the flags exit before the loop.
+
 ## The gateway routes (REMOVED at the cut)
 
 [1.0.0.0 THE CUT, documented honestly — the 1.0.0.1 docs sweep] The

@@ -143,7 +143,46 @@ def get_freshness() -> dict[str, str]:
     except Exception:
         result["cotahist"] = ""
 
-    # ── BCB databases ──────────────────────────────────────────────────
+    # ── [1.0.0.6] The B3 API CSV family + index + ISIN ─────────────────
+    # The six keys the sync registry serves but THIS walk never probed
+    # (the Sync page's rows are built from this dict — a key with no
+    # row meant no "Sincronizar" button: the user's report that the
+    # B3 dbs "are not on the option to force sync"). Each table's own
+    # db carries its own sync_state (the api catalog's ensure_schema);
+    # index.db and isin_index.db ride their own catalog paths.
+    try:
+        from data_sources.b3.api.catalog import db_path as _b3_api_db
+        for _tbl, _key in (("instruments", "b3-api-instruments"),
+                            ("trades", "b3-api-trades"),
+                            ("after_hours", "b3-api-after-hours"),
+                            ("derivatives", "b3-api-derivatives")):
+            try:
+                result[_key] = _check_db_freshness(_b3_api_db(_tbl))
+            except Exception:
+                result[_key] = ""
+    except Exception:
+        for _key in ("b3-api-instruments", "b3-api-trades",
+                     "b3-api-after-hours", "b3-api-derivatives"):
+            result.setdefault(_key, "")
+
+    # b3-index — the IBOV/SMLL constituents db (the Painel's Top 10
+    # cards and the BDRX seed read it; sync_state rides the same
+    # synced_at column).
+    try:
+        from data_sources.b3.index.catalog import db_path as _idx_db
+        result["b3-index"] = _check_db_freshness(_idx_db())
+    except Exception:
+        result["b3-index"] = ""
+
+    # b3-isin — the ISIN→CNPJ cache db (the bridge's ZIP fallback; a
+    # key/value sync_state with a synced_at column).
+    try:
+        from data_sources.cvm.bridge.isin_fetcher import isin_db_path
+        result["b3-isin"] = _check_db_freshness(isin_db_path())
+    except Exception:
+        result["b3-isin"] = ""
+
+    # ── BCB databases ──────────────────────────────────────────────
     try:
         from data_sources.bcb.sgs.catalog import db_path as sgs_path
         result["sgs"] = _check_db_freshness(sgs_path())

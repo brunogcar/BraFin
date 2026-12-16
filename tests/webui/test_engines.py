@@ -346,6 +346,49 @@ def test_sync_all_force_param_reaches_the_service():
     assert calls == [True, False]
 
 
+# ═════════════════════════════════════════════════════════════════════════════
+# [1.0.0.6] THE B3 FAMILY AT THE SYNC DOORS — the registry, the freshness
+# walk and the status table's own union (the user's report: the B3 dbs
+# "are not on the option to force sync" — a fresh machine's first sync).
+# The two DB-reading pins ride the database_root fixture (an isolated
+# empty root — the same discipline the rest of this file keeps).
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_the_b3_family_joins_the_syncable_registry():
+    """[1.0.0.6] the four B3 sources the Sync page was missing (the
+    user's report: the diagnostics panel lists instruments/trades/
+    after_hours/index/isin, but the force-sync table never showed
+    them): trades + after-hours join the CSV-family registry, and
+    b3-index/b3-isin — the two local-engine sources — join it too."""
+    from webui.services.sync import syncable_sources
+    src = set(syncable_sources())
+    for s in ("b3-api-trades", "b3-api-after-hours", "b3-index",
+              "b3-isin", "b3-api-instruments", "b3-api-derivatives"):
+        assert s in src, s
+
+
+def test_freshness_probes_the_b3_family(database_root):
+    """[1.0.0.6] the six keys the walk never probed — a key with no
+    row meant no Sincronizar button on the Sync page."""
+    from skills._freshness import get_freshness
+    fresh = get_freshness()
+    for k in ("b3-api-instruments", "b3-api-trades", "b3-api-after-hours",
+              "b3-api-derivatives", "b3-index", "b3-isin"):
+        assert k in fresh, k
+
+
+def test_the_status_table_unions_every_syncable_source(database_root):
+    """[1.0.0.6] the never-synced sources get their row (and their
+    button): the rows union the registry now, not the freshness dict
+    alone — the first sync of a fresh machine is the whole point."""
+    from webui.routes import sync as syncmod
+    rows = {r["source"]: r for r in syncmod._status_rows()}
+    for s in ("b3-api-trades", "b3-index", "b3-isin"):
+        assert s in rows, s
+        assert rows[s]["can_sync"] is True
+        assert rows[s]["last_sync"] == "—"
+
+
 class TestBdrxSeed:
     def test_bdrx_tickers_reads_the_index(self, tmp_path, monkeypatch):
         import data_sources.b3.dividends.sync_engine as se

@@ -78,7 +78,17 @@ def _bdrx_seed_note() -> str:
 
 
 def _status_rows() -> list[dict]:
-    """Freshness rows for the status partial (source, badge, last sync)."""
+    """Freshness rows for the status partial (source, badge, last sync).
+
+    [1.0.0.6] THE UNION WITH THE REGISTRY — the rows used to iterate
+    the freshness dict alone, so a source the walk doesn't probe (no
+    DB, no sync_state) had NO row and NO "Sincronizar" button — the
+    user's report: the B3 CSV-family dbs sat invisible on a fresh
+    machine, exactly the ones that NEED the button (their first sync
+    is the whole point). Every syncable source now rides the table:
+    the freshness order first (the walk's own CVM→B3→BCB→DDM story),
+    then any registry key the walk still doesn't know, sorted — a
+    never-synced row reads "—" and carries the button all the same."""
     fresh = _sync_service.freshness()
     syncable = set(syncable_sources())
     rows = []
@@ -96,6 +106,15 @@ def _status_rows() -> list[dict]:
         if source == "b3_dividends":
             row["note"] = _bdrx_seed_note()
         rows.append(row)
+    # [1.0.0.6] the registry keys the freshness walk doesn't serve yet —
+    # the never-synced sources get their row (and their button).
+    for source in sorted(syncable - set(fresh)):
+        rows.append({
+            "source": source,
+            "last_sync": "—",
+            "stale": True,
+            "can_sync": True,
+        })
     return rows
 
 

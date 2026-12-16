@@ -1079,7 +1079,7 @@ def _seed_layout() -> list[dict[str, Any]]:
     user's order, and seeds the family defaults: the macro cards first
     (small — the compact row), the ticker cards next (medium), the ranking
     cards after (medium — the v2.0.x look, one ranking card ≈ one ticker
-    card wide), and the alert cards at the end (medium). The legacy lists
+    card wide), and ONE alert card at the end (see below). The legacy lists
     stay READABLE (delete painel.layout and the Painel re-seeds from
     them) — but the first grid save makes the flat layout the truth.
 
@@ -1089,7 +1089,17 @@ def _seed_layout() -> list[dict[str, Any]]:
     (row 0/col 0): the client flows the flat order at the LIVE column
     count, so the fresh grid fills the whole width at every viewport
     (the 8-column packed band with its dead right strip is gone); the
-    first drag/⚙️ save pins real coordinates."""
+    first drag/⚙️ save pins real coordinates.
+
+    [1.0.0.6] THE MINIMAL FIRST RUN (the user's report: a fresh
+    machine opened the Painel with "almost every single widget" — the
+    seed was the union of the full catalog defaults). The seed lists
+    themselves shrank (settings.py: home.kpis → IBOV + USD/BRL ·
+    home.cards → Maiores Altas + Maiores Baixas — a stored copy of
+    either retired wall upgrades on read), and the alert band plants
+    ONE widget: 📊 Indicadores macro at its 3×3 default (large · 3
+    row units). A fresh grid opens with 8 widgets — the rest is the
+    ⚙️ box's own catalog, one click away."""
     entries: list[dict[str, Any]] = []
     for k in _kpis_setting():
         entries.append({"id": f"macro:{k}", "section": "macro",
@@ -1103,17 +1113,18 @@ def _seed_layout() -> list[dict[str, Any]]:
         entries.append({"id": f"ranking:{k}", "section": "ranking",
                         "row": 0, "col": 0, "width": "medium",
                         "height": _ROW_HEIGHT["ranking"]})
-    # [v2.2.1.12] the seed rides the UNION (the 💼 carteira cards
-    # join in the user's own order — prov_last · prov · sim · div_heat
-    # · port — with the ⚠️ family after them).
-    for k, _t in _all_alert_keys():
-        entries.append({"id": f"alert:{k}", "section": "alert",
-                        "row": 0, "col": 0, "width": "medium",
-                        # [v2.1.4] the two 📅 tabbed cards ride 3 row
-                        # units on a FRESH grid (the tab bar + the 5
-                        # compact rows) — the DARF card keeps the 2.
-                        "height": _ALERT_KEY_HEIGHT.get(k,
-                                                        _ROW_HEIGHT["alert"])})
+    # [1.0.0.6] THE ALERT BAND SHRANK TO THE USER'S OWN PICK (the
+    # first-run report — the seed used to ride _all_alert_keys() and a
+    # fresh machine opened with THIRTEEN alert/carteira widgets on top
+    # of the wall of macro/ranking cards). The seed now plants EXACTLY
+    # ONE: 📊 Indicadores macro — the user's named survivor, at its
+    # own 3×3 default (width large = 3 columns · height 3 row units,
+    # the size the user asked for). Every other card stays ONE click
+    # away in the ⚙️ box (the catalog rides the payload unchanged);
+    # a saved layout keeps its own truth, as ever.
+    entries.append({"id": "alert:macro", "section": "alert",
+                    "row": 0, "col": 0, "width": "large",
+                    "height": _ALERT_KEY_HEIGHT["macro"]})
     return entries
 
 

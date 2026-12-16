@@ -601,7 +601,8 @@ VALE_ENTRY = _entry(
 )
 
 
-def _screened(memory_root, monkeypatch, entries=None):
+# [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: cfg.memory_root → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
+def _screened(database_root, monkeypatch, entries=None):
     """screen() with the engines faked — the bridge sector stays real."""
     from webui.services.screener import ScreenerService
     if entries is not None:

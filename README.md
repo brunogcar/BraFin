@@ -84,12 +84,12 @@ refactor must never silently change.
   import, sheet import, and the IR helper for the Brazilian tax
   season.
 - **A read-only API and an MCP server over the same engines
-  (1.0.0.5).** `/api/v1/*` serves the machine surface — health, the
-  synced quote, the company profile, the full valuation snapshot, the
-  proventos agenda, the macro digest and the Painel digest — and
-  `python mcp_server.py` exposes the same builders as MCP tools for
-  Claude, LM Studio, the parent agent repo, or any MCP client. See
-  [The casca: API + MCP](#the-casca-api--mcp).
+  (1.0.0.5; standalone honesty 1.0.0.6).** `/api/v1/*` serves the
+  machine surface — health, the synced quote, the company profile,
+  the full valuation snapshot, the proventos agenda, the macro digest
+  and the Painel digest — and `python mcp_server.py` exposes the same
+  builders as MCP tools for Claude, LM Studio, the parent agent repo,
+  or any MCP client. See [The casca: API + MCP](#the-casca-api--mcp).
 - **One market snapshot, one truth.** Price (two-tier b3 trades →
   cotahist), class-aware market cap (ON and PN lanes each at their own
   close), and EV resolve in ONE place that every consumer reads — the
@@ -201,6 +201,13 @@ two doors:
   tools answer from the synced local databases. Part two (live-quote
   tools, write surfaces, auth/paging) rides the roadmap.
 
+  **Standalone, honest [1.0.0.6]:** a bare `python mcp_server.py`
+  WAITS on stdin by design — the "runs but nothing happens" report
+  was the protocol working — a TTY-only stderr banner now says so
+  (piped clients never see it), and `python mcp_server.py --list-tools`
+  prints the seven tools and exits 0 without touching a DB
+  (`--version` and `-h/--help` answer too).
+
 The full contract lives in
 [`docs/webui/API.md`](docs/webui/API.md).
 
@@ -289,8 +296,9 @@ ruff check .                 # the lint truth gate — CI's exact verdict
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (462 passed / 2 skipped on an empty data root; with real
-DBs synced, the two DB-gated pins run too). The suite is also
+fresh clone (1495 passed / 3 skipped no clone limpo — a suíte
+inteira do testpaths, os 3 skips são os pins §16 DB-gated; com os
+DBs: 1498/0). The suite is also
 **portable**: the path pins answer each platform's own truth (the
 Windows run is as green as the POSIX one), the fixtures are
 clock-relative (no fixed calendar dates), and the root guard purges
@@ -308,6 +316,15 @@ names, mistaken comparisons; the full E/F families join round by
 round as the legacy backlog burns down). The gate's own pin
 (`ruff==0.17.7`) rides `requirements.txt`, so a venv install brings
 the CI verdict home — run it locally the same way: `ruff check .`.
+
+**[1.0.0.6]** The gate's first two runs died at CHECKOUT, not lint —
+the repo's object format is SHA-256 and checkout@v4 fetches the
+commit by object id, which the remote refuses ("couldn't find remote
+ref", exit 128, every time). The workflow now rides checkout@v5 +
+the branch ref (`ref: ${{ github.ref }}`); the `[main]` trigger was
+verified correct all along — an earlier "typo" reading was a display
+artifact of the tooling, not the file. The push of this commit is
+the first run expected to reach ruff and go green.
 
 ## Contributing
 

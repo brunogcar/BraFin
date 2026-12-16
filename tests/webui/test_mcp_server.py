@@ -175,3 +175,33 @@ def test_the_stdio_round_trip_speaks_line_delimited_json():
     assert first["result"]["serverInfo"]["name"] == "BraFin"
     assert {t["name"] for t in second["result"]["tools"]} >= {"brafin_quote",
                                                              "brafin_painel"}
+
+
+# ── [1.0.0.6] the standalone friendlies — the CLI flags ─────────────────────
+
+def test_list_tools_flag_prints_the_surface_and_exits():
+    """[1.0.0.6] THE BARE-RUN HONESTY — `python mcp_server.py` sat
+    silent at a prompt (an stdio server WAITS on stdin by design —
+    "the server runs but nothing happens" was literally true). The
+    flag answers the tool surface flat on stdout, then exits 0 —
+    no DB touched, no webui import (the engines stay asleep)."""
+    proc = subprocess.run(
+        [sys.executable, "mcp_server.py", "--list-tools"],
+        cwd=str(REPO), capture_output=True, text=True, timeout=180,
+    )
+    assert proc.returncode == 0, proc.stderr
+    out = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    assert len(out) == 8          # the 7 tools + the footer line
+    for name in ("brafin_health", "brafin_quote", "brafin_painel"):
+        assert any(ln.startswith(name) for ln in out), name
+
+
+def test_help_flag_answers_the_usage():
+    """[1.0.0.6] the other standalone friendly: -h/--help prints the
+    usage (the flags table) and exits 0."""
+    proc = subprocess.run(
+        [sys.executable, "mcp_server.py", "--help"],
+        cwd=str(REPO), capture_output=True, text=True, timeout=180,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "--list-tools" in proc.stdout

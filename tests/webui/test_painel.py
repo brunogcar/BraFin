@@ -448,3 +448,34 @@ def test_the_ten_comma_tail_parses_both_string_forms(
     assert [(e["id"], e["height"], e["opts"])
             for e in res["values"]["painel.layout"]] \
         == [("ranking:ibov", 10, {"rows": 5})]
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [1.0.0.6] THE MINIMAL FIRST RUN — the seed's own shape
+# ═════════════════════════════════════════════════════════════════════════════
+
+def test_the_first_run_seed_is_the_minimal_grid(tmp_path, monkeypatch):
+    """[1.0.0.6] THE USER'S FIRST-RUN SPEC (the fresh-machine report:
+    "you added almost every single widget there — reduce to just a few
+    important ones"): a fresh grid seeds EXACTLY 2 macro KPIs (IBOV ·
+    USD/BRL), 3 ticker cards (BOVA11 · SMAL11 · IVVB11), 2 rankings
+    (Maiores Altas · Maiores Baixas) and ONE alert widget — 📊
+    Indicadores macro at its 3×3 default. The other ~40 widgets stay
+    one click away in the ⚙️ box (the catalog rides the payload).
+
+    The seed reads the three settings lists through the singleton, so
+    the pin rides the file's own isolation discipline
+    (_isolated_settings — a fresh store, no file → the REAL schema
+    defaults; the seed helpers themselves are never patched)."""
+    _isolated_settings(tmp_path, monkeypatch)
+    from webui.services.home import _seed_layout
+    seed = _seed_layout()
+    assert [e["id"] for e in seed] == [
+        "macro:ibov", "macro:usd_brl",
+        "ticker:BOVA11", "ticker:SMAL11", "ticker:IVVB11",
+        "ranking:altas", "ranking:baixas",
+        "alert:macro",
+    ]
+    last = seed[-1]
+    assert last["width"] == "large"      # 3 columns
+    assert last["height"] == 3           # 3 row units — the 3×3 default

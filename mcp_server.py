@@ -30,6 +30,19 @@ Run standalone (type JSON-RPC lines, one per line):
 
     python mcp_server.py
 
+[1.0.0.6] THE INTERACTIVE HONESTY — "the server runs but nothing
+happens" was literally true and read like a hang: an stdio MCP
+server WAITS on stdin by design (no line, no answer), so a bare
+`python mcp_server.py` in a terminal sat silent forever. Two
+friendlies now answer the bare run, without touching the protocol
+contract (stdout stays JSON-RPC only):
+
+  - a TTY-only stderr banner (a real MCP client pipes stdin — never
+    a terminal — so clients never see it; a human at the prompt now
+    reads what the server is waiting FOR, in the first second);
+  - `--list-tools` — the 7 tools on stdout, then exit 0 (no DB touched:
+    the engines stay asleep); `-h/--help` prints the usage.
+
 Tool errors answer `isError: true` results (the spec's tool-error
 channel); unknown METHODS answer -32601; unknown tools -32602; a
 malformed line answers -32700 with id null — the client sees the
@@ -280,5 +293,64 @@ def serve() -> None:
             sys.stdout.flush()
 
 
-if __name__ == "__main__":
+# ── [1.0.0.6] the standalone friendlies ───────────────────────────────
+_USAGE = """BraFin MCP server (stdio, JSON-RPC 2.0 — one line per message).
+
+  python mcp_server.py              the server: waits for JSON-RPC on
+                                    stdin and answers on stdout (the
+                                    MCP stdio transport — an MCP client
+                                    drives it: Claude, LM Studio, the
+                                    parent agent repo)
+  python mcp_server.py --list-tools   the 7 brafin_* tools, then exit
+  python mcp_server.py --version      the version the handshake answers
+
+A bare run in a TERMINAL prints a one-screen banner to stderr (what
+the server is waiting for) and keeps waiting — that is the protocol,
+not a hang: nothing answers until a line arrives on stdin.
+"""
+
+
+def _tty_banner() -> None:
+    """The human-at-the-prompt hello — STDERR only (stdout is the
+    JSON-RPC channel, sacred even here), and TTY-only by the same
+    call: a piped stdin (every real MCP client) never sees it."""
+    print(
+        "BraFin MCP — servidor stdio: aguardando JSON-RPC no stdin.\n"
+        "  nada responde até chegar uma linha (é o protocolo, não um\n"
+        "  travamento); Ctrl+C para sair.\n"
+        "  --list-tools   lista as ferramentas (stdout) e sai\n"
+        "  o uso normal é um CLIENTE MCP registrar este arquivo\n"
+        "    (Claude / LM Studio / o agent-pai — docs/webui/API.md)",
+        file=sys.stderr, flush=True,
+    )
+
+
+def _print_tools() -> None:
+    """`--list-tools` — the tool surface on stdout, one line each (the
+    engines stay asleep: no DB, no webui import — the same listing a
+    `tools/list` answers, flattened for a terminal)."""
+    for t in _TOOLS:
+        print(f"{t['name']:<27} {t['description']}")
+    print(f"({len(_TOOLS)} tools · schema completa: tools/list no "
+          "protocolo — docs/webui/API.md)")
+
+
+def main(argv: list[str] | None = None) -> None:
+    """The CLI door: the flags answer and exit; the bare run serves."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if any(a in ("-h", "--help") for a in args):
+        sys.stdout.write(_USAGE)
+        return
+    if "--version" in args:
+        print(_version())
+        return
+    if "--list-tools" in args:
+        _print_tools()
+        return
+    if sys.stdin.isatty():
+        _tty_banner()
     serve()
+
+
+if __name__ == "__main__":
+    main()

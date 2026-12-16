@@ -261,14 +261,17 @@ SCHEMA: list[dict[str, Any]] = [
         "key": "home.kpis", "section": "Painel",
         "label": "KPIs macro (semente do grid)",
         "type": "list",
-        "default": ["selic_aa", "tr", "ipca_mes", "ipca_12m",
-                    "igpm_mes", "igpm_12m", "usd_brl", "eur_brl",
-                    "ibov", "sp500", "nasdaq", "btc", "eth",
-                    "gold", "silver", "brent", "dxy",
-                    # [v2.2.1.18] the user's round — the five FX majors,
-                    # ADA/SOL and the five commodities join the seed.
-                    "eur_usd", "cad_usd", "gbp_usd", "jpy_usd", "cny_usd",
-                    "ada", "sol", "iron", "soy", "corn", "coffee", "pulp"],
+        # [1.0.0.6] THE FIRST-RUN SEED SHRANK (the user's report: a
+        # fresh machine opened the Painel with ALMOST EVERY SINGLE
+        # WIDGET — the seed was the full 31-key catalog wall). The
+        # DEFAULT is now the user's own two picks (IBOV + USD/BRL —
+        # both live-quoted); the other twenty-nine stay ONE click away
+        # in the ⚙️ Gerenciar Painel box (the catalog rides the payload
+        # unchanged — the DEFAULT is a seed, not the catalog). A
+        # stored copy of the retired 31-key default upgrades to the
+        # minimal one on read (the virtual-migration rule below); a
+        # trimmed/custom list rides verbatim, as ever.
+        "default": ["ibov", "usd_brl"],
         "help": "Os KPIs do topo do Painel, em ordem — as opções vêm das "
                 "famílias do Mercado: Selic/CDI/Meta Selic mercado e "
                 "CDI/Meta Selic (Juros), IPCA/IGP-M/INPC — ano (Inflação) "
@@ -282,7 +285,9 @@ SCHEMA: list[dict[str, Any]] = [
                 "reserva). Gerencie pelo ⚙️ no canto superior direito "
                 "do Painel. [v2.1.1] SEMENTE DO GRID: com um layout "
                 "salvo, quem manda é o painel.layout — esta lista volta "
-                "a valer se você apagar o layout (reset).",
+                "a valer se você apagar o layout (reset). [1.0.0.6] a "
+                "semente de fábrica encolheu pra IBOV + USD/BRL (o "
+                "catálogo segue inteiro no ⚙️).",
     },
     {
         "key": "home.ticker_kpis", "section": "Painel",
@@ -299,19 +304,21 @@ SCHEMA: list[dict[str, Any]] = [
         "key": "home.cards", "section": "Painel",
         "label": "Cards de ranking (semente do grid)",
         "type": "list",
-        "default": ["ibov", "smll",
-                    "negocios", "negocios_etf", "negocios_fii",
-                    "negocios_bdr",
-                    "volumes", "volumes_etf", "volumes_fii", "volumes_bdr",
-                    "altas", "altas_etf", "altas_fii", "altas_bdr",
-                    "baixas", "baixas_etf", "baixas_fii", "baixas_bdr"],
+        # [1.0.0.6] THE FIRST-RUN SEED SHRANK (same round as home.kpis):
+        # the user's own two picks — Maiores Altas + Maiores Baixas. The
+        # ETF/FII/BDR twins and the index/negócios/volumes cards stay
+        # in the ⚙️ box's catalog, one click away. A stored copy of the
+        # retired 18-key default upgrades to the minimal one on read.
+        "default": ["altas", "baixas"],
         "help": "Quais caixas de ranking aparecem no Painel e em que "
                 "ordem (chaves do catálogo — cada ranking também existe "
                 "nas versões ETF, FII e BDR). Gerencie pelo ⚙️ no canto "
                 "superior direito do Painel. [v2.1.1] SEMENTE DO GRID: "
                 "com um layout salvo, quem manda é o painel.layout — "
                 "esta lista volta a valer se você apagar o layout "
-                "(reset).",
+                "(reset). [1.0.0.6] a semente de fábrica encolheu pra "
+                "Maiores Altas + Maiores Baixas (o catálogo segue "
+                "inteiro no ⚙️).",
     },
     # [v2.1.0] THE GRID PAINEL — the flat widget layout (the user's
     # stated next direction, now landed): one settings key holding a
@@ -517,10 +524,27 @@ _SCHEMA_BY_KEY: dict[str, dict[str, Any]] = {s["key"]: s for s in SCHEMA}
 # the ten NEW instrument twins (ETF / FII / BDR × every ranking kind)
 # would stay hidden behind the ⚙️ box instead of appearing the way the
 # BDR cards always did.
+# [1.0.0.6] THE FIRST SHRINKING DEFAULT — the seeds moved DOWN (the
+# user's first-run report: a fresh machine opened the Painel with
+# almost every single widget), so the retired 31-key kpis wall and the
+# retired 18-key cards wall join the lists below: a stored copy of
+# EITHER upgrades to the CURRENT minimal default (a user running on
+# the old default seed never chose those keys — a fresh install
+# handed them over). The permutation branch keeps its guard: a
+# DRAGGED list (set-equal) is an arrangement the user made and rides
+# verbatim; a TRIMMED list always did too.
 _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
     "home.cards": [[
         "ibov", "smll", "negocios", "volumes", "altas", "baixas",
-        "altas_bdr", "baixas_bdr"]],
+        "altas_bdr", "baixas_bdr"], [
+        # [1.0.0.6] the v2.2.x default — the 18-key wall a fresh
+        # install used to open with; a stored copy upgrades to the
+        # minimal two (Maiores Altas + Maiores Baixas).
+        "ibov", "smll",
+        "negocios", "negocios_etf", "negocios_fii", "negocios_bdr",
+        "volumes", "volumes_etf", "volumes_fii", "volumes_bdr",
+        "altas", "altas_etf", "altas_fii", "altas_bdr",
+        "baixas", "baixas_etf", "baixas_fii", "baixas_bdr"]],
     # [v2.0.18] The v1.21/v2.0.17 home.kpis default (the seven) grew
     # the LIVE indices/crypto block — a stored copy of the OLD default
     # upgrades to the CURRENT one (a custom list is served verbatim,
@@ -556,7 +580,15 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
         "btc", "eth", "gold", "silver", "brent", "dxy"], [
         "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
         "igpm_12m", "usd_brl", "eur_brl", "ibov", "sp500",
-        "nasdaq", "btc", "eth", "gold", "silver", "brent", "dxy"]],
+        "nasdaq", "btc", "eth", "gold", "silver", "brent", "dxy"], [
+        # [1.0.0.6] the v2.2.1.18 default — the 31-key wall (the FX
+        # majors, ADA/SOL and the five commodities appended); a stored
+        # copy upgrades to the minimal two (IBOV + USD/BRL).
+        "selic_aa", "tr", "ipca_mes", "ipca_12m", "igpm_mes",
+        "igpm_12m", "usd_brl", "eur_brl", "ibov", "sp500",
+        "nasdaq", "btc", "eth", "gold", "silver", "brent", "dxy",
+        "eur_usd", "cad_usd", "gbp_usd", "jpy_usd", "cny_usd",
+        "ada", "sol", "iron", "soy", "corn", "coffee", "pulp"]],
     # [v2.2.0.6] THE TAB DEFAULT SHRANK: sync + settings left the bar
     # (the side panel owns both surfaces now). A stored copy of the
     # OLD seven-tab default upgrades to the CURRENT one; a list the

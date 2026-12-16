@@ -40,7 +40,7 @@ from typing import Any
 
 # The repo's own version stamp — the ONE place the casca answers from
 # (pyproject's version field stays untouched, its own 1.0.0.0 stratum).
-BRAFIN_VERSION = "1.0.0.5"
+BRAFIN_VERSION = "1.0.0.6"      # [1.0.0.6] the minimal-first-run round
 
 
 def _svc(cls):

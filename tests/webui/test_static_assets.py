@@ -32,26 +32,27 @@ TAB_PARTIALS = [
 # ── the cache-bust pins (the ?v= contract) ──────────────────────────────────
 
 def test_css_and_asset_versions():
-    """The live cache-bust versions ride base.html — [1.0.0.4] the
-    round bumped JS v=196 (the ten-line widget: the ⚙️ Gerenciar
-    Painel height select tops at 10 now — the select's loop, the grid
-    clamp and the settings page's own select all answer 1–10; CSS
-    stays v=192, nothing style-side changed)."""
-    assert "00-bootstrap.js?v=196" in _BASE
+    """The live cache-bust versions ride base.html — [1.0.0.6] the
+    round bumped JS v=197 (the 3×3 default round: the 📊 Indicadores
+    macro widget — the minimal first run's ONE alert widget — seeds
+    large · 3 row units, and 80-settings-boot.js's own widthFor/
+    heightFor own the ⚙️ box's twin of that default; CSS stays v=192,
+    nothing style-side changed)."""
+    assert "00-bootstrap.js?v=197" in _BASE
     assert "app.css?v=192" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot"):
-        assert f"{name}.js?v=196" in _BASE
+        assert f"{name}.js?v=197" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=192" in base
-    assert "00-bootstrap.js?v=196" in base
+    assert "00-bootstrap.js?v=197" in base
     # the stale versions never ride a live tag
     assert "app.css?v=191\"" not in base
-    assert "00-bootstrap.js?v=195\"" not in base
+    assert "00-bootstrap.js?v=196\"" not in base
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

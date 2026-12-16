@@ -210,6 +210,30 @@ _SYNC_REGISTRY: dict[str, tuple[str, str, KwargsFn]] = {
     # OptnTp (Call/Put), and CrpnNm (company name).
     "b3-api-instruments": ("data_sources.b3.api.sync_engine", "sync",
                      lambda cy, py, co, ti: {"table": "instruments", "force": True, "trace_id": ti}),
+    # [1.0.0.6] THE DOOR FOR THE REST OF THE B3 API FAMILY — the
+    # diagnostics panel lists trades.db / after_hours.db alongside
+    # instruments.db (preflight's inventory walks the whole catalog),
+    # but only instruments + derivatives had registry entries, so the
+    # Sync page's per-source buttons (syncable_sources() mirrors THIS
+    # registry) never showed them and there was NO way to force their
+    # sync from the WebUI (the user's report). Same engine, same CSV
+    # bulk 2-step flow, same kwargs shape as the two entries above —
+    # trades (~162K rows) and after_hours (~630 rows) join the door.
+    "b3-api-trades": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "trades", "force": True, "trace_id": ti}),
+    "b3-api-after-hours": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "after_hours", "force": True, "trace_id": ti}),
+    # [1.0.0.6] INDEX + ISIN — index.db (the IBOV/SMLL constituents
+    # the Painel's Top 10 cards and the BDRX seed read) and isin_index
+    # .db (the CNPJ-resolution cache the bridge falls back to) sat in
+    # the SAME blind spot: inventoried by preflight, absent from the
+    # registry, unreachable from the Sync page. Both engines are
+    # local-code sync_all/sync calls (one HTTP page per index; one ZIP
+    # for the ISIN bridge) — registered with the plain force kwarg.
+    "b3-index": ("data_sources.b3.index.sync_engine", "sync_all",
+                 lambda cy, py, co, ti: {"force": True}),
+    "b3-isin": ("data_sources.cvm.bridge.isin_fetcher", "sync",
+                 lambda cy, py, co, ti: {"force": True, "trace_id": ti}),
 }
 
 
