@@ -138,6 +138,63 @@ def test_the_digests_proventos_groups_are_today_scoped(
     assert len(upc["items"]) == 1
 
 
+def test_first_visit_still_gets_the_today_proventos_alerts(
+        tmp_path, monkeypatch):
+    """[1.0.0.2] THE FIRST-VISIT GATE (the review's P2, pinned): the
+    three proventos groups are TODAY-scoped alerts — on the VERY FIRST
+    read (no painel.last_visit stamp yet, since empty) they must still
+    show. The old single `if held and since` gate hid all three behind
+    the since-stamp; only the 🏢 cluster walk and the corporate-events
+    family own the since window (the VLMO readers are pinned NEVER to
+    run on a first visit)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    _pin_brt_today(monkeypatch, "2026-12-08")
+    monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                        staticmethod(lambda: {"PETR4"}), raising=False)
+
+    class _FakeSvc:
+        def events_for(self, tk, offline=False):
+            return [
+                {"rate": 1.0, "approved_on": "2026-12-08",
+                 "ex_date": "2027-01-04", "data_ex": "2027-01-05",
+                 "pay_date": "2027-02-01", "type_key": "div"},
+                {"rate": 2.0, "approved_on": "2026-12-01",
+                 "ex_date": "2026-11-20", "data_ex": "2026-11-21",
+                 "pay_date": "2026-12-08", "type_key": "div"},
+                {"rate": 3.0, "approved_on": "2026-12-01",
+                 "ex_date": "2027-03-04", "data_ex": "2026-12-08",
+                 "pay_date": "2027-04-01", "type_key": "jcp"},
+            ]
+
+    monkeypatch.setattr(homemod, "_proventos_service",
+                        lambda: _FakeSvc())
+
+    def _never(company, since_iso, **kw):      # the cluster guard
+        raise AssertionError("VLMO walked on a FIRST visit — the "
+                             "cluster group owns the since-stamp window")
+
+    monkeypatch.setattr(
+        "data_sources.cvm.vlmo.query_engine.purchases_window", _never)
+    monkeypatch.setattr(
+        "data_sources.cvm.vlmo.query_engine.sales_window", _never)
+
+    from webui.services.settings import settings_service
+    assert not settings_service().get("painel.last_visit"), \
+        "the fixture must start stamp-less (a true first visit)"
+
+    d = homemod.HomeService._digest(None)
+    assert d["first"] is True
+    titles = [g["title"] for g in d["groups"]]
+    assert "Proventos anunciados" in titles
+    assert "Últimos proventos" in titles
+    assert "Próximos proventos" in titles
+    assert "Registro de cluster" not in titles, \
+        "first visit: no since window, no cluster group"
+    assert "Eventos corporativos" not in titles
+    # the stamp still writes (the NEXT read becomes a since-stamp read)
+    assert settings_service().get("painel.last_visit") == d["generated"]
+
+
 def test_the_digest_hides_when_nothing_is_today(
         tmp_path, monkeypatch):
     """[1.0.0.1] the honest empty: with no today-relevant proventos,

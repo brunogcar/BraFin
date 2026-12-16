@@ -1942,7 +1942,12 @@ function initCarteiraPage() {
         '<td class="val-val">' + qtyCell + '</td>' +
         '<td class="val-val">' + valNumHtml(r.cost) + '</td>' +
         '<td class="val-val">' + valNumHtml(r.value) + '</td>' +
-        '<td class="val-val">' + valNumHtml(r.profit) + '</td>' +
+        // [1.0.0.2] THE LUCRO $ COLUMN READS ITS SIGN (the user's ask:
+        // "column lucro $ — if positive green, if negative red") —
+        // the Lucro % sibling always wore signedHtml; the Lucro $ cell
+        // rendered the signed server string PLAIN. Both cells (rows
+        // + the Total foot) ride the same colored vocabulary now.
+        '<td class="val-val">' + signedHtml(r.profit) + '</td>' +
         '<td class="val-val">' + signedHtml(r.profit_pct) + '</td>' +
         '<td class="val-val" title="' + valEsc('Proventos 12m: ' + (r.received_12m_br || '—') + ' ÷ custo') + '">' +
           (r.yoc_12m_br
@@ -1964,7 +1969,7 @@ function initCarteiraPage() {
     var foot = '<tr class="cart-total">' +
       '<td colspan="8">Total</td>' +
       '<td class="val-val">' + valNumHtml(t.value) + '</td>' +
-      '<td class="val-val">' + valNumHtml(t.profit) + '</td>' +
+      '<td class="val-val">' + signedHtml(t.profit) + '</td>' +
       '<td class="val-val">' + signedHtml(t.profit_pct) + '</td>' +
       '<td></td></tr>';
 
@@ -3815,7 +3820,18 @@ function initCarteiraPage() {
       : '<option value="">— crie uma conta primeiro —</option>';
     if (f) accSel.value = f.account_id;
     else if (st.level.kind === 'account') accSel.value = st.level.id;
-    $('cart-fund-kind').value = f ? f.kind : 'deposit';
+    // [1.0.0.2] THE EDIT PREFILL KEPT ITS TYPE (the user's ask: "when
+    // editing, keep the tipo selected — no need to select again") —
+    // the movement rows carry the DISPLAY vocabulary ('aporte'/
+    // 'retirada', funds_report's own) while this select's options are
+    // the STORE vocabulary ('deposit'/'withdraw'); the old bare
+    // assignment landed on NO option → the select rendered EMPTY →
+    // the first 💾 answered 400 "Tipo inválido" and the manual
+    // re-selection the user complained about. The rows' vocabulary
+    // translates back to the select's own before the fill.
+    $('cart-fund-kind').value = f
+      ? (f.kind === 'retirada' ? 'withdraw' : 'deposit')
+      : 'deposit';
     $('cart-fund-date').value = f ? isoToBr(f.date) : todayBr();
     setMoney($('cart-fund-amount'), f ? f.raw_amount : null);
     $('cart-fund-note').value = f ? (f.note || '') : '';
@@ -3855,7 +3871,12 @@ function initCarteiraPage() {
     call.then(function(res) {
       if (!res.ok) {
         fieldErrs(m, res.j);
-        $('cart-fund-msg').textContent = (res.j && res.j._error) || '';
+        // [1.0.0.2] a FIELD-error 400 (no _error key) used to leave the
+        // msg line EMPTY — a save that visibly "did nothing"; the
+        // fields carry their own red hints, plus the one-line cue.
+        $('cart-fund-msg').textContent = (res.j && res.j._error)
+          || (res.j && res.j.errors
+              ? 'Corrija os campos destacados.' : '');
         return;
       }
       // [v2.2.0.8] the panel section closes (the old dialog's close)

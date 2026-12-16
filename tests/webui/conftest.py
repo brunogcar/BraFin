@@ -269,6 +269,23 @@ def _no_live_overlay_network(monkeypatch):
         lambda t: {"status": "ok", "symbols": [], "missing": list(t)})
 
 
+@pytest.fixture(autouse=True)
+def _isolate_database_root_env(monkeypatch):
+    """[1.0.0.2] THE SUITE-WIDE DATA-ROOT ENV GUARD (the review's P1):
+    WEBUI_DATA_ROOT beats EVERY patched cfg.database_root — the ONE
+    resolver chain reads the env var first — so an ambient export
+    (the committed .env's live agent path among them) silently
+    bypassed every fixture that only patched cfg: sector_root, client,
+    svc, fake_ddm, _screened… each rode the machine's real data root
+    instead of its temporary one.
+
+    The guard clears the env var for EVERY test, before any fixture
+    body runs; the dedicated tests that deliberately exercise
+    WEBUI_DATA_ROOT set it explicitly in the test body (a later
+    monkeypatch.setenv wins over this delenv)."""
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+
+
 @pytest.fixture()
 def database_root(tmp_path, monkeypatch):
     """An isolated database_root (no synced DBs — every section degrades

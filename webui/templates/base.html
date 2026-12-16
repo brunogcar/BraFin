@@ -1,5 +1,11 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[1.0.0.2] the JS family bump ?v=195: 70-carteira-page.js — the caixa
+edit prefill KEEPS ITS TYPE (the display 'aporte'/'retirada' vocabulary
+translated back to the select's own 'deposit'/'withdraw' — the old
+assignment landed on no option and the first save answered 400) + the
+Lucro $ column reads its sign (green positive / red negative, the Lucro
+% sibling's own vocabulary) + the field-error msg line.
 [1.0.0.0] THE CUT (BraFin nasce — the agent repo's WebUI, spun off to
 its own repo; the round ALSO carries the v2.2.2.6-reviews' fixes):
   - ?v=194/?v=191 (JS modules/app.css): 💰/📅 — the Data ex/Data pag
@@ -1824,14 +1830,14 @@ options opening tabs" round):
      loads it — base.html's script order). The next installments split
      the two remaining giants (20-company-charts 6.7k · 70-carteira-page
      9.4k — initCarteiraPage is the single biggest construct). ── #}
-  <script src="/static/js/modules/00-bootstrap.js?v=194"></script>
-  <script src="/static/js/modules/10-flight-charts.js?v=194"></script>
-  <script src="/static/js/modules/20-company-charts.js?v=194"></script>
-  <script src="/static/js/modules/30-ticker-tools.js?v=194"></script>
-  <script src="/static/js/modules/40-sim-widgets.js?v=194"></script>
-  <script src="/static/js/modules/50-grid-system.js?v=194"></script>
-  <script src="/static/js/modules/60-alerts-global.js?v=194"></script>
-  <script src="/static/js/modules/70-carteira-page.js?v=194"></script>
-  <script src="/static/js/modules/80-settings-boot.js?v=194"></script>
+  <script src="/static/js/modules/00-bootstrap.js?v=195"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=195"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=195"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=195"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=195"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=195"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=195"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=195"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=195"></script>
 </body>
 </html>

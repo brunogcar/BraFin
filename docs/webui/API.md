@@ -241,7 +241,7 @@ Full report — JSON.
   "status": "warn",
   "generated_at": "2026-11-21T10:00:00",
   "duration_ms": 137,
-  "memory_root": "D:/mcp/agent/memory_db",
+  "database_root": "D:/github/brafin/database",
   "summary": {"ok": 31, "warn": 4, "fail": 1, "total": 36},
   "groups": [
     {"id": "bancos", "name": "Bancos de Dados", "checks": [
@@ -476,7 +476,7 @@ The settings schema + current values — the Configurações page renders its fo
 
 Persist a `{key: value}` patch (JSON body). Validation is all-or-nothing per the SCHEMA (types, min/max, select options) — any invalid key rejects the whole patch with `400` + `{"_error": …, "errors": {key: PT-BR message}}`. On success returns `{"ok": true, "applied": [keys], "values": {…}}`; `ui.theme`/`ui.locale` additionally get a `Set-Cookie` on the response.
 
-Storage: `memory_db/webui_settings.json` (atomic write). Every setting is wired: `sync.auto_on_startup` (sync stale sources at boot), `sync.stale_hours` (staleness threshold everywhere), `sync.schedule_hours` (periodic auto-sync, 0 = off), `home.card_rows`, `home.cache_seconds`, `home.ticker_kpis` [v1.28.3] (the Painel's quote cards, in order — ações, FIIs, ETFs, BDRs; the ⚙️ Gerenciar Painel box is the editor), `home.cards` [v1.28.3] (which ranking boxes show + their order), [v2.1.0] `painel.layout` (THE GRID — the flat widget layout: a list of `{id, section, row, col, width}` keyed on the GLOBAL data-painel-id; the Painel's drag and the ⚙️ box are the primary editors, the settings page's multi-line textarea the fallback — one `id,seção,linha,coluna,tamanho` per line; empty = the seed from the legacy lists), `logs.level`, `logs.buffer`.
+Storage: `database/webui_settings.json` (atomic write) — [1.0.0.1] the store rides the resolved data root (DATABASE_ROOT/WEBUI_DATA_ROOT over the `database/` default, the ONE resolver chain). Every setting is wired: `sync.auto_on_startup` (sync stale sources at boot), `sync.stale_hours` (staleness threshold everywhere), `sync.schedule_hours` (periodic auto-sync, 0 = off), `home.card_rows`, `home.cache_seconds`, `home.ticker_kpis` [v1.28.3] (the Painel's quote cards, in order — ações, FIIs, ETFs, BDRs; the ⚙️ Gerenciar Painel box is the editor), `home.cards` [v1.28.3] (which ranking boxes show + their order), [v2.1.0] `painel.layout` (THE GRID — the flat widget layout: a list of `{id, section, row, col, width}` keyed on the GLOBAL data-painel-id; the Painel's drag and the ⚙️ box are the primary editors, the settings page's multi-line textarea the fallback — one `id,seção,linha,coluna,tamanho` per line; empty = the seed from the legacy lists), `logs.level`, `logs.buffer`.
 
 ---
 
@@ -532,7 +532,7 @@ data: {"event": "sync.failed", "job_id": "a1b2c3d4", "source": "dfp", "error": "
 
 ## Carteira (Portfolio) Routes [v1.21]
 
-The user's own money: users → accounts → transactions → PM (preço médio) positions + watchlist. Lives in `webui/routes/portfolio.py`; the store, the position engine and the quote enrichment in `webui/services/portfolio.py` (storage: `memory_db/webui_portfolio.json` — atomic write + mtime-checked in-memory cache). All mutations validate all-or-nothing and return `{"ok": true, …}` or HTTP 400 `{"_error": summary, "errors": {field: PT-BR message}}`. [v1.21] Sells may SHORT (qty goes negative — the sell price becomes the short's PM; buys cover and can flip long) and price `0` is valid (bonificação); only negative prices/quantities and future dates are refused. Numeric strings are PT-BR aware (`"1.234,56"` → 1234.56). CRUD events feed the 📜 system log (source `carteira`).
+The user's own money: users → accounts → transactions → PM (preço médio) positions + watchlist. Lives in `webui/routes/portfolio.py`; the store, the position engine and the quote enrichment in `webui/services/portfolio.py` (storage: `database/webui_portfolio.json` — atomic write + mtime-checked in-memory cache, same resolved-root rule). All mutations validate all-or-nothing and return `{"ok": true, …}` or HTTP 400 `{"_error": summary, "errors": {field: PT-BR message}}`. [v1.21] Sells may SHORT (qty goes negative — the sell price becomes the short's PM; buys cover and can flip long) and price `0` is valid (bonificação); only negative prices/quantities and future dates are refused. Numeric strings are PT-BR aware (`"1.234,56"` → 1234.56). CRUD events feed the 📜 system log (source `carteira`).
 
 | Method | Path | Description |
 |--------|------|-------------|

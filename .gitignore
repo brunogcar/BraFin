@@ -4,23 +4,42 @@
 # rides the tree so the folder itself exists on a fresh clone.
 database/*
 !database/.gitkeep
+# a stray DB outside the root (an accidental seed, a scratch copy) is
+# state too — never repo content
+*.db
+
+# Local configuration: [1.0.0.2] .env is the MACHINE's own file (paths +
+# flags, no secrets) — untracked, like every local env. The TRACKED
+# mirror is .env.example (the documented defaults); the live agent path
+# of the old committed .env can never ride the repo again.
+.env
 
 # Python
 __pycache__/
 *.pyc
 *.pyo
+*.pyd
 .venv/
 venv/
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
 *.egg-info/
 build/
 dist/
+# lock files (tooling state, never product)
+*.lock
 
 # Local artifacts
 *.log
+logs/
+tmp/
+*.bak
+.env
 .DS_Store
 Thumbs.db
-# the delivery's commit-message artifact — never repo content
-# (the zip carries it; a tracked copy is a cut-process leftover)
-.git-commit-message.txt
+# the delivery's commit-message artifacts — never repo content
+# (the zip carries them; a tracked copy is a cut-process leftover;
+# [1.0.0.2] the pattern covers the numbered amend files too — the
+# 1001 message must not ride `git add -A` into the NEXT commit)
+.git-commit-message*.txt

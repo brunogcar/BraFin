@@ -5241,7 +5241,13 @@ class HomeService:
         except Exception:
             held = set()
             held_failed = True
-        if held and since:
+        # [1.0.0.2] THE FIRST-VISIT GATE SPLIT (the review's P2 — the
+        # openai five-review round): the three proventos groups below
+        # are TODAY-scoped alerts that must show on the VERY FIRST read
+        # too (an empty since-stamp used to hide all three); the 🏢
+        # cluster walk and the corporate-events family keep their
+        # since-stamp windows.
+        if held:
             # 1) proventos ANNOUNCED for held tickers since the stamp
             ann: list[dict[str, Any]] = []
             pay_in: list[dict[str, Any]] = []
@@ -5310,112 +5316,116 @@ class HomeService:
                               + ([{"more": len(ann) - 5}] if len(ann) > 5
                                  else []),
                 })
-            # [v2.2.2.4-fix1] the user's ask — the three digest
-            # additions, in their own listing order: the 🏢 cluster
-            # registrations on the carteiras' companies first, then
-            # 💰 Últimos proventos (payment day), then 📅 Próximos
-            # (data ex). The payments group itself RENAMES to the 💰
-            # widget's own vocabulary ("Ultimos proventos" — the
-            # "Pagamentos na janela" label the user never sees in
-            # the widgets is gone).
-            try:
-                from datetime import timedelta as _td
-                from data_sources.cvm.vlmo.query_engine import (
-                    purchases_window as _pw, sales_window as _sw)
-                clu: list[tuple[str, str, str, int, float]] = []
-                # [v2.2.2.5] THE HONEST PARTIAL DISCLOSURE (the
-                # review's P2: a VLMO read that raised or answered
-                # not_ok was silently skipped — a partial group never
-                # said so). not_found stays silent (the engine's own
-                # honest no-data answer); every other miss discloses.
-                vlmo_partial: list[str] = []
-                for tk in sorted(held):
-                    for side, reader in (("compra", _pw),
-                                         ("venda", _sw)):
-                        try:
-                            res = reader(tk, since)
-                        except Exception:
-                            vlmo_partial.append(tk)
-                            continue
-                        if (not isinstance(res, dict)
-                                or res.get("status") != "ok"):
-                            if (isinstance(res, dict)
-                                    and res.get("status") == "not_found"):
-                                continue
-                            vlmo_partial.append(tk)
-                            continue
-                        weeks: dict[str, dict[str, Any]] = {}
-                        for m in res.get("movements") or []:
-                            mov = str(m.get("Data_Movimentacao")
-                                       or "")[:10]
-                            if not mov or mov < since:
-                                continue
-                            # [v2.2.2.5] the FUTURE BOUND — the same
-                            # belt the card wears (a future-dated row
-                            # is never a "new" cluster; `today` is the
-                            # digest's own ISO STRING here)
-                            if mov > today:
-                                continue
+            # [1.0.0.2] the cluster walk keeps its SINCE-STAMP window
+            # (the digest's own "what changed since the last visit" —
+            # first visit: no window yet, no cluster group).
+            if since:
+                # [v2.2.2.4-fix1] the user's ask — the three digest
+                # additions, in their own listing order: the 🏢 cluster
+                # registrations on the carteiras' companies first, then
+                # 💰 Últimos proventos (payment day), then 📅 Próximos
+                # (data ex). The payments group itself RENAMES to the 💰
+                # widget's own vocabulary ("Ultimos proventos" — the
+                # "Pagamentos na janela" label the user never sees in
+                # the widgets is gone).
+                try:
+                    from datetime import timedelta as _td
+                    from data_sources.cvm.vlmo.query_engine import (
+                        purchases_window as _pw, sales_window as _sw)
+                    clu: list[tuple[str, str, str, int, float]] = []
+                    # [v2.2.2.5] THE HONEST PARTIAL DISCLOSURE (the
+                    # review's P2: a VLMO read that raised or answered
+                    # not_ok was silently skipped — a partial group never
+                    # said so). not_found stays silent (the engine's own
+                    # honest no-data answer); every other miss discloses.
+                    vlmo_partial: list[str] = []
+                    for tk in sorted(held):
+                        for side, reader in (("compra", _pw),
+                                             ("venda", _sw)):
                             try:
-                                d = date.fromisoformat(mov)
-                            except ValueError:
+                                res = reader(tk, since)
+                            except Exception:
+                                vlmo_partial.append(tk)
                                 continue
-                            wk = (d - _td(
-                                days=d.weekday())).isoformat()
-                            w = weeks.setdefault(wk, {"n": 0, "v": 0.0})
-                            w["n"] += 1
-                            try:
-                                w["v"] += float(m.get("Volume") or 0.0)
-                            except (TypeError, ValueError):
-                                pass
-                        for wk, w in weeks.items():
-                            if w["n"] >= HomeService._INSIDER_CLUSTER_MIN:
-                                clu.append((wk, tk, side,
-                                            w["n"], w["v"]))
-                # the F5 two-pass stable order (week desc ON TOP of
-                # the ticker/side tie-breakers — newest cluster week
-                # leads, the same week reads A→Z)
-                clu.sort(key=lambda x: (x[1], x[2]))
-                clu.sort(key=lambda x: x[0], reverse=True)
-                # [v2.2.2.6] THE PARTIAL-ONLY GROUP (the review's P2:
-                # the note rode INSIDE `if clu[:5]` — a walk where
-                # every held ticker missed (or no cluster qualified)
-                # appended NO group, and the accumulated partial
-                # status never reached the user; a fully-unavailable
-                # digest read like a silent "nothing happened"). The
-                # group rides whenever clusters exist OR the walk
-                # missed anything — the renderer paints the note on
-                # the group's own line, empty items or not.
-                if clu[:5] or vlmo_partial:
-                    groups.append({
-                        "flag": "🏢",
-                        "title": "Registro de cluster",
-                        # [v2.2.2.5] the SIDE rides the item's own read
-                        # (the review's P2: two same-week clusters — a
-                        # compra and a venda — read as indistinguishable
-                        # "N registros" twins; the value names the side
-                        # now) + the partial note when the VLMO walk
-                        # missed tickers (a partial group never wears
-                        # the complete costume)
-                        "note": (("novos registros nas empresas das "
-                                 "carteiras") if clu
-                                else "nenhum cluster na janela")
-                                + (" — leitura parcial (VLMO indisponível "
-                                   "para "
-                                   + ", ".join(sorted(set(vlmo_partial)))
-                                   + ")"
-                                   if vlmo_partial else ""),
-                        "items": [{"code": tk,
-                                   "value_br": (f"{n} "
-                                                + ("compras" if side == "compra"
-                                                   else "vendas")),
-                                   "due_br": f"semana de {_fmt_date(wk)}"}
-                                  for wk, tk, side, n, v in clu[:5]]
-                                  + ([{"more": len(clu) - 5}]
-                                     if len(clu) > 5 else []),
-                    })
-            except Exception:
-                pass
+                            if (not isinstance(res, dict)
+                                    or res.get("status") != "ok"):
+                                if (isinstance(res, dict)
+                                        and res.get("status") == "not_found"):
+                                    continue
+                                vlmo_partial.append(tk)
+                                continue
+                            weeks: dict[str, dict[str, Any]] = {}
+                            for m in res.get("movements") or []:
+                                mov = str(m.get("Data_Movimentacao")
+                                           or "")[:10]
+                                if not mov or mov < since:
+                                    continue
+                                # [v2.2.2.5] the FUTURE BOUND — the same
+                                # belt the card wears (a future-dated row
+                                # is never a "new" cluster; `today` is the
+                                # digest's own ISO STRING here)
+                                if mov > today:
+                                    continue
+                                try:
+                                    d = date.fromisoformat(mov)
+                                except ValueError:
+                                    continue
+                                wk = (d - _td(
+                                    days=d.weekday())).isoformat()
+                                w = weeks.setdefault(wk, {"n": 0, "v": 0.0})
+                                w["n"] += 1
+                                try:
+                                    w["v"] += float(m.get("Volume") or 0.0)
+                                except (TypeError, ValueError):
+                                    pass
+                            for wk, w in weeks.items():
+                                if w["n"] >= HomeService._INSIDER_CLUSTER_MIN:
+                                    clu.append((wk, tk, side,
+                                                w["n"], w["v"]))
+                    # the F5 two-pass stable order (week desc ON TOP of
+                    # the ticker/side tie-breakers — newest cluster week
+                    # leads, the same week reads A→Z)
+                    clu.sort(key=lambda x: (x[1], x[2]))
+                    clu.sort(key=lambda x: x[0], reverse=True)
+                    # [v2.2.2.6] THE PARTIAL-ONLY GROUP (the review's P2:
+                    # the note rode INSIDE `if clu[:5]` — a walk where
+                    # every held ticker missed (or no cluster qualified)
+                    # appended NO group, and the accumulated partial
+                    # status never reached the user; a fully-unavailable
+                    # digest read like a silent "nothing happened"). The
+                    # group rides whenever clusters exist OR the walk
+                    # missed anything — the renderer paints the note on
+                    # the group's own line, empty items or not.
+                    if clu[:5] or vlmo_partial:
+                        groups.append({
+                            "flag": "🏢",
+                            "title": "Registro de cluster",
+                            # [v2.2.2.5] the SIDE rides the item's own read
+                            # (the review's P2: two same-week clusters — a
+                            # compra and a venda — read as indistinguishable
+                            # "N registros" twins; the value names the side
+                            # now) + the partial note when the VLMO walk
+                            # missed tickers (a partial group never wears
+                            # the complete costume)
+                            "note": (("novos registros nas empresas das "
+                                     "carteiras") if clu
+                                    else "nenhum cluster na janela")
+                                    + (" — leitura parcial (VLMO indisponível "
+                                       "para "
+                                       + ", ".join(sorted(set(vlmo_partial)))
+                                       + ")"
+                                       if vlmo_partial else ""),
+                            "items": [{"code": tk,
+                                       "value_br": (f"{n} "
+                                                    + ("compras" if side == "compra"
+                                                       else "vendas")),
+                                       "due_br": f"semana de {_fmt_date(wk)}"}
+                                      for wk, tk, side, n, v in clu[:5]]
+                                      + ([{"more": len(clu) - 5}]
+                                         if len(clu) > 5 else []),
+                        })
+                except Exception:
+                    pass
             if pay_in[:5]:
                 groups.append({
                     "flag": "💰", "title": "Últimos proventos",

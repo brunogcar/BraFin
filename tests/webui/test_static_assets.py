@@ -32,24 +32,24 @@ TAB_PARTIALS = [
 # ── the cache-bust pins (the ?v= contract) ──────────────────────────────────
 
 def test_css_and_asset_versions():
-    """The live cache-bust versions ride base.html — [1.0.0.1] the
-    round bumped JS v=194 / CSS v=192 (the today-scope digest + the
-    resolvedOptions guard + the amber narrow padding + the string
-    fallback ride this bump)."""
-    assert "00-bootstrap.js?v=194" in _BASE
+    """The live cache-bust versions ride base.html — [1.0.0.2] the
+    round bumped JS v=195 / CSS v=192 (the caixa edit prefill keeps its
+    type + the Lucro $ sign colors + the field-error cue ride this
+    bump)."""
+    assert "00-bootstrap.js?v=195" in _BASE
     assert "app.css?v=192" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page"):
-        assert f"{name}.js?v=194" in _BASE
+        assert f"{name}.js?v=195" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=192" in base
-    assert "00-bootstrap.js?v=194" in base
+    assert "00-bootstrap.js?v=195" in base
     # the stale versions never ride a live tag
     assert "app.css?v=191\"" not in base
-    assert "00-bootstrap.js?v=193\"" not in base
+    assert "00-bootstrap.js?v=194\"" not in base
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

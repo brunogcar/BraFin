@@ -527,6 +527,84 @@ def test_f4_a_payless_twin_still_protects_the_installment(
     assert got == [("b3", "2026-12-01"), ("ddm", "2027-01-15")]
 
 
+def test_adv_a_missing_rate_exact_ex_sibling_still_evidences(
+        tmp_path, monkeypatch, fake_ddm):
+    """[1.0.0.2] THE ADVERSARIAL A (openai's five-review edge, PINNED —
+    the review's instruction: pin before ever touching the rule): a
+    sibling with the B3's EXACT ex, a DIFFERENT pay and a MISSING rate
+    still counts as twin evidence — the close-rate check reads a
+    missing rate as non-contradiction, and the exact ex carries the
+    proof.
+
+    THE PINNED AMBIGUITY, named: the sibling is NOT itself a twin (its
+    pay 12-20 disagrees with the B3's 12-01 — it would fail the exact
+    twin signature as a candidate) and it ships no rate, yet its exact
+    ex "proves" the twin exists. Absence of contradiction is being
+    read as positive evidence here — the documented edge the review
+    flagged; the verdict below is the CURRENT rule's, order-pinned."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-10-01",
+         "2026-11-10", 0.50, "", "2026-12-01", "DEZ 2026"),
+    ])
+    _rows(fake_ddm, [
+        # the sibling: EXACT ex, a DIFFERENT pay, NO rate (never a
+        # candidate — a rateless row skips the walk)
+        ("PETR4", "Dividendo", None, "2026-11-09", "2026-11-10",
+         "2026-12-20"),
+        # the near installment (2 days off the B3 ex): survives only
+        # because the sibling above answered the evidence scan
+        ("PETR4", "Dividendo", 0.50, "2026-11-11", "2026-11-12",
+         "2027-01-15"),
+    ])
+    evs = _events(tmp_path, monkeypatch, fake_ddm)
+    got = [(e["source"], e["ex_date"], e["pay_date"]) for e in evs
+           if (e.get("rate") or 0) == 0.50]
+    assert got == [("b3", "2026-11-10", "2026-12-01"),
+                  ("ddm", "2026-11-12", "2027-01-15")]
+
+
+def test_adv_b_two_distinct_installments_sharing_the_ex_survive(
+        tmp_path, monkeypatch, fake_ddm):
+    """[1.0.0.2] THE ADVERSARIAL B (openai's five-review edge, PINNED):
+    TWO genuinely distinct installments sharing the B3's ex (and
+    similar rates, different pays) — each fails the exact twin
+    signature (ex equal, pay disagreeing) and each is "proven distinct"
+    by the OTHER installment (the sibling scan finds the sibling's
+    exact ex + close rate) — both survive alongside the B3 event.
+
+    THE PINNED AMBIGUITY, named: neither sibling is a twin of the B3
+    event, yet each counts as evidence that one exists — absence of
+    contradiction, not positive evidence. The SAFE verdict (nothing is
+    double-counted; the B3 row keeps its own pay) is pinned in BOTH
+    physical orders — any future tightening of the evidence rule must
+    keep this exact answer."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-10-01",
+         "2026-11-10", 0.50, "", "2026-12-01", "DEZ 2026"),
+    ])
+    i1 = ("PETR4", "Dividendo", 0.50, "2026-11-11", "2026-11-10",
+          "2026-12-15")
+    i2 = ("PETR4", "Dividendo", 0.505, "2026-11-12", "2026-11-10",
+          "2026-12-20")
+    for order in ((i1, i2), (i2, i1)):
+        import sqlite3 as sq
+        conn = sq.connect(fake_ddm)
+        conn.execute("DELETE FROM dividends")
+        conn.commit()
+        conn.close()
+        _rows(fake_ddm, list(order))
+        evs = _events(tmp_path, monkeypatch, fake_ddm)
+        got = sorted((e["source"], e["ex_date"], e["pay_date"])
+                     for e in evs
+                     if e["type_key"] == "div"
+                     and (e.get("rate") or 0) in (0.50, 0.505))
+        # B3-A (its own pay) + BOTH distinct installments — never a
+        # fourth, never an absorption (the B3 row keeps 12-01)
+        assert got == [("b3", "2026-11-10", "2026-12-01"),
+                       ("ddm", "2026-11-10", "2026-12-15"),
+                       ("ddm", "2026-11-10", "2026-12-20")], order
+
+
 def test_p1_6_the_b3_row_gains_the_agendas_payment_date(
         tmp_path, monkeypatch, fake_ddm):
     """minimax P1-6: a B3 twin with NO payment date used to absorb the

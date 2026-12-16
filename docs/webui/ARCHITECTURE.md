@@ -11,10 +11,14 @@ Last updated: 2026-11-30 (v1.28.12 — the review round: ports.py the seam, _fmt
 ## File Map
 
 ```text
-agent/
-├── webui.py                          # Single-command entry point (python webui.py)
-├── core/
+brafin/                             # [1.0.0.0] the standalone repo (the cut)
+├── run.py                          # Single-command entry point (python run.py)
+├── core/                           # slim config + br_validator + tracer + atomic_write
 │   └── db_wal.py                     # SQLite WAL mode setup (concurrent read/write)
+├── data_sources/                   # b3/bcb/cvm/ddm/quotes + _base (the ONE catalog chain)
+├── skills/                         # the calculation engines (cvm/bcb/b3/ddm + _base)
+├── database/                       # the resolved data root default (gitignored state)
+├── tests/                          # the compact per-contract suites
 ├── webui/                            # WebUI package
 │   ├── __init__.py                   # Package marker
 │   ├── app.py                        # FastAPI app factory (routes + static — no gateway at the cut)
@@ -107,7 +111,7 @@ agent/
 
 | File | Purpose |
 |------|---------|
-| `webui.py` | Entry point — parses CLI args, runs WAL setup, launches uvicorn |
+| `run.py` | Entry point — parses CLI args, runs WAL setup, launches uvicorn (the old `webui.py` renamed at the cut) |
 | `webui/ports.py` | [v1.28.11] THE seam — the only `core.*`/`tools.*` import site (atomic_write, cfg, the report formatters); at the spin-off cut only this file's import lines repoint (see [SPINOFF.md](SPINOFF.md)) |
 | `webui/services/_fmt.py` | [v1.28.11] The ONE home of the shared PT-BR cell formatters (fmt_date/br_month/pct/brl2/brl4) + the documented variant list (the domain display helpers stay with their domains — SPINOFF.md §4.5) |
 | `core/db_wal.py` | Sets `PRAGMA journal_mode=WAL` on every SQLite DB at startup |
@@ -129,7 +133,7 @@ agent/
 | `webui/services/sync.py` | Sync service — freshness check, background sync, SSE pub/sub |
 | `webui/services/preflight.py` | [v1.7] Pre-flight checks — DB/schema/WAL/rows, sync coverage, system, adapters, config; [v1.7.1] itr.db re-key marker (`PRAGMA user_version`); [v2.2.0.5] sys:sgs — SGS transport + OData migration countdown (Comunicado Nº 46.468), read-only, no network |
 | `webui/services/syslog.py` | [v1.20] System log — the in-memory ring buffer behind the 📜 drawer (request middleware + root-logger handler + explicit points). [v1.28.1] FOUR capture paths: + the stdout/stderr print() tee ([ratios]/[webui]/app/stderr sources — the terminal tail the user asked to see in-app) + uvicorn INFO banners + request lines carrying the query string (_t= stripped); the drawer gains HTTP/App filter pills |
-| `webui/services/settings.py` | [v1.20] Schema-driven settings — SCHEMA dict + JSON store (`memory_db/webui_settings.json`) |
+| `webui/services/settings.py` | [v1.20] Schema-driven settings — SCHEMA dict + JSON store (`database/webui_settings.json`) |
 | `webui/services/portfolio.py` | [v1.21] Carteira — users/accounts/txs/watchlist JSON store, the PM (preço médio) position engine, `quotes_for()` enrichment, CVM ticker-metadata cache; [v1.22] hardening — shorts in the totals, corrupt-store quarantine/.bak/PT-BR-503, deterministic replay `(date, created_at, seq)`, flip fee split, mixed-leg PM "—", cross-user move block, short-open warnings; [v1.22.2] notas registry (dedup + undo), alerts, the ledger pager/filters, the undo-toast registry, export/restore, per-symbol quote dates, gross long/short exposure, replay memoization (store-revision keyed), fsum aggregates, MappingProxyType quote map, threadpool mutations, tx reconciliation at the store boundary, the `corp` tx type (eventos corporativos — replays first within its date), the `_ticker_ladder` PM walk; [v1.28.3] the Painel's overview watchlist rows carry the 52-week range (`range_52w()` — Máx/Mín 52 sem) |
 | `webui/services/portfolio_provents.py` | [v1.22.3] Proventos per position / yield-on-cost — the txs × dividends.db join with the DATA COM entitlement rule (the engine's ladder gives the quantity at any date; corp actions re-base first) + the position-detail drawer payload (per-account PM ladder + proventos) |
 | `webui/services/portfolio_perf.py` | [v1.22.3] TWR/XIRR vs CDI/IBOV + the patrimônio evolution curve — price maps (cotahist, TTL-cached), the CDI daily series (sgs 12, juros.db monthly fallback), the BOVA11 IBOV proxy, XIRR by bisection |
@@ -173,7 +177,7 @@ agent/
 - The data is server-owned (SQLite DBs), calculations are Python — rendering should be server-side
 - HTMX gives SPA-like partial updates (swap a `<div>` without full reload) with zero JavaScript
 - Alpine.js handles client-only state (theme toggle, dropdowns) with declarative `x-data` syntax
-- No build step = `python webui.py` boots everything, no `npm run dev`, no bundler
+- No build step = `python run.py` boots everything, no `npm run dev`, no bundler
 - Total JS payload: ~300 KB (HTMX 50KB + Alpine 44KB + Chart.js 205KB), all vendored locally
 
 ### 2. Direct Engine Imports (NOT MCP Dispatcher)
@@ -324,7 +328,7 @@ class CompanyService:
 
 ### 15. Settings as Data — One Dict Entry per Setting (v1.20)
 
-**Decision:** Every setting is ONE entry in the `SCHEMA` list in `webui/services/settings.py` (key, section, label, type, default + type-specific extras). The Configurações page renders itself from `GET /api/webui/settings`; `PUT` validates + persists all-or-nothing to `memory_db/webui_settings.json` (atomic write, mtime-checked in-memory read cache).
+**Decision:** Every setting is ONE entry in the `SCHEMA` list in `webui/services/settings.py` (key, section, label, type, default + type-specific extras). The Configurações page renders itself from `GET /api/webui/settings`; `PUT` validates + persists all-or-nothing to `database/webui_settings.json` (atomic write, mtime-checked in-memory read cache).
 
 **Rationale:**
 - Adding a setting = one dict entry — no template edit, no route edit, no form HTML (the SDNext pattern the roadmap asked for)
@@ -477,19 +481,19 @@ DRE, DFC, DVA, P/L, P/VPA, ROE, EBITDA, CNPJ, CD CVM — these are proper nouns 
 ## Relationship to Existing Systems
 
 ```
-                    webui.py (NEW)
+                    run.py
                        │
                        ▼
                   ┌─────────┐
-                  │ FastAPI │  (BraFin's own app — no gateway backend)
-                  └────┬────┘
-                       │
-        ┌──────────────┼───────────────┐
-        ▼              ▼               ▼
-      WebUI           REST          MCP/Gateway
-    Jinja/HTMX       /api/webui     (the whole app — /chat //task //ws are gone)
-        │              │
-        └──────┬───────┘
+                  │ FastAPI │  (BraFin's own app — the gateway mount
+                  └────┬────┘   is gone with the cut; /chat /task
+                       │        /ws do not exist here)
+        ┌──────────────┼──────────────┐
+        ▼              ▼              ▼
+      WebUI           REST          Static
+    Jinja/HTMX       /api/webui     assets
+        │              │              │
+        └──────┬───────┴──────────────┘
                ▼
         Application Services (webui/services/)
                │
@@ -504,7 +508,10 @@ DRE, DFC, DVA, P/L, P/VPA, ROE, EBITDA, CNPJ, CD CVM — these are proper nouns 
           Data Sources (SQLite DBs)
 ```
 
-**The MCP server (`server.py`) is unchanged.** LM Studio / Claude Desktop continue to use the MCP stdio protocol. The WebUI is a separate HTTP entry point that shares the same Python codebase (skills, data_sources, calculations) but serves browser clients.
+[1.0.0.0] BraFin is the standalone product: no MCP server, no gateway,
+no stdio protocol — the browser is the only client, the FastAPI app the
+only entry point. (The agent repository keeps its MCP server and its own
+memory_db; BraFin owns its independent `database/` root.)
 
 ### 16. The Roadmap Batch — Reuse-First Features Over New Engines (v2.1.10)
 
