@@ -329,9 +329,19 @@ def ratios(company: str = "") -> dict:
             pass
         if len(diag) > 600:
             diag = diag[:597].rstrip() + "…)"
+        # [1.0.0.3] THE PARTIAL BLOCK CARRIES THE SNAPSHOT'S OWN FIELDS
+        # (the Windows/DFP-less run exposed the gap): the mode's answers
+        # EQUAL the resolver's block — that contract cannot hold only on
+        # the path where the DFP engines answered. The partial payload
+        # rode price/price_date but DROPPED price_source and ev — a
+        # consumer of the partial shape (the no-DFP machine, exactly the
+        # one that needs the source label the most) read a KeyError
+        # instead of the tier the price came from.
         result["ratios"] = {"status": "partial",
                             "price": price, "price_date": price_date,
+                            "price_source": price_data.get("source", "?"),
                             "unit_ticker": unit_ticker,
+                            "ev": snap.get("enterprise_value"),
                             "note": ("Financials unavailable: no data from "
                                      "calculations engines" + diag)}
         # [v2.2.1.16] the snapshot's market cap (the class-aware read; the

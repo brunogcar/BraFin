@@ -85,9 +85,9 @@ The per-area kits below, section by section:
      quotes-engine tests patch data_sources.b3.cotahist.catalog onto.
 
 Run:  python -m pytest tests/webui -q
-(the parent conftest's dependency guard covers the FULL agent tree —
-tests/webui needs only its own chain, so a webui-only run in a lean
-environment can pass AGENT_TEST_NO_DEPGUARD=1 to skip it)
+(the ROOT tests/conftest.py covers every collected tree with the
+[1.0.0.2] data-root env guard — a webui-only run keeps the same
+guarantee, one home at the root)
 """
 from __future__ import annotations
 
@@ -269,21 +269,14 @@ def _no_live_overlay_network(monkeypatch):
         lambda t: {"status": "ok", "symbols": [], "missing": list(t)})
 
 
-@pytest.fixture(autouse=True)
-def _isolate_database_root_env(monkeypatch):
-    """[1.0.0.2] THE SUITE-WIDE DATA-ROOT ENV GUARD (the review's P1):
-    WEBUI_DATA_ROOT beats EVERY patched cfg.database_root — the ONE
-    resolver chain reads the env var first — so an ambient export
-    (the committed .env's live agent path among them) silently
-    bypassed every fixture that only patched cfg: sector_root, client,
-    svc, fake_ddm, _screened… each rode the machine's real data root
-    instead of its temporary one.
-
-    The guard clears the env var for EVERY test, before any fixture
-    body runs; the dedicated tests that deliberately exercise
-    WEBUI_DATA_ROOT set it explicitly in the test body (a later
-    monkeypatch.setenv wins over this delenv)."""
-    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+# [1.0.0.2 → 1.0.0.3] THE DATA-ROOT ENV GUARD moved to the ROOT
+# tests/conftest.py (the review of 1.0.0.2's finding: an autouse
+# fixture HERE only covers the tests/webui tree, but pytest.ini's
+# testpaths collect four — tests/webui, tests/data_sources/cvm/vlmo,
+# tests/data_sources/b3, tests/skills/b3 — and the guard's own claim
+# was "every collected test". The root conftest runs it for every
+# tree; a local twin would delenv twice per webui test — harmless,
+# but one home beats two).
 
 
 @pytest.fixture()

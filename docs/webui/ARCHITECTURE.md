@@ -112,7 +112,7 @@ brafin/                             # [1.0.0.0] the standalone repo (the cut)
 | File | Purpose |
 |------|---------|
 | `run.py` | Entry point — parses CLI args, runs WAL setup, launches uvicorn (the old `webui.py` renamed at the cut) |
-| `webui/ports.py` | [v1.28.11] THE seam — the only `core.*`/`tools.*` import site (atomic_write, cfg, the report formatters); at the spin-off cut only this file's import lines repoint (see [SPINOFF.md](SPINOFF.md)) |
+| `webui/ports.py` | [v1.28.11 → 1.0.0.3] THE seam — the ONLY `core.*` import site (atomic_write, cfg) + the Brasília clock (`brazil_now()`, every consumer's own read); [1.0.0.1] the report formatters moved to the moving-tree side (`skills/_base/formats.py`) and the agent's `tools/` tree is deleted — the seam's rule shrank to `core.*` alone (ports.py's own header + [SPINOFF.md](SPINOFF.md) §4.7 carry the history) |
 | `webui/services/_fmt.py` | [v1.28.11] The ONE home of the shared PT-BR cell formatters (fmt_date/br_month/pct/brl2/brl4) + the documented variant list (the domain display helpers stay with their domains — SPINOFF.md §4.5) |
 | `core/db_wal.py` | Sets `PRAGMA journal_mode=WAL` on every SQLite DB at startup |
 | `webui/app.py` | FastAPI app factory — mounts routes, static files (the gateway is gone with the cut); [v1.22] `CrossSiteGuardMiddleware` (pure ASGI, every router): cross-site mutations rejected (`Sec-Fetch-Site: cross-site` always; non-loopback `Origin` unless `WEBUI_ALLOW_LAN=1`) + JSON bodies must be `application/json` |

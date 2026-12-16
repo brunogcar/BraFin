@@ -400,3 +400,74 @@ def test_rights_grant_zero_cost(svc):
         assert raw[tk]["qty"] == pytest.approx(q)
         assert raw[tk]["pm"] == pytest.approx(0.0)
         assert raw[tk]["qty"] * raw[tk]["pm"] == pytest.approx(0.0)
+
+
+# ── [1.0.0.3] THE CAIXA EDIT REGRESSION (the review of 1.0.0.2's gap:
+# the fix rode the round but NO test evidenced it — "the commit message
+# says both fund-kind directions are pinned; the committed suite shows
+# no such pin". The evidence now lives here: an APORTAR and a RETIRADA
+# both keep their KIND through an edit, UPDATE in place (same id, same
+# row count — the doubling the manual re-selection caused never
+# happens), and surface the DISPLAY vocabulary the edit's prefill
+# reads — 'aporte'/'retirada', funds_report's own translation of the
+# store's 'deposit'/'withdraw') ─────────────────────────────────────────
+
+
+def test_fund_edit_updates_in_place_both_kinds(svc, tmp_path):
+    """[1.0.0.3] THE EDIT CONTRACT (PUT semantics + the vocabulary): an
+    existing aporte and an existing retirada each survive an edit with
+    their kind intact, ONE row each (same id — never a second), and the
+    rows the prefill reads carry the display vocabulary back."""
+    _, aid = _seed(svc)
+    dep = svc.create_fund({"account_id": aid, "kind": "deposit",
+                           "date": "2026-01-10", "amount": 1000.0,
+                           "note": "aporte inicial"})
+    assert dep["ok"], dep
+    wd = svc.create_fund({"account_id": aid, "kind": "withdraw",
+                          "date": "2026-02-10", "amount": 200.0,
+                          "note": "retirada"})
+    assert wd["ok"], wd
+    dep_id, wd_id = dep["fund"]["id"], wd["fund"]["id"]
+
+    # the edit: the kind the select already carries (the prefill's own
+    # translation answers it — 'aporte'→'deposit', 'retirada'→'withdraw'),
+    # a new amount, the same account
+    up_dep = svc.update_fund(dep_id, {
+        "account_id": aid, "kind": "deposit", "date": "2026-01-10",
+        "amount": 1500.0, "note": "aporte editado"})
+    assert up_dep["ok"], up_dep
+    up_wd = svc.update_fund(wd_id, {
+        "account_id": aid, "kind": "withdraw", "date": "2026-02-10",
+        "amount": 300.0, "note": "retirada editada"})
+    assert up_wd["ok"], up_wd
+    assert up_dep["fund"]["id"] == dep_id and up_wd["fund"]["id"] == wd_id
+
+    # ONE row each, SAME ids — the edit NEVER duplicates (the doubling
+    # came from the manual re-selection through the CREATE door after the
+    # empty-select 400 — the PUT itself was always in place)
+    funds = svc._store["funds"]
+    assert len(funds) == 2, "the edit duplicated a movement"
+    by_id = {f["id"]: f for f in funds}
+    assert set(by_id) == {dep_id, wd_id}
+    assert by_id[dep_id]["kind"] == "deposit"
+    assert by_id[dep_id]["amount"] == 1500.0
+    assert by_id[wd_id]["kind"] == "withdraw"
+    assert by_id[wd_id]["amount"] == 300.0
+
+    # the rows the edit's prefill READS (funds_report's movements) carry
+    # the DISPLAY vocabulary — the prefill's translation source: an
+    # 'aporte' row prefills 'deposit', a 'retirada' row prefills 'withdraw'
+    from webui.services.portfolio_perf import funds_report
+    rep = funds_report(f"account:{aid}")
+    kinds = {m["id"]: m["kind"] for m in rep["movements"]}
+    assert kinds[dep_id] == "aporte"
+    assert kinds[wd_id] == "retirada"
+
+    # an unknown id answers the honest error — never a silent create
+    miss = svc.update_fund("no-such-id", {"account_id": aid,
+                                          "kind": "deposit",
+                                          "date": "2026-01-10",
+                                          "amount": 1.0})
+    assert miss == {"ok": False,
+                    "_error": "Movimentação não encontrada."}
+    assert len(svc._store["funds"]) == 2, "a failed edit never adds a row"

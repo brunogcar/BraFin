@@ -195,6 +195,30 @@ def test_first_visit_still_gets_the_today_proventos_alerts(
     assert settings_service().get("painel.last_visit") == d["generated"]
 
 
+def test_the_stamp_writes_the_brasilia_clock_not_the_hosts(
+        tmp_path, monkeypatch):
+    """[1.0.0.3] THE STAMP'S OWN CLOCK (the review of 1.0.0.2's P2,
+    pinned): the digest's day boundary always read Brasília, but the
+    STORED painel.last_visit rode the HOST clock — a non-Brasília host
+    wrote a stamp whose date could differ from the digest's own today
+    (the next read's since-window then started at the wrong day: the
+    🏢 cluster walk and the corporate-events family diffed against a
+    boundary their own stamp never matched). The stamp answers the
+    SAME Brasília read now — whatever the host's wall clock says, the
+    stored value IS the pinned clock's own."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    # a FIXED Brasília moment — the host's own wall clock is never
+    # consulted for the stamp (the old code wrote datetime.now())
+    monkeypatch.setattr(
+        "webui.ports.brazil_now",
+        lambda: datetime.fromisoformat("2026-12-08T16:30:00"),
+        raising=True)
+    d = homemod.HomeService._digest(None)
+    assert d["generated"] == "2026-12-08T16:30"
+    from webui.services.settings import SettingsService
+    assert SettingsService().get("painel.last_visit") == "2026-12-08T16:30"
+
+
 def test_the_digest_hides_when_nothing_is_today(
         tmp_path, monkeypatch):
     """[1.0.0.1] the honest empty: with no today-relevant proventos,

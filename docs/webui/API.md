@@ -241,7 +241,7 @@ Full report — JSON.
   "status": "warn",
   "generated_at": "2026-11-21T10:00:00",
   "duration_ms": 137,
-  "database_root": "D:/github/brafin/database",
+  "database_root": "<repo>/database",
   "summary": {"ok": 31, "warn": 4, "fail": 1, "total": 36},
   "groups": [
     {"id": "bancos", "name": "Bancos de Dados", "checks": [

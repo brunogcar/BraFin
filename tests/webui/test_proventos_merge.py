@@ -541,26 +541,36 @@ def test_adv_a_missing_rate_exact_ex_sibling_still_evidences(
     twin signature as a candidate) and it ships no rate, yet its exact
     ex "proves" the twin exists. Absence of contradiction is being
     read as positive evidence here — the documented edge the review
-    flagged; the verdict below is the CURRENT rule's, order-pinned."""
+    flagged; the verdict below is the CURRENT rule's, order-pinned.
+
+    [1.0.0.3] BOTH PHYSICAL ORDERS (the review of 1.0.0.2's finding:
+    adversarial B already ran both row orders — the missing-rate
+    sibling's evidence claim rides the SAME determinism contract).
+    Whichever row sits first in the physical table, the verdict is
+    this one — any future tightening of the evidence rule must keep
+    both orders' answer."""
     _seed_b3_events(tmp_path, monkeypatch, [
         ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-10-01",
          "2026-11-10", 0.50, "", "2026-12-01", "DEZ 2026"),
     ])
-    _rows(fake_ddm, [
-        # the sibling: EXACT ex, a DIFFERENT pay, NO rate (never a
-        # candidate — a rateless row skips the walk)
-        ("PETR4", "Dividendo", None, "2026-11-09", "2026-11-10",
-         "2026-12-20"),
-        # the near installment (2 days off the B3 ex): survives only
-        # because the sibling above answered the evidence scan
-        ("PETR4", "Dividendo", 0.50, "2026-11-11", "2026-11-12",
-         "2027-01-15"),
-    ])
-    evs = _events(tmp_path, monkeypatch, fake_ddm)
-    got = [(e["source"], e["ex_date"], e["pay_date"]) for e in evs
-           if (e.get("rate") or 0) == 0.50]
-    assert got == [("b3", "2026-11-10", "2026-12-01"),
-                  ("ddm", "2026-11-12", "2027-01-15")]
+    sib = ("PETR4", "Dividendo", None, "2026-11-09", "2026-11-10",
+           "2026-12-20")
+    inst = ("PETR4", "Dividendo", 0.50, "2026-11-11", "2026-11-12",
+            "2027-01-15")
+    for order in ((sib, inst), (inst, sib)):
+        import sqlite3 as sq
+        conn = sq.connect(fake_ddm)
+        conn.execute("DELETE FROM dividends")
+        conn.commit()
+        conn.close()
+        _rows(fake_ddm, list(order))
+        evs = _events(tmp_path, monkeypatch, fake_ddm)
+        got = [(e["source"], e["ex_date"], e["pay_date"]) for e in evs
+               if (e.get("rate") or 0) == 0.50]
+        # B3-A (with the twin absorbed) + the distinct installment —
+        # the same answer whichever row sat first in the table
+        assert got == [("b3", "2026-11-10", "2026-12-01"),
+                       ("ddm", "2026-11-12", "2027-01-15")], order
 
 
 def test_adv_b_two_distinct_installments_sharing_the_ex_survive(

@@ -78,15 +78,34 @@ def test_a_relative_database_root_absolutizes_against_the_repo(
     """[1.0.0.1] openai/claude P2 (adjudicated TRUE): a RELATIVE
     DATABASE_ROOT used to ride the cwd after core.config's own second
     load_dotenv re-overrode the launcher's absolutized value. The
-    absolutization now lives INSIDE core.config — the one place."""
+    absolutization now lives INSIDE core.config — the one place.
+
+    [1.0.0.3] THE PLATFORM TRUTH (the user's Windows run broke the
+    POSIX-only pin): "absolute" is a PLATFORM verdict, not a string
+    prefix — '/opt/…' is THE absolute form on POSIX but a
+    drive-RELATIVE path on Windows (it absolutizes onto the repo's own
+    drive there), and the Windows drive form 'D:/…' is the absolute
+    one on Windows but a two-segment RELATIVE path on POSIX. The pin
+    answers each platform's own pair — the suite is green wherever
+    pytest runs it."""
+    import sys
     _clean(monkeypatch)
     from core.config import _absolutize, _REPO_ROOT
     out = _absolutize("database")
     assert out == (_REPO_ROOT / "database").resolve()
     assert out.is_absolute()
-    # a POSIX-absolute value rides untouched (the Windows drive form
-    # 'D:/...' is absolute on Windows only — this suite runs POSIX)
-    assert _absolutize("/opt/brafin-data") == Path("/opt/brafin-data")
+    if sys.platform == "win32":
+        # '/opt/…' has a root but NO drive: not absolute on Windows —
+        # it rides the repo's own drive prefix when absolutized
+        drive = _REPO_ROOT.drive                    # e.g. 'D:'
+        assert _absolutize("/opt/brafin-data") == \
+            Path(f"{drive}/opt/brafin-data")
+        # the Windows drive form IS the absolute one here — untouched
+        assert _absolutize("D:/opt/brafin-data") == Path("D:/opt/brafin-data")
+    else:
+        # POSIX: '/opt/…' rides untouched (the original pin); the
+        # Windows drive form is RELATIVE here — no drive, two segments
+        assert _absolutize("/opt/brafin-data") == Path("/opt/brafin-data")
 
 
 def test_data_dir_follows_the_same_root(monkeypatch, tmp_path):

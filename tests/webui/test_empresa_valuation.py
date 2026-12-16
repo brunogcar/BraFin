@@ -23,8 +23,6 @@ import sqlite3
 
 import pytest
 
-from tests.webui.conftest import _seed_b3_events
-
 
 # ══════════════════════════════════════════════════════════════════════════
 # 1. THE SNAPSHOT RESOLVER — the ONE block (mocked dependency reads)
@@ -394,17 +392,26 @@ def test_tab_events_carry_the_model_fields(tmp_path, monkeypatch):
     """The Proventos tab's events ARE the canonical model: data_com /
     data_ex (the resolved next session) / pagamento separated, the JCP
     gross flag, the split-adjusted twin — the same field set the engine
-    builds (the tab adds only its chips)."""
-    # fresh session-resolution cache (the root is the default root here —
-    # the (root, date) key would cross-serve across tests otherwise)
-    from skills.cvm.calculations.engines import dividends as _div0
-    _div0._NEXT_SESSION_CACHE.clear()
-    _seed_b3_events(tmp_path, monkeypatch, [
+    builds (the tab adds only its chips).
+
+    [1.0.0.3] THE STALE-CALENDAR TRUTH (the user's run broke the
+    ordering pin): the gate opens when the DB FILES exist — but a
+    cotahist with no session on/after the seeded 2026 dates answers
+    None, and the model's contract is to pass that None THROUGH
+    (never an invented session). The pin now answers whatever the
+    calendar itself answers: the ordering assert rides only when the
+    calendar resolves, and the surface's Data-ex row renders the
+    model's own "—" when it can't. The seeding also rides the
+    stock-table-bearing kit (the old cash-only seed left the split
+    chain reading a missing table — stderr noise, no contract)."""
+    # the stock-table-bearing kit (cash rows + the split chain's own
+    # table present-but-empty; its own cache clears ride along)
+    _seed_b3_cash_and_stock(tmp_path, monkeypatch, [
         ("MDL11", "DIVIDENDO", "BRMDL11ACNPR6", "2026-01-05",
          "2026-01-10", 1.00, "", "2026-03-01", ""),
         ("MDL11", "JRS CAP PROPRIO", "BRMDL11ACNPR6", "2026-02-05",
          "2026-02-10", 0.30, "", "2026-03-05", ""),
-    ])
+    ], [])
     from data_sources.b3.cotahist.query_engine import next_session_on_or_after
     from webui.services.proventos import ProventosService
     svc = ProventosService()
@@ -426,11 +433,15 @@ def test_tab_events_carry_the_model_fields(tmp_path, monkeypatch):
     assert jcp["share_class"] == "pn"
     assert jcp["unit_composed"] is False
     assert jcp["source"] == "b3"
-    # the data-ex IS the calendar's next session after the data com
-    # (cotahist's own truth — the model resolves through it, never a
-    # calendar guess)
-    assert div["data_ex"] == next_session_on_or_after("2026-01-11")
-    assert div["data_ex"] > div["data_com"]
+    # the data-ex IS the calendar's next session after the data com —
+    # WHATEVER the calendar answers (cotahist's own truth — the model
+    # resolves through it, never a calendar guess; a cotahist with no
+    # synced session on/after the date answers None, and the model
+    # passes the None through rather than inventing a session)
+    expected_ex = next_session_on_or_after("2026-01-11")
+    assert div["data_ex"] == expected_ex
+    if expected_ex is not None:
+        assert div["data_ex"] > div["data_com"]
 
     # the surface's own rows: the LAST PAID event (the JCP — pagamento
     # 2026-03-05, the latest cash that landed) rides the panel, and Data
@@ -442,7 +453,10 @@ def test_tab_events_carry_the_model_fields(tmp_path, monkeypatch):
     labels = {row["label"]: row["value"] for row in last}
     assert labels["Data com"] == "10/02/2026"          # the JCP's data com
     assert labels["Data de pagamento"] == "05/03/2026"   # the JCP (last paid)
-    assert labels["Data-ex"] == _fmt_br(jcp["data_ex"])
+    # the Data-ex row rides the MODEL's own value — its ISO form when
+    # the calendar resolved, the model's own "—" when it couldn't
+    assert labels["Data-ex"] == (
+        _fmt_br(jcp["data_ex"]) if jcp["data_ex"] else "—")
     # the JCP rate row labels its GROSS basis
     jcp_row = next(r for r in last
                    if r["label"] == "Valor por ação"

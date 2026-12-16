@@ -5203,24 +5203,30 @@ class HomeService:
 
     @staticmethod
     def _digest(snap: dict | None) -> dict[str, Any]:
-        from datetime import datetime
         from webui.services.settings import settings_service
 
-        now = datetime.now()
-        now_iso = now.strftime("%Y-%m-%dT%H:%M")
-        stamp = str(settings_service().get("painel.last_visit") or "")
-        since = stamp[:10] if len(stamp) >= 10 else ""
-        # [v2.2.0.4] mistral S1 — the 🕰️ digest's day boundary reads
-        # the Brasília clock (the same seam as the alert cards): the
-        # "hoje" grouping rolls at BRT midnight, not the host's.
+        # [1.0.0.3] THE STAMP RIDES BRASÍLIA TOO (the review's P2): the
+        # day boundary already rolled at BRT midnight (v2.2.0.4), but
+        # the STORED painel.last_visit rode the HOST clock — on a
+        # non-Brasília host the stamp's date could differ from the
+        # digest's own "today" (the next read's since-window then
+        # started at the wrong day: the cluster walk and the corporate
+        # events family read a window that never matched the boundary
+        # they were diffed against). One clock for the whole digest —
+        # the stamp and the boundary answer the SAME Brasília read.
         try:
             from webui.ports import brazil_now as _brazil_now
-            today = _brazil_now().date().isoformat()
+            now = _brazil_now()
+            today = now.date().isoformat()
         except Exception:
             # [1.0.0.1] the FIXED −3 offset (never the host's local date —
             # a UTC host would roll the digest's "hoje" a day early)
             from datetime import datetime as _dt, timedelta as _td, timezone as _tz
-            today = (_dt.now(_tz.utc) - _td(hours=3)).date().isoformat()
+            now = _dt.now(_tz.utc) - _td(hours=3)
+            today = now.date().isoformat()
+        now_iso = now.strftime("%Y-%m-%dT%H:%M")
+        stamp = str(settings_service().get("painel.last_visit") or "")
+        since = stamp[:10] if len(stamp) >= 10 else ""
         first = not since
         groups: list[dict[str, Any]] = []
 

@@ -229,3 +229,60 @@ class TestTheCurrentFrontend:
         assert "items.some(function(x) { return x && x.cluster; })" in js30
         assert "' home-alert-cols-cluster'" in js30
         assert "' home-alert-cols-ex'" in js30
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [1.0.0.3] THE CAIXA/LUCRO FRONTEND EVIDENCE (the review of 1.0.0.2's
+# gap: the round's caixa prefill + Lucro $ claims rode no static pin —
+# the browser-level claim now has a SOURCE-level twin: the exact lines
+# the shipped JS carries, pinned so a regression fails HERE first)
+# ═════════════════════════════════════════════════════════════════════════════
+
+class TestTheCaixaAndLucroFrontend:
+    """The [1.0.0.2] caixa edit prefill (the vocabulary translation),
+    the edit-vs-create door (PUT vs POST), and the Lucro $ sign colors
+    (rows + the Total foot) — pinned at the exact shipped lines."""
+
+    @staticmethod
+    def _js70() -> str:
+        return (REPO / "webui" / "static" / "js" / "modules"
+                / "70-carteira-page.js").read_text(encoding="utf-8")
+
+    def test_the_edit_prefill_translates_the_rows_vocabulary(self):
+        """The movement rows carry the DISPLAY vocabulary ('aporte'/
+        'retirada' — funds_report's own) while the form's select owns
+        the STORE vocabulary ('deposit'/'withdraw'): the prefill
+        translates back BEFORE the fill — both directions, or the
+        select renders EMPTY and the first save answers 400."""
+        js = self._js70()
+        assert "$('cart-fund-kind').value = f" in js
+        assert "(f.kind === 'retirada' ? 'withdraw' : 'deposit')" in js
+
+    def test_the_edit_door_puts_never_post_dups(self):
+        """An EDIT routes through PUT /funds/{id} (in place — the same
+        row); only a CREATE rides the POST door. The doubling never
+        lived here — but the pin keeps it that way."""
+        js = self._js70()
+        assert "st.editFund" in js
+        assert "api('PUT', '/funds/' + st.editFund, body)" in js
+        assert "api('POST', '/funds', body)" in js
+        # the edit branch answers the PUT, the create branch the POST
+        assert ("var call = st.editFund\n"
+                "      ? api('PUT', '/funds/' + st.editFund, body)\n"
+                "      : api('POST', '/funds', body);") in js
+
+    def test_the_lucro_money_cell_wears_the_sign_colors(self):
+        """The Lucro $ cell (the rows + the Total foot) rides the SAME
+        signed-value vocabulary as Lucro % — signedHtml()'s own
+        val-pos/val-neg classes, the neutral zero."""
+        js = self._js70()
+        # the row cell and the Total foot both route through signedHtml()
+        assert "signedHtml(" in js
+        # the vocabulary itself: positive → val-pos, negative → val-neg,
+        # unsigned/zero → val-zero (the CSS keeps zero neutral)
+        assert "val-neg" in js and "val-pos" in js and "val-zero" in js
+        css = _CSS
+        assert ".val-pos {" in css or ".val-pos{" in css
+        assert ".val-neg {" in css or ".val-neg{" in css
+        # zero stays neutral — never a colored zero
+        assert "val-zero" in css
