@@ -605,6 +605,61 @@ Every number is a PRE-FORMATTED PT-BR string (the house rule — the client only
 
 ---
 
+## The casca: `/api/v1` — the versioned read-only surface [1.0.0.5]
+
+The machine surface for everything that is not a browser: the parent
+agent repo, scripts, LM Studio — any HTTP client on the machine. One
+builder set (`webui/services/public_api.py`), read-only, JSON-only,
+honest-degrading (a 200 with `status: "not_synced"` + the engine's own
+hint — never a 500 for "no data"), and the WebUI's own ticker rule at
+the boundary (a malformed symbol answers FastAPI's 422). The `/api/v1`
+prefix IS the stability contract: fields may be ADDED inside v1, never
+silently removed or retyped; breaking changes fork to `/api/v2`. All
+routes ride in the OpenAPI schema (`/docs`).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/v1/health` | App state: version, resolved data root, preflight inventory summary |
+| GET | `/api/v1/quote/{ticker}` | Last SYNCED close (cotahist's own last session) + variation/volume/day range |
+| GET | `/api/v1/company/{ticker}` | The canonical identity card as data + the ONE market snapshot (price, market cap, EV, class prices) |
+| GET | `/api/v1/company/{ticker}/valuation` | The ratios MODE's own dict: every ratio + all 37 registry metrics, the snapshot it computed from, freshness |
+| GET | `/api/v1/company/{ticker}/proventos` | The canonical proventos agenda (data-com/data-ex/pagamento, split-adjusted rates, JCP basis) |
+| GET | `/api/v1/macro` | The macro digest (SGS/Focus-backed KPIs + series) |
+| GET | `/api/v1/painel` | The 🕰️ digest (today's announced/paid/ex proventos, clusters, movers) + the KPI row |
+
+Notes: the quote is the local synced close — the live overlay is part
+two (behind an explicit flag). `/api/v1/company/{t}/valuation` rides
+the mode's own one-shot metadata self-heal on a data-less machine (the
+same fetch the browser tab makes). The proventos door reads offline
+(the page's self-heal never fires from an API call). `/api/v1/painel`
+carries the digest's one documented write-on-read (the
+`painel.last_visit` stamp — the browser page does the same).
+
+## The casca: `mcp_server.py` — the MCP stdio door [1.0.0.5]
+
+`python mcp_server.py` (repo root) speaks the Model Context Protocol
+over stdio: newline-delimited JSON-RPC 2.0, the spec's tools subset
+(`initialize` echoing the client's protocol version,
+`notifications/*` swallowed, `tools/list`, `tools/call`, `ping`, and
+the empty lists Claude probes — `prompts/list`, `resources/list`,
+`resources/templates/list`, `logging/setLevel`). Unknown methods
+answer `-32601`, unknown tools `-32602`, a tool failure answers the
+`isError: true` result channel. ZERO new dependencies (stdlib
+`json`/`sys` only). Register:
+
+```json
+{ "command": "python",
+  "args": ["/path/to/BraFin/mcp_server.py"],
+  "cwd": "/path/to/BraFin" }
+```
+
+The seven tools (each returns the same JSON the REST door serves, as a
+text content block): `brafin_health`, `brafin_quote` (required
+argument `ticker`), `brafin_company_profile`, `brafin_company_valuation`,
+`brafin_company_proventos`, `brafin_macro`, `brafin_painel`. Pinned by
+`tests/webui/test_mcp_server.py` (the JSON-RPC contract, the honest
+degrade, and a real stdin→stdout subprocess round-trip).
+
 ## The gateway routes (REMOVED at the cut)
 
 [1.0.0.0 THE CUT, documented honestly — the 1.0.0.1 docs sweep] The

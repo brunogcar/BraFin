@@ -32,5 +32,11 @@ pydantic>=2.0               # core.br_validator (moves as-is, §4.7)
 tzdata; sys_platform == "win32"   # zoneinfo's Windows backing store
                              # (brazil_now's America/Sao_Paulo read)
 
-# ── The test extra (pytest.ini's suites) ───────────────────────────────────
+# ── The test extra (pytest.ini's suites + the lint gate's pinned twin) ───────
 pytest
+ruff==0.17.7                # the lint truth gate — the SAME pin CI runs
+                             # (.github/workflows/lint.yml); a local
+                             # `ruff check .` is the CI verdict at home.
+                             # [1.0.0.5] joined requirements.txt itself so
+                             # `pip install -r requirements.txt` brings the
+                             # venv to CI parity in one command.

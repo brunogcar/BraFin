@@ -4,6 +4,9 @@
   - /webui/*         → HTML pages (server-rendered Jinja2)
   - /api/webui/*     → JSON data + HTMX partials
   - /api/webui/sync/* → sync status + SSE stream
+  - /api/v1/*        → [1.0.0.5] the casca — the versioned read-only
+                       JSON surface for non-browser consumers (the MCP
+                       server wraps the same builders)
   - /static/*        → CSS, JS, vendor (HTMX, Alpine, Chart.js)
 
 [1.0.0.0 THE CUT] The agent gateway mount (/chat, /task, /ws, /health,
@@ -318,13 +321,19 @@ def create_app() -> FastAPI:
     attach_print_tee()
 
     # ── WebUI routes ─────────────────────────────────────────────────────────
-    from webui.routes import pages, api, sync, preflight, system, portfolio
+    from webui.routes import (pages, api, sync, preflight, system,
+                               portfolio, public)
     app.include_router(pages.router)
     app.include_router(api.router)
     app.include_router(sync.router)
     app.include_router(preflight.router)  # [v1.7] pre-flight checks
     app.include_router(system.router)     # [v1.20] logs + settings
     app.include_router(portfolio.router)  # [v1.21] carteira (portfolio)
+    # [1.0.0.5] THE CASCA'S REST DOOR — the versioned, read-only JSON
+    # surface for non-browser consumers (agents, scripts, LM Studio;
+    # the MCP server's mcp_server.py wraps the same builders). Loopback
+    # posture unchanged — the same TrustedHost/CORS/CSRF guards ride.
+    app.include_router(public.router)
 
     # ── [1.0.0.0 THE CUT] The agent gateway mount is GONE ────────────────────
     # The agent repo's webui/app.py carried the §4.1 CUT LINE here — the

@@ -23,6 +23,9 @@ portfolio money engine behind a polished PT-BR dashboard.
   <a href="https://github.com/brunogcar/BraFin/actions/workflows/lint.yml">
     <img src="https://github.com/brunogcar/BraFin/actions/workflows/lint.yml/badge.svg" alt="lint — the truth gate">
   </a>
+  <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/storage-SQLite%20local-orange" alt="SQLite, local">
+  <img src="https://img.shields.io/badge/interface-PT--BR-brightgreen" alt="PT-BR UI">
 </p>
 
 ---
@@ -46,9 +49,10 @@ refactor must never silently change.
 
 - **Local-first, and honest about it.** SQLite under `database/`, the
   app binds to `127.0.0.1`, no account, no telemetry, no vendor lock —
-  your portfolio, your transaction history and your cash ledger never
-  leave the machine. The full network story is named below
-  ([The network, named](#the-network-named)) — nothing hand-wavy.
+  your balances, quantities, transactions and your cash ledger never
+  leave the machine (the quote overlay's ticker symbols do ride
+  market-data requests — the full story is named below in
+  [The network, named](#the-network-named), nothing hand-wavy).
 - **Official sources for the data that matters.** The sync engines
   pull CVM DFP/ITR/FRE/FCA/CGVN/IPE/CAD/bridge, B3 cotahist/proventos/
   índices/opções and BCB SGS/Focus from their **official public
@@ -66,6 +70,26 @@ refactor must never silently change.
   a guess), and pagamento as separate fields; split-adjusted rates;
   JCP gross/net basis named; B3 and DDM agenda events merged with a
   deterministic twin-evidence rule instead of naive dedupe.
+- **A valuation engine, not a ratio dump.** One ratios snapshot
+  computes every number from the same price × shares basis: P/L,
+  P/VPA, EV/EBITDA, dividend yield, and all 37 registry metrics
+  (ROE/ROA/ROIC, DuPont, Graham number, Altman Z, WACC…) — a new
+  metric is one file under `skills/cvm/calculations/metrics/` and
+  every consumer sees it automatically.
+- **The tools the workbench ships with.** The options analytics
+  (pricing engines, the call/put dashboard, termo/after-hours/block
+  trading families), the fundamentalist screener and company
+  comparison with sector medians, an 8-strategy backtest simulator,
+  multi-set watchlists with price alerts, nota-de-corretagem PDF
+  import, sheet import, and the IR helper for the Brazilian tax
+  season.
+- **A read-only API and an MCP server over the same engines
+  (1.0.0.5).** `/api/v1/*` serves the machine surface — health, the
+  synced quote, the company profile, the full valuation snapshot, the
+  proventos agenda, the macro digest and the Painel digest — and
+  `python mcp_server.py` exposes the same builders as MCP tools for
+  Claude, LM Studio, the parent agent repo, or any MCP client. See
+  [The casca: API + MCP](#the-casca-api--mcp).
 - **One market snapshot, one truth.** Price (two-tier b3 trades →
   cotahist), class-aware market cap (ON and PN lanes each at their own
   close), and EV resolve in ONE place that every consumer reads — the
@@ -85,27 +109,37 @@ refactor must never silently change.
 ## The network, named
 
 BraFin is a local application: it stores and serves everything from
-your machine. Two kinds of traffic exist, and they are exactly these:
+your machine, and it never uploads your book. Two kinds of traffic
+exist, and they are exactly these:
 
 1. **Sync engines — official endpoints, on demand.** When YOU run a
    sync, the engines download from the official public sources (CVM,
    B3, Banco Central) into local SQLite. Nothing syncs on its own
    beyond the startup freshness walk over your local files.
-2. **Live quote lookups — public market-data providers, carrying only
-   ticker symbols.** The Painel/Carteira live-quote overlay and the
-   macro KPI cards fetch intraday prices while those surfaces are
-   open: **Yahoo Finance** first (`.SA` symbols for B3), then the
-   **TradingView** public scanner for Yahoo misses; for the macro
-   keys (FX, indices, commodities, crypto) the chain also knows
-   **Binance** (crypto), **Stooq** as the last resort, and
-   **brapi.dev** — only when you set `BRAPI_TOKEN` yourself.
+2. **Live quote lookups — public market-data providers.** While the
+   Painel/Carteira are open, the live overlay fetches intraday prices:
+   **Yahoo Finance** first (`.SA` symbols; a cookie session bootstrapped
+   from Yahoo's own homepage), then the **TradingView** public scanner
+   for Yahoo's misses. For the macro KPI cards (FX, indices,
+   commodities, crypto) the chain also knows **Binance** (crypto, where
+   configured), **Stooq** (a *daily* CSV close — the intraday cards
+   show it only after the intraday providers miss) and **brapi.dev** —
+   IBOV only, and only when you set `BRAPI_TOKEN` yourself (the token
+   rides the request URL).
 
-What those requests carry: **ticker symbols** of your holdings,
-watchlist and the fixed macro keys — nothing else. Positions,
-quantities, cash movements, account names and transaction history
-never go up, and no identifier, cookie or telemetry is sent. Block the
-egress and BraFin degrades honestly to the synced closes — the app
-keeps working.
+What those requests carry: **the ticker symbols** of your open
+positions, watchlist and price-alert tickers, and the fixed macro
+keys — plus what any browser request carries (ordinary connection
+metadata; Yahoo also uses its own cookie session). Symbols reveal part
+of your portfolio; they are the only portfolio-derived data that
+leaves the machine — **balances, quantities, transactions, cash
+movements and account names never go up.** Block the egress and BraFin
+degrades honestly: the portfolio overlay falls back to the synced
+cotahist closes and keeps working; the *macro* live cards degrade
+per-key to "—" until an SGS sync fills them. The engine's one-shot
+metadata self-heal (a ticker's first bridge/dividends lookup on a
+data-less machine) fires a single public-API fetch per ticker per
+process — the same fetch the company page makes.
 
 ## The WebUI tour
 
@@ -122,19 +156,53 @@ keeps working.
 
 ## Screenshots
 
-Real captures of a running app — a demo user with a live-quoted
-portfolio (the prices below were live when the shots were taken), a
-seeded price history, and the canonical proventos model doing what it
-does. The honest degrade you see (macro cards awaiting an SGS sync)
-is the product's own vocabulary, not a broken shot.
+Real captures of a running app — a demo user with one watched
+carteira, a synced price history, the SGS macro series, and the
+canonical proventos model doing what it does. The 🕰️ digest, the IBOV
+constituents table, the ticker KPI cards with their 52-week charts and
+the ⭐ carteira card are all in one shot: the Painel grid.
 
 | The Painel — the main grid | The Carteira — the money engine |
 |---|---|
-| ![The Painel grid — live quotes, the digest, IBOV top 10, movers](docs/webui/screenshots/painel.png) | ![The Carteira — positions with signed Lucro $/% and the totals](docs/webui/screenshots/carteira.png) |
+| ![The Painel grid — the 🕰️ digest, macro KPIs, ticker KPI cards with 52-week charts, the IBOV Top 10, movers and volumes rankings, and the ⭐ carteira card of a demo user](docs/webui/screenshots/painel.png) | ![The Carteira — positions with signed Lucro $/% and the totals](docs/webui/screenshots/carteira.png) |
 
-| The Proventos model — one ticker's agenda | The 🔧 Gerenciar Painel manager |
+| PETR4's proventos agenda | The 🔧 Gerenciar Painel manager |
 |---|---|
-| ![PETR4's proventos — data-com/ex/pagamento, JCP basis, yield charts](docs/webui/screenshots/proventos.png) | ![The Gerenciar Painel modal — the height select now tops at 10 lines](docs/webui/screenshots/gerenciar.png) |
+| ![PETR4's proventos page — the identity card, the agenda with data-com/data-ex/pagamento, JCP basis, yield charts](docs/webui/screenshots/proventos.png) | ![The Gerenciar Painel modal — the height select tops at 10 lines](docs/webui/screenshots/gerenciar.png) |
+
+## The casca: API + MCP
+
+The same engines the browser reads, behind a **read-only, versioned
+machine surface** — one builder set (`webui/services/public_api.py`),
+two doors:
+
+- **REST, `/api/v1`** — while the app runs:
+  `curl http://127.0.0.1:8000/api/v1/quote/PETR4`,
+  `/api/v1/company/PETR4/valuation`, `/api/v1/company/PETR4/proventos`,
+  `/api/v1/macro`, `/api/v1/painel`, `/api/v1/health`. The surface is
+  JSON-only, honest-degrading (`status: not_synced` + a sync hint, not
+  a 500), and rides the app's own loopback posture. It documents
+  itself: the routes are in the OpenAPI schema at `/docs`.
+- **MCP, `python mcp_server.py`** — a stdio Model Context Protocol
+  server exposing the same seven reads as tools (`brafin_quote`,
+  `brafin_company_profile`, `brafin_company_valuation`,
+  `brafin_company_proventos`, `brafin_macro`, `brafin_painel`,
+  `brafin_health`). Register it with Claude / LM Studio / the parent
+  agent repo:
+
+  ```json
+  { "command": "python",
+    "args": ["/path/to/BraFin/mcp_server.py"],
+    "cwd": "/path/to/BraFin" }
+  ```
+
+  Zero new dependencies (a hand-rolled newline-delimited JSON-RPC 2.0
+  loop implementing the spec's tools subset) and hermetic to run: the
+  tools answer from the synced local databases. Part two (live-quote
+  tools, write surfaces, auth/paging) rides the roadmap.
+
+The full contract lives in
+[`docs/webui/API.md`](docs/webui/API.md).
 
 ## Quick start
 
@@ -184,9 +252,10 @@ risk the resolver documents.
 > `DATABASE_ROOT` (or `WEBUI_DATA_ROOT`) machine-wide for the agent
 > project, BraFin honors it as its own data root — point it at
 > BraFin's `database` or clear it before the first boot, or your two
-> installs will quietly share one data root. The test suite is
-> immune: the root conftest purges both knobs at import time, before
-> the config singleton bakes.
+> installs will quietly share one data root. A repo-local `.env` line
+> does the same for the app (it is the machine's own choice). The
+> test suite is immune to both: the root conftest purges the knobs
+> and ignores the `.env` entirely.
 
 ## Configuration (.env)
 
@@ -214,28 +283,31 @@ tracked mirror documenting every knob with the defaults commented.
 ## Tests
 
 ```bash
-python -m pytest -q
+python -m pytest -q          # the suite (green on a fresh clone)
+ruff check .                 # the lint truth gate — CI's exact verdict
 ```
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (438 passed / 2 skipped on an empty data root; with real
+fresh clone (462 passed / 2 skipped on an empty data root; with real
 DBs synced, the two DB-gated pins run too). The suite is also
 **portable**: the path pins answer each platform's own truth (the
 Windows run is as green as the POSIX one), the fixtures are
 clock-relative (no fixed calendar dates), and the root guard purges
 `WEBUI_DATA_ROOT` **and** `DATABASE_ROOT` at import time — before the
-config singleton bakes — so no ambient export (a machine-wide agent-era
-`DATABASE_ROOT` among them) can divert the suite to the machine's real
-data root; a subprocess pin replants the poison variable and stays
-green.
+config singleton bakes — and neutralizes the repo-local `.env`
+loader for the whole process, so neither a machine-wide agent-era
+export nor a developer's own `.env` line can divert the suite to the
+machine's real data root; subprocess pins replant the poison variable
+and the poison file and stay green.
 
 **Lint is the machine-side twin** (`.github/workflows/lint.yml`, the
 badge up top): every push to `main` and every PR runs `ruff check .`
 under the curated truth gate (`ruff.toml` — syntax errors, undefined
 names, mistaken comparisons; the full E/F families join round by
-round as the legacy backlog burns down). Run it locally the same way:
-`pip install ruff==0.17.7 && ruff check .`.
+round as the legacy backlog burns down). The gate's own pin
+(`ruff==0.17.7`) rides `requirements.txt`, so a venv install brings
+the CI verdict home — run it locally the same way: `ruff check .`.
 
 ## Contributing
 
@@ -292,15 +364,15 @@ human — the repo is navigable without tribal knowledge:
 
 ## Roadmap (the next rounds)
 
-- **API-first, then MCP.** The FastAPI app already speaks OpenAPI
-  (`/docs`); the next rounds harden the JSON surface (auth, paging,
-  stability contracts documented in `docs/webui/API.md`) and then wrap
-  the core engines as an **MCP server** — quotes, the painel digest,
-  the carteira money engine and the valuation snapshot as tools any
-  MCP client (Claude, LM Studio, the parent agent repo, Hermes-style
-  agents) can call. The engines are already seam-isolated for exactly
-  this (`webui/ports.py`); what's missing is the server shell and the
-  tool contracts, not a rewrite.
+- **The casca, part two.** Part one shipped (1.0.0.5): the read-only
+  `/api/v1` surface and the MCP stdio server over the same builders.
+  The next rounds harden it — live-quote tools behind an explicit
+  flag, paging, stability contracts, and an auth story for anything
+  that leaves loopback — and then the write surfaces (the carteira
+  book as tools), for the parent agent repo, LM Studio, Hermes-style
+  agents and Claude alike. The engines were already seam-isolated for
+  exactly this (`webui/ports.py`); the shells are what was missing,
+  and one of them now exists.
 - **Lint burn-down.** The truth gate is green on day one; the full
   E4/E7/E9/F families join round by round (the ~574-finding legacy
   backlog, 266 unused imports among them, with the side-effect
@@ -328,6 +400,7 @@ default.
 
 ```
 run.py            the launcher (the old webui.py at the cut)
+mcp_server.py     [1.0.0.5] the casca's MCP door (stdio, 7 tools)
 webui/            the app — routes/ services/ adapters/ templates/ static/
 data_sources/     the query + sync engines + catalogs (moved wholesale)
 skills/           the calculation engines + color schemes (moved wholesale;
@@ -337,7 +410,8 @@ core/             the shared root package (atomic_write, slim config,
                   br_validator, null tracer, db_wal)
 database/         the data root (gitignored state)
 tests/            the compact suite + the VLMO/B3 engine families
-                  (tests/conftest.py — the import-time env purge + guard)
+                  (tests/conftest.py — the import-time env purge + the
+                  .env neutralization + the guard)
 docs/webui/       SPINOFF.md (the plan that produced this repo), API,
                   ARCHITECTURE, INSTRUCTIONS, CHANGELOG (1.0.0.0 = the
                   cut), ROADMAP — and screenshots/ (the real captures

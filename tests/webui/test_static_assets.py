@@ -329,6 +329,13 @@ class TestTheTenLineWidget:
         assert "h >= 1 && h <= 10" in js50
         # the resize grip's live math answers the same ceiling
         assert "Math.min(10, h)" in js50
+        # [1.0.0.5] the 1.0.0.4 review's P2 tail: the RESIZE gesture's
+        # own rounding expression is a SECOND, distinct clamp — the
+        # pointer-drag path recomputes the half-stepped height from the
+        # gesture's own arithmetic (not the saved clamp's `h`), so the
+        # ten-line ceiling is pinned on BOTH expressions, each on its own
+        assert ("Math.min(10, Math.round(((_rs.h + dh) * 2)) / 2)"
+                in js50)
 
     def test_the_settings_page_loop_builds_to_ten(self):
         """The ⚙️ page's own per-widget height select (the grid manager)

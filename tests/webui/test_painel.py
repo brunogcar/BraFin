@@ -385,3 +385,66 @@ def test_the_height_read_boundary_accepts_ten_lines():
     # the family defaults ride untouched (macro 1 · ranking 4,5)
     assert _height_units({"section": "macro"}) == 1
     assert _height_units({"section": "ranking"}) == 4.5
+
+
+def test_the_ten_comma_tail_parses_both_string_forms(
+        tmp_path, monkeypatch):
+    """[1.0.0.5] THE SETTINGS PARSER'S OWN TEN-COMMA TAIL — the
+    1.0.0.4 review's P2, answered: the height-select's round widened
+    the "N,5" rejoin to accept "10" as the integer half, but the claim
+    "the string-form parse rides settings.py's range check" was an
+    implementation statement, not a test. Pinned here now, both forms
+    through the settings store's own save door: the plain 7-part line
+    and the opts-bearing 8-part one. "10,0" is the kept ceiling;
+    "10,5" is the half-step ABOVE it — parseable, out of range,
+    answered by the FAMILY DEFAULT (never a dropped widget); the opts
+    field must survive both (the trailing "5"/"0" never masquerades
+    as an opts value)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    assert homemod  # the isolation contract (cfg.database_root → tmp)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+
+    # "10,0" — the plain comma tail: rejoined, KEPT as the ceiling
+    res = svc.update({"painel.layout": [
+        "ticker:PETR4,ticker,1,1,medium,10,0",
+    ]})
+    assert res["ok"], res.get("errors")
+    assert [(e["id"], e["height"]) for e in res["values"]["painel.layout"]] \
+        == [("ticker:PETR4", 10)]
+
+    # "10,5" — above the ceiling: parseable, out of range → the family
+    # default (ticker 3), never a dropped widget
+    res = svc.update({"painel.layout": [
+        "ticker:PETR4,ticker,1,1,medium,10,5",
+    ]})
+    assert res["ok"], res.get("errors")
+    assert [(e["id"], e["height"]) for e in res["values"]["painel.layout"]] \
+        == [("ticker:PETR4", 3)]
+
+    # the bare "10" (six fields, no comma tail) — kept as-is
+    res = svc.update({"painel.layout": [
+        "ticker:PETR4,ticker,1,1,medium,10",
+    ]})
+    assert res["ok"], res.get("errors")
+    assert [(e["id"], e["height"]) for e in res["values"]["painel.layout"]] \
+        == [("ticker:PETR4", 10)]
+
+    # the opts-bearing 8-part form, out-of-range tail: height falls back
+    # AND the opts field SURVIVES (never eaten by the tail)
+    res = svc.update({"painel.layout": [
+        "ranking:ibov,ranking,2,1,medium,10,5,rows:5",
+    ]})
+    assert res["ok"], res.get("errors")
+    assert [(e["id"], e["height"], e["opts"])
+            for e in res["values"]["painel.layout"]] \
+        == [("ranking:ibov", 4.5, {"rows": 5})]
+
+    # the opts-bearing 8-part form, kept ceiling: height 10 + the opts
+    res = svc.update({"painel.layout": [
+        "ranking:ibov,ranking,2,1,medium,10,0,rows:5",
+    ]})
+    assert res["ok"], res.get("errors")
+    assert [(e["id"], e["height"], e["opts"])
+            for e in res["values"]["painel.layout"]] \
+        == [("ranking:ibov", 10, {"rows": 5})]

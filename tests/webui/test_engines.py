@@ -98,6 +98,30 @@ def test_a_machine_wide_database_root_does_not_poison_the_run():
     assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
 
 
+def test_the_repo_env_file_can_not_re_poison_the_bake(tmp_path):
+    """[1.0.0.5] THE SECOND HALF OF THE USER'S WINDOWS FAILURE: the
+    1.0.0.4 purge cleaned the process environment, but core.config
+    re-loads the repo's own .env with override=True at ITS import — a
+    repo-local DATABASE_ROOT line (the observed machine carried
+    D:/mcp/agent/memory_db there) re-inserted the poison AFTER the
+    purge, so BOTH pins above kept failing. The root conftest
+    neutralizes the loader at ITS import time — before any test module,
+    therefore before the first core.config import — so the machine's
+    own .env can never re-insert anything (the APP still honors .env;
+    the SUITE is hermetic). This pins the mechanism from the suite's
+    side: the load_dotenv the conftest installs swallows a REAL
+    poison file whole."""
+    import dotenv
+    poison = tmp_path / "poison.env"
+    poison.write_text(
+        "DATABASE_ROOT=D:/mcp/agent/memory_db\n"
+        "WEBUI_DATA_ROOT=D:/mcp/agent/memory_db\n",
+        encoding="utf-8")
+    dotenv.load_dotenv(poison, override=True)   # the conftest's patched call
+    assert "DATABASE_ROOT" not in os.environ    # nothing re-inserted
+    assert "WEBUI_DATA_ROOT" not in os.environ
+
+
 def test_a_relative_database_root_absolutizes_against_the_repo(
         monkeypatch):
     """[1.0.0.1] openai/claude P2 (adjudicated TRUE): a RELATIVE

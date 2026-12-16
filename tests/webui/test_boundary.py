@@ -95,6 +95,11 @@ INVENTORY: dict[str, set[str]] = {
                                     # must re-probe immediately, not
                                     # after the 5-minute TTL).
                                     "webui.routes.pages",
+                                    # [1.0.0.5] the casca's own builder set
+                                    # (the /api/v1 + MCP shell's
+                                    # health_payload answers the resolved
+                                    # root — the ONE chain, read-only).
+                                    "webui.services.public_api",
                                     # [v2.2.0.9] the 🏷️ Ticker page's section
                                     # memo rides the same root key (the
                                     # root-isolation sweep's own contract).
@@ -134,7 +139,12 @@ INVENTORY: dict[str, set[str]] = {
                                               # (portfolio_perf.resumo_report)
                                               # reads daily_closes for the
                                               # mês/ano baselines.
-                                              "webui.services.portfolio_perf"},
+                                              "webui.services.portfolio_perf",
+                                              # [1.0.0.5] the casca's quote
+                                              # builder — quotes_for, the
+                                              # synced close the /api/v1 +
+                                              # MCP doors serve.
+                                              "webui.services.public_api"},
     # [v2.2.1.0] routes/pages joined — the company tab bar's own
     # capabilities probe (the honest-visibility rule: the Opções link
     # only renders when the cotahist derivatives chain answers for
@@ -407,7 +417,12 @@ INVENTORY: dict[str, set[str]] = {
     "skills.b3.price.engines": {"webui.services.portfolio",
                                 "webui.services.price"},
     "skills.cvm._shared_report.company_header": {"webui.services.company",
-                                                 "webui.services.portfolio"},
+                                                 "webui.services.portfolio",
+                                                 # [1.0.0.5] the casca's
+                                                 # company-profile builder
+                                                 # (the canonical identity
+                                                 # card as data).
+                                                 "webui.services.public_api"},
     "skills.cvm._shared_report.tooltips": {"webui.services.historical",
                                            "webui.services.valuation"},
     "skills.cvm.backtest.helpers": {"webui.services.backtest"},
@@ -418,6 +433,13 @@ INVENTORY: dict[str, set[str]] = {
     "skills.cvm.calculations._registry": {"webui.services.financials",
                                           "webui.services.historical",
                                           "webui.services.valuation"},
+    # [1.0.0.5] THE CASCA — the ONE market snapshot (price · market cap
+    # · EV · class prices) rides the profile door directly: the
+    # company-header card carries its riders but NOT the enterprise
+    # value, and the snapshot is the ONE-home source for it. A CONSCIOUS
+    # new coupling, recorded here (the SPINOFF.md §4.7-style decision —
+    # the casca's builders ride the engines' canonical seams only).
+    "skills.cvm.calculations.snapshot": {"webui.services.public_api"},
     "skills.cvm.calculations.engines.dre.earnings":
         {"webui.services.proventos"},
     # [v2.2.1.16] THE PROVENTOS × DPA UNIFICATION (the roadmap's P1 —
@@ -483,7 +505,12 @@ INVENTORY: dict[str, set[str]] = {
     # the raw compute_all_ratios bypass is retired).
     "skills.cvm.valuation.modes.ratios": {"webui.services.comparison",
                                           "webui.services.valuation",
-                                          "webui.services.company"},
+                                          "webui.services.company",
+                                          # [1.0.0.5] the casca's valuation
+                                          # builder serves the MODE's own
+                                          # dict (ratios + snapshot) to the
+                                          # /api/v1 + MCP doors.
+                                          "webui.services.public_api"},
     "skills.cvm.valuation.report": {"webui.services.valuation"},
     "skills.cvm.valuation.report._helpers": {"webui.services.valuation"},
     "skills.cvm.valuation.report.efficiency": {"webui.services.valuation"},

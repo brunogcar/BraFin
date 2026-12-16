@@ -46,6 +46,27 @@ import pytest
 for _var in ("DATABASE_ROOT", "WEBUI_DATA_ROOT"):
     os.environ.pop(_var, None)
 
+# ── [1.0.0.5] THE .ENV NEUTRALIZATION — the purge's missing half ─────────────
+# The 1.0.0.4 purge cleaned the PROCESS environment — but the user's own
+# Windows run still failed BOTH pins: core.config re-loads the repo's own
+# .env (override=True — the machine's APP-level contract, kept) at ITS
+# import, so a repo-local line (the observed machine carried a
+# DATABASE_ROOT=D:/mcp/agent/memory_db leftover in its .env) re-inserted
+# the poison AFTER the purge and cfg baked the agent's root again. The
+# .env stays the machine's own file for the APP; the SUITE is hermetic
+# instead: the loader is neutralized HERE, before any test module — and
+# therefore before the first core.config import — can read the file.
+# The pin lives in tests/webui/test_engines.py (the poison-file test).
+import dotenv as _dotenv
+
+
+def _hermetic_load_dotenv(*_args, **_kwargs):
+    """A no-op stand-in: the suite never reads the machine's .env."""
+    return False
+
+
+_dotenv.load_dotenv = _hermetic_load_dotenv
+
 
 @pytest.fixture(autouse=True)
 def _isolate_database_root_env(monkeypatch):

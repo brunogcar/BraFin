@@ -1,0 +1,79 @@
+"""webui/routes/public.py — [1.0.0.5] THE CASCA'S REST DOOR (/api/v1).
+
+The versioned, read-only JSON surface for everything that is not a
+browser: the parent agent repo (brunogcar/agent), scripts, notebooks,
+LM Studio's tooling — any HTTP client on the machine. Part one's
+contract:
+
+  - read-only GETs, JSON only (no HTML fragments — those are the
+    WebUI's own /api/webui surface);
+  - the SAME payload builders the MCP server calls
+    (webui/services/public_api.py — one implementation, two doors);
+  - honest degrade, machine-readable: the services' own status
+    vocabulary and PT-BR `_error`/hints ride through; an endpoint
+    answers 200 with its degrade state, never a 500 for "no data";
+  - the WebUI's own ticker validation (webui/validators.py) at the
+    route boundary — a malformed symbol answers FastAPI's 422 before
+    any engine or SQL sees it;
+  - loopback posture unchanged: the app's TrustedHost/CORS/CSRF guards
+    apply as-is (no auth exists anywhere in BraFin — the casca rides
+    the same loopback-only stance).
+
+Stability: the /api/v1 prefix IS the stability contract — fields may
+be ADDED (never silently removed or retyped) inside v1; breaking
+changes fork to /api/v2. Documented in docs/webui/API.md.
+"""
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Path
+from fastapi.responses import JSONResponse
+
+from webui.services import public_api
+from webui.validators import TICKER_PATTERN
+
+router = APIRouter(prefix="/api/v1", tags=["public-api-v1"])
+
+# The WebUI's own ticker rule — one definition for every door (api.py's
+# Ticker twin; a malformed symbol never reaches an engine).
+Ticker = Annotated[str, Path(pattern=TICKER_PATTERN)]
+
+
+@router.get("/health", summary="App state: version, data root, DB inventory")
+def health():
+    return JSONResponse(public_api.health_payload())
+
+
+@router.get("/quote/{ticker}",
+            summary="Last synced close (cotahist) for one ticker")
+def quote(ticker: Ticker):
+    return JSONResponse(public_api.quote_payload(ticker))
+
+
+@router.get("/company/{ticker}",
+            summary="Company identity + the one market snapshot")
+def company_profile(ticker: Ticker):
+    return JSONResponse(public_api.company_profile_payload(ticker))
+
+
+@router.get("/company/{ticker}/valuation",
+            summary="The full valuation ratios snapshot (all metrics)")
+def company_valuation(ticker: Ticker):
+    return JSONResponse(public_api.valuation_payload(ticker))
+
+
+@router.get("/company/{ticker}/proventos",
+            summary="The canonical proventos agenda for one ticker")
+def company_proventos(ticker: Ticker):
+    return JSONResponse(public_api.proventos_payload(ticker))
+
+
+@router.get("/macro", summary="The macro digest (SGS/Focus-backed KPIs)")
+def macro():
+    return JSONResponse(public_api.macro_payload())
+
+
+@router.get("/painel", summary="The Painel digest + today's KPI row")
+def painel():
+    return JSONResponse(public_api.painel_payload())
