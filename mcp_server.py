@@ -11,7 +11,7 @@ LM Studio, Hermes-style agents. Part one's shape:
     tools/list / tools/call (+ the empty lists Claude probes with:
     prompts/list, resources/list, resources/templates/list,
     logging/setLevel);
-  - six tools, all read-only, all local data (webui/services/
+  - [1.0.0.9] seven tools, all read-only, all local data (webui/services/
     public_api.py — the ONE builder set both doors share);
   - ZERO new dependencies: the loop is stdlib json/sys only (the
     agent repo's MCP stack was a deliberate SPINOFF §13.2 omission;
@@ -40,7 +40,7 @@ contract (stdout stays JSON-RPC only):
   - a TTY-only stderr banner (a real MCP client pipes stdin — never
     a terminal — so clients never see it; a human at the prompt now
     reads what the server is waiting FOR, in the first second);
-  - `--list-tools` — the 6 tools on stdout, then exit 0 (no DB touched:
+  - `--list-tools` — the 7 tools on stdout, then exit 0 (no DB touched:
     the engines stay asleep); `-h/--help` prints the usage.
 
 Tool errors answer `isError: true` results (the spec's tool-error
@@ -151,6 +151,24 @@ _TOOLS = [
         },
     },
     {
+        "name": "emprestimos",
+        "description": "The securities-lending positions for one "
+                       "ticker (BDI 'Empréstimos de ativos'): the "
+                       "loaned share balance, average price, the "
+                       "day's contracts and the average lending "
+                       "rate, with the per-session evolution chart.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ticker": {"type": "string",
+                           "description": "B3 ticker (PETR4)",
+                           "pattern": _TICKER_PATTERN},
+            },
+            "required": ["ticker"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "macro",
         "description": "The macro digest: SGS/Focus-backed KPIs "
                        "(CDI, Selic, IPCA, câmbio) with their series.",
@@ -188,6 +206,8 @@ def _payload(tool: str, arguments: dict) -> dict:
         return papi.valuation_payload(str(arguments.get("ticker", "")))
     if tool == "proventos":
         return papi.proventos_payload(str(arguments.get("ticker", "")))
+    if tool == "emprestimos":
+        return papi.lending_payload(str(arguments.get("ticker", "")))
     if tool == "macro":
         return papi.macro_payload()
     if tool == "mercados":
@@ -243,8 +263,13 @@ def handle(msg: dict) -> dict | None:
     if method == "tools/list":
         return _ok(msg_id, {"tools": _TOOLS})
     if method == "tools/call":
+        # [1.0.0.9] openai P2 — the name must be a STRING before the
+        # set-membership test: `[] in {set}` raises TypeError for an
+        # unhashable name (a list/dict-valued name) and the stray
+        # exception escaped handle() — the stdio server DIED on one
+        # malformed line instead of answering -32602.
         name = params.get("name") if isinstance(params, dict) else None
-        if name not in _TOOL_NAMES:
+        if not isinstance(name, str) or name not in _TOOL_NAMES:
             return _err(msg_id, -32602, f"Unknown tool: {name!r}")
         args = params.get("arguments") or {}
         if not isinstance(args, dict):
@@ -311,7 +336,15 @@ def _version() -> str:
 
 def serve() -> None:
     """The stdio loop: one JSON message per line in, one response per
-    line out (flushed — a client reads as we answer)."""
+    line out (flushed — a client reads as we answer).
+
+    [1.0.0.9] THE LOOP'S OWN NET — an unexpected failure inside
+    handle() (the kind the tool-name type check now answers as
+    -32602, but any OTHER unguarded seam) must answer ONE clean
+    JSON-RPC line (-32603, the spec's internal-error vocabulary)
+    instead of killing the process: a strict client never sees a dead
+    server mid-session and never sees a stray non-JSON line either.
+    """
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -321,7 +354,12 @@ def serve() -> None:
         except json.JSONDecodeError:
             resp = _err(None, -32700, "Parse error")
         else:
-            resp = handle(msg)
+            try:
+                resp = handle(msg)
+            except Exception as e:  # the loop's net — never die on one line
+                resp = _err(msg.get("id") if isinstance(msg, dict) else None,
+                            -32603,
+                            f"Internal error: {type(e).__name__}: {e}")
         if resp is not None:
             sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
             sys.stdout.flush()
@@ -335,7 +373,7 @@ _USAGE = """BraFin MCP server (stdio, JSON-RPC 2.0 — one line per message).
                                     MCP stdio transport — an MCP client
                                     drives it: Claude, LM Studio, the
                                     parent agent repo)
-  python mcp_server.py --list-tools   the 6 tools, then exit
+  python mcp_server.py --list-tools   the 7 tools, then exit
   python mcp_server.py --version      the version the handshake answers
 
 A bare run in a TERMINAL prints a one-screen banner to stderr (what

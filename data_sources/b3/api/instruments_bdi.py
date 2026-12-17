@@ -123,6 +123,15 @@ _BDI_TAKE = 500
 _BDI_MAX_PAGES = 80          # 80 × 500 = 40k rows cap (the big catalogs fall to the export)
 _BDI_TIMEOUT = 120.0
 
+# [1.0.0.9] deepseek P2-3 — THE LADDER'S OWN OVERALL BUDGET: a HUNG
+# (not fast-502) export costs one 120 s paged attempt + one 300 s
+# export attempt per date, and the default 8-day walk-back could burn
+# ~14 min before giving up. The budget caps the whole ladder (~10
+# min); exceeding it answers None (the portal is unanswerable for
+# this run — the next sync retries, and the freshness walk decides
+# when). Fast failures never feel it; only the hung-portal case does.
+_BDI_LADDER_BUDGET_S = 600.0
+
 _PROGRESS: Callable[[str], None] = lambda m: print(m, file=sys.stderr,
                                                    flush=True)
 
@@ -177,9 +186,15 @@ def _bdi_page(table_name: str, date_str: str,
     rows: list[list[str]] = []
     for item in table.get("values") or []:
         if isinstance(item, dict):
-            rows.append([str(item.get(c, "")) for c in cols])
+            # [1.0.0.9] openai P2 — the EXPORT route's own None rule
+            # (None → "", not the literal "None" text): a JSON null in
+            # a paged row must land as an EMPTY cell, exactly as the
+            # export route lands it — one null semantics per table, not
+            # two (the old str(None) put the text "None" in SQLite).
+            rows.append(["" if item.get(c) is None else str(item.get(c, ""))
+                         for c in cols])
         elif isinstance(item, (list, tuple)):
-            vals = [str(v) for v in item]
+            vals = ["" if v is None else str(v) for v in item]
             if len(vals) < len(cols):        # pad short rows
                 vals += [""] * (len(cols) - len(vals))
             rows.append(vals[:len(cols)])
@@ -252,13 +267,18 @@ def _bdi_export(table_name: str, date_str: str,
       - (columns, rows) when the values land — positional string rows
         (None → "", 108 → "108"), the sync engine's own insert
         contract;
-      - _BDI_ANSWERED_EMPTY when the portal ANSWERED (HTTP 200 + a
-        valid dict) but the day has zero usable values — the day is
-        simply not published yet: a DATE signal (the caller walks
-        back), never a down one (live-verified: today's export answers
-        a valid dict with values: [] before B3's evening publication);
-      - None ONLY on transport failure (HTTP != 200 / exception /
-        non-dict) — the one trustworthy portal-down signal.
+      - _BDI_ANSWERED_EMPTY ONLY for the structurally VALID empty
+        export ([1.0.0.9] openai P2 — the day-not-published signal):
+        HTTP 200 + a dict + a valid columns array + a LIST-valued
+        values that is EMPTY. A schema change, a proxy error object
+        or a malformed 200 is NOT "the day is not published yet" —
+        those answer None (the failure path below), so the ladder
+        never walks back dates off a broken response;
+      - None on transport failure (HTTP != 200 / exception /
+        non-dict) AND on a structurally INVALID payload (missing
+        columns / values not a list) — the failure and the empty are
+        DIFFERENT verdicts now (the old code returned the empty
+        sentinel for both).
     """
     try:
         resp = httpx.post(
@@ -280,10 +300,22 @@ def _bdi_export(table_name: str, date_str: str,
     cols = [c.get("name") for c in data.get("columns") or []
             if isinstance(c, dict) and c.get("name")]
     values = data.get("values")
-    if not cols or not isinstance(values, list) or not values:
-        # [1.0.0.8-fix] HTTP 200 + a valid dict + zero usable values —
-        # the day is simply not published yet (a DATE signal, not a
-        # portal-down one; the old None here is what conflated the two).
+    if not cols or not isinstance(values, list):
+        # [1.0.0.9] openai P2 — a malformed HTTP-200 (no columns, or
+        # values not a list — a schema change / a proxy's error object)
+        # is a RESPONSE-CONTRACT FAILURE, not an unpublished date: the
+        # honest answer is None so the ladder counts it as a transport
+        # failure, never as a walk-back signal. Only the structurally
+        # valid EMPTY list below keeps the answered-empty verdict.
+        on_progress(f"[b3_sync] BDI export {table_name}: resposta "
+                    "malformada (colunas/valores) — tratada como "
+                    "falha, não como data não publicada")
+        return None
+    if not values:
+        # [1.0.0.8-fix] HTTP 200 + a valid dict + a valid empty values
+        # list — the day is simply not published yet (a DATE signal,
+        # not a portal-down one; the old None here is what conflated
+        # the two).
         return _BDI_ANSWERED_EMPTY
     rows: list[list[str]] = []
     for item in values:
@@ -330,7 +362,18 @@ def _fetch_catalog_dated(table_name: str, date_str: str,
     """
     d = datetime.strptime(date_str, "%Y-%m-%d")
     export_failures = 0
+    deadline = time.monotonic() + _BDI_LADDER_BUDGET_S
     for _ in range(max(1, max_back)):
+        # [1.0.0.9] the budget check BEFORE each date attempt — a hung
+        # portal burns 120 s (paged) + 300 s (export) per date; the walk
+        # gives up honestly at the budget instead of grinding through
+        # every back date (~14 min worst case before, ~10 min now).
+        if time.monotonic() > deadline:
+            on_progress(f"[b3_sync] BDI {table_name}: orçamento de "
+                        f"{_BDI_LADDER_BUDGET_S:.0f}s esgotado — "
+                        "desistindo do walk-back (a fonte volta a "
+                        "tentar no próximo sync)")
+            return None
         ds = d.strftime("%Y-%m-%d")
         got = fetch_bdi_table_paged(table_name, ds, on_progress)
         if got is not None:

@@ -244,6 +244,13 @@ _SYNC_REGISTRY: dict[str, tuple[str, str, KwargsFn]] = {
                      lambda cy, py, co, ti: {"table": "instrument_registration", "force": True, "trace_id": ti}),
     "b3-api-lending": ("data_sources.b3.api.sync_engine", "sync",
                      lambda cy, py, co, ti: {"table": "lending", "force": True, "trace_id": ti}),
+    # [1.0.0.9] THE LENDING COMPLETION — the chapter's second table:
+    # BTBLoanBalance ("Empréstimos registrados" — the day's CONTRACTS
+    # and the doador/tomador rate triples) — the user's old LoanBalance
+    # half, restored as its own source so the 🤝 Empréstimos chart has
+    # the taxa. Same engine, same kwargs shape, same lending.db.
+    "b3-api-lending-balance": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "lending_balance", "force": True, "trace_id": ti}),
     # [1.0.0.6] INDEX + ISIN — index.db (the IBOV/SMLL constituents
     # the Painel's Top 10 cards and the BDRX seed read) and isin_index
     # .db (the CNPJ-resolution cache the bridge falls back to) sat in

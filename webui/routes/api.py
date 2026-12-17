@@ -189,7 +189,7 @@ _ADAPTER_KEY_RE = re.compile(r"^[a-z0-9_-]+:[a-z0-9_-]+$")
 # page (its own picker, ?b= deep link; "lets move backtest from
 # companies to tools"). The /backtest/meta + /backtest/run endpoints
 # stay — the tool calls them per selected ticker.
-_ALLOWED_TABS = {"visao_geral", "valuation", "preco", "financials", "historical", "proventos", "options", "extra", "shareholders", "insiders", "governance", "ipe"}
+_ALLOWED_TABS = {"visao_geral", "valuation", "preco", "financials", "historical", "proventos", "options", "emprestimos", "extra", "shareholders", "insiders", "governance", "ipe"}
 
 # Shared range map (was duplicated ×2 and silently fell back to 1A on typos).
 _RANGE_YEARS = {
@@ -1111,6 +1111,18 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str,
         return templates.TemplateResponse(
             request,
             "partials/tab_options.html",
+            ctx,
+        )
+    elif tab == "emprestimos":
+        # [1.0.0.9] 🤝 Empréstimos — the securities-lending tab (the
+        # user's own placement: the main company tab bar, right after
+        # Opções). Shell only — the pane fetches the generic
+        # /sections/extra:lending payload (the SAME payload the Extra
+        # subtab and /webui/ticker/extra serve; the tab itself carries
+        # no second implementation).
+        return templates.TemplateResponse(
+            request,
+            "partials/tab_emprestimos.html",
             ctx,
         )
     elif tab == "extra":

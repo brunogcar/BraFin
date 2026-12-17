@@ -48,7 +48,9 @@ def test_no_banner_once_any_core_db_exists(client, tmp_path):
     """Any ONE of the four family roots' core DBs existing is enough —
     the tree owns data, the banner never renders (create cvm/dfp.db)."""
     (tmp_path / "cvm").mkdir(parents=True, exist_ok=True)
-    (tmp_path / "cvm" / "dfp.db").write_bytes(b"")
+    # [1.0.0.9] a REAL file (the size gate: a 0-byte DB no longer
+    # kills the banner — openai P3-4, the failed-first-sync case)
+    (tmp_path / "cvm" / "dfp.db").write_bytes(b"SQLite format 3\x00")
     r = client.get("/webui")
     assert r.status_code == 200
     assert 'id="first-load-banner"' not in r.text
@@ -62,7 +64,8 @@ def test_each_core_db_alone_kills_the_banner(client, tmp_path):
                     ("ddm", "acoes.db")):
         d = tmp_path / sub
         d.mkdir(parents=True, exist_ok=True)
-        (d / db).write_bytes(b"")
+        # [1.0.0.9] non-empty bytes — the size gate (P3-4)
+        (d / db).write_bytes(b"SQLite format 3\x00")
     r = client.get("/webui")
     assert r.status_code == 200
     assert 'id="first-load-banner"' not in r.text
@@ -74,3 +77,15 @@ def test_the_company_page_stays_banner_free(client):
     r = client.get("/webui/company/PETR4")
     assert r.status_code == 200
     assert 'id="first-load-banner"' not in r.text
+
+
+def test_a_zero_byte_core_db_keeps_the_banner(client, tmp_path):
+    """[1.0.0.9] openai P3-4 — a FAILED first sync that created an
+    EMPTY core DB (0 bytes) used to kill the banner (exists() alone
+    read "has data" while nothing was downloaded). The gate now asks
+    for a NON-EMPTY file: the banner stays, the retry stays honest."""
+    (tmp_path / "b3").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "b3" / "cotahist.db").write_bytes(b"")   # the 0-byte case
+    r = client.get("/webui")
+    assert r.status_code == 200
+    assert 'id="first-load-banner"' in r.text     # the banner stays

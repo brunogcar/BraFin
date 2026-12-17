@@ -78,14 +78,16 @@ def _hermetic(monkeypatch, tracked: list[str]) -> None:
 # ── _catalog_roots ────────────────────────────────────────────────────────────
 
 def test_catalog_roots_reads_the_share_classes_only(tmp_path):
-    """[1.0.0.8] The universe read: exactly-four-letters + 1-2 digits
-    tickers collapse into their issuing ROOT (PETR4 and PETR11 are ONE
-    PETR fetch); option symbols (PETR4D271 — the digits tail is a
-    maturity, not a share class) and CI fund units (003H11 — leading
-    digits) stay out."""
+    """[1.0.0.8 → 1.0.0.9 deepseek P2-2] The universe read: four-char
+    STEM + 1-2 digits tickers collapse into their issuing ROOT (PETR4
+    and PETR11 are ONE PETR fetch); option symbols (PETR4D271 — the
+    digits tail is a maturity, not a share class) stay out; and a stem
+    that CARRIES a digit (003H11 — the old regex skipped every digit
+    stem) is a share class too — its root joins the universe."""
     _mk_instruments(tmp_path, ["PETR4", "PETR11", "VALE3", "MXRF11",
                                "AAPL34", "PETR4D271", "003H11"])
-    assert se2._catalog_roots() == ["AAPL", "MXRF", "PETR", "VALE"]
+    assert se2._catalog_roots() == ["003H", "AAPL", "MXRF", "PETR",
+                                    "VALE"]
 
 
 def test_catalog_roots_degrades_to_empty_without_the_db(tmp_path):
@@ -125,8 +127,12 @@ def test_sync_all_dedups_the_targets_into_issuing_roots(
     assert res["status"] == "ok"
     assert res["total"] == 1                # the ISSUER count, not tickers
     assert res["ok"] == 1 and res["errors"] == 0
-    assert res["seeded"] is True
-    assert res["catalog_seeded"] == 1      # PETR was NEW this run
+    assert res["degraded"] == 0
+    # [1.0.0.9] deepseek P2-2 — the tracked PETR4 already IMPLIES the
+    # PETR root: the seed count no longer calls it NEW (the old
+    # overcount compared roots against FULL tickers)
+    assert res["seeded"] is False
+    assert res["catalog_seeded"] == 0      # nothing NEW — already covered
     assert res["bdrx_unavailable"] is True  # the hermetic BDRX answer
     assert progress and progress[-1]["done"] == 1
     assert progress[-1]["total"] == 1
@@ -157,8 +163,15 @@ def test_one_issuer_failure_never_kills_the_run(tmp_path, monkeypatch):
     assert res["total"] == 3
     assert res["ok"] == 2                # "empty" is a valid answer
     assert res["errors"] == 1            # the raise, counted — not fatal
-    assert res["status"] == "ok"         # the run completed
-    assert res["catalog_seeded"] == 3    # PETR + VALE + MXRF were all NEW
+    assert res["degraded"] == 0
+    # [1.0.0.9] the honest verdict — "error" is reserved for an all-dead
+    # run; a completed run WITH failures says partial (the counts name
+    # what happened, the status never lies "ok" over a dead issuer)
+    assert res["status"] == "partial"   # the run completed (not "error")
+    # [1.0.0.9] the implied-root fix: PETR was already covered by the
+    # tracked PETR4 — only VALE + MXRF were NEW this run (was 3 under
+    # the old overcount that compared roots against full tickers)
+    assert res["catalog_seeded"] == 2
 
 
 def test_an_empty_instruments_catalog_says_unavailable(
@@ -218,31 +231,202 @@ class _FakeResp:
         return self._json_value
 
 
-def test_the_empty_payload_answer_classifies_as_empty_not_error(
+def test_the_empty_payload_answer_classifies_as_degraded_not_ok(
         monkeypatch):
-    """[1.0.0.8-fix] THE EMPTY-STRING ANSWER — live-verified 2026-12-17:
-    B3's GetListedSupplementCompany currently answers HTTP 200 with the
-    2-byte body '""' for every issuer (upstream degradation). The old
-    parse turned that into {"status": "error", "error": "Invalid JSON
-    response"} — a failure in sync_all's count; the honest
-    classification is "empty" (the API was consulted and answered
-    nothing — counted as ok). Pinned for BOTH shapes: the 0-byte body
-    (.json() itself raises) and the live '""' body (.json() returns
-    the empty string)."""
-    # the 0-byte/whitespace body — .json() would raise
+    """[1.0.0.8-fix → 1.0.0.9 openai P2] THE DEGRADED SPLIT — live-
+    verified 2026-12-17: B3's GetListedSupplementCompany currently
+    answers HTTP 200 with the 2-byte body '""' for every issuer (the
+    upstream degradation the module's own docstring names). The old
+    classification called it "empty" (counted as ok in sync_all) — a
+    full-outage run could report ok / 2,045 ok / 0 errors while not a
+    row landed. NOW the string-valued empty body answers "degraded"
+    (its own bucket, never ok); a valid LIST-valued empty ([]) stays
+    "empty" (a real no-dividend answer). Pinned for BOTH degraded
+    shapes: the 0-byte body and the live '""' body."""
+    # the 0-byte/whitespace body — the degraded answer
     monkeypatch.setattr(se2.httpx, "get",
                         lambda *a, **k: _FakeResp(text="",
                                                   json_raises=True))
     res = se2.sync(ticker="PETR", force=True)
-    assert res["status"] == "empty"      # NOT "error"
+    assert res["status"] == "degraded"   # NOT "error", NOT "empty"
     assert res["ticker"] == "PETR"
-    assert res["error"] == "API answered an empty payload (no dividend data)"
+    assert "degradation" in res["error"]
 
     # the live 2-byte body '""': valid JSON whose value IS the empty
-    # string — the old str-branch's json.loads("") misclassified it
+    # string — the degradation itself
     monkeypatch.setattr(se2.httpx, "get",
                         lambda *a, **k: _FakeResp(text='""',
                                                   json_value=""))
     res = se2.sync(ticker="PETR", force=True)
-    assert res["status"] == "empty"      # NOT "error"
-    assert res["error"] == "API answered an empty payload (no dividend data)"
+    assert res["status"] == "degraded"   # NOT "empty", NOT "error"
+    assert "degradation" in res["error"]
+
+    # the VALID empty list — a real no-dividend answer, ok as ever
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text="[]",
+                                                  json_value=[]))
+    res = se2.sync(ticker="PETR", force=True)
+    assert res["status"] == "empty"      # a valid answer, counted as ok
+    assert res["ticker"] == "PETR"
+
+
+# ── [1.0.0.9] openai P1 — THE IDENTITY FIX (the review's top finding) ────────
+
+def _mk_isin_catalog(root: Path, pairs: list[tuple[str, str]]) -> None:
+    """A synthetic instruments catalog WITH the (TckrSymb, ISIN) pairs
+    the identity map reads (the resolver's own source)."""
+    from data_sources.b3.api.catalog import connect, ensure_schema
+    conn = connect("instruments", read_only=False)
+    try:
+        ensure_schema(conn, "instruments", ["TckrSymb", "ISIN"])
+        conn.executemany(
+            "INSERT INTO instruments (TckrSymb, ISIN) VALUES (?, ?)",
+            pairs)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_the_bulk_rows_land_under_their_own_class_ticker(tmp_path,
+                                                         monkeypatch):
+    """[1.0.0.9] openai P1 — THE INTEGRATION PIN: a bulk fetch for the
+    issuing ROOT 'PETR' (the dedup the speed win owns) carries events
+    whose ISINs identify PETR4 (BRPETRACNPR6) and PETR3
+    (BRPETRACNOR1); every stored row lands under its OWN class ticker
+    — the canonical `WHERE ticker = 'PETR4'` read (what every company
+    page rides) FINDS the bulk pass's data. The old code stored
+    everything under 'PETR': the pages read nothing while the sync
+    claimed ok. company_info lands under the root AND each class."""
+    # the ISIN→ticker catalog the resolver reads
+    _mk_isin_catalog(tmp_path, [
+        ("PETR4", "BRPETRACNPR6"), ("PETR3", "BRPETRACNOR1")])
+    # reset the module-level map cache (another test may have built it)
+    monkeypatch.setattr(se2, "_ISIN_TICKERS", None)
+
+    # the fake proventos answer for the ROOT fetch: two cash events
+    # (one per class), one stock dividend, one subscription — each
+    # carrying the class's own ISIN
+    payload = [{
+        "code": "PETR", "codeCVM": "9512", "tradingName": "PETROBRAS",
+        "segment": "OIL & GAS", "stockCapital": "80",
+        "cashDividends": [
+            {"assetIssued": "BRPETRACNPR6", "label": "JRS CAP PROP",
+             "approvedOn": "15/12/2026", "lastDatePrior": "22/12/2026",
+             "rate": "2,40", "paymentDate": "25/01/2027"},
+            {"assetIssued": "BRPETRACNOR1", "label": "JRS CAP PROP",
+             "approvedOn": "15/12/2026", "lastDatePrior": "22/12/2026",
+             "rate": "1,80", "paymentDate": "25/01/2027"},
+        ],
+        "stockDividends": [
+            {"isinCode": "BRPETRACNPR6", "label": "BONIF",
+             "approvedOn": "10/12/2026", "lastDatePrior": "18/12/2026",
+             "factor": "10,00"},
+        ],
+        "subscriptions": [
+            {"isinCode": "BRPETRACNOR1", "label": "SUB",
+             "approvedOn": "05/12/2026", "lastDatePrior": "12/12/2026",
+             "percentage": "20,00", "priceUnit": "25,00"},
+        ],
+    }]
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(
+                            text="x", json_value=payload))
+
+    res = se2.sync(ticker="PETR", force=True)
+    assert res["status"] == "ok"
+    assert res["cash_count"] == 2 and res["stock_count"] == 1
+    assert res["sub_count"] == 1
+
+    # THE IDENTITY: the canonical reads (WHERE ticker = ?) find the
+    # rows through the CLASS tickers — PETR4's page reads PETR4's rows
+    from data_sources.b3.dividends.catalog import connect
+    conn = connect(read_only=True)
+    try:
+        cash = {r["ticker"] for r in conn.execute(
+            "SELECT ticker FROM cash_dividends").fetchall()}
+        assert cash == {"PETR4", "PETR3"}      # NOT {"PETR"}
+        petr4 = conn.execute(
+            "SELECT rate FROM cash_dividends WHERE ticker = 'PETR4'"
+        ).fetchall()
+        assert [r["rate"] for r in petr4] == [2.40]
+        stock = {r["ticker"] for r in conn.execute(
+            "SELECT ticker FROM stock_dividends").fetchall()}
+        assert stock == {"PETR4"}
+        subs = {r["ticker"] for r in conn.execute(
+            "SELECT ticker FROM subscriptions").fetchall()}
+        assert subs == {"PETR3"}
+        # company_info: the root AND each resolved class
+        info = {r["ticker"] for r in conn.execute(
+            "SELECT ticker FROM company_info").fetchall()}
+        assert info == {"PETR", "PETR4", "PETR3"}
+        # the sync_state stays under the FETCH identity (the bulk loop's
+        # dedup key)
+        state = conn.execute(
+            "SELECT ticker FROM sync_state").fetchall()
+        assert [r["ticker"] for r in state] == ["PETR"]
+    finally:
+        conn.close()
+
+
+def test_the_identity_falls_back_to_the_fetch_ticker_without_a_catalog(
+        tmp_path, monkeypatch):
+    """The honest degrade: no instruments catalog at all (the fresh
+    install before b3-api-instruments' first sync) — the resolver
+    answers an empty map and the rows keep the FETCH identity they
+    were asked under (the old behavior; the honest "not yet
+    addressable" state, never a crash)."""
+    monkeypatch.setattr(se2, "_ISIN_TICKERS", None)
+    # the empty catalog: _isin_tickers() answers {} (no instruments.db)
+    payload = [{
+        "code": "PETR", "codeCVM": "9512", "tradingName": "PETROBRAS",
+        "cashDividends": [
+            {"assetIssued": "BRPETRACNPR6", "label": "JRS",
+             "approvedOn": "15/12/2026", "lastDatePrior": "22/12/2026",
+             "rate": "2,40", "paymentDate": "25/01/2027"},
+        ],
+        "stockDividends": [], "subscriptions": [],
+    }]
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(
+                            text="x", json_value=payload))
+
+    res = se2.sync(ticker="PETR4", force=True)
+    assert res["status"] == "ok"
+    from data_sources.b3.dividends.catalog import connect
+    conn = connect(read_only=True)
+    try:
+        cash = {r["ticker"] for r in conn.execute(
+            "SELECT ticker FROM cash_dividends").fetchall()}
+        assert cash == {"PETR4"}     # the fetch ticker (no resolution)
+    finally:
+        conn.close()
+
+
+# ── [1.0.0.9] openai P2 — the degraded aggregate (no all-green outage) ──────
+
+def test_an_all_degraded_run_can_never_report_complete_success(
+        tmp_path, monkeypatch):
+    """[1.0.0.9] openai P2's aggregate regression: EVERY issuer answers
+    the degraded '""' payload (the documented upstream outage) — the
+    bulk result must NOT be able to report complete success: no rows
+    landed, no sync_state was written, and the run says so (status
+    partial + the degraded count, never ok / N ok / 0 errors)."""
+    _hermetic(monkeypatch, ["PETR4"])
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text='""',
+                                                  json_value=""))
+    res = se2.sync_all(force=True)
+    assert res["total"] == 1
+    assert res["ok"] == 0
+    assert res["degraded"] == 1
+    assert res["errors"] == 0
+    assert res["status"] == "partial"   # NOT "ok" — the honest verdict
+    # and nothing landed: no sync_state row, no event row
+    from data_sources.b3.dividends.catalog import connect
+    conn = connect(read_only=True)
+    try:
+        n = conn.execute(
+            "SELECT COUNT(*) FROM sync_state").fetchone()[0]
+        assert n == 0
+    finally:
+        conn.close()

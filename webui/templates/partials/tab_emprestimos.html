@@ -1,0 +1,27 @@
+{# webui/templates/partials/tab_emprestimos.html — [1.0.0.9] the 🤝
+Empréstimos tab — the user's own placement: "🤝 Empréstimos isnt in the
+Extra tab, place in the maiin company tab after opções, but keep it
+into /webui/ticker/extra".
+
+The BDI portal's 'Empréstimos de ativos' chapter for the page's own
+ticker — ONE pane, no subtabs: the generic /sections/extra:lending
+payload (the SAME payload the Extra tab's lending subtab and the
+ticker/extra page serve — one implementation, three doors):
+
+  - the KPI row: Σ Saldo R$ · Σ Quantidade · Preço médio (PM =
+    Σ Balance ÷ Σ StockBalance) · Taxa média a.a. · Contratos;
+  - the EVOLUTION CHART (the user's own emprestimo.png): Cotação + PM
+    on the R$ right axis, Contratos on the left axis, Taxa % on its
+    own right axis — the sessions the two lending sources have landed;
+  - the POSITIONS table (BTBLendingOpenPosition) and the CONTRACTS/TAXAS
+    table (BTBLoanBalance — the user's old LoanBalance half).
+
+The tab itself only renders in the company tab bar when the ticker HAS
+lending data (routes/pages.py's has_lending probe — the honest-visibility
+rule); this deep link stays live either way (a bookmark never 404s).
+#}
+<div class="tab-emprestimos" data-subtab="{{ subtab or '' }}">
+  <div id="tab-emprestimos-pane" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+</div>

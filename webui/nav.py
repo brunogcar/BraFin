@@ -232,6 +232,17 @@ COMPANY_TABS: list[dict] = [
          # the count-based simple PM is obsolete).
          {"id": "evolucao", "slug": "evolucao", "label": "Evolução"},
      ]},
+    # [1.0.0.9] 🤝 Empréstimos — the securities-lending tab, the user's
+    # own placement: "isnt in the Extra tab, place in the maiin company
+    # tab after opções". The BDI 'Empréstimos de ativos' chapter's own
+    # tab (the positions + contracts + taxas + the evolution chart);
+    # the Extra tab KEEPS its lending subtab and /webui/ticker/extra
+    # keeps its pane (the same extra:lending payload, three doors).
+    # The tab only RENDERS when the ticker has lending data (the
+    # honest-visibility rule — routes/pages.py's has_lending probe);
+    # the deep link stays live either way.
+    {"id": "emprestimos", "slug": "emprestimos", "label": "Empréstimos",
+     "subs": []},
     # [v2.2.1.0] Extra — the NON-COMMON instruments tab (the user's
     # ask: "i want to add an Extra tab page, for non common situations
     # have subtabs, where we have from SctyCtgyNm STOCK FUTURE,

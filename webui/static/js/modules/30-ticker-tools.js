@@ -3250,12 +3250,24 @@ function initFirstLoadBanner() {
     // root's own state owns the banner's visibility, not a cookie)
     banner.style.display = 'none';
   });
+  // [1.0.0.9] openai P2-7 — THE PER-INSTALL KEY: the old global
+  // 'brafin.firstRunStarted' was once-per-BROWSER-PROFILE — a second
+  // profile on the same data root re-triggered the full sync, and the
+  // same profile pointed at a FRESH root kept the old key suppressing
+  // the auto-start. The banner element carries the install's own id
+  // (the resolved data root's digest, server-side) — the marker is
+  // once per INSTALLATION, exactly what "once per install" promised.
+  var rootId = '';
+  try {
+    rootId = (banner.getAttribute('data-root-id') || '');
+  } catch (err) { rootId = ''; }
+  var key = 'brafin.firstRunStarted' + (rootId ? ':' + rootId : '');
   var started = false;
   try {
-    started = !!window.localStorage.getItem('brafin.firstRunStarted');
+    started = !!window.localStorage.getItem(key);
   } catch (err) { started = false; }   // private mode — no key reads
   if (started) return;
-  try { window.localStorage.setItem('brafin.firstRunStarted', '1'); }
+  try { window.localStorage.setItem(key, '1'); }
   catch (err) { /* noop — the click path still answers */ }
   window.setTimeout(function() {
     try {

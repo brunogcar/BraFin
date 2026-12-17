@@ -160,13 +160,28 @@ def dashboard(request: Request):
     except Exception:
         from webui.ports import cfg
         root = Path(cfg.database_root)
+    # [1.0.0.9] openai P3-4 — a FAILED first sync that created an
+    # EMPTY core DB (0 bytes) used to flip this flag off: exists() alone
+    # said "has data" while nothing was downloaded. The gate now asks
+    # for a NON-EMPTY file — a zero-byte DB is indistinguishable from
+    # no DB for the honest banner (the sync will fill it or recreate).
     first_load = not any(
         (root / f"{d}/{f}").exists()
+        and (root / f"{d}/{f}").stat().st_size > 0
         for d, f in (("cvm", "dfp.db"), ("b3", "cotahist.db"),
                      ("bcb", "sgs.db"), ("ddm", "acoes.db")))
+    # [1.0.0.9] openai P2-7 — the client's auto-start marker must be
+    # scoped to THIS installation (the resolved data root), not the
+    # browser profile: a second profile on the same root re-triggered
+    # a full sync, and the same profile pointed at a fresh root had
+    # the old key suppressing the auto-start. A short stable digest of
+    # the resolved root names the key.
+    import hashlib as _hl
+    root_id = _hl.md5(str(root).encode("utf-8", "replace")).hexdigest()[:12]
     return templates.TemplateResponse(
         request, "pages/dashboard.html",
-        _ctx(request, active_tab="dashboard", first_load=first_load),
+        _ctx(request, active_tab="dashboard", first_load=first_load,
+             first_run_root_id=root_id),
     )
 
 
@@ -210,7 +225,7 @@ def _company_caps(ticker: str) -> dict[str, bool]:
     if hit and now - hit[0] < 300 and hit[1] == sig:
         return hit[2]
     caps = {"has_proventos": False, "has_options": False,
-            "has_extra": False}
+            "has_extra": False, "has_lending": False}
     try:
         from data_sources.b3.dividends.catalog import \
             connect as _b3div
@@ -262,11 +277,18 @@ def _company_caps(ticker: str) -> dict[str, bool]:
             caps["has_extra"] = bool(caps_res.get("any"))
         else:
             caps["has_extra"] = True
+        # [1.0.0.9] 🤝 Empréstimos — the OWN-TICKER lending probe (the
+        # same capabilities() read the Extra family ships; fail-open
+        # with db_ok=False so a missing lending.db keeps the tab's
+        # deep link honest, the pane's own empty owns the story).
+        caps["has_lending"] = bool(
+            caps_res.get("lending")) if caps_res.get("db_ok") else True
     except Exception:
         # a missing/locked DB is NOT a "no data" verdict — the tab
         # stays (the pane's own honest empty owns the story), the
         # same fail-open contract the Proventos/Opções probes own.
         caps["has_extra"] = True
+        caps["has_lending"] = True
     if len(_CAPS_MEMO) >= 64:
         _CAPS_MEMO.clear()
     _CAPS_MEMO[tk] = (now, sig, caps)

@@ -233,6 +233,38 @@ window.loadExtraSubtab = function(sub) {
     });
 };
 
+// [1.0.0.9] 🤝 Empréstimos — the company tab's OWN pane (the user's
+// placement: the main tab bar, right after Opções). ONE fetch — the
+// generic /sections/extra:lending payload the Extra subtab serves (the
+// same contract, never a second implementation); renderValSubtab mounts
+// the KPI row, the evolution chart and the two tables.
+window.loadEmprestimosTab = function(sub) {
+  var panel = document.getElementById('tab-emprestimos-pane');
+  if (!panel || panel._loaded || panel._loading) return;
+  var ticker = panel.getAttribute('data-ticker');
+  if (!ticker) return;
+  panel._loading = true;
+  var gen = (panel._gen = (panel._gen || 0) + 1);
+  fetch('/api/webui/company/' + encodeURIComponent(ticker) +
+        '/sections/extra:lending?_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      panel._loading = false;
+      if (gen !== (panel._gen || 0)) return;      // a superseded flight
+      if (data && data._error) {
+        panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+        return;
+      }
+      panel._loaded = true;
+      renderValSubtab('overview', panel, data);
+    })
+    .catch(function(err) {
+      if (gen !== (panel._gen || 0)) return;
+      panel._loading = false;
+      panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
+    });
+};
+
 // .. Práticas (CGVN) — Exercício/Capítulo/Situação selects + busca .....
 function govPracticesLoad(panel) {
   panel._loading = true;

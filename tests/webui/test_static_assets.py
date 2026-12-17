@@ -23,6 +23,9 @@ TAB_PARTIALS = [
     "partials/tab_preco.html", "partials/tab_financials.html",
     "partials/tab_valuation.html", "partials/tab_historical.html",
     "partials/tab_proventos.html", "partials/tab_options.html",
+    # [1.0.0.9] the 🤝 Empréstimos tab's own shell (the user's
+    # placement: the main company tab bar, right after Opções)
+    "partials/tab_emprestimos.html",
     "partials/tab_shareholders.html", "partials/tab_insiders.html",
     "partials/tab_governance.html", "pages/macro.html",
     "pages/mercado.html",
@@ -33,21 +36,22 @@ TAB_PARTIALS = [
 
 def test_css_and_asset_versions():
     """The live cache-bust versions ride base.html — [1.0.0.8] the
-    round bumped BOTH: JS v=198 (the 🤝 Empréstimos source renderer +
-    the first-load banner's boot, both in 30-ticker-tools.js) and CSS
-    v=193 (the banner's own amber card)."""
-    assert "00-bootstrap.js?v=198" in _BASE
+    round: [1.0.0.9] the JS family bumped v=198 → v=199 (the 🤝
+    Empréstimos tab's boot row + its pane loader + the first-run
+    marker's per-install key); CSS unchanged — v=193 stays (the
+    1.0.0.8 amber card)."""
+    assert "00-bootstrap.js?v=199" in _BASE
     assert "app.css?v=193" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot"):
-        assert f"{name}.js?v=198" in _BASE
+        assert f"{name}.js?v=199" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=193" in base
-    assert "00-bootstrap.js?v=198" in base
+    assert "00-bootstrap.js?v=199" in base
     # the stale versions never ride a live tag
     assert "app.css?v=192\"" not in base
     assert "00-bootstrap.js?v=197\"" not in base

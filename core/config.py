@@ -53,8 +53,19 @@ def _absolutize(raw: str) -> Path:
 # ── .env: loaded BEFORE the class is constructed (the import-time
 # contract the old config owned — every consumer below, catalog's
 # resolve_data_root() included, reads the merged env afterwards).
+#
+# [1.0.0.9] BRAFIN_NO_DOTENV — the hermeticity knob: ANY value set
+# skips the .env load entirely (the process environment is the whole
+# truth). The subprocess tests need exactly this: core.config loads
+# .env with override=True (the Windows shadowing fix), so a
+# WEBUI_DATA_ROOT line in the USER'S .env would stomp the throwaway
+# root a test hands the child process — the failing stdio round-trip
+# (the quote answered "ok" from the user's real data root instead of
+# the honest "not_synced" from the empty one). The knob keeps the
+# product's .env precedence intact for real launches while letting a
+# subprocess pin its own environment deterministically.
 _ENV_FILE = _REPO_ROOT / ".env"
-if _ENV_FILE.is_file():
+if _ENV_FILE.is_file() and not os.environ.get("BRAFIN_NO_DOTENV"):
     load_dotenv(_ENV_FILE, override=True)
 
 

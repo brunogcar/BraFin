@@ -128,7 +128,12 @@ def _db_inventory() -> list[dict[str, Any]]:
         dict(domain="b3", file="cotahist.db", source="cotahist",
              label="COTAHIST — cotações históricas",
              tables=["cotahist", "sync_state"],
-             rows_table="cotahist", core=True),
+             rows_table="cotahist", core=True,
+             # [1.0.0.9] the data's OWN date (the staleness probe —
+             # the panel names HOW OLD the data is, not only that the
+             # source registry is).
+             date_table="cotahist", date_col="refdate",
+             state_key="cotahist"),
         dict(domain="b3", file="dividends.db", source="b3_dividends",
              label="Proventos B3 (API)",
              tables=["company_info", "cash_dividends", "stock_dividends",
@@ -140,19 +145,31 @@ def _db_inventory() -> list[dict[str, Any]]:
              rows_table="instruments"),
         dict(domain="b3", file="trades.db", source="b3-api-trades",
              label="B3 API — trades",
-             tables=["trades", "sync_state"], rows_table="trades"),
+             tables=["trades", "sync_state"], rows_table="trades",
+             date_table="trades", date_col="RptDt", state_key="trades"),
         dict(domain="b3", file="after_hours.db", source="b3-api-after-hours",
              label="B3 API — after-hours",
              tables=["after_hours", "sync_state"],
-             rows_table="after_hours"),
+             rows_table="after_hours",
+             date_table="after_hours", date_col="RptDt",
+             state_key="after_hours"),
         dict(domain="b3", file="derivatives.db", source="b3-api-derivatives",
              label="B3 API — derivativos (posições em aberto)",
              tables=["derivatives", "sync_state"],
-             rows_table="derivatives"),
+             rows_table="derivatives",
+             date_table="derivatives", date_col="RptDt",
+             state_key="derivatives"),
         dict(domain="b3", file="lending.db", source="b3-api-lending",
              label="B3 API — empréstimos de ativos",
              tables=["lending_open_positions", "sync_state"],
-             rows_table="lending_open_positions"),
+             rows_table="lending_open_positions",
+             # [1.0.0.9] the chapter's second table (BTBLoanBalance —
+             # contracts + taxas, the fonte b3-api-lending-balance):
+             # OPTIONAL — it exists only after that source's first sync,
+             # so its absence is a WARN-level hint, never a FAIL.
+             optional_tables=["loan_balances"],
+             date_table="lending_open_positions", date_col="RptDt",
+             state_key="lending"),
         dict(domain="b3", file="index.db", source="b3-index",
              label="Índices B3",
              tables=["index_catalog", "index_constituents", "sync_state"],
@@ -247,6 +264,21 @@ class PreflightService:
                 cid, label, status, "arquivo não encontrado",
                 hint=f"{spec['label']} — sincronize a fonte "
                      f"'{spec['source']}' na página Sync")
+        # [1.0.0.9] THE EMPTY FILE — a 0-byte DB is no DB: a failed
+        # first sync that created the file (and nothing else) used to
+        # pass as "has data" (the user's diagnostics ask: "more
+        # meaningful warnings and errors"). The honest verdict names
+        # it and the fix.
+        try:
+            size_b = path.stat().st_size
+        except OSError:
+            size_b = None
+        if size_b == 0:
+            return self._check(
+                cid, label, _FAIL, "arquivo VAZIO (0 bytes)",
+                hint="o download falhou e deixou um arquivo vazio — "
+                     "re-sincronize a fonte "
+                     f"'{spec['source']}' (força o re-download)")
 
         parts: list[str] = []
         try:
@@ -257,9 +289,13 @@ class PreflightService:
 
         # Schema + rows + WAL + re-key marker through ONE read-only connection.
         missing_main: list[str] = []
+        missing_optional: list[str] = []
         wal = ""
         rows_txt = ""
+        rows_n: int | None = None
         rekey_pending = False
+        data_age_days: int | None = None
+        state_rows: int | None = None
         try:
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=3)
             try:
@@ -268,6 +304,12 @@ class PreflightService:
                 for tbl in spec["tables"]:
                     if tbl not in names and tbl != "sync_state":
                         missing_main.append(tbl)
+                # [1.0.0.9] the OPTIONAL tables (lending.db's second
+                # table — exists only after the b3-api-lending-balance
+                # first sync): a hint-level miss, never a FAIL.
+                for tbl in spec.get("optional_tables") or []:
+                    if tbl not in names:
+                        missing_optional.append(tbl)
                 if "sync_state" not in names and "sync_state" in spec["tables"]:
                     # [1.0.0.8] the note only for the DBs whose spec OWNS a
                     # sync_state (bridge's freshness reads sync_log — its
@@ -279,7 +321,43 @@ class PreflightService:
                     r = conn.execute(
                         f"SELECT MAX(rowid) FROM {spec['rows_table']}"
                     ).fetchone()
-                    rows_txt = _fmt_rows(r[0] if r else None)
+                    rows_n = r[0] if r else None
+                    rows_txt = _fmt_rows(rows_n)
+                # [1.0.0.9] THE DATA'S OWN DAY — the staleness probe
+                # (spec.date_table/date_col): the newest row's date
+                # vs today, in days. The sync registry's age and the
+                # DATA's age are different truths — the panel now
+                # names both.
+                dt = spec.get("date_table")
+                dc = spec.get("date_col")
+                if dt and dc and dt in names:
+                    try:
+                        row = conn.execute(
+                            f"SELECT MAX({dc}) FROM {dt}").fetchone()
+                        mx = str(row[0]) if row and row[0] else ""
+                        d0 = mx[:10]
+                        if len(d0) == 10 and d0[4] == "-":
+                            age = (
+                                datetime.now()
+                                - datetime.strptime(d0, "%Y-%m-%d")
+                            ).days
+                            data_age_days = max(age, 0)
+                    except Exception:
+                        data_age_days = None
+                # [1.0.0.9] THE INCONSISTENCY PROBE — sync_state claims
+                # rows but the main table is EMPTY: the registry said
+                # ok while the data is gone (the "false ok" the reviews
+                # kept hunting). FAIL with the story.
+                sk = spec.get("state_key")
+                if sk and "sync_state" in names:
+                    try:
+                        srow = conn.execute(
+                            "SELECT MAX(row_count) FROM sync_state "
+                            "WHERE table_name = ?", (sk,)
+                        ).fetchone()
+                        state_rows = srow[0] if srow else None
+                    except Exception:
+                        state_rows = None
                 if spec.get("rekey"):
                     uv = conn.execute("PRAGMA user_version").fetchone()
                     rekey_pending = bool(uv and uv[0] < _REKEY_VERSION)
@@ -291,6 +369,8 @@ class PreflightService:
 
         if rows_txt:
             parts.append(f"{rows_txt} linhas")
+        if data_age_days is not None:
+            parts.append(f"dados de {data_age_days}d")
         if wal and wal != "wal":
             parts.append(f"journal={wal}")
 
@@ -302,6 +382,18 @@ class PreflightService:
                      "de atualizar o código; um processo antigo sincroniza "
                      "sem criar tabelas novas) ou re-sincronize a fonte "
                      f"'{spec['source']}'")
+        # [1.0.0.9] THE FALSE-OK PROBE — sync_state says rows landed,
+        # the table says ZERO: a wipe or a fork happened between the
+        # registry and the data. FAIL, with the action.
+        if (state_rows or 0) > 0 and not rows_n:   # None is empty too
+            return self._check(
+                cid, label, _FAIL,
+                f"{size} · sync_state diz {state_rows} linhas mas a "
+                "tabela está VAZIA",
+                hint="registro e dados divergiram (um wipe/uma troca de "
+                     "raiz de dados no meio do caminho) — re-sincronize "
+                     f"a fonte '{spec['source']}' com force para "
+                     "reconstruir o estado")
         if rekey_pending:
             return self._check(
                 cid, label, _WARN, " · ".join(parts) + " · re-key pendente",
@@ -316,11 +408,36 @@ class PreflightService:
                 cid, label, _WARN,
                 f"{size} · tabela principal vazia",
                 hint=f"sincronize a fonte '{spec['source']}'")
+        # [1.0.0.9] THE STALENESS WARNING — the data's own newest day is
+        # >5 days old: the sync may be "registered", the data is still
+        # old. Only the B3 DAILY tables carry a date probe (cotahist,
+        # trades, after_hours, derivatives, lending) — a 5-day tolerance
+        # covers weekends + a holiday; a genuinely stale DB gets named.
+        if data_age_days is not None and data_age_days > 5:
+            return self._check(
+                cid, label, _WARN,
+                " · ".join(parts),
+                hint=f"o dado mais recente tem {data_age_days} dias — "
+                     f"sincronize a fonte '{spec['source']}' para "
+                     "atualizar (mercados de pregão publicam no dia "
+                     "seguinte)")
+        # [1.0.0.9] THE OPTIONAL-TABLE HINT — lending.db's second table
+        # (loan_balances) rides only after its source's first sync.
+        if missing_optional:
+            return self._check(
+                cid, label, _WARN,
+                " · ".join(parts) + f" · sem {', '.join(missing_optional)}",
+                hint="a tabela existe após a primeira sincronização da "
+                     "fonte 'b3-api-lending-balance' (BTBLoanBalance — os "
+                     "contratos e as taxas do gráfico de Empréstimos)")
         if wal and wal != "wal":
             return self._check(
                 cid, label, _WARN, " · ".join(parts),
-                hint="WAL desativado — rode `python -m core.db_wal` "
-                     "(leitores podem bloquear durante syncs)")
+                hint="WAL desativado (journal="
+                + wal + ") — leitores podem bloquear escritas durante "
+                "syncs e escritas paralelas podem falhar com 'database "
+                "is locked'; rode `python -m core.db_wal` com o servidor "
+                "PARADO para ativar")
         return self._check(cid, label, _OK, " · ".join(parts))
 
     # ── group: bancos — the JSON stores (v1.28.14) ─────────────────────

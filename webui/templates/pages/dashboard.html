@@ -30,7 +30,8 @@
      initFirstLoadBanner (30-ticker-tools.js) auto-starts the sync
      ONCE per install (localStorage) and updates the status span. #}
   {% if first_load %}
-  <div class="first-load-banner" id="first-load-banner" role="status">
+  <div class="first-load-banner" id="first-load-banner" role="status"
+       data-root-id="{{ first_run_root_id }}">
     <div class="first-load-title">🚀 Primeiro carregamento — as bases de dados estão sendo baixadas</div>
     <p class="first-load-text">Esta é uma instalação nova: nenhuma base local ainda. A primeira sincronização
        baixa as fontes CVM · B3 · BCB · DDM (algumas levam minutos — proventos e fundamentos são as maiores).

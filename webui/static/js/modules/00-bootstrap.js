@@ -593,6 +593,9 @@ var _COMPANY_SUB_BOOT = [
   ['.tab-options', 'loadOptSubtab', 'overview'],
   // [v2.2.1.0] Extra — the non-common instruments (stock futures /
   // receipts / rights / warrants / block trading).
+  // [1.0.0.9] 🤝 Empréstimos — the securities-lending tab (after
+  // Opções, the user's placement); ONE pane, the extra:lending payload.
+  ['.tab-emprestimos', 'loadEmprestimosTab', ''],
   ['.tab-extra', 'loadExtraSubtab', 'stock_futures'],
   ['.tab-shareholders', 'loadShSubtab', 'overview'],
   ['.tab-insiders', 'loadInsSubtab', 'overview'],

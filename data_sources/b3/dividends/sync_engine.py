@@ -26,16 +26,26 @@ write-serialization half.
 
 [1.0.0.8-fix] THE EMPTY-PAYLOAD CLASSIFICATION — live-verified
 2026-12-17: B3 currently answers HTTP 200 with the 2-byte body '""'
-for every issuer (upstream degradation). sync() classifies that as
-"empty" (consulted, answered nothing — counted as ok in sync_all),
-NOT "error" — the parse guard at the "Parse response" block names
-the same live fact.
+for every issuer (upstream degradation).
+
+[1.0.0.9] THE HONEST SPLIT (openai P2 — "a known upstream outage can
+produce an all-green bulk sync"): the degraded '""' body is its OWN
+verdict now — sync() answers "degraded" (counted in its own bucket,
+never as ok), while a valid empty LIST stays "empty" (a real
+no-dividend answer, ok as ever). An all-degraded bulk run reports
+status "partial" with the degraded count — never the old
+"ok / 2,045 ok / 0 errors" while nothing landed. THE IDENTITY FIX
+(openai P1 — the round's top finding) rides with it: the bulk pass
+stores every event under its OWN share-class ticker (the event ISIN
+resolved through the instruments catalog), so the canonical
+`WHERE ticker = ?` reads finally see the root-fetched data.
 """
 
 from __future__ import annotations
 
 import base64
 import json
+import re
 import sqlite3
 import sys
 import threading
@@ -45,7 +55,73 @@ from typing import Any
 import httpx
 
 from core.tracer import tracer
-from data_sources.b3.dividends.catalog import API_BASE, connect, ensure_schema
+from data_sources.b3.dividends.catalog import (
+    API_BASE, connect, ensure_schema,
+)
+
+# [1.0.0.9] openai P1 — THE IDENTITY MAP: the bulk sync fetches per
+# ISSUING ROOT (PETR serves PETR3/PETR4's history at once — the
+# deduplication is the whole speed win), but the canonical readers
+# query `WHERE ticker = ?` with the requested CLASS (PETR4): the
+# root-stored rows were invisible to every company page (the review's
+# top finding — the bulk pass "populated" the DB without populating
+# the views it serves). The events themselves carry their own class
+# identity — the ISIN (BRPETRACNPR6 IS PETR4) — and the instruments
+# catalog carries ISIN→TckrSymb. ONE lazily-built map, and every
+# stored row lands under its OWN class ticker: the fetch stays
+# deduplicated, the reads stay exact, the data is visible.
+_ISIN_TICKERS: dict[str, str] | None = None
+
+
+def _isin_tickers() -> dict[str, str]:
+    """ISIN → ticker (share-class) resolution — the instruments
+    catalog's own (TckrSymb, ISIN) pairs, with cotahist's (symbol,
+    isin) as the fallback when the catalog is not synced yet. Cached
+    per process; an empty map (nothing synced) is an honest degrade —
+    rows keep the issuer-root identity they were fetched under."""
+    global _ISIN_TICKERS
+    if _ISIN_TICKERS is not None:
+        return _ISIN_TICKERS
+    m: dict[str, str] = {}
+    try:
+        from data_sources.b3.api.catalog import connect as _ins_connect
+        conn = _ins_connect("instruments", read_only=True)
+        try:
+            for r in conn.execute(
+                "SELECT TckrSymb, ISIN FROM instruments "
+                "WHERE ISIN IS NOT NULL AND ISIN != ''"
+            ).fetchall():
+                tk = (r[0] or "").strip().upper()
+                isin = (r[1] or "").strip().upper()
+                if tk and isin:
+                    m.setdefault(isin, tk)   # first row wins — stable
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    if not m:
+        try:
+            from data_sources.b3.cotahist.catalog import \
+                db_path as _cot_path
+            cp = _cot_path()
+            if cp.exists():
+                conn = sqlite3.connect(f"file:{cp}?mode=ro", uri=True)
+                try:
+                    for sym, isin in conn.execute(
+                        "SELECT symbol, MAX(isin) FROM cotahist "
+                        "WHERE isin IS NOT NULL AND isin != '' "
+                        "GROUP BY symbol").fetchall():
+                        tk = (sym or "").strip().upper()
+                        iv = (isin or "").strip().upper()
+                        if tk and iv:
+                            m.setdefault(iv, tk)
+                finally:
+                    conn.close()
+        except Exception:
+            pass
+    _ISIN_TICKERS = m
+    return m
+
 
 
 # [1.0.0.8] The bulk run's write serialization — dividends.db rides
@@ -135,34 +211,40 @@ def sync(
 
         # Parse response — B3 returns a JSON string (not auto-parsed by
         # httpx sometimes).
-        # [1.0.0.8-fix] THE EMPTY-PAYLOAD ANSWER — live-verified
-        # 2026-12-17: B3's GetListedSupplementCompany currently answers
-        # HTTP 200 with the 2-byte body '""' for EVERY issuer (upstream
-        # degradation). The old parse turned that into {"status":
-        # "error", "error": "Invalid JSON response"} — counted as a
-        # failure in sync_all; the honest classification is "empty"
-        # (the API was consulted and answered nothing — counted as ok),
-        # mirroring the no-data return below. An empty/whitespace body,
-        # or one that json-decodes to an empty string / empty list, is
-        # the same answer.
+        # [1.0.0.8-fix → 1.0.0.9] THE THREE-WAY EMPTY CLASSIFICATION
+        # (openai P2 — the degraded answer is not a success): B3's
+        # GetListedSupplementCompany currently answers HTTP 200 with the
+        # 2-byte body '""' for every issuer — a response the module's
+        # own docstring identifies as upstream DEGRADATION. The old
+        # classification called it "empty" (consulted, answered
+        # nothing — counted as ok in sync_all), so a full-outage run
+        # could report status ok / 2,045 ok / 0 errors while not a row
+        # landed and not a sync_state was written — the all-green lie.
+        # NOW:
+        #   - a STRING-valued empty body ('""' — the degradation) →
+        #     "degraded": NOT ok, NOT error — its own honest bucket;
+        #   - a LIST-valued empty body ([]) → "empty": a valid
+        #     no-dividend answer, ok as ever;
+        #   - a malformed/non-JSON body → error, as ever.
         if not (resp.text or "").strip():
-            return {"status": "empty", "ticker": ticker,
-                    "error": "API answered an empty payload (no dividend data)"}
+            return {"status": "degraded", "ticker": ticker,
+                    "error": "API answered an empty body (upstream "
+                            "degradation — no data obtained)"}
         try:
             data = resp.json()
             if isinstance(data, str):
                 if not data.strip():
                     # the live 2-byte body '""': valid JSON whose value IS
-                    # the empty string (json.loads("") below would raise
-                    # and misclassify the answer as Invalid JSON)
-                    data = ""
-                else:
-                    data = json.loads(data)
+                    # the empty string — the upstream degradation itself
+                    return {"status": "degraded", "ticker": ticker,
+                            "error": "API answered the empty-string "
+                                    "payload (upstream degradation)"}
+                data = json.loads(data)
         except Exception:
             return {"status": "error", "ticker": ticker, "error": "Invalid JSON response"}
-        if data == "" or data == []:
+        if data == []:
             return {"status": "empty", "ticker": ticker,
-                    "error": "API answered an empty payload (no dividend data)"}
+                    "error": "API answered an empty list (no dividend data)"}
 
         if not isinstance(data, list) or not data:
             return {"status": "empty", "ticker": ticker, "error": "No dividend data for this ticker"}
@@ -172,21 +254,57 @@ def sync(
 
         # Store company info (codeCVM links to CVM cad.db!) + parse +
         # store each table + record sync state — all under the lock.
+        # [1.0.0.9] openai P1 — THE IDENTITY FIX: the events carry
+        # their own share-class ISINs; every row lands under the class
+        # ticker the ISIN resolves to (PETR4's events under 'PETR4'),
+        # so the canonical `WHERE ticker = ?` reads find the bulk
+        # pass's data. The issuer-level company_info lands under the
+        # root AND each resolved class ticker (the class readers —
+        # _unit_composition's `WHERE ticker = ?` — find it too).
+        isins = _isin_tickers()
+        cash_items = item.get("cashDividends", []) or []
+        stock_items = item.get("stockDividends", []) or []
+        sub_items = item.get("subscriptions", []) or []
+        class_tks = sorted({
+            t for lst in (cash_items, stock_items, sub_items)
+            for it in lst if isinstance(it, dict)
+            for t in [isins.get((
+                (it.get("assetIssued") or it.get("isinCode") or "")
+            ).strip().upper())] if t
+        })
         with _WRITE_LOCK:
-            company_count = _store_company_info(conn, item, ticker, now)
+            try:
+                company_count = _store_company_info(
+                    conn, item, ticker, now, class_tks)
 
-            # Parse + store each table
-            cash_count = _store_cash_dividends(conn, item.get("cashDividends", []), ticker, now)
-            stock_count = _store_stock_dividends(conn, item.get("stockDividends", []), ticker, now)
-            sub_count = _store_subscriptions(conn, item.get("subscriptions", []), ticker, now)
+                # Parse + store each table
+                cash_count = _store_cash_dividends(
+                    conn, cash_items, ticker, now)
+                stock_count = _store_stock_dividends(
+                    conn, stock_items, ticker, now)
+                sub_count = _store_subscriptions(
+                    conn, sub_items, ticker, now)
 
-            # Record sync state
-            conn.execute(
-                "INSERT OR REPLACE INTO sync_state (ticker, synced_at, cash_count, stock_count, sub_count) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (ticker, now, cash_count, stock_count, sub_count),
-            )
-            conn.commit()
+                # Record sync state (the FETCH identity — the issuing
+                # root the bulk loop deduplicates on)
+                conn.execute(
+                    "INSERT OR REPLACE INTO sync_state (ticker, synced_at, cash_count, stock_count, sub_count) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (ticker, now, cash_count, stock_count, sub_count),
+                )
+                conn.commit()
+            except Exception:
+                # [1.0.0.9] openai P2 — THE ROLLBACK STAYS INSIDE THE
+                # LOCK: a store that raised after DDL/DML left an OPEN
+                # transaction; the old path released the lock and only
+                # THEN closed the connection (whose implicit rollback
+                # raced the next worker's write). Rolling back HERE —
+                # while still holding the lock — closes that window.
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                raise
     finally:
         if conn is not None:
             conn.close()
@@ -271,14 +389,20 @@ def _catalog_roots() -> list[str]:
     populate with data"): the fresh install seeded acoes.db's ~380
     tickers while the old database carries the whole market. The B3
     proventos API answers per ISSUING ROOT (PETR serves PETR3/PETR4/
-    PETR11's history at once); the catalog's share classes — tickers
-    that are EXACTLY four letters + 1-2 digits (PETR4, MXRF11, AAPL34;
-    option symbols and CI fund units like 003H11/ PETR4D271 excluded) —
-    yield ~2,045 distinct roots (live 2026-12-15), the complete
-    market: one seeded pass through them populates the whole dividend
-    history (~80k rows — parity with the old agent-era database).
+    PETR11's history at once); the catalog's share classes yield
+    ~2,045 distinct roots (live 2026-12-15), the complete market: one
+    seeded pass through them populates the whole dividend history
+    (~80k rows — parity with the old agent-era database).
+
+    [1.0.0.9] deepseek P2-2 — THE DIGIT-STEM FIX: the old regex
+    `^[A-Z]{4}[0-9]{1,2}$` skipped every share class whose STEM
+    carries a digit (the unit/BDR tickers whose root is not exactly
+    four letters); the stem now admits digits too (`^[A-Z0-9]{4}` —
+    option symbols like PETR4D271 stay excluded: their full symbol
+    is 5+4/5+5 characters, past the 5-6 length gate the suffix rule
+    pins).
     """
-    import re
+    import re as _re
     try:
         from data_sources.b3.api.catalog import connect as _ins_connect
         conn = _ins_connect("instruments", read_only=True)
@@ -287,8 +411,8 @@ def _catalog_roots() -> list[str]:
         conn.close()
         roots = set()
         for r in rows:
-            m = re.match(r"^[A-Z]{4}[0-9]{1,2}$",
-                         str(r[0] or "").strip().upper())
+            m = _re.match(r"^[A-Z0-9]{4}[0-9]{1,2}$",
+                          str(r[0] or "").strip().upper())
             if m:
                 roots.add(m.group(0)[:4])
         return sorted(roots)
@@ -380,8 +504,13 @@ def sync_all(
     # same disclosure style as the BDRX arm — the NEW roots this run
     # pulled in, or the honest "unavailable" when the catalog read
     # came back empty (missing db / no rows yet).
+    # [1.0.0.9] deepseek P2-2 — cat_new counts roots not already
+    # IMPLIED by the targets (the {t[:4]} set — the old code compared
+    # roots against FULL TICKERS, so PETR counted as "new" whenever
+    # PETR4 was tracked: the disclosure overcounted the seed).
     cat_roots = _catalog_roots()
-    cat_new = [r for r in cat_roots if r not in seen]
+    implied_roots = {t[:4] for t in targets if len(t) >= 4}
+    cat_new = [r for r in cat_roots if r not in implied_roots]
     if cat_new:
         targets = sorted(set(targets) | set(cat_new))
         seeded = True
@@ -405,7 +534,7 @@ def sync_all(
     # the issuing root so PETR4 never doubles PETR's one call.
     issuers = sorted({t[:4] for t in targets if len(t) >= 4})
 
-    ok = errors = done = 0
+    ok = errors = degraded = done = 0
     from concurrent.futures import ThreadPoolExecutor, as_completed
     workers = min(6, max(1, len(issuers)))
     _progress(f"[b3_div] sync_all: {len(issuers)} emissores"
@@ -426,10 +555,18 @@ def sync_all(
         for fut in as_completed(futures):
             issuer, r = fut.result()
             st = r.get("status")
-            # "empty" (no dividend data for the ticker) is a valid answer,
-            # not a failure — the API was consulted and answered.
+            # [1.0.0.9] openai P2 — THE THREE BUCKETS: "empty" (a valid
+            # empty list — the API was consulted and answered no
+            # dividends) stays ok; "degraded" (the empty-STRING body
+            # the module itself documents as the upstream outage) is
+            # its own bucket — NOT ok (an all-degraded run can never
+            # report complete success — no rows landed, no sync_state
+            # was written) and not error (the issuers did not fail —
+            # the source answered a known-degraded payload).
             if st in ("ok", "skipped", "empty"):
                 ok += 1
+            elif st == "degraded":
+                degraded += 1
             else:
                 errors += 1
             done += 1
@@ -440,11 +577,22 @@ def sync_all(
                 except Exception:
                     pass
 
-    _progress(f"[b3_div] sync_all done: {ok} ok, {errors} errors")
+    _progress(f"[b3_div] sync_all done: {ok} ok, {degraded} degraded, "
+              f"{errors} errors")
+    # [1.0.0.9] the honest verdict: ok only when nothing degraded and
+    # nothing errored; a degraded-but-alive run is "partial" (the
+    # source answered its known-degraded payload — re-run later).
+    if errors >= len(issuers) and len(issuers) > 0:
+        overall = "error"
+    elif degraded or errors:
+        overall = "partial"
+    else:
+        overall = "ok"
     result = {
-        "status": "ok" if errors < len(issuers) else "error",
+        "status": overall,
         "total": len(issuers),
         "ok": ok,
+        "degraded": degraded,
         "errors": errors,
         "seeded": seeded,
     }
@@ -494,33 +642,43 @@ def _parse_rate(val: str | None) -> float | None:
         return None
 
 
-def _store_company_info(conn, item, ticker, now) -> int:
-    """Store company info from the API response (codeCVM, shares, capital, etc.)."""
-    conn.execute(
-        "INSERT OR REPLACE INTO company_info "
-        "(ticker, issuing_company, code_cvm, trading_name, segment, stock_capital, "
-        "number_common_shares, number_preferred_shares, total_number_shares, "
-        "round_lot, quoted_per_share_since, has_common, has_preferred, "
-        "common_shares_form, preferred_shares_form, _ingested_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (ticker,
-         (item.get("code") or "").strip(),
-         (item.get("codeCVM") or "").strip(),
-         (item.get("tradingName") or "").strip(),
-         (item.get("segment") or "").strip(),
-         (item.get("stockCapital") or "").strip(),
-         (item.get("numberCommonShares") or "").strip(),
-         (item.get("numberPreferredShares") or "").strip(),
-         (item.get("totalNumberShares") or "").strip(),
-         (item.get("roundLot") or "").strip(),
-         _normalize_date(item.get("quotedPerSharSince")),
-         (item.get("hasCommom") or "").strip(),
-         (item.get("hasPreferred") or "").strip(),
-         (item.get("commonSharesForm") or "").strip(),
-         (item.get("preferredSharesForm") or "").strip(),
-         now),
-    )
-    return 1
+def _store_company_info(conn, item, ticker, now,
+                          class_tks: list[str] | None = None) -> int:
+    """Store company info from the API response (codeCVM, shares,
+    capital, etc.).
+
+    [1.0.0.9] openai P1 — the row lands under the FETCH identity (the
+    issuing root, when a bulk pass called it) AND under every resolved
+    share-class ticker (class_tks — PETR4's own reader queries `WHERE
+    ticker = 'PETR4'` and finds the issuer-level identity there).
+    """
+    targets = [ticker] + [t for t in (class_tks or []) if t != ticker]
+    for tk in targets:
+        conn.execute(
+            "INSERT OR REPLACE INTO company_info "
+            "(ticker, issuing_company, code_cvm, trading_name, segment, stock_capital, "
+            "number_common_shares, number_preferred_shares, total_number_shares, "
+            "round_lot, quoted_per_share_since, has_common, has_preferred, "
+            "common_shares_form, preferred_shares_form, _ingested_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (tk,
+             (item.get("code") or "").strip(),
+             (item.get("codeCVM") or "").strip(),
+             (item.get("tradingName") or "").strip(),
+             (item.get("segment") or "").strip(),
+             (item.get("stockCapital") or "").strip(),
+             (item.get("numberCommonShares") or "").strip(),
+             (item.get("numberPreferredShares") or "").strip(),
+             (item.get("totalNumberShares") or "").strip(),
+             (item.get("roundLot") or "").strip(),
+             _normalize_date(item.get("quotedPerSharSince")),
+             (item.get("hasCommom") or "").strip(),
+             (item.get("hasPreferred") or "").strip(),
+             (item.get("commonSharesForm") or "").strip(),
+             (item.get("preferredSharesForm") or "").strip(),
+             now),
+        )
+    return len(targets)
 
 
 def _store_cash_dividends(conn, items, ticker, now) -> int:
@@ -535,24 +693,32 @@ def _store_cash_dividends(conn, items, ticker, now) -> int:
     to rate/payment_date/remarks land as updates); events that already
     fell out of the API window are PRESERVED, so the database accumulates
     history over time.
+
+    [1.0.0.9] openai P1 — THE IDENTITY: each event stores under the
+    class ticker its ISIN resolves to (BRPETRACNPR6 → PETR4), falling
+    back to the fetch identity (the issuing root) when the catalog
+    cannot resolve it — the canonical `WHERE ticker = ?` reads find
+    the bulk pass's rows through the class identity.
     """
+    isins = _isin_tickers()
     count = 0
     for item in items:
         isin = (item.get("assetIssued") or "").strip()  # B3 uses assetIssued for ISIN in cash dividends
         approved = _normalize_date(item.get("approvedOn"))
         if not isin or not approved:
             continue
+        store_tk = isins.get(isin.upper()) or ticker
         ldp = _normalize_date(item.get("lastDatePrior"))
         label = (item.get("label") or "").strip()
         conn.execute(
             "DELETE FROM cash_dividends WHERE ticker=? AND isin_code=? "
             "AND approved_on IS ? AND last_date_prior IS ? AND label IS ?",
-            (ticker, isin, approved, ldp, label),
+            (store_tk, isin, approved, ldp, label),
         )
         conn.execute(
             "INSERT INTO cash_dividends (ticker, label, isin_code, approved_on, last_date_prior, rate, related_to, payment_date, remarks, _ingested_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (ticker,
+            (store_tk,
              label,
              isin,
              approved,
@@ -572,23 +738,26 @@ def _store_stock_dividends(conn, items, ticker, now) -> int:
     # bonificações/desdobramentos/grupamentos that fell out of the API
     # window (rare events; losing an old desdobramento is exactly the kind
     # of history the Proventos tab needs).
+    # [1.0.0.9] the class-ticker identity rides here too (openai P1).
+    isins = _isin_tickers()
     count = 0
     for item in items:
         isin = (item.get("isinCode") or item.get("assetIssued") or "").strip()
         approved = _normalize_date(item.get("approvedOn"))
         if not isin or not approved:
             continue
+        store_tk = isins.get(isin.upper()) or ticker
         ldp = _normalize_date(item.get("lastDatePrior"))
         label = (item.get("label") or "").strip()
         conn.execute(
             "DELETE FROM stock_dividends WHERE ticker=? AND isin_code=? "
             "AND approved_on IS ? AND last_date_prior IS ? AND label IS ?",
-            (ticker, isin, approved, ldp, label),
+            (store_tk, isin, approved, ldp, label),
         )
         conn.execute(
             "INSERT INTO stock_dividends (ticker, label, isin_code, approved_on, last_date_prior, factor, asset_issued, remarks, _ingested_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (ticker,
+            (store_tk,
              label,
              isin,
              approved,
@@ -605,23 +774,26 @@ def _store_stock_dividends(conn, items, ticker, now) -> int:
 def _store_subscriptions(conn, items, ticker, now) -> int:
     # [v1.6 fix1] Same MERGE semantics as cash_dividends (preserve
     # subscriptions outside the API window).
+    # [1.0.0.9] the class-ticker identity rides here too (openai P1).
+    isins = _isin_tickers()
     count = 0
     for item in items:
         isin = (item.get("isinCode") or item.get("assetIssued") or "").strip()
         approved = _normalize_date(item.get("approvedOn"))
         if not isin or not approved:
             continue
+        store_tk = isins.get(isin.upper()) or ticker
         ldp = _normalize_date(item.get("lastDatePrior"))
         label = (item.get("label") or "").strip()
         conn.execute(
             "DELETE FROM subscriptions WHERE ticker=? AND isin_code=? "
             "AND approved_on IS ? AND last_date_prior IS ? AND label IS ?",
-            (ticker, isin, approved, ldp, label),
+            (store_tk, isin, approved, ldp, label),
         )
         conn.execute(
             "INSERT INTO subscriptions (ticker, label, isin_code, approved_on, last_date_prior, percentage, asset_issued, price_unit, subscription_date, trading_period, remarks, _ingested_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (ticker,
+            (store_tk,
              label,
              isin,
              approved,

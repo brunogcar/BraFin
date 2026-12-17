@@ -4,7 +4,11 @@
 
 > All HTTP routes exposed by the WebUI. Routes are prefixed `/webui` (HTML pages) or `/api/webui` (JSON/SSE) — that is the WHOLE app in BraFin (the agent gateway routes are gone with the cut).
 
-Last updated: 2026-11-26 (v1.27 — the Ferramentas main tab + the Comparação tool routes; v1.22.3 — the whole money roadmap: corporate actions, proventos/YOC, TWR/XIRR vs CDI/IBOV, allocation/alerts/what-if, ledger pagination+undo+backup, engine perf; v1.22.2 — nota de corretagem PDF import + IR/DARF helper; v1.21 — directory route, shorts/bonificações, overview by user; v1.21 carteira/portfolio routes; v1.20 system log + settings; v1.7 adapter dispatch + pre-flight)
+Last updated: 2026-12-17 (1.0.0.9 — the 🤝 Empréstimos company tab
+routes (`/webui/company/{ticker}/emprestimos`) + the lending-balance
+source; the MCP door's own reference lives in [MCP.md](MCP.md) since
+1.0.0.8 — the two doors share the builder set, the REST casca stays
+here; v1.27 — the Ferramentas main tab + the Comparação tool routes; v1.22.3 — the whole money roadmap: corporate actions, proventos/YOC, TWR/XIRR vs CDI/IBOV, allocation/alerts/what-if, ledger pagination+undo+backup, engine perf; v1.22.2 — nota de corretagem PDF import + IR/DARF helper; v1.21 — directory route, shorts/bonificações, overview by user; v1.21 carteira/portfolio routes; v1.20 system log + settings; v1.7 adapter dispatch + pre-flight)
 
 ---
 

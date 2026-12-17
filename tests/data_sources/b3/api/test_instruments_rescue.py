@@ -210,8 +210,10 @@ def test_the_legacy_no_data_answers_the_compose_for_a_fresh_install(
 
     monkeypatch.setattr(se, "_get_download_token", lambda *a, **k: None)
     # the BDI is DOWN (today's own DRP reality — the compose answers)
-    monkeypatch.setattr(instruments_bdi, "fetch_bdi_instruments",
-                        lambda d: None)
+    # [1.0.0.9] the rescue calls fetch_bdi_catalog directly (the
+    # max_back-honoring walk) — patch THAT name
+    monkeypatch.setattr(instruments_bdi, "fetch_bdi_catalog",
+                        lambda *a, **k: None)
 
     res = se.sync(table="instruments", date_str="2026-12-15")
     assert res["status"] == "ok"
@@ -241,8 +243,10 @@ def test_an_existing_catalog_is_kept_when_both_sources_fail(
         [("2026-11-14", "PETR4", "PETROLEO BRASILEIRO S.A.")])
 
     monkeypatch.setattr(se, "_get_download_token", lambda *a, **k: None)
-    monkeypatch.setattr(instruments_bdi, "fetch_bdi_instruments",
-                        lambda d: None)
+    # [1.0.0.9] the rescue calls fetch_bdi_catalog directly (the
+    # max_back-honoring walk) — patch THAT name
+    monkeypatch.setattr(instruments_bdi, "fetch_bdi_catalog",
+                        lambda *a, **k: None)
 
     res = se.sync(table="instruments", date_str="2026-12-16")
     assert res["status"] == "no_data"
@@ -268,8 +272,8 @@ def test_a_successful_bdi_walk_replaces_the_table_wholesale(
         [("2026-11-14", "PETR4", "PETROLEO BRASILEIRO S.A.")])
 
     monkeypatch.setattr(se, "_get_download_token", lambda *a, **k: None)
-    monkeypatch.setattr(instruments_bdi, "fetch_bdi_instruments",
-                        lambda d: (COLS,
+    monkeypatch.setattr(instruments_bdi, "fetch_bdi_catalog",
+                        lambda *a, **k: (COLS,
                                    [["2026-12-15", "PETR4", "PETROBRAS PN",
                                      "BRPETRACNPR6", "PN",
                                      "PETROLEO BRASILEIRO S.A."],

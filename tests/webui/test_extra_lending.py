@@ -119,10 +119,19 @@ def test_the_honest_three_kpis_and_the_flat_half():
     assert kpis["Saldo (R$)"] == "3.834.000,00"       # 16/12 only
     assert kpis["Quantidade (ações)"] == "108.000"    # 16/12 only
     assert kpis["Registros"] == "2"                   # the whole read
+    # [1.0.0.9] THE TAXA HALF — PM rides the cards (Σ Balance ÷
+    # Σ StockBalance of the latest session: 3.834.000 ÷ 108.000 =
+    # 35,50); taxa/contratos answer their honest "—" (no loan_balances
+    # table in this seed — the second source's own degrade).
+    assert kpis["Preço médio (R$)"] == "35,50"
+    assert kpis["Taxa média a.a."] == "—"
+    assert kpis["Contratos"] == "—"
     # the src_note + counts contribution (the sub-pill badge)
     assert "lending.db" in out["src_note"]
     assert "BTBLendingOpenPosition" in out["src_note"]
-    assert out["counts"] == {"lending": 2}
+    # [1.0.0.9] the counts disclose BOTH sources (lending_balance: 0
+    # when the second source has not landed rows — honest, not absent)
+    assert out["counts"] == {"lending": 2, "lending_balance": 0}
     # the FLAT half — the table section the generic renderer draws
     assert out["sections"] and out["sections"][0]["type"] == "table"
     sec = out["sections"][0]
@@ -145,7 +154,7 @@ def test_the_db_missing_path_is_the_honest_empty():
     assert out["db_missing"] is True
     assert out["rows"] == []
     assert out["session_br"] is None
-    assert out["counts"] == {"lending": 0}
+    assert out["counts"] == {"lending": 0, "lending_balance": 0}
     assert "lending.db" in out["src_note"]
     # the FLAT half answers the honest empty too
     assert out["kpis"] and out["kpis"][0]["value"] == "—"
@@ -184,3 +193,114 @@ def test_the_capability_probe_lights_the_tab():
     caps2 = svc2.capabilities("PETR4")
     assert caps2["lending"] is True
     assert caps2["any"] is True
+
+
+# ── [1.0.0.9] THE SECOND SOURCE — BTBLoanBalance (the user's old
+# LoanBalance half: the day's contracts + the doador/tomador taxas) ─────────
+
+LB_COLS = ["RptDt", "TckrSymb", "Company", "Market", "QtyCtrctsDay",
+           "ValCtrctsDay", "DnrAvrgRate", "DnrMaxRate", "TkrAvrgRate",
+           "BRLValue"]
+
+LB_ROWS = [
+    # 16/12: Registro 1894 contracts @ 0.0049 + D+1 458 @ 0.0049 —
+    # the weighted taxa is 0.49% however they split
+    ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "Registro",
+     "1894", "14017820", "0.0049", "0.01", "0.0049", "555806563"),
+    ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.",
+     "Neg. Eletrônica D+1", "458", "4625036", "0.0049", "0.01",
+     "0.0049", "183382677"),
+    ("2026-12-15", "PETR4", "PETROLEO BRASILEIRO S.A.", "Registro",
+     "1700", "12600000", "0.0031", "0.01", "0.0031", "500000000"),
+    # the sibling's rows — the fence owns the second source too
+    ("2026-12-16", "PETR3", "PETROLEO BRASILEIRO S.A.", "Registro",
+     "10", "1000", "0.002", "0.01", "0.002", "100000"),
+]
+
+
+def test_the_loan_balance_half_taxas_and_the_chart():
+    """[1.0.0.9] BTBLoanBalance joins the read: the taxa média ponderada
+    (0.49% — the contracts-weighted DnrAvrgRate), the contratos KPI
+    (1894 + 458 = 2.352), the contracts/taxas TABLE, and the
+    four-series EVOLUTION CHART (Cotação × PM on R$ · Contratos left ·
+    Taxa % own axis) once two sessions exist. The sibling PETR3's rows
+    never ride (the fence owns both sources)."""
+    _mk_db("lending", LEND_COLS, LEND_ROWS)
+    _mk_db("lending_balance", LB_COLS, LB_ROWS)
+    from webui.services.extra import ExtraService
+    out = ExtraService().lending("PETR4")
+    kpis = {k["label"]: k["value"] for k in out["kpis"]}
+    # the latest-session aggregates: Σ contratos, taxa ponderada ×100
+    assert kpis["Contratos"] == "2.352"
+    assert kpis["Taxa média a.a."] == "0,49%"
+    assert kpis["Preço médio (R$)"] == "35,50"
+    assert out["counts"] == {"lending": 2, "lending_balance": 3}
+    # the sections: positions table + THE CHART + the contracts table
+    kinds = [s["type"] for s in out["sections"]]
+    assert kinds.count("chart") == 1
+    assert kinds.count("table") == 2
+    chart = next(s for s in out["sections"] if s["type"] == "chart")
+    cd = chart["chart_data"]
+    assert cd["type"] == "line"
+    labels = cd["data"]["labels"]
+    assert labels == ["2026-12-15", "2026-12-16"]   # ASC, two sessions
+    ds = {d["label"]: d["data"] for d in cd["data"]["datasets"]}
+    # Contratos: per-day Σ (1700 | 2352) — the LEFT axis
+    assert ds["Contratos"] == [1700.0, 2352.0]
+    assert {d["label"]: d["yAxisID"] for d in cd["data"]["datasets"]} == {
+        "Contratos": "y", "Cotação": "y1", "PM": "y1", "Taxa %": "y2"}
+    # Taxa: the weighted rate ×100 per day (0.31 | 0.49)
+    assert ds["Taxa %"] == [0.31, 0.49]
+    # PM: Σ Balance ÷ Σ StockBalance per day (34.00 | 35.50)
+    assert ds["PM"] == [34.0, 35.5]
+    # the scales: the three axes with their own titles
+    sc = cd["options"]["scales"]
+    assert sc["y"]["position"] == "left"
+    assert sc["y1"]["title"]["text"] == "R$"
+    assert sc["y2"]["title"]["text"] == "% a.a."
+    # the contracts/taxas table — PETR3's row never rides
+    lb = out["sections"][-1]
+    assert lb["rows"] and len(lb["rows"]) == 3
+    assert all("PETR3" not in str(r) for r in lb["rows"][:1])
+    assert "b3-api-lending-balance" in lb["note"]
+
+
+# ── [1.0.0.9] THE TAB PLACEMENT — the main company tab bar ───────────────────
+
+def test_the_lending_tab_renders_in_the_main_bar_after_options(client):
+    """[1.0.0.9] the user's placement: "🤝 Empréstimos isnt in the Extra
+    tab, place in the maiin company tab after opções" — with lending
+    data (the honest-visibility rule: has_lending lights the tab), the
+    MAIN bar carries 🤝 Empréstimos AFTER 🎛️ Opções and BEFORE 🧩
+    Extra; without data the tab hides (the deep link stays live)."""
+    _mk_db("lending", LEND_COLS, LEND_ROWS)
+    _mk_db("instruments",
+           ["TckrSymb", "UndrlygTckrSymb1", "SctyCtgyNm", "SgmtNm",
+            "MktNm"],
+           [("PETR4", "", "SHARES", "CASH", "CASH")])
+
+    r = client.get("/webui/company/PETR4")
+    assert r.status_code == 200
+    html = r.text
+    assert "🤝 Empréstimos" in html
+    assert '/webui/company/PETR4/emprestimos' in html
+    # the ORDER: Opções… then Empréstimos… then Extra (the placement ask)
+    i_opt = html.find("/webui/company/PETR4/opcoes")
+    i_lend = html.find("/webui/company/PETR4/emprestimos")
+    i_extra = html.find("/webui/company/PETR4/extra")
+    assert 0 < i_opt < i_lend < i_extra
+    # the Extra tab KEEPS its lending subtab too (the same payload,
+    # three doors) — the subtab link rides the Extra PARTIAL (fetched
+    # on click), not the initial shell
+    rx = client.get("/api/webui/company/PETR4/tab/extra")
+    assert rx.status_code == 200
+    assert "/webui/company/PETR4/extra/emprestimos" in rx.text
+
+
+def test_the_tab_fragment_answers_the_lending_shell(client):
+    """The tab's own fragment endpoint answers the partial (the boot
+    loader's pane + the ticker the pane fetch rides)."""
+    r = client.get("/api/webui/company/PETR4/tab/emprestimos")
+    assert r.status_code == 200
+    assert "tab-emprestimos-pane" in r.text
+    assert 'data-ticker="PETR4"' in r.text

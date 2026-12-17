@@ -417,10 +417,35 @@ class BaseDDMSyncEngine:
         ensure_schema_fn(conn)
         try:
             for slug, observations in fetch_results.items():
-                if not observations and slug not in per_index:
-                    # Already errored above; skip.
-                    continue
                 if slug in per_index and per_index[slug].get("status") == "error":
+                    # the fetch itself errored (recorded above) — skip.
+                    continue
+                if not observations:
+                    # [1.0.0.9] deepseek P2-1 — THE ZERO-PARSE HONESTY, at
+                    # the multi-page family too: a page that FETCHED ok
+                    # but parsed to ZERO observations is a FAILURE (the
+                    # same verdict sync_single_page answers since
+                    # 1.0.0.8 — layout change, WAF challenge, an empty
+                    # server day). The old comment ("Already errored
+                    # above; skip.") was wrong about why this branch
+                    # fires — a fetch error lands in per_index ABOVE, so
+                    # a slug reaching HERE unerrored with zero rows is a
+                    # successful fetch whose parser found nothing. The
+                    # slug used to vanish silently: no entry, no
+                    # sync_state, no error — the outer "ok" while the
+                    # source stayed empty forever (the user's fresh-
+                    # install report: focus.db "tabela principal vazia"
+                    # while the DDM sync showed green). Now the honest
+                    # error entry + index_failed counts it, and no
+                    # sync_state is written.
+                    per_index[slug] = {
+                        "status": "error", "slug": slug,
+                        "error": ("A página foi baixada porém o parser "
+                                  "respondeu 0 observações (layout mudou? "
+                                  "bloqueio?) — nada gravado, o "
+                                  "sync_state não foi escrito."),
+                    }
+                    index_failed += 1
                     continue
                 rows = [row_mapper(obs, slug, now) for obs in observations]
                 conn.executemany(insert_sql, rows)
@@ -446,7 +471,16 @@ class BaseDDMSyncEngine:
         finally:
             conn.close()
 
-        status = "ok" if index_failed == 0 else "partial"
+        # [1.0.0.9] THE THREE-WAY OUTER VERDICT (the dividends style):
+        # all indices failed → error (an all-zero-parse run never wears
+        # the "ok/partial" face); some failed → partial; none → ok.
+        n_slugs = len(slugs)
+        if index_failed == 0:
+            status = "ok"
+        elif index_failed >= n_slugs:
+            status = "error"
+        else:
+            status = "partial"
         label = f"[ddm.{cls.SOURCE_NAME}]"
         cls._progress(
             f"{label} sync_all: {index_synced}/{len(slugs)} indices, "

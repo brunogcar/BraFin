@@ -93,12 +93,14 @@ def test_tools_list_answers_the_user_named_six_tools():
     prefix; the company trio (financeiro / valuation / proventos) plus
     quote, macro and the new mercados. brafin_health, brafin_painel and
     brafin_company_profile are gone (health/painel stay the REST door's
-    own surfaces; financeiro owns the company door)."""
+    own surfaces; financeiro owns the company door). [1.0.0.9] the
+    seventh tool: emprestimos — the securities-lending door (the 🤝
+    tab's own payload; the same builder set the REST door reads)."""
     resp = mcps.handle({"jsonrpc": "2.0", "id": 7, "method": "tools/list"})
     tools = resp["result"]["tools"]
     names = {t["name"] for t in tools}
     assert names == {"quote", "financeiro", "valuation",
-                     "proventos", "macro", "mercados"}
+                     "proventos", "emprestimos", "macro", "mercados"}
     for t in tools:
         assert t["description"]
         assert t["inputSchema"]["type"] == "object"
@@ -217,6 +219,14 @@ def test_the_stdio_round_trip_speaks_line_delimited_json():
     import tempfile
     with tempfile.TemporaryDirectory() as td:
         env = dict(os.environ)
+        # [1.0.0.9] BRAFIN_NO_DOTENV — the hermetic shield: core.config
+        # loads the repo's .env with override=True, and a user's real
+        # WEBUI_DATA_ROOT line there would stomp the throwaway root this
+        # test sets (the child then reads the USER'S populated tree and
+        # the quote answers "ok" instead of the honest "not_synced" —
+        # the exact failure the round fixes). The knob pins the child
+        # to the process environment and nothing else.
+        env["BRAFIN_NO_DOTENV"] = "1"
         env["WEBUI_DATA_ROOT"] = td
         proc = subprocess.run(
             [sys.executable, "mcp_server.py"],
@@ -249,6 +259,14 @@ def test_the_stdio_round_trip_keeps_stdout_json_only():
     import tempfile
     with tempfile.TemporaryDirectory() as td:
         env = dict(os.environ)
+        # [1.0.0.9] BRAFIN_NO_DOTENV — the hermetic shield: core.config
+        # loads the repo's .env with override=True, and a user's real
+        # WEBUI_DATA_ROOT line there would stomp the throwaway root this
+        # test sets (the child then reads the USER'S populated tree and
+        # the quote answers "ok" instead of the honest "not_synced" —
+        # the exact failure the round fixes). The knob pins the child
+        # to the process environment and nothing else.
+        env["BRAFIN_NO_DOTENV"] = "1"
         env["WEBUI_DATA_ROOT"] = td
         proc = subprocess.run(
             [sys.executable, "mcp_server.py"],
@@ -279,9 +297,9 @@ def test_list_tools_flag_prints_the_surface_and_exits():
     )
     assert proc.returncode == 0, proc.stderr
     out = [ln for ln in proc.stdout.splitlines() if ln.strip()]
-    assert len(out) == 7          # the 6 tools + the footer line
+    assert len(out) == 8          # [1.0.0.9] the 7 tools + the footer line
     for name in ("quote", "financeiro", "valuation", "proventos",
-                 "macro", "mercados"):
+                 "emprestimos", "macro", "mercados"):
         assert any(ln.startswith(name) for ln in out), name
 
 
@@ -306,3 +324,100 @@ def test_the_version_flag_answers_the_one_stamp():
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == __version__
+
+
+# ── [1.0.0.9] openai P2 — the malformed tool-name crash ─────────────────
+
+def test_a_non_string_tool_name_answers_32602_not_a_crash():
+    """[1.0.0.9] openai P2 — `{"name": []}` used to raise TypeError
+    (unhashable) inside handle() and could KILL the stdio server. The
+    boundary requires a STRING before the set membership: arrays,
+    objects and None all answer JSON-RPC -32602."""
+    for bad in ([], {"x": 1}, None, 42):
+        resp = mcps.handle({"jsonrpc": "2.0", "id": 11,
+                            "method": "tools/call",
+                            "params": {"name": bad,
+                                       "arguments": {"ticker": "PETR4"}}})
+        assert resp["error"]["code"] == -32602, bad
+        assert "Unknown tool" in resp["error"]["message"]
+
+
+def test_the_stdio_loop_survives_a_broken_handler_line():
+    """[1.0.0.9] THE LOOP'S OWN NET — an unexpected failure inside
+    handle() answers ONE clean -32603 JSON-RPC line; the server keeps
+    answering the NEXT line (a strict client never sees a dead
+    server or a stray non-JSON line)."""
+    # a handle() that explodes once — the net catches it
+    orig = mcps.handle
+    calls = {"n": 0}
+
+    def _boom(msg):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("unexpected seam")
+        return orig(msg)
+
+    mcps.handle = _boom
+    try:
+        # drive serve() itself with a two-line stdin
+        import io as _io
+        import contextlib as _ctx
+
+        lines = ("{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}"
+                 "\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"ping\"}"
+                 "\n")
+        fake_in = _io.StringIO(lines)
+        fake_out = _io.StringIO()
+        with _ctx.redirect_stdout(fake_out):
+            with _redirect_stdin(fake_in):
+                mcps.serve()
+        out = [ln for ln in fake_out.getvalue().splitlines() if ln.strip()]
+        assert len(out) == 2
+        first = json.loads(out[0])
+        assert first["error"]["code"] == -32603
+        assert "RuntimeError" in first["error"]["message"]
+        second = json.loads(out[1])
+        assert second["result"] == {}          # the server kept answering
+    finally:
+        mcps.handle = orig
+
+
+class _redirect_stdin:
+    """The tiny stdin swap the loop test needs (serve() reads
+    sys.stdin line by line)."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def __enter__(self):
+        self._saved = sys.stdin
+        sys.stdin = self._stream
+        return self
+
+    def __exit__(self, *a):
+        sys.stdin = self._saved
+        return False
+
+
+def test_the_emprestimos_tool_answers_the_lending_payload():
+    """[1.0.0.9] THE SEVENTH TOOL — emprestimos: the securities-lending
+    door (the 🤝 tab's own payload through public_api.lending_payload).
+    Against an empty data root it degrades honestly — the same
+    vocabulary every tool owns — and never raises."""
+    resp = mcps.handle({"jsonrpc": "2.0", "id": 21,
+                        "method": "tools/call",
+                        "params": {"name": "emprestimos",
+                                   "arguments": {"ticker": "PETR4"}}})
+    assert resp["result"]["isError"] is False
+    payload = json.loads(resp["result"]["content"][0]["text"])
+    assert payload["ticker"] == "PETR4"
+    assert payload["source"].startswith("BDI")
+    assert "kpis" in payload
+    # the honest degrade on an empty root: no rows, the KPI's own "—"
+    assert payload["rows"] == []
+    # and the boundary rule rides for the new tool too
+    resp = mcps.handle({"jsonrpc": "2.0", "id": 22,
+                        "method": "tools/call",
+                        "params": {"name": "emprestimos",
+                                   "arguments": {"ticker": "not-a-ticker!"}}})
+    assert resp["error"]["code"] == -32602

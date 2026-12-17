@@ -160,9 +160,19 @@ def sync(
                     # back internally — the old call passed the
                     # walked-back date, asking the BDI for the OLDEST
                     # day).
-                    res = _instruments_rescue(conn, date_str)
+                    # [1.0.0.9] max_back=1 here too (deepseek P3-1 —
+                    # the exact-date contract the bdi_only tables own).
+                    res = _instruments_rescue(conn, date_str,
+                                              user_specified=True)
                     if res is not None:
                         return res
+                # [1.0.0.9] THE BDI FALLBACK for the CSV tables — the
+                # legacy download started refusing (401) a bare
+                # client; the portal successor serves the same data.
+                res = _bdi_fallback_sync(conn, table, date_str,
+                                         _user_specified_date)
+                if res is not None:
+                    return res
                 return {"status": "no_data", "table": table, "date": actual_date,
                         "error": f"B3 API returned no data for {actual_date}. "
                                  f"Market may be closed or data not yet published."}
@@ -183,6 +193,12 @@ def sync(
                     res = _instruments_rescue(conn, date_str)
                     if res is not None:
                         return res
+                # [1.0.0.9] THE BDI FALLBACK (the 7-day walk found no
+                # token — the CSV side is down for every date).
+                res = _bdi_fallback_sync(conn, table, date_str,
+                                         _user_specified_date)
+                if res is not None:
+                    return res
                 return {"status": "no_data", "table": table, "date": date_str,
                         "error": "No data from B3 API for any date tried (today + 7 days back)."}
 
@@ -193,6 +209,14 @@ def sync(
         elapsed_download = time.time() - t0
 
         if not csv_text:
+            # [1.0.0.9] THE BDI FALLBACK — the token answered but the
+            # CSV download came back EMPTY (the 401 refusal, live-
+            # verified 2026-12-17): the portal successor serves the
+            # same day's rows through the paged→export ladder.
+            res = _bdi_fallback_sync(conn, table, actual_date,
+                                     _user_specified_date)
+            if res is not None:
+                return res
             return {"status": "error", "table": table, "date": actual_date,
                     "error": "CSV download returned empty response."}
 
@@ -365,7 +389,8 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
     }
 
 
-def _instruments_rescue(conn: sqlite3.Connection, date_str: str) -> dict | None:
+def _instruments_rescue(conn: sqlite3.Connection, date_str: str,
+                         user_specified: bool = False) -> dict | None:
     """[1.0.0.7] THE INSTRUMENTS' OWN EXITS — the legacy
     InstrumentsConsolidated file is retired, so a no-token sync tries,
     in order:
@@ -385,13 +410,22 @@ def _instruments_rescue(conn: sqlite3.Connection, date_str: str) -> dict | None:
     walks back internally — the old call passed the walked-back date,
     asking the BDI for the OLDEST day).
 
+    [1.0.0.9] deepseek P3-1 — the max_back the B3_TABLES catalog's own
+    bdi_only rule owns ("a user-specified date is honored exactly —
+    max_back=1") now applies HERE too: the old call always passed
+    max_back=5, so a user-specified instruments date could silently
+    land a different day's catalog. The default (no date given) keeps
+    the 5-day walk — the freshest published catalog wins.
+
     Returns None when neither path yields rows (the caller's own
     no_data answer rides — a machine with an EXISTING instruments
     table keeps its catalog; only the date's refresh failed).
     """
     from data_sources.b3.api import instruments_bdi as bdi
+    max_back = 1 if user_specified else 5
     try:
-        got = bdi.fetch_bdi_instruments(date_str)
+        got = bdi.fetch_bdi_catalog(
+            bdi.BDI_INSTRUMENTS_TABLE, date_str, max_back)
     except Exception as e:
         _progress(f"[b3_sync] BDI instruments falhou ({type(e).__name__}: {e})")
         got = None
@@ -434,10 +468,14 @@ def _bdi_only_sync(conn: sqlite3.Connection, table: str, date_str: str,
     (max_back=1); the default walks back up to 8 days (the BDI
     publishes after the close — today's row lands in the evening).
 
-    The APPEND tables (lending) record the ACTUAL data date the ladder
-    won (the per-date replace's DELETE matches the rows' own RptDt);
-    the full-snapshot tables take the requested date (the whole-table
-    replace carries its own RptDt column anyway).
+    [1.0.0.9] openai P3 — the DATE every BDI-only table records is the
+    WINNING data date (the one whose payload the ladder actually
+    landed), including the full-snapshot tables: the docstring used
+    to say the snapshot tables took the REQUESTED date — the code
+    always passed `actual`, and that is the honest metadata (the
+    rows' own RptDt day is what the table now carries; the per-date
+    replace deletes by it too). The full-snapshot REPLACE itself is
+    unchanged — the whole table is swapped, whatever date won.
     """
     from data_sources.b3.api import instruments_bdi as bdi
     bdi_name = B3_TABLES[table]["bdi_table"]
@@ -450,6 +488,45 @@ def _bdi_only_sync(conn: sqlite3.Connection, table: str, date_str: str,
     actual, columns, rows = got
     _progress(f"[b3_sync] BDI {bdi_name}: {len(rows):,} rows, "
               f"{len(columns)} columns (data de {actual})")
+    return _upsert_table(conn, table, columns, rows, actual)
+
+
+def _bdi_fallback_sync(conn: sqlite3.Connection, table: str,
+                       date_str: str, user_specified: bool) -> dict | None:
+    """[1.0.0.9] THE CSV TABLES' BDI RESCUE — when the legacy 2-step
+    CSV flow fails for a table that HAS a bdi_table successor in
+    B3_TABLES (trades → ConsolidatedTradesEquities, after_hours →
+    ConsolidatedTradesRVAfter — live-verified 2026-12-17: the token
+    still issues but the download answers 401 for a bare client), the
+    same paged→export ladder the BDI-only tables ride serves the day's
+    rows, landed through the SAME _upsert_table (the per-date append
+    and its RptDt-keyed delete preserved — the BDI rows carry RptDt).
+
+    The CSV flow stays PRIMARY (it may come back — instruments' file
+    did once); this only fires on a failed token/CSV attempt. Returns
+    None when the table has no bdi successor (derivatives — the open-
+    interest file has no content match yet) or the ladder found nothing
+    (the caller's own failure answer rides).
+    """
+    entry = B3_TABLES.get(table) or {}
+    bdi_name = entry.get("bdi_table")
+    if not bdi_name or entry.get("bdi_only") or table == "instruments":
+        # instruments owns its OWN rescue above (_instruments_rescue —
+        # the cotahist compose rides after the BDI walk); no successor /
+        # already a BDI-only path → nothing for THIS fallback to do.
+        return None
+    from data_sources.b3.api import instruments_bdi as bdi
+    max_back = 1 if user_specified else 5
+    try:
+        got = bdi._fetch_catalog_dated(bdi_name, date_str, max_back)
+    except Exception as e:
+        _progress(f"[b3_sync] BDI {bdi_name} falhou ({type(e).__name__}: {e})")
+        return None
+    if got is None:
+        return None
+    actual, columns, rows = got
+    _progress(f"[b3_sync] BDI {bdi_name} (resgate do CSV): {len(rows):,} "
+              f"rows, {len(columns)} columns (data de {actual})")
     return _upsert_table(conn, table, columns, rows, actual)
 
 

@@ -21,6 +21,7 @@ failure is a portal-down one — TWO CONSECUTIVE stop the walk.
 from __future__ import annotations
 
 import sqlite3
+import time
 from datetime import datetime
 
 import pytest
@@ -84,13 +85,15 @@ def test_export_parses_both_shapes_and_stringifies(monkeypatch):
 
 
 def test_export_degrades_to_none_only_on_transport_failure(monkeypatch):
-    """[1.0.0.8-fix] The honest degrade, three-way now: a 5xx, an
-    exception, a 200 whose body is not a dict — every TRANSPORT failure
-    answers None (the portal-down signal); a 200-with-a-valid-dict-but-
-    no-values is NOT a failure — it is the ANSWERED_EMPTY sentinel (the
-    day is simply not published — a date signal, never a down one).
-    (The old round pinned the 200-with-{} as None — the conflation this
-    round kills.)"""
+    """[1.0.0.8-fix → 1.0.0.9] The honest degrade, three-way now: a 5xx,
+    an exception, a 200 whose body is not a dict — every TRANSPORT
+    failure answers None; a structurally VALID empty (a dict with a
+    columns array and an EMPTY list-valued values) is the
+    ANSWERED_EMPTY sentinel (the day is simply not published — a date
+    signal, never a down one — live-verified 2026-12-17); a MALFORMED
+    200 (no columns / values not a list / a proxy error object) is a
+    FAILURE — None — never a walk-back signal (openai P2: the schema
+    change must surface, not masquerade as an unpublished date)."""
     monkeypatch.setattr(instruments_bdi.httpx, "post",
                         lambda *a, **k: _Resp(500))
     assert instruments_bdi._bdi_export("X", "2026-12-15") is None
@@ -109,17 +112,34 @@ def test_export_degrades_to_none_only_on_transport_failure(monkeypatch):
                         lambda *a, **k: _RawListResp())
     assert instruments_bdi._bdi_export("X", "2026-12-15") is None
 
-    # the answered-empty arm: HTTP 200 + a valid dict + zero usable
-    # values → the SENTINEL (the day is unpublished), never None
+    # [1.0.0.9] openai P2 — THE VALID-EMPTY ARM: HTTP 200 + a valid
+    # dict + a VALID columns array + an EMPTY list-valued values → the
+    # SENTINEL (the day is unpublished). LIVE-VERIFIED 2026-12-17: both
+    # a future date AND a past Sunday answer exactly this shape (the
+    # full table object with its columns and values: []).
+    _cols = [{"name": "RptDt"}, {"name": "TckrSymb"}]
+    monkeypatch.setattr(instruments_bdi.httpx, "post",
+                        lambda *a, **k: _Resp(
+                            200, {"columns": _cols, "values": []}))
+    assert instruments_bdi._bdi_export("X", "2026-12-18") is \
+        instruments_bdi._BDI_ANSWERED_EMPTY
+
+    # [1.0.0.9] THE MALFORMED-200 ARM — a schema change, a proxy's
+    # error object, a columns-less or values-less dict: NOT an
+    # unpublished date (the old code called all of these
+    # ANSWERED_EMPTY and walked back dates off a broken response).
     monkeypatch.setattr(instruments_bdi.httpx, "post",
                         lambda *a, **k: _Resp(200, {"status": 5}))
-    assert instruments_bdi._bdi_export("X", "2026-12-15") is \
-        instruments_bdi._BDI_ANSWERED_EMPTY
-    # the live shape itself: today's export answers {"values": []}
+    assert instruments_bdi._bdi_export("X", "2026-12-15") is None
+    # no columns at all (values alone is NOT a valid export shape)
     monkeypatch.setattr(instruments_bdi.httpx, "post",
                         lambda *a, **k: _Resp(200, {"values": []}))
-    assert instruments_bdi._bdi_export("X", "2026-12-17") is \
-        instruments_bdi._BDI_ANSWERED_EMPTY
+    assert instruments_bdi._bdi_export("X", "2026-12-15") is None
+    # values not a list (the proxy-object corruption shape)
+    monkeypatch.setattr(instruments_bdi.httpx, "post",
+                        lambda *a, **k: _Resp(
+                            200, {"columns": _cols, "values": None}))
+    assert instruments_bdi._bdi_export("X", "2026-12-15") is None
 
 
 # ── the paged→export ladder ────────────────────────────────────────────────────
@@ -371,8 +391,10 @@ def test_the_walk_back_log_names_the_failed_date(monkeypatch, capsys):
 
     monkeypatch.setattr(se, "datetime", _FixedToday)
     monkeypatch.setattr(se, "_get_download_token", lambda *a, **k: None)
-    monkeypatch.setattr(instruments_bdi, "fetch_bdi_instruments",
-                        lambda d: None)
+    # [1.0.0.9] the rescue now calls fetch_bdi_catalog directly (the
+    # max_back-honoring walk) — patch THAT name or the real portal rides
+    monkeypatch.setattr(instruments_bdi, "fetch_bdi_catalog",
+                        lambda *a, **k: None)
 
     res = se.sync(table="instruments")
     assert res["status"] == "no_data"
@@ -386,3 +408,132 @@ def test_the_walk_back_log_names_the_failed_date(monkeypatch, capsys):
     # on every line (its second line was exactly this one)
     assert ("[b3_sync] No data for 2026-12-16, trying 2026-12-14"
             ) not in err
+
+
+# ── [1.0.0.9] openai P2 — the paged route's own null semantics ─────────────
+
+def test_the_paged_route_lands_none_as_empty_not_the_literal_text(
+        monkeypatch):
+    """[1.0.0.9] openai P2 — the SAME table used to carry TWO null
+    semantics: the export route landed None as "" while the PAGED route
+    str(None)-ed it into the literal text "None" (a JSON null in an
+    optional field became "None" in SQLite — leaking into text filters
+    and downstream reads). One rule per table now: BOTH row shapes of
+    the paged route land None as the empty cell."""
+    def fake_post(url, json=None, headers=None, timeout=None):
+        assert url.startswith(instruments_bdi.BDI_TABLE_URL)
+        return _Resp(200, {"table": {
+            "columns": [{"name": "RptDt"}, {"name": "TckrSymb"},
+                        {"name": "AvgPric"}],
+            "values": [
+                # positional row with a JSON null
+                ["2026-12-15", "PETR4", None],
+                # dict row with a JSON null + a missing key
+                {"RptDt": "2026-12-16", "TckrSymb": "VALE3",
+                 "AvgPric": None},
+                {"RptDt": "2026-12-16", "TckrSymb": "MXRF11"},
+            ],
+            "pageCount": 1,
+        }})
+
+    monkeypatch.setattr(instruments_bdi.httpx, "post", fake_post)
+    got = instruments_bdi.fetch_bdi_table_paged("BTBLendingOpenPosition",
+                                                 "2026-12-15")
+    assert got is not None
+    columns, rows = got
+    assert columns == ["RptDt", "TckrSymb", "AvgPric"]
+    assert rows == [
+        ["2026-12-15", "PETR4", ""],        # None → "" (never "None")
+        ["2026-12-16", "VALE3", ""],
+        ["2026-12-16", "MXRF11", ""],       # missing key → "" too
+    ]
+    assert all("None" not in cell for row in rows for cell in row)
+
+
+# ── [1.0.0.9] the ladder's own budget (deepseek P2-3) ──────────────────────
+
+def test_the_ladder_gives_up_at_its_own_budget(monkeypatch):
+    """[1.0.0.9] deepseek P2-3 — a HUNG portal (not a fast failure)
+    burned up to ~14 min through the 8-day walk-back; the ladder now
+    owns an overall budget: once the clock passes it, the walk answers
+    None honestly (the next sync retries) instead of grinding through
+    every back date."""
+    # freeze-then-jump the monotonic clock: first call answers epoch,
+    # every later call is past any budget (the budget check fires on
+    # the SECOND date attempt)
+    clock = {"t": 0.0}
+    real_monotonic = time.monotonic
+
+    def _fake_monotonic():
+        return clock["t"]
+
+    def fake_paged(table, ds, on_progress=None):
+        clock["t"] = real_monotonic() + 9_999_999.0   # jump past the budget
+        return None
+
+    monkeypatch.setattr(instruments_bdi.time, "monotonic", _fake_monotonic)
+    monkeypatch.setattr(instruments_bdi, "fetch_bdi_table_paged", fake_paged)
+    monkeypatch.setattr(
+        instruments_bdi, "_bdi_export",
+        lambda *a, **k: instruments_bdi._BDI_ANSWERED_EMPTY)
+
+    got = instruments_bdi._fetch_catalog_dated("X", "2026-12-16",
+                                               max_back=8)
+    assert got is None                # the budget fired — the honest give-up
+
+
+# ── [1.0.0.9] the CSV tables' BDI rescue (the legacy 401) ───────────────────
+
+def test_the_trades_csv_failure_falls_to_the_bdi_successor(monkeypatch):
+    """[1.0.0.9] THE RESCUE — live-verified 2026-12-17: the legacy CSV
+    flow's download step answers HTTP 401 to a bare client (the token
+    still issues). trades owns the BDI successor
+    ConsolidatedTradesEquities (the content-verified same column
+    family); when the CSV path yields NOTHING, the rescue rides the
+    same paged→export ladder and lands the day's rows through the SAME
+    _upsert_table (per-date append — the RptDt-keyed delete keeps its
+    semantics; the BDI rows carry RptDt)."""
+    # the legacy CSV is dead (no token at all)
+    monkeypatch.setattr(se, "_get_download_token", lambda *a, **k: None)
+    # the BDI successor answers rows for 2026-12-15 through the ladder
+    got = ("2026-12-15", COLS,
+           [["2026-12-15", "PETR4", "108"],
+            ["2026-12-15", "VALE3", "9"]])
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
+                        lambda *a, **k: got)
+
+    res = se.sync(table="trades", date_str="2026-12-15")
+
+    assert res["status"] == "ok"
+    assert res["rows"] == 2
+    assert res["date"] == "2026-12-15"      # the WINNING date recorded
+    from data_sources.b3.api.catalog import db_path
+    conn = sqlite3.connect(str(db_path("trades")))
+    conn.row_factory = sqlite3.Row
+    try:
+        state = conn.execute(
+            "SELECT * FROM sync_state WHERE table_name='trades'"
+        ).fetchall()
+        assert state and state[-1]["row_count"] == 2
+        rows = conn.execute(
+            "SELECT TckrSymb FROM trades").fetchall()
+        assert sorted(r[0] for r in rows) == ["PETR4", "VALE3"]
+    finally:
+        conn.close()
+
+
+def test_derivatives_has_no_rescue_and_answers_its_own_failure(
+        monkeypatch):
+    """[1.0.0.9] the honest NON-rescue: derivatives (an OPEN-INTEREST
+    file) has NO content-matched BDI successor yet — the CSV failure
+    answers the caller's own failure verdict (the roadmap owns the
+    successor round; the rescue never invents a mapping)."""
+    monkeypatch.setattr(se, "_get_download_token", lambda *a, **k: None)
+    # no BDI ladder is even consulted: derivatives' B3_TABLES entry
+    # carries no bdi_table — _bdi_fallback_sync abstains
+    from data_sources.b3.api.catalog import B3_TABLES
+    assert not B3_TABLES["derivatives"].get("bdi_table")
+
+    res = se.sync(table="derivatives", date_str="2026-12-15")
+    assert res["status"] == "no_data"       # the honest failure
+    assert "B3 API returned no data" in res["error"]

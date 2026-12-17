@@ -7,8 +7,9 @@
 > Protocol client can call over stdio. The REST casca's own reference
 > lives in [API.md](API.md) — the two doors, one builder set.
 
-Last updated: 2026-12-16 (1.0.0.8 — this file, split from API.md at the
-user's ask; the server's own contract last touched at 1.0.0.7)
+Last updated: 2026-12-17 (1.0.0.9 — the seventh tool `emprestimos`,
+the malformed-name crash fix, the loop's own net, and the stdout
+qualification below; the door's shape last touched at 1.0.0.7)
 
 [1.0.0.8] Split from docs/webui/API.md (the user's ask: "API.md, perhaps
 split into also MCP.md") — the REST casca stays in API.md, the MCP casca
@@ -57,14 +58,15 @@ working — [1.0.0.6]): a TTY-only stderr banner says what it's waiting
 for (piped clients never see it), and the flags answer and exit 0
 without touching a DB — `--list-tools`, `--version`, `-h/--help`.
 
-## The six tools
+## The seven tools
 
 [1.0.0.7] The user's own set and naming — no `brafin_` prefix (the
 server's identity rides the handshake's `serverInfo`; a client's tool
 list is already namespaced by the server). The company trio plus the
 market pair and the one-ticker quote; `health` and `painel` stay the
 REST door's own surfaces; carteira stays out by design (read-only
-casca).
+casca). [1.0.0.9] The seventh tool: `emprestimos` — the securities-
+lending door (the 🤝 tab's own payload; the BDI lending chapter).
 
 | Tool | Args | Returns |
 |------|------|---------|
@@ -72,6 +74,7 @@ casca).
 | `financeiro` | `ticker` (required) | The Financeiro tab's own overview: TTM tables, latest DRE periods, margins |
 | `valuation` | `ticker` (required) | The full ratios snapshot: P/L, P/VPA, EV/EBITDA, dividend yield, ROE/ROA/ROIC, all 37 registry metrics, freshness |
 | `proventos` | `ticker` (required) | The canonical proventos agenda: data-com/data-ex/pagamento, split-adjusted rates, JCP basis |
+| `emprestimos` | `ticker` (required) | [1.0.0.9] The securities-lending positions (BDI): Σ saldo, Σ quantidade, preço médio (PM), taxa média a.a., contratos, the per-session rows and the evolution chart config |
 | `macro` | — | The macro digest: SGS/Focus-backed KPIs (CDI, Selic, IPCA, câmbio) with their series |
 | `mercados` | — | The market overview: synced B3 indices side by side, the cross-index presence walk |
 
@@ -97,7 +100,7 @@ cwd, the server puts the repo on `sys.path` itself).
 ## Probing it works
 
 ```bash
-python mcp_server.py --list-tools     # the 6 tools on stdout, exit 0
+python mcp_server.py --list-tools     # the 7 tools on stdout, exit 0
 python mcp_server.py --help           # the usage
 ```
 
@@ -105,15 +108,21 @@ Both answer without touching a DB (the engines stay asleep). For the
 full contract, a session round-trip: `initialize` → `tools/list` → a
 `tools/call` — every stdout line parses as JSON-RPC.
 
-**Stdout discipline [1.0.0.7]:** stdout is JSON-RPC only, always — the
-banner is stderr, the flags exit before the loop, and every `tools/call`
-executes with stdout redirected to stderr
+**Stdout discipline [1.0.0.7, qualified 1.0.0.9]:** during stdio-server
+operation stdout is JSON-RPC, always — the banner is stderr, and every
+`tools/call` executes with stdout redirected to stderr
 (`contextlib.redirect_stdout(sys.stderr)` around the builder): a
 builder — or an engine it wakes — that print()s can never corrupt the
 line-delimited JSON-RPC stream. The response itself is written by the
 serve loop after the guard closes, to the real stdout; the subprocess
 round-trip pin verifies every stdout line of a full session parses as
-JSON-RPC.
+JSON-RPC. (The standalone CLI flags — `--list-tools`, `--version`,
+`-h/--help` — are text-output modes of their own that exit before the
+loop starts; they are not protocol sessions. [1.0.0.9] the loop also
+answers a malformed non-STRING tool name — `{"name": []}` — with
+JSON-RPC `-32602` instead of the TypeError that used to kill the
+process, and an unexpected handler failure answers one clean `-32603`
+line: the server never dies mid-session on one bad line.)
 
 ## Version
 

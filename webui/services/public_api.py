@@ -207,6 +207,46 @@ def proventos_payload(ticker: str) -> dict[str, Any]:
     }
 
 
+def lending_payload(ticker: str) -> dict[str, Any]:
+    """[1.0.0.9] The securities-lending positions for one ticker — the
+    🤝 Empréstimos tab's own payload (ExtraService.lending(): the
+    BDI 'Empréstimos de ativos' chapter) trimmed to the machine
+    consumer's read: the KPIs (Σ saldo, Σ quantidade, preço médio,
+    taxa média, contratos), the per-session table rows and the
+    evolution chart config (Cotação × PM × Contratos × Taxa). The
+    chart rides as the payload's own Chart.js config (the sections
+    vocabulary the browser renders); an agent can read the KPIs and
+    rows without ever mounting it. Local data only, offline by design
+    (the honest "not_synced" states ride through untouched)."""
+    tk = ticker.upper()
+    try:
+        from webui.services.extra import ExtraService
+        data = _svc(ExtraService).lending(tk)
+    except Exception as e:
+        return {"ticker": tk, "status": "error", "error": str(e)}
+    out: dict[str, Any] = {
+        "ticker": tk,
+        "status": data.get("status", "ok"),
+        "db_missing": bool(data.get("db_missing")),
+        "session_br": data.get("session_br"),
+        "source": "BDI — BTBLendingOpenPosition · BTBLoanBalance "
+                  "(lending.db)",
+        "kpis": [
+            {"label": k.get("label"), "value": k.get("value"),
+             "tooltip": k.get("tooltip")}
+            for k in data.get("kpis", []) if isinstance(k, dict)
+        ],
+        "rows": data.get("rows", []),
+    }
+    # the chart config, verbatim (labels + the four datasets — an agent
+    # can reconstruct the series; a browser mounts it as-is)
+    for sec in data.get("sections", []):
+        if sec.get("type") == "chart" and sec.get("chart_data"):
+            out["chart"] = sec["chart_data"]
+            break
+    return out
+
+
 def macro_payload() -> dict[str, Any]:
     """The macro digest — the MacroService's own overview payload
     (the KPIs the page renders plus its chart/table sections; the

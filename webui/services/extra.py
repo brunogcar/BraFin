@@ -129,6 +129,7 @@ import re
 from typing import Any
 
 from webui.adapters.contract import (
+    chart_section,
     error_payload,
     kpi,
     price_pill as _price_pill,
@@ -3195,7 +3196,10 @@ class ExtraService:
         src_note = db_note
         sub = "lending"
         label = "🤝 Empréstimos"
-        counts = {"lending": len(rows)}
+        # [1.0.0.9] the counts disclose BOTH sources up front (the
+        # early empty path included — lending_balance: 0 is the honest
+        # "not landed", the same disclosure the populated path ships)
+        counts = {"lending": len(rows), "lending_balance": 0}
         if not rows:
             return {"ticker": tk, "status": "ok",
                     "sub": sub, "label": label, "rows": [],
@@ -3215,17 +3219,75 @@ class ExtraService:
                              "BTBLendingOpenPosition) para " + tk + " — "
                              "as posições aparecem aqui quando houver. "
                              + db_note)]}
+
+        # [1.0.0.9] THE SECOND SOURCE — BTBLoanBalance ("Empréstimos
+        # registrados"): the day's CONTRACTS (QtyCtrctsDay) and the
+        # doador/tomador rate triples (DnrAvrgRate/TkrAvrgRate) — the
+        # user's old LoanBalance half ("there used to be taxa as well,
+        # usually in another db table"). Same lending.db, its own
+        # per-date table; read defensively (the table rides only since
+        # the b3-api-lending-balance source exists).
+        lb_rows: list[dict[str, Any]] = []
+        try:
+            conn2 = _lend_connect("lending", read_only=True)
+            try:
+                for r in conn2.execute(
+                    "SELECT RptDt, TckrSymb, Company, Market,"
+                    " QtyCtrctsDay, ValCtrctsDay, DnrAvrgRate,"
+                    " DnrMaxRate, TkrAvrgRate, BRLValue"
+                    " FROM loan_balances WHERE TckrSymb = ?"
+                    " ORDER BY RptDt DESC", (tk,),
+                ).fetchall():
+                    t2 = str(r[1] or "").strip().upper()
+                    if t2 != tk:
+                        continue
+                    lb_rows.append({
+                        "d": str(r[0] or "")[:10],
+                        "name": str(r[2] or "").strip() or "—",
+                        "market": str(r[3] or "").strip() or "—",
+                        "contracts": _br_float(r[4]),
+                        "value": _br_float(r[5]),
+                        "dnr_rate": _br_float(r[6]),
+                        "dnr_max": _br_float(r[7]),
+                        "tkr_rate": _br_float(r[8]),
+                        "brl": _br_float(r[9]),
+                    })
+            finally:
+                conn2.close()
+        except Exception:
+            lb_rows = []
+        counts["lending_balance"] = len(lb_rows)
+
         # the LATEST session (rows are RptDt DESC — the first row owns it)
         latest = max(r["d"] for r in rows)
         latest_rows = [r for r in rows if r["d"] == latest]
         session_br = _fmt_date(latest)
         tot_val = sum((r["val"] or 0.0) for r in latest_rows)
         tot_qty = sum((r["qty"] or 0.0) for r in latest_rows)
+        # [1.0.0.9] THE PM ("figure out preço medio for that — related
+        # to the total"): the lent position's own average price — the
+        # total's weighted price, Σ Balance ÷ Σ StockBalance over the
+        # session's rows (the BDI's own Total row semantics: the
+        # price the OPEN POSITION was struck at).
+        pm = (tot_val / tot_qty) if tot_qty else None
+        # the loan-balance aggregates (latest session, own-ticker)
+        lb_latest = [r for r in lb_rows if r["d"] == latest]
+        contracts = sum((r["contracts"] or 0.0) for r in lb_latest)
+        _w = sum((r["contracts"] or 0.0) for r in lb_latest
+                 if r["dnr_rate"] is not None)
+        _wr = sum((r["contracts"] or 0.0) * r["dnr_rate"]
+                  for r in lb_latest if r["dnr_rate"] is not None)
+        taxa = (_wr / _w) if _w else None
+
         # [1.0.0.8] THE HONEST THREE (the after_hours family ships KPIs —
         # the lending read ships its own): Σ Saldo R$ and Σ quantidade
         # read the LATEST session only (never a sum across sessions — a
         # two-session sum would double the balance); nº de registros
         # counts every session record the read owns.
+        # [1.0.0.9] THE TAXA HALF — PM, taxa média a.a. (ponderada pelos
+        # contratos do dia) e nº de contratos join the cards when the
+        # loan_balances source has landed rows (its own honest "—" when
+        # it has not — the card's tooltip names the source).
         kpis = [
             kpi("Saldo (R$)", _fmt_num(tot_val, decimals=2),
                 "Σ Balance de " + tk + " no último pregão da fonte ("
@@ -3235,6 +3297,22 @@ class ExtraService:
                 "Σ StockBalance de " + tk + " no último pregão ("
                 + str(session_br) + ") — as ações emprestadas/tomadas "
                 "em aberto."),
+            kpi("Preço médio (R$)",
+                _fmt_num(pm, decimals=2) if pm is not None else "—",
+                "O preço médio da posição emprestada no último pregão "
+                "— Σ Balance ÷ Σ StockBalance (o total ponderado — a "
+                "leitura de 'preço médio' que o gráfico desenha como "
+                "PM)."),
+            kpi("Taxa média a.a.",
+                _fmt_num(taxa * 100.0, decimals=2) + "%"
+                if taxa is not None else "—",
+                "A taxa média doador (DnrAvrgRate) ponderada pelos "
+                "contratos do dia — BTBLoanBalance, o 'Empréstimos "
+                "registrados' do BDI (fonte b3-api-lending-balance)."),
+            kpi("Contratos", _fmt_num(contracts, decimals=0)
+                if contracts else "—",
+                "Σ QtyCtrctsDay do último pregão — os contratos "
+                "registrados no dia (BTBLoanBalance)."),
             kpi("Registros", str(len(rows)),
                 "O número de registros de " + tk + " que a leitura "
                 "carrega (um por pregão/tipo/mercado sincronizado — "
@@ -3260,11 +3338,158 @@ class ExtraService:
             ["Ticker", "Empresa", "Pregão", "Tipo", "Mercado",
              "Qtd (ações)", "Preço médio", "Saldo (R$)"],
             trows, sortable=True,
-            note="As posições de empréstimo de ativos em aberto do "
+            note="As posições de empréstimos de ativos em aberto do "
                  "ticker da página (" + tk + ") — o saldo de ações "
                  "emprestadas/tomadas (StockBalance), o preço médio "
                  "(AvgPric) e o saldo financeiro (Balance) por pregão "
                  "sincronizado. " + db_note))
+
+        # ── [1.0.0.9] THE CHART — the user's own emprestimo.png: the
+        #    four-series dual-axis read (Cotação + PM on the R$ right
+        #    axis, Contratos on the left, Taxa % on its own right
+        #    axis). The series ride whatever sessions the sources have
+        #    landed (the lending tables are per-date appends — the
+        #    chart grows a point per synced day).
+        pos_by_date: dict[str, dict[str, float]] = {}
+        for r in rows:
+            a = pos_by_date.setdefault(r["d"], {"qty": 0.0, "val": 0.0})
+            if r["qty"]:
+                a["qty"] += r["qty"]
+            if r["val"]:
+                a["val"] += r["val"]
+        lb_by_date: dict[str, dict[str, float]] = {}
+        for r in lb_rows:
+            a = lb_by_date.setdefault(r["d"], {"w": 0.0, "wr": 0.0,
+                                                "contracts": 0.0})
+            c = r["contracts"] or 0.0
+            a["contracts"] += c
+            if r["dnr_rate"] is not None:
+                a["w"] += c
+                a["wr"] += c * r["dnr_rate"]
+        dates = sorted(set(pos_by_date) | set(lb_by_date))
+        closes: dict[str, float] = {}
+        if dates:
+            try:
+                from data_sources.b3.cotahist.query_engine import \
+                    daily_closes
+                res = daily_closes([tk], dates[0])
+                closes = (res.get("symbols") or {}).get(tk) or {}
+            except Exception:
+                closes = {}
+        labels = list(dates)   # ISO labels — the client renders dd/mm
+        cotacao = [closes.get(d) for d in dates]
+        pm_series = [
+            (pos_by_date[d]["val"] / pos_by_date[d]["qty"])
+            if pos_by_date.get(d, {}).get("qty") else None
+            for d in dates
+        ]
+        contratos_series = [
+            lb_by_date[d]["contracts"] if d in lb_by_date else None
+            for d in dates
+        ]
+        taxa_series = [
+            (lb_by_date[d]["wr"] / lb_by_date[d]["w"] * 100.0)
+            if lb_by_date.get(d, {}).get("w") else None
+            for d in dates
+        ]
+        if len(dates) > 1:
+            note_taxa = ("Taxa % = DnrAvrgRate ponderada pelos contratos "
+                         "do dia (BTBLoanBalance — fonte "
+                         "b3-api-lending-balance).") if lb_rows else (
+                         "Sem BTBLoanBalance sincronizado — as séries "
+                         "Contratos e Taxa pedem a fonte "
+                         "'b3-api-lending-balance'.")
+            sec = chart_section(
+                "Empréstimos × Cotação — " + tk,
+                {
+                    "type": "line",
+                    "data": {"labels": labels, "datasets": [
+                        # Contratos — the LEFT axis (the image's gray
+                        # line with markers: the day's registered loans)
+                        {"label": "Contratos", "type": "line",
+                         "data": contratos_series,
+                         "borderColor": "#94a3b8", "pointRadius": 2,
+                         "borderWidth": 1.5, "tension": 0.15,
+                         "spanGaps": True, "yAxisID": "y", "order": 4},
+                        # Cotação — right axis R$ (the house's own
+                        # cotação line color)
+                        {"label": "Cotação", "type": "line",
+                         "data": cotacao,
+                         "borderColor": "#334155", "pointRadius": 0,
+                         "borderWidth": 2.5, "tension": 0.15,
+                         "spanGaps": True, "yAxisID": "y1", "order": 0},
+                        # PM — right axis R$ (the total's weighted
+                        # price: Σ Balance ÷ Σ StockBalance per pregão)
+                        {"label": "PM", "type": "line",
+                         "data": pm_series,
+                         "borderColor": "#ef4444", "pointRadius": 0,
+                         "borderWidth": 3.0, "tension": 0.15,
+                         "spanGaps": True, "yAxisID": "y1", "order": 1},
+                        # Taxa % a.a. — its own right axis (yellow,
+                        # dotted, as the image's)
+                        {"label": "Taxa %", "type": "line",
+                         "data": taxa_series,
+                         "borderColor": "#F1C232",
+                         "borderDash": [4, 3],
+                         "pointRadius": 0, "borderWidth": 1.5,
+                         "tension": 0.15, "spanGaps": True,
+                         "yAxisID": "y2", "order": 2},
+                    ]},
+                    "options": {"scales": {
+                        "y": {"beginAtZero": True, "position": "left",
+                              "title": {"display": True,
+                                        "text": "Contratos"}},
+                        "y1": {"position": "right",
+                               "grid": {"drawOnChartArea": False},
+                               "title": {"display": True, "text": "R$"}},
+                        "y2": {"position": "right",
+                               "grid": {"drawOnChartArea": False},
+                               "title": {"display": True,
+                                         "text": "% a.a."}},
+                    }},
+                },
+                description=(
+                    "O saldo de ações emprestadas como PREÇO MÉDIO da "
+                    "posição (PM — Σ Balance ÷ Σ StockBalance, eixo R$) "
+                    "com a cotação; CONTRATOS no eixo esquerdo e a "
+                    "TAXA média ponderada no eixo próprio. " + note_taxa
+                ),
+            )
+            sec["chart_height"] = 375
+            sections.append(sec)
+
+        # ── [1.0.0.9] THE CONTRACTS/TAXA TABLE — the loan_balances rows
+        #    (the user's old LoanBalance view: contratos, valor e taxas
+        #    por pregão/mercado)
+        if lb_rows:
+            lbrows: list[list[Any]] = []
+            for r in lb_rows:
+                lbrows.append([
+                    {"text": _iso2br(r["d"]),
+                     "tooltip": "O pregão do registro (RptDt)."},
+                    r["market"],
+                    r["name"],
+                    _fmt_num(r["contracts"], decimals=0)
+                    if r["contracts"] is not None else "—",
+                    _fmt_num(r["value"], decimals=0)
+                    if r["value"] is not None else "—",
+                    _fmt_num(r["dnr_rate"] * 100.0, decimals=2) + "%"
+                    if r["dnr_rate"] is not None else "—",
+                    _fmt_num(r["dnr_max"] * 100.0, decimals=2) + "%"
+                    if r["dnr_max"] is not None else "—",
+                    _fmt_num(r["tkr_rate"] * 100.0, decimals=2) + "%"
+                    if r["tkr_rate"] is not None else "—",
+                ])
+            sections.append(table_section(
+                "Empréstimos registrados (contratos e taxas)",
+                ["Pregão", "Mercado", "Empresa", "Contratos",
+                 "Qtd/valor (contratos)", "Taxa doador (méd.)",
+                 "Taxa doador (máx.)", "Taxa tomador (méd.)"],
+                lbrows, sortable=True,
+                note="Os contratos registrados no dia e as taxas "
+                     "doador/tomador — BTBLoanBalance, o 'Empréstimos "
+                     "registrados' do capítulo BDI (fonte "
+                     "b3-api-lending-balance)."))
         return {"ticker": tk, "status": "ok",
                 "sub": sub, "label": label, "rows": rows,
                 "session_br": session_br, "db_missing": False,

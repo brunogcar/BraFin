@@ -41,6 +41,33 @@ interest); the lending chapter also carries BTBLoanBalance (registered
 loans), Renewals and BTBTrade — the open-position table is the one
 synced here (the daily balance, the one the company pages read).
 
+[1.0.0.9] THE LENDING COMPLETION — the chapter's SECOND table joins the
+sync: BTBLoanBalance ("Empréstimos de ativos > Empréstimos registrados",
+18 cols — verified live 2026-12-17: QtyCtrctsDay, ValCtrctsDay, the
+DOADOR/TOMADOR rate triples DnrMinRate/DnrAvrgRate/DnrMaxRate +
+TkrMinRate/TkrAvrgRate/TkrMaxRate, BRLValue) lands as the
+loan_balances table in the SAME lending.db — the user's old project's
+own LoanBalance half ("there used to be taxa as well, usually in
+another db table — they used to be called LendingOpenPosition and
+LoanBalance, i guess you combined both"): the taxa and the day's
+contracts the 🤝 Empréstimos chart needs.
+
+[1.0.0.9] THE LEGACY CSV 401 — verified live 2026-12-17: the download
+step (/api/download/?token=…) of the 2-step CSV flow answers HTTP 401
+for a bare client (the token still issues; the download refuses). The
+BDI successors for the trades family (content-verified live against
+the legacy files' own column families): trades →
+ConsolidatedTradesEquities ("Resumo de ações > Negócios consolidados do
+pregão", 22 cols, PETR4 rows verified), after_hours →
+ConsolidatedTradesRVAfter ("…pregão não regular", 8 cols). Both ride
+as a RESCUE: the legacy CSV flow stays the primary (it may work again
+— instruments' file came back once); only a failed token/CSV attempt
+falls to the BDI ladder, through the same _upsert_table (per-date
+append semantics preserved — the rows carry RptDt). derivatives
+(DerivativesOpenPosition — an OPEN-INTEREST file) has no content-match
+BDI successor yet (the portal's OpenPositionsEquities/Analytical-
+Framework2 family needs its own round — see docs/webui/ROADMAP.md).
+
 Tables:
   InstrumentsConsolidated          → instruments (52 cols, ~169K rows) [RETIRED]
   TradeInformationConsolidated     → trades (15 cols, ~162K rows)
@@ -96,6 +123,12 @@ B3_TABLES = {
     },
     "trades": {
         "api_name":   "TradeInformationConsolidated",
+        # [1.0.0.9] THE BDI RESCUE — the legacy CSV download started
+        # answering HTTP 401 for a bare client (verified live
+        # 2026-12-17); the portal's ConsolidatedTradesEquities is the
+        # content successor (same column family, PETR4 rows verified).
+        # The CSV flow stays primary — only its failure falls here.
+        "bdi_table":  "ConsolidatedTradesEquities",
         "db_file":    "trades.db",
         "table":      "trades",
         "pk":         None,  # composite: TckrSymb + RptDt
@@ -104,6 +137,10 @@ B3_TABLES = {
     },
     "after_hours": {
         "api_name":   "TradeInformationConsolidatedAfterHours",
+        # [1.0.0.9] THE BDI RESCUE — ConsolidatedTradesRVAfter (the
+        # not-regular session's consolidated trades; 8 columns,
+        # content-verified live).
+        "bdi_table":  "ConsolidatedTradesRVAfter",
         "db_file":    "after_hours.db",
         "table":      "after_hours",
         "pk":         None,
@@ -148,6 +185,20 @@ B3_TABLES = {
         "table":      "lending_open_positions",
         "pk":         None,
         "description": "Securities lending open positions (BDI — Empréstimos de ativos): daily balances per ticker/company",
+        "indexes":    ["TckrSymb", "RptDt"],
+    },
+    # [1.0.0.9] THE LENDING COMPLETION — the chapter's second table:
+    # BTBLoanBalance ("Empréstimos registrados") — the day's CONTRACTS
+    # (QtyCtrctsDay) and the DOADOR/TOMADOR rate triples the 🤝 chart's
+    # Taxa series needs (the user's old LoanBalance half, restored).
+    # Same lending.db, its own per-date append table.
+    "lending_balance": {
+        "bdi_table":  "BTBLoanBalance",
+        "bdi_only":   True,
+        "db_file":    "lending.db",
+        "table":      "loan_balances",
+        "pk":         None,
+        "description": "Securities lending registered loans (BDI — Empréstimos de ativos): contracts, values and rates per ticker/day",
         "indexes":    ["TckrSymb", "RptDt"],
     },
 }

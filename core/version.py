@@ -1,9 +1,11 @@
-"""core/version.py — [1.0.0.8] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.9] THE ONE VERSION STAMP.
 
-[1.0.0.8] the BDI expansion — the export route (the paged→export
-ladder) + the lending/derivatives/registration sources, the dividends
-parallel+universe repair, the focus zero-observation honesty, the
-fresh-install first-load banner, and the MCP.md split from API.md.
+[1.0.0.9] the reviews round — the dividends identity fix (the ISIN
+class-ticker storage), the honest verdicts (the degraded proventos
+answer, the BDI malformed-200), the lending completion (BTBLoanBalance
++ the 🤝 Empréstimos company tab with the evolution chart), the CSV 401
+rescue (the BDI successors for trades/after-hours), and the MCP's own
+seventh tool (emprestimos).
 
 The 1.0.0.5→.6 external reviews both caught the drift: BRAFIN_VERSION
 lived as a second hard-coded copy in webui/services/public_api.py while
@@ -17,4 +19,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.8"
+__version__ = "1.0.0.9"

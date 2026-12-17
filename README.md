@@ -56,10 +56,13 @@ refactor must never silently change.
 - **Official sources for the data that matters.** The sync engines
   pull CVM DFP/ITR/FRE/FCA/CGVN/IPE/CAD/bridge, B3 cotahist/proventos/
   índices/opções, the BDI portal's instrument cadastros
-  (InstrumentsEquities · InstrumentsDerivatives · InstrumentRegistration)
-  and its securities-lending open positions (BTBLendingOpenPosition),
-  and BCB SGS/Focus from their **official public endpoints** — one
-  Sincronização page drives them all (29 fontes), and a preflight panel
+  (InstrumentsEquities · InstrumentsDerivatives · InstrumentRegistration),
+  its securities-lending chapter (BTBLendingOpenPosition · BTBLoanBalance
+  — positions, contracts and taxas, with the 🤝 Empréstimos tab and its
+  Cotação × PM × Contratos × Taxa chart) and the trades successors
+  (ConsolidatedTradesEquities/RVAfter — the legacy CSV download's 401
+  rescue), and BCB SGS/Focus from their **official public endpoints** — one
+  Sincronização page drives them all (30 fontes), and a preflight panel
   tells you exactly what's fresh, stale, or missing.
 - **A money engine, not a spreadsheet.** The carteira replays your
   transaction book deterministically: preço médio with fee splits and
@@ -130,7 +133,10 @@ exist, and they are exactly these:
    full instruments catalog (70,900 rows verified live) for fresh and
    existing installs alike — the stale-since-14/11 source ends. The
    ladder now also serves the derivatives registrations, the
-   fixed-income registry and the securities-lending open positions.
+   fixed-income registry and the securities-lending chapter (positions
+   + contracts/taxas), and — when the legacy CSV download refuses
+   (HTTP 401, verified live) — the trades/after-hours tables through
+   their BDI successors.
    On a fresh install with both routes down, the catalog is still
    composed locally from the synced cotahist (the rows are named
    `cotahist-compose` in the data — a degraded-but-working day one).
@@ -327,8 +333,8 @@ ruff check .                 # the lint truth gate — CI's exact verdict
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (**1194 passed / 2 skipped** — `python -m pytest -q` from
-the repo root on the 1.0.0.8 tree; the 2 skips are the environment-
+fresh clone (**1211 passed / 2 skipped** — `python -m pytest -q` from
+the repo root on the 1.0.0.9 tree; the 2 skips are the environment-
 dependent §16 pins — DB-gated reads that need real synced DBs). The
 suite is also
 **portable**: the path pins answer each platform's own truth (the

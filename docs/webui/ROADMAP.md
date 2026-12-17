@@ -225,6 +225,51 @@ Every entry answers the same three questions, always in this order:
 
 ## [dados] — data quality, sync, provenance, tests, CI
 
+### The BDI portal catalog (the future of the B3 data — enumerated live 2026-12-17)
+
+[1.0.0.9] THE SOURCE OF THE LIST — the user's question ("what other
+endpoints did you find there? … where did you get that, not from b3?"):
+the portal's own catalog endpoint answers it — `GET https://arquivos.
+b3.com.br/bdi/table/classifications`, the same JSON the portal's SPA
+loads to build its table tree (75 tables across 10 families, enumerated
+live on 2026-12-17; the paged/export routes the repo already rides came
+from the SPA's own bundle — GetTablePagedV2 and GetCompleteTable). The
+LEGACY names (TradeInformationConsolidated, DerivativesOpenPosition,
+TradeInformationConsolidatedAfterHours) are the old public download
+API's own file identifiers — verified live: its `/api/download/?token=`
+step now answers HTTP 401 to a bare client, which is why the trades
+family got its BDI rescue this round. Priorities, one per family:
+
+- [ ] **Derivatives open interest — the DerivativesOpenPosition successor** `[dados]` `[extra]`
+  - **Status (1.0.0.9)**: 🔕 OPEN — the legacy file still serves (the user's own check: "seems ok, for now"); its content (daily OPEN INTEREST) has no BDI content-match yet: the portal's `OpenPositionsEquities` ("Derivativos de bolsa > Posições em aberto") and `AnalyticalFramework2` (the Quadro Analítico) are the candidates — a columns-verified mapping round before any switch (the 1.0.0.9 trades rescue mapped ConsolidatedTradesEquities/RVAfter only after live column verification).
+  - **Where**: data_sources/b3/api/catalog.py (the bdi_table successor) + the Opções tab's reads.
+  - **What changes**: verify the open-position successor's columns against the legacy file's own family, register the rescue, then (if the legacy file dies the way instruments did) the flip.
+  - **Result**: the Opções tab keeps its OI series even after the legacy CSV endpoint retires for good.
+
+- [ ] **The lending chapter's remaining tables** `[dados]` `[extra]`
+  - **Status (1.0.0.9)**: 🔔 PARTIAL — BTBLendingOpenPosition (positions) and BTBLoanBalance (contracts + taxas) ship; `BTBTrade` (the day's lending TRADES, D-0) and `Renewals` (contract renewals) are the chapter's other two tables, unbuilt.
+  - **Where**: lending.db (the same domain) + the 🤝 Empréstimos tab (a per-trade table once BTBTrade lands).
+  - **What changes**: two more BDI-only sources (the same paged→export ladder), the trades/renewals tables, and the tab's own per-trade read.
+  - **Result**: the whole lending chapter local — position, contract, rate, trade, renewal.
+
+- [ ] **The B3 indices and macro tables** `[dados]`
+  - **Status (1.0.0.9)**: 🔕 OPEN — the portal carries `INDEXES` (Evolução dos índices), `EconomicIndicators` (Indicadores econômicos), `HistoricalExchange` (taxas de câmbio — Resolução 120), `Previa`/`PreviaQuadrimestral` (carteiras teóricas), `SharesInvesVolum` (participação dos investidores) and `AverageChart` (médias diárias — volume em um ano).
+  - **Where**: the families the repo already owns from OTHER sources (índices from cotahist, macro from SGS/Focus) — a consolidation decision, not a gap.
+  - **What changes**: per-table decisions — is the BDI read better than the current source (fresher, wider, one door)? `PreviaQuadrimestral` (índice composition per quadrimester) has NO current source at all — the natural first pick.
+  - **Result**: fewer forked sources where BDI already answers, plus the composition reads nobody serves today.
+
+- [ ] **The equities/derivatives trades families (tick-by-tick and after)** `[dados]`
+  - **Status (1.0.0.9)**: 🔕 OPEN — `ConsolidatedTradesEquities`/`ConsolidatedTradesRVAfter` (rescue-mapped this round) and `ConsolidatedTradesDerivatives`/`ConsolidatedTradesDerivativesAfter` exist; `TickByTickVariableIncome`/`TickByTickDerivatives` (negócio-a-negócio, D-0, 15-minute cadence) are the portal's own high-frequency tier.
+  - **Where**: a future tick store (NOT the current trades.db — the per-tick volume is a different scale).
+  - **What changes**: nothing yet, by design — the consolidated families cover the WebUI's reads; tick data is its own storage round.
+  - **Result**: named, priced (a decision, not a mystery) — the roadmap's own rule.
+
+- [ ] **The fixed-income + OTC + custody families** `[dados]`
+  - **Status (1.0.0.9)**: 🔕 OPEN — the portal also carries: Renda fixa `Register`/`ConsolidatedRecords`/`Stock`/`DebenturesBusiness`/`Repodebenture`/`RepurchaseDealings`/`SaleOff`/`TDA`/`DIover`; COE `COEInventory`/`COERegistration`; Derivativos de balcão `EletronicTerm`/`FlexibleOptions`/`OTCInventoryCCP`/`OTCInventoryWCCP`/`OTCRegistrationCCP`/`OTCRegistrationWCCP`/`SwapFlex`; Clearing e depositária `Custody`/`FugibleCustody`/`DeadlineDepositSecurities`/`ProventionCreditVariable`; Resumo `DailyAverageDerivatives2`/`DerivativesMtM`/`DerivativesOperation2`/`AverageChart`/`DailyAverageStocks`/`ForwardMarket`/`IOPV`/`MarginScenarios`/`NegotiStrategi`/`StocksOperationSummary`; Maiores oscilações (the biggest highs/lows families); Indicadores e informativos (coffee lots + the exchange-rate history above).
+  - **Where**: the repo's own scope decision — the fixed-income REGISTRY already landed (InstrumentRegistration, 1.0.0.8); the rest is new-surface territory (a renda fixa tab, an OTC tab…).
+  - **What changes**: nothing until the user asks for a surface that needs one (the repo's own rule: no source without a consumer).
+  - **Result**: the full menu, enumerated — every future "is there any available related to X?" answers from this list.
+
 ### The SGS OData family (BCB Comunicado Nº 46.468)
 
 - [ ] **SGS OData cutover: retire the BCData fallback** `[dados]`

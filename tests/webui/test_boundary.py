@@ -130,7 +130,8 @@ INVENTORY: dict[str, set[str]] = {
     # ProventosService's own ddm/b3 dividends catalogs — the offline +
     # shared rework of the restored pair).
     "data_sources.b3.cotahist.derivatives_query": {"webui.services.options"},
-    "data_sources.b3.cotahist.query_engine": {"webui.services.home",
+    "data_sources.b3.cotahist.query_engine": {"webui.services.extra",
+                                                  "webui.services.home",
                                               "webui.services.correlacao",
                                               "webui.services.indexes",
                                               "webui.services.options",

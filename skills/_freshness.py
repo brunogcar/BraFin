@@ -163,7 +163,11 @@ def get_freshness() -> dict[str, str]:
                             ("derivatives", "b3-api-derivatives"),
                             ("instruments_derivatives", "b3-api-instruments-derivatives"),
                             ("instrument_registration", "b3-api-instrument-registration"),
-                            ("lending", "b3-api-lending")):
+                            ("lending", "b3-api-lending"),
+                            # [1.0.0.9] the lending chapter's second
+                            # table (BTBLoanBalance) — the freshness row
+                            # for the b3-api-lending-balance source.
+                            ("lending_balance", "b3-api-lending-balance")):
             try:
                 result[_key] = _check_db_freshness(_b3_api_db(_tbl))
             except Exception:
@@ -173,7 +177,8 @@ def get_freshness() -> dict[str, str]:
                      "b3-api-after-hours", "b3-api-derivatives",
                      "b3-api-instruments-derivatives",
                      "b3-api-instrument-registration",
-                     "b3-api-lending"):
+                     "b3-api-lending",
+                     "b3-api-lending-balance"):
             result.setdefault(_key, "")
 
     # b3-index — the IBOV/SMLL constituents db (the Painel's Top 10

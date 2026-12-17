@@ -29,7 +29,10 @@ def test_every_registry_entry_dispatches_with_its_own_kwargs():
     and the kwargs the dispatcher would splat actually BIND to the
     function's signature (no engine executes — the bind is the type
     check)."""
-    assert len(_SYNC_REGISTRY) >= 20   # the known surface (29 at 1.0.0.8)
+    # [1.0.0.9] the EXACT count (deepseek P3-5 — the old >= 20 let an
+    # unrelated entry drop without failing): 30 sources, the
+    # 1.0.0.9 lending_balance included.
+    assert len(_SYNC_REGISTRY) == 30, sorted(_SYNC_REGISTRY)
     for source, entry in sorted(_SYNC_REGISTRY.items()):
         module_path, fn_name, kwargs_fn = entry
         mod = importlib.import_module(module_path)          # imports clean
@@ -57,7 +60,8 @@ def test_the_b3_family_dispatches_the_exact_tables():
                            ("b3-api-derivatives", "derivatives"),
                            ("b3-api-instruments-derivatives", "instruments_derivatives"),
                            ("b3-api-instrument-registration", "instrument_registration"),
-                           ("b3-api-lending", "lending")):
+                           ("b3-api-lending", "lending"),
+                           ("b3-api-lending-balance", "lending_balance")):
         entry = _SYNC_REGISTRY.get(source)
         assert entry, source
         _, _, kwargs_fn = entry
@@ -67,21 +71,20 @@ def test_the_b3_family_dispatches_the_exact_tables():
 
 
 def test_every_registry_key_rides_the_sync_page_table():
-    """[1.0.0.7] The coverage pin — the Sync page's status table is the
-    freshness walk UNIONED with the registry (webui/routes/sync.py's
-    [1.0.0.6] arm). Every registry key must appear in one of the two:
-    the freshness dict (probed) or the union append (the registry
-    itself) — the table is built from both, so the invariant is
-    tautological ONLY while both sides stay wired: this pin dies the
-    day a registry key's row vanishes from either side."""
-    from skills._freshness import get_freshness
+    """[1.0.0.7 → 1.0.0.9 openai P3 #8] THE COVERAGE PIN, AGAINST THE
+    REAL ROWS: the old pin built the table's key set as
+    fresh ∪ registry and asked whether the registry was a subset —
+    true by construction, forever (it could never catch a regression
+    in _status_rows itself). The pin now drives the route's OWN row
+    builder and asserts every registry key appears in the ACTUAL
+    served rows — a dropped row, a broken union arm, a renamed key
+    all die HERE."""
+    from webui.routes.sync import _status_rows
     from webui.services.sync import syncable_sources
-    fresh_keys = set(get_freshness().keys())
+    rows = _status_rows()
+    served = {r["source"] for r in rows}
     registry_keys = set(syncable_sources())
-    # the union is the table's own key set (routes/sync.py builds rows
-    # from fresh ∪ registry — the pin mirrors the construction)
-    table_keys = fresh_keys | registry_keys
-    missing = registry_keys - table_keys
+    missing = registry_keys - served
     assert not missing, (
         f"registry keys with no status row: {sorted(missing)} — a "
         f"source the Sync page can trigger but never shows")
