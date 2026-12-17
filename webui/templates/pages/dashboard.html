@@ -20,6 +20,30 @@
        doors keep working (the delegated handler answers them). #}
   </div>
 
+  {# [1.0.0.8] THE FIRST-LOAD BANNER — the user's ask: "on fresh install
+     make webui display that its first loading, so its downloading db,
+     etc and will take a while to be ready loading". Rendered ONLY when
+     none of the four family roots' core DBs exists (routes/pages.py's
+     first_load flag). The "Sincronizar tudo agora" button rides the
+     SAME .sync-all-btn delegated handler the Sync page's own button
+     owns (initSyncButtons — POST /api/webui/sync/all);
+     initFirstLoadBanner (30-ticker-tools.js) auto-starts the sync
+     ONCE per install (localStorage) and updates the status span. #}
+  {% if first_load %}
+  <div class="first-load-banner" id="first-load-banner" role="status">
+    <div class="first-load-title">🚀 Primeiro carregamento — as bases de dados estão sendo baixadas</div>
+    <p class="first-load-text">Esta é uma instalação nova: nenhuma base local ainda. A primeira sincronização
+       baixa as fontes CVM · B3 · BCB · DDM (algumas levam minutos — proventos e fundamentos são as maiores).
+       O painel e as páginas de empresa vão preenchendo conforme cada base termina; a caixa
+       <strong>Fontes de dados</strong> abaixo mostra o progresso de cada fonte.
+       <span id="first-load-status" class="first-load-status"></span></p>
+    <div class="first-load-actions">
+      <button type="button" id="first-load-sync" class="sync-btn sync-all-btn">Sincronizar tudo agora</button>
+      <button type="button" id="first-load-dismiss" class="cart-btn ghost">Dispensar</button>
+    </div>
+  </div>
+  {% endif %}
+
   {# [v1.19] THE LANDING REDESIGN — the sync table that used to open this
      page is GONE (the full panel lives on the Sincronização page; a
      compact collapsed box now sits at the VERY BOTTOM), and so are the

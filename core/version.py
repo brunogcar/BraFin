@@ -1,4 +1,9 @@
-"""core/version.py — [1.0.0.7] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.8] THE ONE VERSION STAMP.
+
+[1.0.0.8] the BDI expansion — the export route (the paged→export
+ladder) + the lending/derivatives/registration sources, the dividends
+parallel+universe repair, the focus zero-observation honesty, the
+fresh-install first-load banner, and the MCP.md split from API.md.
 
 The 1.0.0.5→.6 external reviews both caught the drift: BRAFIN_VERSION
 lived as a second hard-coded copy in webui/services/public_api.py while
@@ -12,4 +17,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.7"
+__version__ = "1.0.0.8"

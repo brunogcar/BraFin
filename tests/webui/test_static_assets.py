@@ -32,27 +32,25 @@ TAB_PARTIALS = [
 # ── the cache-bust pins (the ?v= contract) ──────────────────────────────────
 
 def test_css_and_asset_versions():
-    """The live cache-bust versions ride base.html — [1.0.0.6] the
-    round bumped JS v=197 (the 3×3 default round: the 📊 Indicadores
-    macro widget — the minimal first run's ONE alert widget — seeds
-    large · 3 row units, and 80-settings-boot.js's own widthFor/
-    heightFor own the ⚙️ box's twin of that default; CSS stays v=192,
-    nothing style-side changed)."""
-    assert "00-bootstrap.js?v=197" in _BASE
-    assert "app.css?v=192" in _BASE
+    """The live cache-bust versions ride base.html — [1.0.0.8] the
+    round bumped BOTH: JS v=198 (the 🤝 Empréstimos source renderer +
+    the first-load banner's boot, both in 30-ticker-tools.js) and CSS
+    v=193 (the banner's own amber card)."""
+    assert "00-bootstrap.js?v=198" in _BASE
+    assert "app.css?v=193" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot"):
-        assert f"{name}.js?v=197" in _BASE
+        assert f"{name}.js?v=198" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=192" in base
-    assert "00-bootstrap.js?v=197" in base
+    assert "app.css?v=193" in base
+    assert "00-bootstrap.js?v=198" in base
     # the stale versions never ride a live tag
-    assert "app.css?v=191\"" not in base
-    assert "00-bootstrap.js?v=196\"" not in base
+    assert "app.css?v=192\"" not in base
+    assert "00-bootstrap.js?v=197\"" not in base
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -350,3 +348,62 @@ class TestTheTenLineWidget:
         assert "1,0–10,0 linhas em passos de 0,5" in js80
         assert "1,0–9,0" not in js80
         assert "1,0–9,0" not in self._js50()
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [1.0.0.8] THE TWO FEATURES' OWN SOURCE PINS — the 🤝 Empréstimos
+# subtab (the lending renderer's presence) and the 🚀 first-load
+# banner (the id the JS boots on). The same style the cut round's
+# pins ride: the exact shipped lines, so a regression fails HERE
+# first.
+# ═════════════════════════════════════════════════════════════════════════════
+
+class TestTheLendingAndFirstLoadFrontend:
+    """The lending sub's renderer vocabulary (label · name · the gate)
+    and the first-load banner's boot (the id, the auto-start key, the
+    once-guard) — pinned on the shipped source."""
+
+    @staticmethod
+    def _js30() -> str:
+        return (REPO / "webui" / "static" / "js" / "modules"
+                / "30-ticker-tools.js").read_text(encoding="utf-8")
+
+    def test_the_lending_renderer_vocabulary(self):
+        js30 = self._js30()
+        # the pill label + the empty-state name the source answers
+        assert "lending: '🤝 Empréstimos'" in js30
+        assert ("lending: 'empréstimo de ativos (securities "
+                "lending)'") in js30
+        # the dispatch gate routes the lending sub through the
+        # source-DB renderer
+        assert ("data.sub === 'termo' || data.sub === 'after_hours' ||\n"
+                "      data.sub === 'lending'") in js30
+        assert "var isLend = data.sub === 'lending';" in js30
+        # the lending column family (Qtd/Preço/Saldo sortable — 5/6/7)
+        assert "'Qtd (ações)', 'Preço médio', 'Saldo (R$)'" in js30
+        assert "isLend ? [5, 6, 7]" in js30
+
+    def test_the_first_load_banner_boot(self):
+        js30 = self._js30()
+        assert "function initFirstLoadBanner()" in js30
+        assert "initFirstLoadBanner();" in js30
+        # the auto-start ONCE key + the 1.5s beat + the status line
+        assert "'brafin.firstRunStarted'" in js30
+        assert "}, 1500);" in js30
+        assert ("'Sincronização iniciada — acompanhe na caixa "
+                "abaixo.'") in js30
+        # the dashboard template carries the banner's own ids
+        dash = (TPL / "pages" / "dashboard.html").read_text(
+            encoding="utf-8")
+        assert 'id="first-load-banner"' in dash
+        assert 'id="first-load-sync"' in dash
+        assert 'id="first-load-dismiss"' in dash
+        assert 'id="first-load-status"' in dash
+        assert "first_load" in dash
+        # the sync button rides the SAME delegated handler class the
+        # Sync page's own button owns (initSyncButtons)
+        assert 'class="sync-btn sync-all-btn"' in dash
+        # the banner's own amber card
+        css = _CSS
+        assert ".first-load-banner {" in css
+        assert "border-left: 3px solid var(--color-warning);" in css

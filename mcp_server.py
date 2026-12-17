@@ -348,13 +348,15 @@ def _tty_banner() -> None:
     """The human-at-the-prompt hello — STDERR only (stdout is the
     JSON-RPC channel, sacred even here), and TTY-only by the same
     call: a piped stdin (every real MCP client) never sees it."""
+    # [1.0.0.8] the door's own doc — the MCP chapter split from
+    # API.md (the user's ask) now lives at docs/webui/MCP.md.
     print(
         "BraFin MCP — servidor stdio: aguardando JSON-RPC no stdin.\n"
         "  nada responde até chegar uma linha (é o protocolo, não um\n"
         "  travamento); Ctrl+C para sair.\n"
         "  --list-tools   lista as ferramentas (stdout) e sai\n"
         "  o uso normal é um CLIENTE MCP registrar este arquivo\n"
-        "    (Claude / LM Studio / o agent-pai — docs/webui/API.md)",
+        "    (Claude / LM Studio / o agent-pai — docs/webui/MCP.md)",
         file=sys.stderr, flush=True,
     )
 
@@ -365,8 +367,10 @@ def _print_tools() -> None:
     `tools/list` answers, flattened for a terminal)."""
     for t in _TOOLS:
         print(f"{t['name']:<27} {t['description']}")
+    # [1.0.0.8] the door's own doc — the MCP chapter split from
+    # API.md now lives at docs/webui/MCP.md.
     print(f"({len(_TOOLS)} tools · schema completa: tools/list no "
-          "protocolo — docs/webui/API.md)")
+          "protocolo — docs/webui/MCP.md)")
 
 
 def main(argv: list[str] | None = None) -> None:

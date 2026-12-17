@@ -135,7 +135,7 @@ def _db_inventory() -> list[dict[str, Any]]:
                      "subscriptions", "sync_state"],
              rows_table="cash_dividends"),
         dict(domain="b3", file="instruments.db", source="b3-api-instruments",
-             label="B3 API — instrumentos",
+             label="B3 API — instrumentos (ações · derivativos · renda fixa)",
              tables=["instruments", "sync_state"],
              rows_table="instruments"),
         dict(domain="b3", file="trades.db", source="b3-api-trades",
@@ -149,6 +149,10 @@ def _db_inventory() -> list[dict[str, Any]]:
              label="B3 API — derivativos (posições em aberto)",
              tables=["derivatives", "sync_state"],
              rows_table="derivatives"),
+        dict(domain="b3", file="lending.db", source="b3-api-lending",
+             label="B3 API — empréstimos de ativos",
+             tables=["lending_open_positions", "sync_state"],
+             rows_table="lending_open_positions"),
         dict(domain="b3", file="index.db", source="b3-index",
              label="Índices B3",
              tables=["index_catalog", "index_constituents", "sync_state"],
@@ -264,7 +268,10 @@ class PreflightService:
                 for tbl in spec["tables"]:
                     if tbl not in names and tbl != "sync_state":
                         missing_main.append(tbl)
-                if "sync_state" not in names:
+                if "sync_state" not in names and "sync_state" in spec["tables"]:
+                    # [1.0.0.8] the note only for the DBs whose spec OWNS a
+                    # sync_state (bridge's freshness reads sync_log — its
+                    # "sem sync_state" note was noise)
                     parts.append("sem sync_state")
                 mode = conn.execute("PRAGMA journal_mode").fetchone()
                 wal = (mode[0] if mode else "").lower()

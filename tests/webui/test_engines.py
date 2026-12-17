@@ -401,11 +401,21 @@ class TestBdrxSeed:
         assert tks == ["AAPL34", "MSFT34"]      # upper + deduped + sorted
 
     def test_sync_all_unions_the_bdrx_universe(self, tmp_path, monkeypatch):
+        """[1.0.0.8] The BDRX union + the ROOT execution universe: the
+        BDRX constituents join the targets as before, but the EXECUTION
+        now normalizes to the issuing root (the proventos API answers
+        per ROOT — PETR serves PETR3/PETR4/PETR11 at once), so AAPL34
+        and PETR4 each fetch as their root exactly once (the [1.0.0.8]
+        bulk repair; see tests/data_sources/b3/api/test_dividends_bulk.py
+        for the full pin family)."""
         import data_sources.b3.dividends.sync_engine as se
         monkeypatch.setattr(se, "_tracked_tickers", lambda: ["PETR4"])
         monkeypatch.setattr(se, "_acoes_tickers", lambda: [])
         monkeypatch.setattr(se, "_bdrx_tickers",
                             lambda: ["AAPL34", "PETR4"])
+        # hermetic catalog read (a machine with instruments.db would
+        # otherwise union the whole market into the pin)
+        monkeypatch.setattr(se, "_catalog_roots", lambda: [])
         called: list[str] = []
 
         def _fake_sync(ticker="", force=False, trace_id=""):
@@ -415,5 +425,6 @@ class TestBdrxSeed:
         monkeypatch.setattr(se, "sync", _fake_sync)
         res = se.sync_all(force=True)
         assert res["status"] == "ok"
-        assert sorted(set(called)) == ["AAPL34", "PETR4"]
-        assert called.count("PETR4") == 1
+        assert sorted(set(called)) == ["AAPL", "PETR"]
+        assert called.count("PETR") == 1
+        assert res["catalog_unavailable"] is True

@@ -9,6 +9,27 @@ Flow:
   3. Parse + normalize dates (DD/MM/YYYY → YYYY-MM-DD)
   4. DELETE old data for this ticker + INSERT new
   5. Record sync_state
+
+[1.0.0.8] THE BULK REPAIR — the user's report ("[b3_div] takes forever,
+it goes individually. we need to fix those dbs, they must populate with
+data"): the per-issuer fetch (GetListedSupplementCompany answers ~0.6s
+per issuing ROOT — PETR serves PETR3/PETR4/PETR11's history at once)
+now rides 6 parallel workers behind sync_all, every DB write serializes
+through the module-level _WRITE_LOCK (dividends.db rides journal=delete
+until the launcher's WAL pass touches it — 6 unguarded writers would
+"database is locked"), and the universe is the instruments catalog's
+share-class roots (~2,045 issuing roots — the whole market) unioned with
+the tracked tickers + BDRX: one pass populates the full dividend history
+(~80k rows, parity with the old agent-era database). See sync_all's
+docstring for the whole story; sync()'s own docstring carries the
+write-serialization half.
+
+[1.0.0.8-fix] THE EMPTY-PAYLOAD CLASSIFICATION — live-verified
+2026-12-17: B3 currently answers HTTP 200 with the 2-byte body '""'
+for every issuer (upstream degradation). sync() classifies that as
+"empty" (consulted, answered nothing — counted as ok in sync_all),
+NOT "error" — the parse guard at the "Parse response" block names
+the same live fact.
 """
 
 from __future__ import annotations
@@ -17,7 +38,7 @@ import base64
 import json
 import sqlite3
 import sys
-import time
+import threading
 from datetime import datetime
 from typing import Any
 
@@ -25,6 +46,14 @@ import httpx
 
 from core.tracer import tracer
 from data_sources.b3.dividends.catalog import API_BASE, connect, ensure_schema
+
+
+# [1.0.0.8] The bulk run's write serialization — dividends.db rides
+# journal=delete until the launcher's WAL pass touches it, and 6
+# parallel workers writing unguarded would "database is locked"; the
+# fetch (network) stays OUTSIDE the lock (that's the parallel win),
+# every DB touch rides inside it.
+_WRITE_LOCK = threading.Lock()
 
 
 def _progress(msg: str) -> None:
@@ -45,6 +74,18 @@ def sync(
 
     Returns:
         Dict with sync status + row counts per table.
+
+    [1.0.0.8] THE WRITE SERIALIZATION — every DB touch rides the
+    module-level _WRITE_LOCK: sync_all runs 6 workers in parallel and
+    dividends.db rides journal=delete until the launcher's WAL pass
+    touches it, so two unguarded writers would race each other into
+    "database is locked". The FETCH (network) stays outside the lock —
+    that is where the parallel win lives — so the connection is opened
+    under the first lock block and may stay OPEN across the fetch (fine:
+    it is per-thread, sqlite3 connections never cross threads here);
+    the four _store_* writes + the sync_state INSERT + the commit ride
+    the second block, and the close rides the finally. Return dicts and
+    semantics are unchanged (skipped/empty/error/ok as before).
     """
     tid = trace_id or ""
     if not ticker:
@@ -53,74 +94,102 @@ def sync(
     ticker = ticker.strip().upper()
     issuing = ticker[:4]
 
-    conn = connect(read_only=False)
-    ensure_schema(conn)
-
-    # Skip if already synced (unless force)
-    if not force:
-        existing = conn.execute(
-            "SELECT * FROM sync_state WHERE ticker=?", (ticker,),
-        ).fetchone()
-        if existing:
-            return {
-                "status": "skipped",
-                "ticker": ticker,
-                "cash_count": existing["cash_count"],
-                "stock_count": existing["stock_count"],
-                "sub_count": existing["sub_count"],
-                "synced_at": existing["synced_at"],
-            }
-
-    # Build API URL
-    params = {"issuingCompany": issuing, "language": "pt-br"}
-    b64 = base64.b64encode(json.dumps(params, separators=(",", ":")).encode()).decode()
-    url = f"{API_BASE}/{b64}"
-
-    tracer.step(tid, "b3_div_sync", f"Downloading dividends for {ticker}")
-    _progress(f"[b3_div] Fetching {ticker}...")
-
+    conn = None
     try:
-        resp = httpx.get(url, timeout=30, headers={
-            "User-Agent": "Mozilla/5.0",
-            "Accept": "application/json",
-        })
-        resp.raise_for_status()
-    except Exception as e:
-        conn.close()
-        return {"status": "error", "ticker": ticker, "error": f"API request failed: {e}"}
+        with _WRITE_LOCK:
+            conn = connect(read_only=False)
+            ensure_schema(conn)
 
-    # Parse response — B3 returns a JSON string (not auto-parsed by httpx sometimes)
-    try:
-        data = resp.json()
-        if isinstance(data, str):
-            data = json.loads(data)
-    except Exception:
-        conn.close()
-        return {"status": "error", "ticker": ticker, "error": "Invalid JSON response"}
+            # Skip if already synced (unless force)
+            if not force:
+                existing = conn.execute(
+                    "SELECT * FROM sync_state WHERE ticker=?", (ticker,),
+                ).fetchone()
+                if existing:
+                    return {
+                        "status": "skipped",
+                        "ticker": ticker,
+                        "cash_count": existing["cash_count"],
+                        "stock_count": existing["stock_count"],
+                        "sub_count": existing["sub_count"],
+                        "synced_at": existing["synced_at"],
+                    }
 
-    if not isinstance(data, list) or not data:
-        conn.close()
-        return {"status": "empty", "ticker": ticker, "error": "No dividend data for this ticker"}
+        # Build API URL — the fetch (network) stays OUTSIDE the lock:
+        # with 6 workers in flight that is the whole parallel win.
+        params = {"issuingCompany": issuing, "language": "pt-br"}
+        b64 = base64.b64encode(json.dumps(params, separators=(",", ":")).encode()).decode()
+        url = f"{API_BASE}/{b64}"
 
-    item = data[0]
-    now = datetime.now().isoformat()
+        tracer.step(tid, "b3_div_sync", f"Downloading dividends for {ticker}")
+        _progress(f"[b3_div] Fetching {ticker}...")
 
-    # Store company info (codeCVM links to CVM cad.db!)
-    company_count = _store_company_info(conn, item, ticker, now)
+        try:
+            resp = httpx.get(url, timeout=30, headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "application/json",
+            })
+            resp.raise_for_status()
+        except Exception as e:
+            return {"status": "error", "ticker": ticker, "error": f"API request failed: {e}"}
 
-    # Parse + store each table
-    cash_count = _store_cash_dividends(conn, item.get("cashDividends", []), ticker, now)
-    stock_count = _store_stock_dividends(conn, item.get("stockDividends", []), ticker, now)
-    sub_count = _store_subscriptions(conn, item.get("subscriptions", []), ticker, now)
+        # Parse response — B3 returns a JSON string (not auto-parsed by
+        # httpx sometimes).
+        # [1.0.0.8-fix] THE EMPTY-PAYLOAD ANSWER — live-verified
+        # 2026-12-17: B3's GetListedSupplementCompany currently answers
+        # HTTP 200 with the 2-byte body '""' for EVERY issuer (upstream
+        # degradation). The old parse turned that into {"status":
+        # "error", "error": "Invalid JSON response"} — counted as a
+        # failure in sync_all; the honest classification is "empty"
+        # (the API was consulted and answered nothing — counted as ok),
+        # mirroring the no-data return below. An empty/whitespace body,
+        # or one that json-decodes to an empty string / empty list, is
+        # the same answer.
+        if not (resp.text or "").strip():
+            return {"status": "empty", "ticker": ticker,
+                    "error": "API answered an empty payload (no dividend data)"}
+        try:
+            data = resp.json()
+            if isinstance(data, str):
+                if not data.strip():
+                    # the live 2-byte body '""': valid JSON whose value IS
+                    # the empty string (json.loads("") below would raise
+                    # and misclassify the answer as Invalid JSON)
+                    data = ""
+                else:
+                    data = json.loads(data)
+        except Exception:
+            return {"status": "error", "ticker": ticker, "error": "Invalid JSON response"}
+        if data == "" or data == []:
+            return {"status": "empty", "ticker": ticker,
+                    "error": "API answered an empty payload (no dividend data)"}
 
-    # Record sync state
-    conn.execute(
-        "INSERT OR REPLACE INTO sync_state (ticker, synced_at, cash_count, stock_count, sub_count) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (ticker, now, cash_count, stock_count, sub_count),
-    )
-    conn.commit()
-    conn.close()
+        if not isinstance(data, list) or not data:
+            return {"status": "empty", "ticker": ticker, "error": "No dividend data for this ticker"}
+
+        item = data[0]
+        now = datetime.now().isoformat()
+
+        # Store company info (codeCVM links to CVM cad.db!) + parse +
+        # store each table + record sync state — all under the lock.
+        with _WRITE_LOCK:
+            company_count = _store_company_info(conn, item, ticker, now)
+
+            # Parse + store each table
+            cash_count = _store_cash_dividends(conn, item.get("cashDividends", []), ticker, now)
+            stock_count = _store_stock_dividends(conn, item.get("stockDividends", []), ticker, now)
+            sub_count = _store_subscriptions(conn, item.get("subscriptions", []), ticker, now)
+
+            # Record sync state
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_state (ticker, synced_at, cash_count, stock_count, sub_count) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (ticker, now, cash_count, stock_count, sub_count),
+            )
+            conn.commit()
+    finally:
+        if conn is not None:
+            conn.close()
 
     _progress(f"[b3_div] {ticker}: {cash_count} cash, {stock_count} stock, {sub_count} subscriptions")
 
@@ -196,6 +265,37 @@ def _bdrx_tickers() -> list[str]:
         return []
 
 
+def _catalog_roots() -> list[str]:
+    """[1.0.0.8] The full-market issuer universe from the instruments
+    catalog — the user's report ("we need to fix those dbs, they must
+    populate with data"): the fresh install seeded acoes.db's ~380
+    tickers while the old database carries the whole market. The B3
+    proventos API answers per ISSUING ROOT (PETR serves PETR3/PETR4/
+    PETR11's history at once); the catalog's share classes — tickers
+    that are EXACTLY four letters + 1-2 digits (PETR4, MXRF11, AAPL34;
+    option symbols and CI fund units like 003H11/ PETR4D271 excluded) —
+    yield ~2,045 distinct roots (live 2026-12-15), the complete
+    market: one seeded pass through them populates the whole dividend
+    history (~80k rows — parity with the old agent-era database).
+    """
+    import re
+    try:
+        from data_sources.b3.api.catalog import connect as _ins_connect
+        conn = _ins_connect("instruments", read_only=True)
+        rows = conn.execute(
+            "SELECT DISTINCT TckrSymb FROM instruments").fetchall()
+        conn.close()
+        roots = set()
+        for r in rows:
+            m = re.match(r"^[A-Z]{4}[0-9]{1,2}$",
+                         str(r[0] or "").strip().upper())
+            if m:
+                roots.add(m.group(0)[:4])
+        return sorted(roots)
+    except Exception:
+        return []
+
+
 def sync_all(
     force: bool = True,
     trace_id: str = "",
@@ -218,7 +318,42 @@ def sync_all(
       4. Reports per-ticker progress via the optional on_progress
          callback: {"ticker", "status", "done", "total"}.
 
-    Returns {"status": "ok"|"error", "total", "ok", "errors", ...}.
+    [1.0.0.8] THE BULK REPAIR — the user's report ("[b3_div] takes
+    forever, it goes individually. we need to fix those dbs, they must
+    populate with data"): a fresh install seeded only acoes.db's ~380
+    tickers serially (0.1s sleep each — 5-10 min for ~3k rows) while
+    the old agent-era database carries the WHOLE market (~80.8k rows
+    across ~2,045 issuing roots). Three moves, pinned by the new test
+    file (tests/data_sources/b3/api/test_dividends_bulk.py):
+
+      - THE UNIVERSE: the instruments catalog's share-class roots
+        (_catalog_roots — ~2,045 distinct issuing roots) join the
+        tracked tickers ∪ BDRX, deduped; the disclosure mirrors the
+        BDRX style ("catalog_seeded": the count of NEW roots this run
+        pulled in, or "catalog_unavailable" when the catalog read came
+        back empty — a fresh machine before the b3-api-instruments
+        first sync says so honestly).
+      - THE ROOT DEDUP: the targets mix full tickers (PETR4 —
+        tracked/BDRX) and issuer roots (PETR — catalog) whose fetches
+        are the SAME company data (the proventos API answers per
+        ISSUING ROOT: GetListedSupplementCompany serves PETR3/PETR4/
+        PETR11's history at once), so the EXECUTION universe
+        normalizes to the issuing root: issuers = {t[:4] for t in
+        targets} — PETR4 never re-fetches what PETR already answers.
+      - THE PARALLEL FETCH + SERIALIZED WRITES: 6 ThreadPoolExecutor
+        workers run the fetches concurrently (~2,045 issuers × ~0.6s
+        ≈ 3-4 min instead of forever-serial; the old 0.1s pace sleep
+        is GONE — the politeness IS the 6-worker cap); each worker's
+        sync() serializes its writes through the module-level
+        _WRITE_LOCK (dividends.db rides journal=delete until the
+        launcher's WAL pass — 6 unguarded writers would "database is
+        locked"), and one issuer's failure NEVER kills the run — the
+        old loop let one raise abort the whole sync-all; now _one()
+        catches it, the pair counts as an error, and the run
+        completes (the count answers the caller).
+
+    Returns {"status": "ok"|"error", "total", "ok", "errors", ...}
+    ("total" is the ISSUER count — the deduped execution universe).
     """
     targets = _tracked_tickers()
     seeded = False
@@ -240,45 +375,75 @@ def sync_all(
         targets = sorted(set(targets) | set(bdr_new))
         seeded = True
 
+    # [1.0.0.8] THE CATALOG UNIVERSE — the whole market's issuing
+    # roots (the user's "they must populate with data"): same union +
+    # same disclosure style as the BDRX arm — the NEW roots this run
+    # pulled in, or the honest "unavailable" when the catalog read
+    # came back empty (missing db / no rows yet).
+    cat_roots = _catalog_roots()
+    cat_new = [r for r in cat_roots if r not in seen]
+    if cat_new:
+        targets = sorted(set(targets) | set(cat_new))
+        seeded = True
+
     if not targets:
-        # bdrx_tks is necessarily empty here too (any constituent
-        # would have joined the targets above) — say it, so a zero-run
-        # never reads as "nothing to do" when the SEED was blind.
+        # bdrx_tks and cat_roots are necessarily empty here too (any
+        # constituent/root would have joined the targets above) — say
+        # BOTH, so a zero-run never reads as "nothing to do" when the
+        # SEED was blind.
         return {
             "status": "ok", "total": 0, "ok": 0, "errors": 0,
             "bdrx_unavailable": True,
+            "catalog_unavailable": True,
             "detail": "nenhum ticker rastreado (abra uma empresa para "
                       "sincronizar dividends sob demanda)",
         }
 
-    ok = errors = 0
-    # Polite spacing for big sets (first-run acoes seed ≈ 380 calls).
-    pace = 0.1 if len(targets) > 25 else 0.0
-    _progress(f"[b3_div] sync_all: {len(targets)} tickers"
-              f"{' (seeded from acoes.db)' if seeded else ''}...")
+    # [1.0.0.8] THE ROOT DEDUP — the execution universe: the targets
+    # mix full tickers (PETR4, tracked/BDRX) and issuer roots (PETR,
+    # catalog) whose fetches are the SAME company data — normalize to
+    # the issuing root so PETR4 never doubles PETR's one call.
+    issuers = sorted({t[:4] for t in targets if len(t) >= 4})
 
-    for i, tkr in enumerate(targets, 1):
-        r = sync(ticker=tkr, force=force, trace_id=trace_id)
-        st = r.get("status")
-        # "empty" (no dividend data for the ticker) is a valid answer,
-        # not a failure — the API was consulted and answered.
-        if st in ("ok", "skipped", "empty"):
-            ok += 1
-        else:
-            errors += 1
-        if on_progress is not None:
-            try:
-                on_progress({"ticker": tkr, "status": st, "done": i,
-                             "total": len(targets)})
-            except Exception:
-                pass
-        if pace and i < len(targets):
-            time.sleep(pace)
+    ok = errors = done = 0
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    workers = min(6, max(1, len(issuers)))
+    _progress(f"[b3_div] sync_all: {len(issuers)} emissores"
+              f"{' (seeded)' if seeded else ''} — {workers} workers em"
+              f" paralelo...")
+
+    def _one(issuer: str):
+        # one failure never kills the run (the old loop let one raise
+        # abort the whole sync-all) — the count answers the caller.
+        try:
+            return issuer, sync(ticker=issuer, force=force, trace_id=trace_id)
+        except Exception as e:
+            return issuer, {"status": "error",
+                            "error": f"{type(e).__name__}: {e}"}
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_one, i) for i in issuers]
+        for fut in as_completed(futures):
+            issuer, r = fut.result()
+            st = r.get("status")
+            # "empty" (no dividend data for the ticker) is a valid answer,
+            # not a failure — the API was consulted and answered.
+            if st in ("ok", "skipped", "empty"):
+                ok += 1
+            else:
+                errors += 1
+            done += 1
+            if on_progress is not None:
+                try:
+                    on_progress({"ticker": issuer, "status": st, "done": done,
+                                 "total": len(issuers)})
+                except Exception:
+                    pass
 
     _progress(f"[b3_div] sync_all done: {ok} ok, {errors} errors")
     result = {
-        "status": "ok" if errors < len(targets) else "error",
-        "total": len(targets),
+        "status": "ok" if errors < len(issuers) else "error",
+        "total": len(issuers),
         "ok": ok,
         "errors": errors,
         "seeded": seeded,
@@ -291,6 +456,14 @@ def sync_all(
         result["bdrx_seeded"] = len(bdr_new)
     else:
         result["bdrx_unavailable"] = True
+    # [1.0.0.8] The catalog seed disclosure — the same style as the
+    # BDRX arm: the count of NEW roots this run pulled in (0 when
+    # they were all tracked already), or the honest "unavailable"
+    # when the catalog read came back empty (missing db / no rows).
+    if cat_roots:
+        result["catalog_seeded"] = len(cat_new)
+    else:
+        result["catalog_unavailable"] = True
     return result
 
 

@@ -143,9 +143,30 @@ def dashboard(request: Request):
     webui/services/home.py). Diagnostics moved to the very bottom: the
     pre-flight banner + a compact collapsed sync box (the full panel
     stays on the Sync page).
+
+    [1.0.0.8] THE FIRST-LOAD BANNER — the user's ask: a fresh install
+    must SAY it is loading (the DBs download on the first sync and it
+    takes a while). Fresh = NONE of the four family roots' core DBs
+    exists yet (cvm/dfp.db · b3/cotahist.db · bcb/sgs.db ·
+    ddm/acoes.db) — the tree owns no data at all.
     """
+    from pathlib import Path
+    # the ONE resolver chain (the repo's own rule — env beats the cfg
+    # attribute), with the seam-exported cfg read as the fallback it
+    # wraps (core.* flows through webui.ports — the boundary rule).
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        root = Path(resolve_data_root()[0])
+    except Exception:
+        from webui.ports import cfg
+        root = Path(cfg.database_root)
+    first_load = not any(
+        (root / f"{d}/{f}").exists()
+        for d, f in (("cvm", "dfp.db"), ("b3", "cotahist.db"),
+                     ("bcb", "sgs.db"), ("ddm", "acoes.db")))
     return templates.TemplateResponse(
-        request, "pages/dashboard.html", _ctx(request, active_tab="dashboard"),
+        request, "pages/dashboard.html",
+        _ctx(request, active_tab="dashboard", first_load=first_load),
     )
 
 

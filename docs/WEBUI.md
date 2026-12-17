@@ -16,4 +16,5 @@ the agent). In BraFin the entry points are:
   (the phases, inventories and adjudicated reviews — the historical
   record, carried as-is);
 - [ARCHITECTURE.md](webui/ARCHITECTURE.md) · [API.md](webui/API.md) ·
+  [MCP.md](webui/MCP.md) [1.0.0.8] ·
   [INSTRUCTIONS.md](webui/INSTRUCTIONS.md) · [ROADMAP.md](webui/ROADMAP.md).

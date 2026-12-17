@@ -746,25 +746,32 @@ var _TK_EXTRA_LABELS = { stock_futures: '📈 Stock Future',
                          warrants: '🎟️ Warrants',
                          block_trading: '🧊 Block Trading',
                          termo: '🧮 Termo',
-                         after_hours: '🌙 After Hours' };
+                         after_hours: '🌙 After Hours',
+                         // [1.0.0.8] THE LENDING SUB — the BDI
+                         // 'Empréstimos de ativos' chapter (lending.db).
+                         lending: '🤝 Empréstimos' };
 var _TK_EXTRA_NAMES = { stock_futures: 'stock futures',
                         receipts: 'recibos (receipts)',
                         rights: 'direitos de subscrição (rights)',
                         warrants: 'warrants',
                         block_trading: 'instrumentos de block trading',
                         termo: 'contrato a termo (EQUITY FORWARD)',
-                        after_hours: 'negócio pós-pregão (after hours)' };
+                        after_hours: 'negócio pós-pregão (after hours)',
+                        lending: 'empréstimo de ativos (securities lending)' };
 
-// [v2.2.1.4] THE SOURCE-DB RENDERER — the Extra family's two
-// source-database subs (🧮 Termo · derivatives.db EQUITY FORWARD open
-// positions, and 🌙 After Hours · after_hours.db post-market prints,
-// market-wide, the latest session). The user's ask: "you didnt add
-// after and term like the other extras". One renderer, one column
-// family per sub; the same ticker-pill + mains-link vocabulary the
-// generic catalog table rides; every numeric header sortable
+// [v2.2.1.4] THE SOURCE-DB RENDERER — the Extra family's source-database
+// subs (🧮 Termo · derivatives.db EQUITY FORWARD open positions, 🌙 After
+// Hours · after_hours.db post-market prints, and [1.0.0.8] 🤝
+// Empréstimos · lending.db securities-lending open positions — the BDI
+// 'Empréstimos de ativos' chapter — market-wide, the latest session).
+// The user's ask: "you didnt add after and term like the other extras"
+// (+ "is there any available related to lending?"). One renderer, one
+// column family per sub; the same ticker-pill + mains-link vocabulary
+// the generic catalog table rides; every numeric header sortable
 // (val-sortable · the delegated initValTableSort listener).
 function tkExtraSrcRender(data, body, rows) {
   var isTermo = data.sub === 'termo';
+  var isLend = data.sub === 'lending';
   var pill = function(color, text, tip) {
     if (!text || text === '—' || text === '' || text == null)
       return '<span class="muted">—</span>';
@@ -782,14 +789,23 @@ function tkExtraSrcRender(data, body, rows) {
     ? ['Termo', 'Empresa', 'Classe', 'Segmento', 'Categoria', 'Mercado',
        'Pregão', 'OI (contratos)', 'Qtd (ações)', 'Valor (R$)',
        'Preço/ação']
-    : ['Ticker', 'Empresa', 'Pregão', 'Último', 'Osc.', 'Mín', 'Máx',
-       'Preço médio', 'Qtd', 'Vol. (R$)'];
-  var headNum = isTermo ? [6, 7, 8, 9, 10] : [2, 3, 4, 5, 6, 7, 8, 9];
+    : (isLend
+      // [1.0.0.8] THE LENDING COLUMNS — the securities-lending open
+      // position: the borrowed/loaned share balance, the average price
+      // and the financial balance, per session.
+      ? ['Ticker', 'Empresa', 'Pregão', 'Tipo', 'Mercado',
+         'Qtd (ações)', 'Preço médio', 'Saldo (R$)']
+      : ['Ticker', 'Empresa', 'Pregão', 'Último', 'Osc.', 'Mín', 'Máx',
+         'Preço médio', 'Qtd', 'Vol. (R$)']);
+  var headNum = isTermo ? [6, 7, 8, 9, 10]
+    : (isLend ? [5, 6, 7] : [2, 3, 4, 5, 6, 7, 8, 9]);
   if (!rows.length) {
     body.innerHTML = '<div class="cart-empty"><h3>Nenhum ' +
       valEsc(_TK_EXTRA_NAMES[data.sub]) + '</h3><p>' +
       (data.db_missing
-        ? 'A fonte (derivatives.db / after_hours.db) não foi encontrada ' +
+        ? 'A fonte (' +
+          (isLend ? 'lending.db' : 'derivatives.db / after_hours.db') +
+          ') não foi encontrada ' +
           '— sincronize a fonte correspondente na página ' +
           '<a href="/webui/sync">Sincronização</a>.'
         : 'Nenhum registro na última sessão sincronizada da fonte — ' +
@@ -867,6 +883,34 @@ function tkExtraSrcRender(data, body, rows) {
           '<td class="val-val"' +
             (r.per != null ? ' data-sort-value="' + r.per + '"' : '') +
             '>' + valEsc(r.per_br) + '</td></tr>';
+      }
+      if (isLend) {
+        // [1.0.0.8] THE LENDING ROW — the after_hours non-termo
+        // branch's structure (ticker pill linking the company page,
+        // name cell, session cell) with the lending columns: Type and
+        // Market as plain valEsc cells, Qtd/Preço médio/Saldo with
+        // data-sort-value + the payload's own *_br strings.
+        return '<tr>' +
+          '<td class="cart-tk"><a href="' + mainHref + '" title="' +
+            (mains.length ? 'A página da empresa (' + mains.join(' · ') + ')'
+                          : 'A página da empresa') + '">' +
+            (r.suffix_color
+              ? pill(r.suffix_color, r.ticker,
+                     'A classe com posição de empréstimo de ativos em ' +
+                     'aberto — o sufixo pinta a cor (3 ON · 4 PN · 11 unit · ' +
+                     '31-39 BDR)')
+              : valEsc(r.ticker)) + '</a></td>' +
+          nameCell +
+          '<td class="val-val">' + valEsc(data.session_br || '—') + '</td>' +
+          '<td>' + valEsc(r.type || '—') + '</td>' +
+          '<td>' + valEsc(r.market || '—') + '</td>' +
+          '<td class="val-val" data-sort-value="' + (r.qty || 0) + '">' +
+            valEsc(r.qty_br || '—') + '</td>' +
+          '<td class="val-val"' + (r.avg != null
+              ? ' data-sort-value="' + r.avg + '"' : '') + '>' +
+            valEsc(r.avg_br || '—') + '</td>' +
+          '<td class="val-val" data-sort-value="' + (r.val || 0) + '">' +
+            valEsc(r.val_br || '—') + '</td></tr>';
       }
       return '<tr>' +
         '<td class="cart-tk"><a href="' + mainHref + '" title="' +
@@ -961,8 +1005,10 @@ function tkExtraRender(data) {
   // catalog's Exercício/Vencimento/ISIN set. The dedicated renderer
   // owns them (the same pill/ticker-link vocabulary the generic table
   // rides) and its own empty state (a missing/empty source DB is not a
-  // "catálogo" miss).
-  if (data.sub === 'termo' || data.sub === 'after_hours') {
+  // "catálogo" miss). [1.0.0.8] 🤝 Empréstimos (lending.db — the BDI
+  // 'Empréstimos de ativos' chapter) joins the same gate.
+  if (data.sub === 'termo' || data.sub === 'after_hours' ||
+      data.sub === 'lending') {
     tkExtraSrcRender(data, body, rows);
     return;
   }
@@ -3171,6 +3217,56 @@ window.loadHomeData = function() {
       grid.innerHTML = msg;
     });
 };
+
+// ═══ [1.0.0.8] 🚀 THE FIRST-LOAD BANNER — the fresh-install's own voice ═══
+// The user's ask: "on fresh install make webui display that its first
+// loading, so its downloading db, etc and will take a while to be ready
+// loading". The dashboard template renders #first-load-banner ONLY when
+// none of the four family roots' core DBs exists (routes/pages.py's
+// first_load flag); this boot wires it:
+//   · #first-load-sync wears the .sync-all-btn class the EXISTING
+//     delegated handler owns (initSyncButtons in 20-company-charts.js —
+//     the same POST /api/webui/sync/all the Sync page's own button
+//     fires, with its disabled/"Iniciado (N fontes)" state for free);
+//   · #first-load-dismiss hides the banner for the session;
+//   · AUTO-START ONCE — the banner PROMISES the DBs "estão sendo
+//     baixadas", so on load (a 1.5s beat for the page to settle) the
+//     same sync-all button is fired programmatically ONCE per install
+//     (the localStorage key 'brafin.firstRunStarted') and the status
+//     span tells the story. Everything is try/catch-guarded —
+//     localStorage throws in private mode, and a banner that crashed
+//     the boot would be worse than no banner at all.
+function initFirstLoadBanner() {
+  var banner = document.getElementById('first-load-banner');
+  if (!banner) return;
+  var dismiss = document.getElementById('first-load-dismiss');
+  var syncBtn = document.getElementById('first-load-sync');
+  var status = document.getElementById('first-load-status');
+  var setStatus = function(txt) {
+    if (status) status.textContent = txt;
+  };
+  if (dismiss) dismiss.addEventListener('click', function() {
+    // hides for the SESSION (a reload re-answers honestly — the data
+    // root's own state owns the banner's visibility, not a cookie)
+    banner.style.display = 'none';
+  });
+  var started = false;
+  try {
+    started = !!window.localStorage.getItem('brafin.firstRunStarted');
+  } catch (err) { started = false; }   // private mode — no key reads
+  if (started) return;
+  try { window.localStorage.setItem('brafin.firstRunStarted', '1'); }
+  catch (err) { /* noop — the click path still answers */ }
+  window.setTimeout(function() {
+    try {
+      setStatus('Sincronização iniciada — acompanhe na caixa abaixo.');
+      // the SAME button, the SAME delegated handler, the SAME endpoint
+      // (never a second fetch copy to drift from the first)
+      if (syncBtn && !syncBtn.disabled) syncBtn.click();
+    } catch (err) { /* noop */ }
+  }, 1500);
+}
+initFirstLoadBanner();
 
 // [v1.28.3] The price pill — the Ações family's 22-range palette
 // (server-computed {pill, text, range}; the palette lives in Python —

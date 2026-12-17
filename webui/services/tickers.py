@@ -1,5 +1,13 @@
 """webui/services/tickers.py — Ticker page data service (DDM/B3, EOD only).
 
+[1.0.0.8] THE LENDING SUB joins the Extra family's source-DB subs
+(the user's ask: "is there any available related to lending?" — the
+BDI 'Empréstimos de ativos' chapter): 🤝 Empréstimos rides lending.db
+(BTBLendingOpenPosition — the securities-lending open positions per
+class, market-wide, the latest session) through _extra_lending_rows
++ its own _extra_src_counts badge, the same shape 🧮 Termo and 🌙
+After Hours own.
+
 [v2.2.1.14] The file's header dates its LAST round (the repo's own
 rule). The round's change (openai's review on v2.2.1.13): the Extra
 catalog COUNTS are NULL-SAFE — each bucket counts COUNT(*) over
@@ -522,6 +530,14 @@ class TickersService:
                   "src": "derivatives"},
         "after_hours": {"label": "🌙 After Hours", "ctgy": None, "sgmt": None,
                         "src": "after_hours"},
+        # [1.0.0.8] THE LENDING SUB (the user's ask: "is there any
+        # available related to lending?" — the BDI 'Empréstimos de
+        # ativos' chapter): BTBLendingOpenPosition → lending.db, the
+        # securities-lending open positions per class, market-wide
+        # (the same source the company Extra's 🤝 Empréstimos subtab
+        # reads).
+        "lending": {"label": "🤝 Empréstimos", "ctgy": None, "sgmt": None,
+                    "src": "lending"},
     }
 
     def _extra_catalog_counts(self, conn: Any) -> dict[str, int]:
@@ -762,6 +778,11 @@ class TickersService:
                 if meta["src"] == "derivatives":
                     self._extra_termo_rows(out, name_by_root, mains_by_root,
                                            cls_vocab)
+                elif meta["src"] == "lending":
+                    # [1.0.0.8] THE LENDING READER — the BDI
+                    # 'Empréstimos de ativos' open positions, market-wide.
+                    self._extra_lending_rows(out, name_by_root,
+                                             mains_by_root)
                 else:
                     self._extra_after_hours_rows(out, name_by_root,
                                                 mains_by_root)
@@ -1130,10 +1151,12 @@ class TickersService:
 
     @classmethod
     def _extra_src_counts(cls) -> dict[str, int]:
-        """The termo/after_hours pill counts — the latest session's
-        DISTINCT symbols in each source DB (0 on a missing/locked DB —
-        the same fail-open 0 every other Extra count answers)."""
-        counts: dict[str, int] = {"termo": 0, "after_hours": 0}
+        """The termo/after_hours/lending pill counts — the latest
+        session's DISTINCT symbols in each source DB (0 on a
+        missing/locked DB — the same fail-open 0 every other Extra
+        count answers)."""
+        counts: dict[str, int] = {"termo": 0, "after_hours": 0,
+                                  "lending": 0}
         # termo — EQUITY FORWARD open positions
         conn = cls._src_connect("derivatives")
         if conn is not None:
@@ -1203,6 +1226,37 @@ class TickersService:
                         if rt and t[len(rt):].isdigit():
                             n += 1
                     counts["after_hours"] = n
+            except Exception:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        # [1.0.0.8] lending — the BDI 'Empréstimos de ativos' open
+        # positions (BTBLendingOpenPosition → lending.db): the latest
+        # session's DISTINCT share classes, the SAME ROOT+digits fence
+        # the after_hours count rides (a termo PETR4T or an option
+        # PETRL260 never inflates the badge).
+        conn = cls._src_connect("lending")
+        if conn is not None:
+            try:
+                row = conn.execute(
+                    "SELECT MAX(substr(RptDt, 1, 10))"
+                    " FROM lending_open_positions"
+                ).fetchone()
+                if row and row[0]:
+                    from webui.services.extra import _norm_root
+                    n = 0
+                    for (t,) in conn.execute(
+                        "SELECT DISTINCT TckrSymb FROM lending_open_positions"
+                        " WHERE substr(RptDt, 1, 10) = ?", (row[0],),
+                    ).fetchall():
+                        t = str(t or "").strip().upper()
+                        rt = _norm_root(t)
+                        if rt and t[len(rt):].isdigit():
+                            n += 1
+                    counts["lending"] = n
             except Exception:
                 pass
             finally:
@@ -1502,6 +1556,102 @@ class TickersService:
                     "last_pill": _pill(last),
                 })
             rows.sort(key=lambda d: (-(d["vol"] or 0.0), d["ticker"]))
+            out["rows"] = rows
+        except Exception:
+            out["rows"] = []
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _extra_lending_rows(self, out: dict[str, Any],
+                            name_by_root: dict[str, str],
+                            mains_by_root: dict[str, list[str]]) -> None:
+        """[1.0.0.8] 🤝 Empréstimos — the MARKET-WIDE securities-lending
+        open position, latest RptDt (lending.db — the BDI chapter
+        'Empréstimos de ativos', BTBLendingOpenPosition; the same source
+        the company Extra's 🤝 Empréstimos subtab reads; one row per
+        ticker/session/type/market, market-wide).
+
+        The share-class fence from the after_hours read applies here
+        too: ROOT+digits only (PETR3/PETR4/PETR11 — a termo PETR4T or
+        an option PETRL260 never rides the read). Rows carry BOTH the
+        raw numbers (the client's sort) and the formatted strings (the
+        payload's own *_br convention) — Type (DRN…) and Market ride as
+        the honest plain text B3 sends.
+        """
+        from webui.services.extra import _br_float, _norm_root, _root_color
+        out["src_note"] = ("Fonte lending.db (B3 API — "
+                           "BTBLendingOpenPosition, o capítulo 'Empréstimos "
+                           "de ativos' do portal BDI).")
+        conn = self._src_connect("lending")
+        if conn is None:
+            out["db_missing"] = True
+            return
+        try:
+            # the session key normalizes [:10] at the SOURCE (the same
+            # substr the badge owns — one session on every surface).
+            mx = conn.execute(
+                "SELECT MAX(substr(RptDt, 1, 10))"
+                " FROM lending_open_positions"
+            ).fetchone()
+            latest = (mx[0] if mx else None) or ""
+            if not latest:
+                return
+            out["session_br"] = _fmt_date(latest)
+            # [1.0.0.8] THE (ticker × session × type × market) KEEP —
+            # the source table has no primary key, so a duplicate row
+            # would double-render a position; the full business key
+            # dedups (the same honest-winner rule the family rides).
+            _best: dict[tuple, tuple] = {}
+            for r in conn.execute(
+                "SELECT TckrSymb, Company, Type, Market, StockBalance,"
+                " AvgPric, Balance FROM lending_open_positions"
+                " WHERE substr(RptDt, 1, 10) = ?"
+                " ORDER BY TckrSymb", (latest,),
+            ).fetchall():
+                t = str(r[0] or "").strip().upper()
+                if not t:
+                    continue
+                root = _norm_root(t)
+                rest = t[len(root):] if root else ""
+                # the share-class fence (ROOT+digits)
+                if not (root and rest.isdigit()):
+                    continue
+                key = (t, str(r[2] or ""), str(r[3] or ""))
+                rk = (_br_float(r[6]) or 0.0, _br_float(r[4]) or 0.0)
+                cur = _best.get(key)
+                if cur is None or rk > cur[0]:
+                    _best[key] = (rk, r)
+            rows: list[dict[str, Any]] = []
+            for key, (_rk, r) in _best.items():
+                t = key[0]
+                root = _norm_root(t)
+                qty = _br_float(r[4])
+                avg = _br_float(r[5])
+                val = _br_float(r[6])
+                name = str(r[1] or "").strip()
+                rows.append({
+                    "ticker": t, "root": root,
+                    "name": name or name_by_root.get(root, ""),
+                    "mains": mains_by_root.get(root) or [],
+                    "type": str(r[2] or "").strip() or "—",
+                    "market": str(r[3] or "").strip() or "—",
+                    "qty": qty, "avg": avg, "val": val,
+                    "qty_br": (_fmt_num(qty, decimals=0)
+                               if qty is not None else "—"),
+                    "avg_br": (_fmt_num(avg, decimals=2)
+                               if avg is not None else "—"),
+                    "val_br": (_fmt_num(val, decimals=2)
+                               if val is not None else "—"),
+                    "root_color": _root_color(t),
+                    # the REGULAR scheme — the class suffix paints the
+                    # same 3/4/11/31-39 palette every table rides
+                    # (None → neutral, never the rainbow).
+                    "suffix_color": _suffix_color(t),
+                })
+            rows.sort(key=lambda d: (-(d["val"] or 0.0), d["ticker"]))
             out["rows"] = rows
         except Exception:
             out["rows"] = []

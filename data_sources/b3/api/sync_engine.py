@@ -102,7 +102,10 @@ def sync(
     else:
         _user_specified_date = True
 
-    api_name = B3_TABLES[table]["api_name"]
+    # [1.0.0.8] the BDI-only tables carry no legacy api_name — the
+    # bdi_table (or the key itself) names the portal route instead.
+    api_name = (B3_TABLES[table].get("api_name")
+                or B3_TABLES[table].get("bdi_table") or table)
     _progress(f"[b3_sync] Syncing {table} ({api_name}) for {date_str}")
 
     conn = connect(table, read_only=False)
@@ -123,6 +126,14 @@ def sync(
                     "rows": existing["row_count"],
                     "synced_at": existing["synced_at"],
                 }
+
+        # ── [1.0.0.8] BDI-ONLY TABLES — no legacy CSV file exists ─────
+        # (the derivatives/fixed-income registrations and the lending
+        # positions were BORN on the BDI portal). Straight to the
+        # paged→export ladder; the same _upsert_table lands them.
+        if B3_TABLES[table].get("bdi_only"):
+            return _bdi_only_sync(conn, table, date_str,
+                                  _user_specified_date)
 
         # ── Step 1: Get the download token ────────────────────────────────
         # B3 publishes trade data with a delay — today's data is usually
@@ -145,7 +156,11 @@ def sync(
             if _user_specified_date:
                 # User specified a date — don't fall back.
                 if table == "instruments":
-                    res = _instruments_rescue(conn, actual_date)
+                    # [1.0.0.8] the ORIGINAL date (the ladder walks
+                    # back internally — the old call passed the
+                    # walked-back date, asking the BDI for the OLDEST
+                    # day).
+                    res = _instruments_rescue(conn, date_str)
                     if res is not None:
                         return res
                 return {"status": "no_data", "table": table, "date": actual_date,
@@ -153,12 +168,19 @@ def sync(
                                  f"Market may be closed or data not yet published."}
 
             # Try yesterday, etc.
+            # [1.0.0.8] THE LOG'S OWN DATE (the user's report: the walk
+            # printed the ORIGINAL date on every line — "No data for
+            # 2026-12-16" while trying 12-15, 12-14…; the line now
+            # names the date that just FAILED).
+            tried_date = actual_date
             dt = datetime.strptime(actual_date, "%Y-%m-%d") - timedelta(days=1)
             actual_date = dt.strftime("%Y-%m-%d")
-            _progress(f"[b3_sync] No data for {date_str}, trying {actual_date}")
+            _progress(f"[b3_sync] No data for {tried_date}, trying {actual_date}")
             if actual_date < (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d"):
                 if table == "instruments":
-                    res = _instruments_rescue(conn, actual_date)
+                    # [1.0.0.8] the ORIGINAL date here too — the BDI
+                    # catalog is a snapshot; ask for the newest day.
+                    res = _instruments_rescue(conn, date_str)
                     if res is not None:
                         return res
                 return {"status": "no_data", "table": table, "date": date_str,
@@ -359,6 +381,10 @@ def _instruments_rescue(conn: sqlite3.Connection, date_str: str) -> dict | None:
          mode is named in the data, and the diagnostics' "never synced"
          row ends the day SYNCED (an honest one).
 
+    [1.0.0.8] the rescue now receives the ORIGINAL date (the ladder
+    walks back internally — the old call passed the walked-back date,
+    asking the BDI for the OLDEST day).
+
     Returns None when neither path yields rows (the caller's own
     no_data answer rides — a machine with an EXISTING instruments
     table keeps its catalog; only the date's refresh failed).
@@ -397,6 +423,34 @@ def _instruments_rescue(conn: sqlite3.Connection, date_str: str) -> dict | None:
                             "substitui tudo."),
             }
     return None
+
+
+def _bdi_only_sync(conn: sqlite3.Connection, table: str, date_str: str,
+                   user_specified: bool) -> dict:
+    """[1.0.0.8] The BDI-only tables' own sync path — no legacy CSV
+    file exists for them (they were born on the BDI portal). The paged→
+    export ladder with the date walk-back, then the SAME _upsert_table
+    every flow lands through. A user-specified date is honored exactly
+    (max_back=1); the default walks back up to 8 days (the BDI
+    publishes after the close — today's row lands in the evening).
+
+    The APPEND tables (lending) record the ACTUAL data date the ladder
+    won (the per-date replace's DELETE matches the rows' own RptDt);
+    the full-snapshot tables take the requested date (the whole-table
+    replace carries its own RptDt column anyway).
+    """
+    from data_sources.b3.api import instruments_bdi as bdi
+    bdi_name = B3_TABLES[table]["bdi_table"]
+    max_back = 1 if user_specified else 8
+    got = bdi._fetch_catalog_dated(bdi_name, date_str, max_back)
+    if got is None:
+        return {"status": "no_data", "table": table, "date": date_str,
+                "error": ("O portal BDI não respondeu linhas para "
+                          f"{date_str} (paged nem export).")}
+    actual, columns, rows = got
+    _progress(f"[b3_sync] BDI {bdi_name}: {len(rows):,} rows, "
+              f"{len(columns)} columns (data de {actual})")
+    return _upsert_table(conn, table, columns, rows, actual)
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────

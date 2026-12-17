@@ -30,6 +30,37 @@ THE DIAGNOSIS (verified live against B3 on 2026-12-16):
   their infrastructure, not our request shape), so the client here is
   defensive: any failure answers None and the sync degrades honestly.
 
+[1.0.0.8] THE EXPORT ROUTE — the paged route's own companion (verified
+live 2026-12-16): the paged DRP query answers HTTP 200 with the column
+metadata but ZERO rows (the backend instability above), while the
+portal's EXPORT route — POST /bdi/table/export, the download button's
+own GetCompleteTable flow, body {Name, Date, FinalDate, ClientId,
+Filters} — answers the COMPLETE table in one shot (InstrumentsEquities
+70,900 rows/23MB, InstrumentsDerivatives 9,671 rows,
+InstrumentRegistration 269,577 rows/48MB, BTBLendingOpenPosition 2,932
+rows). The values may carry nulls/ints/floats — every cell is
+stringified (None → "") on the way in. The LADDER below tries the
+cheap paged route first and falls back to the export, walking dates
+back when the portal answers but the day is not published yet — the
+same machinery now serves the three BDI-only families (derivatives
+registrations, fixed-income registry, lending open positions) the
+catalog registers this round.
+
+[1.0.0.8-fix] THE DOWN-VS-EMPTY SPLIT (verified live 2026-12-17): the
+paged route now CAPS the take (take=100/500 → HTTP 200; take=1000 →
+HTTP 500; take≥2000 → HTTP 400 — the old _BDI_TAKE=5000 ALWAYS
+transport-failed), so the page size is 500 and the big catalogs (73k
+rows ≈ 148 pages) exceed _BDI_MAX_PAGES and fall to the export route
+(a partial catalog is worse than none). The export route's own
+answered-but-values-[] (HTTP 200, a valid dict, zero values) means
+THE DAY IS NOT PUBLISHED YET — a date signal: the ladder walks back.
+Only the export route's own transport failure (HTTP != 200 /
+exception) is a trustworthy portal-down signal — and TWO CONSECUTIVE
+ones stop the walk (more dates are wasted time). The old "respondeu
+vazio" sigil tap died with the take cap (the paged 400s it was built
+to tell apart are meaningless now — the message still fires as
+information, it just no longer drives the down decision).
+
 THE FALLBACK (the fresh-install half of the fix — the user's report:
 a fresh install's diagnostics showed instruments.db "tabelas ausentes:
 instruments", the source stuck in "fontes jamais sincronizadas"):
@@ -48,6 +79,7 @@ from __future__ import annotations
 import sqlite3
 import sys
 import time
+from datetime import datetime, timedelta
 from typing import Any, Callable
 
 import httpx
@@ -59,6 +91,23 @@ from data_sources.b3.api.catalog import API_BASE
 # GetTablePagedV2 → serverUrl + "/table/{name}/{date}/{dateFn}/{page}/{take}").
 BDI_TABLE_URL = f"{API_BASE}/bdi/table"
 
+# [1.0.0.8] the portal's EXPORT route — the download button's own
+# GetCompleteTable flow (POST /bdi/table/export with the {Name, Date,
+# FinalDate, ClientId, Filters} body). The paged DRP route's answer-
+# with-zero-rows instability made this the reliable full-table path.
+_BDI_EXPORT_URL = f"{API_BASE}/bdi/table/export"
+_BDI_EXPORT_TIMEOUT = 300.0   # the fixed-income registry is a ~48 MB JSON
+
+# [1.0.0.8-fix] THE ANSWERED-EMPTY SENTINEL — the export route's own
+# "the portal ANSWERED but the day has no values yet" marker (HTTP 200
+# + a valid dict + zero usable values — the export answers
+# {"values": []} before B3's evening publication). A 1-tuple so it can
+# never be confused with the (columns, rows) pair; internal to the
+# ladder only — the public fetch_bdi_catalog/fetch_bdi_instruments
+# contracts keep answering (columns, rows) | None, so the sentinel
+# never escapes them (the walk consumes it as a DATE signal).
+_BDI_ANSWERED_EMPTY = ("__bdi_empty__",)
+
 # The equities instrument catalog — the InstrumentsConsolidated successor
 # ("Cadastro de instrumentos"; verified: 31 columns, the retired file's
 # own family — RptDt/TckrSymb/Asst/AsstDesc/SgmtNm/MktNm/SctyCtgyNm/…
@@ -66,10 +115,12 @@ BDI_TABLE_URL = f"{API_BASE}/bdi/table"
 BDI_INSTRUMENTS_TABLE = "InstrumentsEquities"
 
 # The POST body carries the filters; the plain full-table read is {}.
-# The take is the page size the portal itself uses (5000 is well under
-# the portal's own large-take behavior; the full catalog ≈ a few pages).
-_BDI_TAKE = 5000
-_BDI_MAX_PAGES = 80          # 80 × 5000 = 400k rows cap (catalog ~169k)
+# [1.0.0.8-fix] the portal CAPS the take (live-verified: 500 → 200;
+# 1000 → 500; ≥2000 → 400) — 500 stays under it; the big catalogs
+# (73k rows) exceed _BDI_MAX_PAGES anyway and fall to the export route
+# (a partial catalog is worse than none).
+_BDI_TAKE = 500
+_BDI_MAX_PAGES = 80          # 80 × 500 = 40k rows cap (the big catalogs fall to the export)
 _BDI_TIMEOUT = 120.0
 
 _PROGRESS: Callable[[str], None] = lambda m: print(m, file=sys.stderr,
@@ -89,16 +140,21 @@ _HEADERS = {
 }
 
 
-def _bdi_page(date_str: str, page: int) -> tuple[list[str], list[list[str]], int] | None:
-    """One BDI page → (columns, rows, page_count); None on any failure.
+def _bdi_page(table_name: str, date_str: str,
+              page: int) -> tuple[list[str], list[list[str]], int] | None:
+    """One BDI page of one table → (columns, rows, page_count); None on
+    any failure.
 
-    The row items are DEFENSIVELY parsed: the portal's own renderer
-    consumes positional lists aligned with ``table.columns``, but a
-    dict-shaped row (keyed by column name) answers too — either shape
-    lands as a positional list of strings, the sync engine's own
-    insert contract.
+    [1.0.0.8] The table name is PARAMETRIZED — the route is the same
+    for every BDI table (InstrumentsEquities, InstrumentsDerivatives,
+    InstrumentRegistration, BTBLendingOpenPosition…), so the paged
+    client serves them all. The row items are DEFENSIVELY parsed: the
+    portal's own renderer consumes positional lists aligned with
+    ``table.columns``, but a dict-shaped row (keyed by column name)
+    answers too — either shape lands as a positional list of strings,
+    the sync engine's own insert contract.
     """
-    url = (f"{BDI_TABLE_URL}/{BDI_INSTRUMENTS_TABLE}/"
+    url = (f"{BDI_TABLE_URL}/{table_name}/"
            f"{date_str}/{date_str}/{page}/{_BDI_TAKE}")
     try:
         resp = httpx.post(url, json={}, headers=_HEADERS,
@@ -136,26 +192,43 @@ def _bdi_page(date_str: str, page: int) -> tuple[list[str], list[list[str]], int
     return cols, rows, page_count
 
 
-def fetch_bdi_instruments(date_str: str,
-                           on_progress: Callable[[str], None] = _PROGRESS,
-                           ) -> tuple[list[str], list[list[str]]] | None:
-    """The instrument catalog from the BDI paging API, or None.
+def fetch_bdi_table_paged(table_name: str, date_str: str,
+                          on_progress: Callable[[str], None] = _PROGRESS,
+                          ) -> tuple[list[str], list[list[str]]] | None:
+    """One BDI table's whole catalog through the paged route, or None.
 
-    Walks page 0 → pageCount (a 0 pageCount with rows is the single-
-    page shape); the catalog is a full daily snapshot, so the caller
-    replaces the local table wholesale (full_snapshot semantics).
+    [1.0.0.8] Renamed/parametrized out of the old fetch_bdi_instruments
+    (the paged walk IS the table-agnostic half of the ladder). Walks
+    page 0 → pageCount (a 0 pageCount with rows is the single-page
+    shape); a 0-rows first page answers None AFTER the "respondeu
+    vazio" progress (still-true information — the ladder no longer
+    drives its down decision off it); a partial page walk answers None
+    too (a partial catalog is worse than none).
+
+    [1.0.0.8-fix] A pageCount beyond _BDI_MAX_PAGES answers None as
+    well: the walk could only ever return a PARTIAL catalog (the 73k-
+    row equities family is ~148 pages of 500), and a partial catalog is
+    worse than none — the table falls to the export route instead.
     """
-    first = _bdi_page(date_str, 0)
+    first = _bdi_page(table_name, date_str, 0)
     if first is None:
         return None
     cols, rows, page_count = first
     if not rows:
         on_progress(f"[b3_sync] BDI respondeu vazio para {date_str}")
         return None
+    if page_count > _BDI_MAX_PAGES:
+        # [1.0.0.8-fix] the catalog exceeds the page cap — walking would
+        # return a partial catalog; a partial catalog is worse than
+        # none, so the paged route abstains and the ladder falls to the
+        # export route.
+        on_progress(f"[b3_sync] BDI {table_name} para {date_str}: "
+                    f"{page_count} páginas > {_BDI_MAX_PAGES} — deixando "
+                    f"para a rota export")
+        return None
     pages = max(1, page_count) if page_count else 1
-    pages = min(pages, _BDI_MAX_PAGES)
     for page in range(1, pages):
-        nxt = _bdi_page(date_str, page)
+        nxt = _bdi_page(table_name, date_str, page)
         if nxt is None:
             return None           # a partial catalog is worse than none
         _c, page_rows, _pc = nxt
@@ -163,6 +236,153 @@ def fetch_bdi_instruments(date_str: str,
         on_progress(f"[b3_sync] BDI página {page + 1}/{pages} "
                     f"({len(rows):,} linhas)")
     return cols, rows
+
+
+def _bdi_export(table_name: str, date_str: str,
+                on_progress: Callable[[str], None] = _PROGRESS,
+                ) -> tuple[list[str], list[list[str]]] | None:
+    """[1.0.0.8-fix] THE EXPORT ROUTE — the portal's own 'complete
+    table' flow (the download button's GetCompleteTable: POST
+    /bdi/table/export with {Name, Date, FinalDate, ClientId, Filters}).
+    Verified live 2026-12-16: while the paged DRP query answers metadata
+    with ZERO rows, this route serves the full table (InstrumentsEquities
+    70,900 rows; InstrumentRegistration 269,577). THE THREE-WAY
+    CONTRACT (the down-vs-empty split, live-verified 2026-12-17):
+
+      - (columns, rows) when the values land — positional string rows
+        (None → "", 108 → "108"), the sync engine's own insert
+        contract;
+      - _BDI_ANSWERED_EMPTY when the portal ANSWERED (HTTP 200 + a
+        valid dict) but the day has zero usable values — the day is
+        simply not published yet: a DATE signal (the caller walks
+        back), never a down one (live-verified: today's export answers
+        a valid dict with values: [] before B3's evening publication);
+      - None ONLY on transport failure (HTTP != 200 / exception /
+        non-dict) — the one trustworthy portal-down signal.
+    """
+    try:
+        resp = httpx.post(
+            _BDI_EXPORT_URL,
+            json={"Name": table_name, "Date": date_str,
+                  "FinalDate": date_str, "ClientId": "", "Filters": {}},
+            headers=_HEADERS, timeout=_BDI_EXPORT_TIMEOUT)
+        if resp.status_code != 200:
+            on_progress(f"[b3_sync] BDI export {table_name} → HTTP "
+                        f"{resp.status_code}")
+            return None
+        data = resp.json()
+    except Exception as e:
+        on_progress(f"[b3_sync] BDI export {table_name} falhou "
+                    f"({type(e).__name__})")
+        return None
+    if not isinstance(data, dict):
+        return None
+    cols = [c.get("name") for c in data.get("columns") or []
+            if isinstance(c, dict) and c.get("name")]
+    values = data.get("values")
+    if not cols or not isinstance(values, list) or not values:
+        # [1.0.0.8-fix] HTTP 200 + a valid dict + zero usable values —
+        # the day is simply not published yet (a DATE signal, not a
+        # portal-down one; the old None here is what conflated the two).
+        return _BDI_ANSWERED_EMPTY
+    rows: list[list[str]] = []
+    for item in values:
+        if isinstance(item, dict):
+            rows.append(["" if item.get(c) is None else str(item.get(c, ""))
+                         for c in cols])
+        elif isinstance(item, (list, tuple)):
+            vals = ["" if v is None else str(v) for v in item]
+            if len(vals) < len(cols):
+                vals += [""] * (len(cols) - len(vals))
+            rows.append(vals[:len(cols)])
+        else:
+            continue
+    if not rows:
+        return _BDI_ANSWERED_EMPTY
+    return cols, rows
+
+
+def _fetch_catalog_dated(table_name: str, date_str: str,
+                         max_back: int = 5,
+                         on_progress: Callable[[str], None] = _PROGRESS,
+                         ) -> tuple[str, list[str], list[list[str]]] | None:
+    """[1.0.0.8-fix] The ladder's DATED core — the paged walk first
+    (cheap when it works: the small tables answer within 500-take
+    pages), the export route for the SAME date as its fallback, dates
+    walked back on the export's ANSWERED_EMPTY. THE THREE SIGNALS
+    (live-verified 2026-12-17):
+
+      - rows from EITHER route → WIN: return them with the date;
+      - the export's ANSWERED_EMPTY → the day is simply not published
+        yet — a DATE signal: CONTINUE the walk (the primary trigger —
+        the export answers {"values": []} before the evening pub);
+      - the export's transport failure (HTTP != 200 / exception) →
+        ALSO continue the walk, but remember the streak: TWO
+        CONSECUTIVE export transport failures stop it (None) — the
+        portal is down and walking more dates is wasted time (the
+        paged route's own take-cap 400s made its failures meaningless
+        as a down signal — only the export's are trustworthy).
+
+    Returns (actual_date, columns, rows) | None — the date whose payload
+    WON (the append-table sync's per-date replace needs the rows' OWN
+    RptDt date, not the requested one). The ANSWERED_EMPTY sentinel
+    never escapes: it is internal to this walk.
+    """
+    d = datetime.strptime(date_str, "%Y-%m-%d")
+    export_failures = 0
+    for _ in range(max(1, max_back)):
+        ds = d.strftime("%Y-%m-%d")
+        got = fetch_bdi_table_paged(table_name, ds, on_progress)
+        if got is not None:
+            return (ds, *got)          # the cheap paged walk won
+        exp = _bdi_export(table_name, ds, on_progress)
+        if exp is _BDI_ANSWERED_EMPTY:
+            export_failures = 0        # the portal ANSWERED — reset the streak
+            d -= timedelta(days=1)    # the day is unpublished: walk back
+            continue
+        if exp is None:
+            export_failures += 1
+            if export_failures >= 2:
+                # two consecutive export transport failures — the portal
+                # is down; walking more dates is wasted time.
+                return None
+            d -= timedelta(days=1)
+            continue
+        return (ds, *exp)              # the export's rows won
+    on_progress(f"[b3_sync] BDI {table_name}: sem linhas para "
+                f"{date_str} e {max_back - 1} dias anteriores")
+    return None
+
+
+def fetch_bdi_catalog(table_name: str, date_str: str, max_back: int = 5,
+                      on_progress: Callable[[str], None] = _PROGRESS,
+                      ) -> tuple[list[str], list[list[str]]] | None:
+    """[1.0.0.8-fix] THE LADDER — the paged walk first (cheap; the
+    portal CAPS the take — live-verified: 500 → 200, 1000 → 500,
+    ≥2000 → 400 — so the pages are 500 rows and the big catalogs
+    exceed _BDI_MAX_PAGES and fall to the export route), the export
+    route for the same date as its fallback, dates walked back on the
+    export's ANSWERED_EMPTY (the day is simply not published — a date
+    signal; two CONSECUTIVE export transport failures stop the walk:
+    the portal is down). Returns (columns, rows) | None — the
+    ANSWERED_EMPTY sentinel never escapes this contract.
+    """
+    got = _fetch_catalog_dated(table_name, date_str, max_back, on_progress)
+    if got is None:
+        return None
+    _actual, columns, rows = got
+    return columns, rows
+
+
+def fetch_bdi_instruments(date_str: str,
+                           on_progress: Callable[[str], None] = _PROGRESS,
+                           ) -> tuple[list[str], list[list[str]]] | None:
+    """[1.0.0.8] The compat wrapper the sync engine's rescue (and the
+    1.0.0.7 pins) call — the equities catalog through the same
+    paged→export ladder every BDI table now rides (signature and
+    return contract unchanged from 1.0.0.7).
+    """
+    return fetch_bdi_catalog(BDI_INSTRUMENTS_TABLE, date_str, 5, on_progress)
 
 
 def compose_from_cotahist(conn: sqlite3.Connection,

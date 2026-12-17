@@ -25,11 +25,11 @@ from skills._base.sync_guard import _SYNC_REGISTRY
 
 def test_every_registry_entry_dispatches_with_its_own_kwargs():
     """[1.0.0.7] The signature-level walk: for EVERY registry key (the
-    26 the sync page serves), the module imports, the function exists,
+    29 the sync page serves), the module imports, the function exists,
     and the kwargs the dispatcher would splat actually BIND to the
     function's signature (no engine executes — the bind is the type
     check)."""
-    assert len(_SYNC_REGISTRY) >= 20   # the known surface (26 at 1.0.0.7)
+    assert len(_SYNC_REGISTRY) >= 20   # the known surface (29 at 1.0.0.8)
     for source, entry in sorted(_SYNC_REGISTRY.items()):
         module_path, fn_name, kwargs_fn = entry
         mod = importlib.import_module(module_path)          # imports clean
@@ -49,11 +49,15 @@ def test_every_registry_entry_dispatches_with_its_own_kwargs():
 
 def test_the_b3_family_dispatches_the_exact_tables():
     """The 1.0.0.6 additions' own kwargs, pinned by name: the CSV-bulk
-    family carries its table, b3-index/b3-isin ride the plain force."""
+    family carries its table, b3-index/b3-isin ride the plain force
+    (and the [1.0.0.8] BDI-only trio joins the same pin)."""
     for source, table in (("b3-api-instruments", "instruments"),
                            ("b3-api-trades", "trades"),
                            ("b3-api-after-hours", "after_hours"),
-                           ("b3-api-derivatives", "derivatives")):
+                           ("b3-api-derivatives", "derivatives"),
+                           ("b3-api-instruments-derivatives", "instruments_derivatives"),
+                           ("b3-api-instrument-registration", "instrument_registration"),
+                           ("b3-api-lending", "lending")):
         entry = _SYNC_REGISTRY.get(source)
         assert entry, source
         _, _, kwargs_fn = entry

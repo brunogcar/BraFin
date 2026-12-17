@@ -143,26 +143,37 @@ def get_freshness() -> dict[str, str]:
     except Exception:
         result["cotahist"] = ""
 
-    # ── [1.0.0.6] The B3 API CSV family + index + ISIN ─────────────────
-    # The six keys the sync registry serves but THIS walk never probed
+    # ── [1.0.0.8] The B3 API CSV family + index + ISIN + the BDI-only
+    # tables ─────────────────────────────────────────────────────────
+    # The keys the sync registry serves but THIS walk never probed
     # (the Sync page's rows are built from this dict — a key with no
     # row meant no "Sincronizar" button: the user's report that the
     # B3 dbs "are not on the option to force sync"). Each table's own
     # db carries its own sync_state (the api catalog's ensure_schema);
     # index.db and isin_index.db ride their own catalog paths.
+    # [1.0.0.8] the three BDI-only tables join the probe —
+    # instruments_derivatives + instrument_registration (both riding
+    # instruments.db) and lending (its own lending.db), the portal
+    # families the paged→export ladder syncs.
     try:
         from data_sources.b3.api.catalog import db_path as _b3_api_db
         for _tbl, _key in (("instruments", "b3-api-instruments"),
                             ("trades", "b3-api-trades"),
                             ("after_hours", "b3-api-after-hours"),
-                            ("derivatives", "b3-api-derivatives")):
+                            ("derivatives", "b3-api-derivatives"),
+                            ("instruments_derivatives", "b3-api-instruments-derivatives"),
+                            ("instrument_registration", "b3-api-instrument-registration"),
+                            ("lending", "b3-api-lending")):
             try:
                 result[_key] = _check_db_freshness(_b3_api_db(_tbl))
             except Exception:
                 result[_key] = ""
     except Exception:
         for _key in ("b3-api-instruments", "b3-api-trades",
-                     "b3-api-after-hours", "b3-api-derivatives"):
+                     "b3-api-after-hours", "b3-api-derivatives",
+                     "b3-api-instruments-derivatives",
+                     "b3-api-instrument-registration",
+                     "b3-api-lending"):
             result.setdefault(_key, "")
 
     # b3-index — the IBOV/SMLL constituents db (the Painel's Top 10

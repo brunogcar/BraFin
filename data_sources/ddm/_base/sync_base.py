@@ -259,6 +259,24 @@ class BaseDDMSyncEngine:
             return page
 
         observations = parse_fn(page.get("html", ""))
+
+        # [1.0.0.8] THE ZERO-OBSERVATION HONESTY — the user's fresh-
+        # install report ("focus.db … tabela principal vazia"): a page
+        # that fetches but parses to ZERO rows is a FAILURE (layout
+        # change, WAF challenge, empty server day) — answering ok with
+        # 0 rows and writing sync_state would wear the ok face while
+        # the table stays empty forever. An error verdict, NO sync_state
+        # write: the source stays honestly unsynced and the sync box
+        # shows the failure.
+        if not observations:
+            return {
+                "status": "error",
+                "error": ("A página foi baixada porém o parser respondeu "
+                          "0 observações (layout mudou? bloqueio?) — nada "
+                          "gravado, o sync_state não foi escrito."),
+                "fetched_html_len": len(page.get("html", "") or ""),
+            }
+
         now = cls._now()
 
         last_date = ""

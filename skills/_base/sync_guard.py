@@ -109,8 +109,16 @@ _SYNC_REGISTRY: dict[str, tuple[str, str, KwargsFn]] = {
                      lambda cy, py, co, ti: {"ticker": co or "", "force": False, "trace_id": ti}),
     "cotahist":     ("data_sources.b3.cotahist.sync_engine", "sync",
                      lambda cy, py, co, ti: {"year": cy, "force": False, "trace_id": ti}),
+    # [1.0.0.8] The company now rides (mirroring bridge's own entry):
+    # the proventos skill (skills/cvm/dividends) declares b3_dividends
+    # in REQUIRED_SOURCES and its route() passes the company (every mode
+    # takes one — history/annual/summary/dashboard), so a stale
+    # b3_dividends under a company visit fired sync() with NO ticker —
+    # the hard "ticker is required" error on every skill run. The
+    # painel path is untouched: it goes through _BULK_SYNC's sync_all
+    # (webui/services/sync.py), not this lambda.
     "b3_dividends": ("data_sources.b3.dividends.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"force": True, "trace_id": ti}),
+                     lambda cy, py, co, ti: {"ticker": co or "", "force": True, "trace_id": ti}),
     # [WebUI v1.5] "brapi" entry REMOVED — paid API, permanently disabled.
     # [new commit] BCB SGS sync — REQUIRED_SOURCES in historical includes "sgs"
     # but sync_map had no entry, so every dashboard run failed the sgs sync
@@ -223,6 +231,19 @@ _SYNC_REGISTRY: dict[str, tuple[str, str, KwargsFn]] = {
                      lambda cy, py, co, ti: {"table": "trades", "force": True, "trace_id": ti}),
     "b3-api-after-hours": ("data_sources.b3.api.sync_engine", "sync",
                      lambda cy, py, co, ti: {"table": "after_hours", "force": True, "trace_id": ti}),
+    # [1.0.0.8] THE BDI EXPANSION — the portal's catalog family beyond
+    # equities (the user's ask: "which other files are available? any
+    # related to lending?"): the derivatives registrations
+    # (InstrumentsDerivatives), the fixed-income registry
+    # (InstrumentRegistration) and the securities-lending open positions
+    # (BTBLendingOpenPosition). Same engine, same kwargs shape — the
+    # bdi_only flag inside routes them past the legacy CSV walk.
+    "b3-api-instruments-derivatives": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "instruments_derivatives", "force": True, "trace_id": ti}),
+    "b3-api-instrument-registration": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "instrument_registration", "force": True, "trace_id": ti}),
+    "b3-api-lending": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "lending", "force": True, "trace_id": ti}),
     # [1.0.0.6] INDEX + ISIN — index.db (the IBOV/SMLL constituents
     # the Painel's Top 10 cards and the BDRX seed read) and isin_index
     # .db (the CNPJ-resolution cache the bridge falls back to) sat in
@@ -444,11 +465,14 @@ def _trigger_sync(source: str, company: str | None = None, trace_id: str = "") -
       - VLMO/CGVN:       sync(year=current_year, force=True)
       - bridge:          sync(ticker=company, force=True) — only requested ticker
       - cotahist:        sync(year=current_year, force=True)
+      - b3_dividends:    sync(ticker=company, force=True) — [1.0.0.8] mirrors
+                         bridge (the proventos skill declares it per company)
 
     Args:
         source: One of the source names above (or any key registered via
                 register_sync_source()).
-        company: Ticker (for bridge sync). None for other sources.
+        company: Ticker (for bridge + b3_dividends sync). None for other
+                sources.
         trace_id: Tracer ID for logging.
     """
     import traceback

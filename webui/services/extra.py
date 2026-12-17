@@ -21,6 +21,14 @@ roadmap's three extra items — the market read BEYOND the catalog):
 Every new cell owns the honest '—' contract (a missing DB/column/row/
 sentinel date answers '—', never a fabricated leg).
 
+[1.0.0.8] THE LENDING SUBTAB (the user's ask: "is there any available
+related to lending?" — the BDI 'Empréstimos de ativos' chapter):
+ExtraService.lending() reads lending.db (BTBLendingOpenPosition) for
+the page's OWN ticker (the after_hours fence), capabilities() gains
+the own-ticker lending probe (a lent-shares-only company still lights
+the tab), and the payload answers BOTH renderers (the FLAT kpis/
+sections + the source-sub vocabulary the tickers renderer rides).
+
 [v2.2.1.13] The file's header dates its LAST round. The round's
 changes (openai 5 + deepseek 5 on v2.2.1.12): the COMPANY after-hours
 read normalizes every RptDt to its [:10] SESSION KEY at the source
@@ -1043,12 +1051,19 @@ class ExtraService:
         extra INSTRUMENTS can still own term contracts (PETR4T answers
         in derivatives.db) and/or after-hours trades: they light the
         tab too (a missing DB stays fail-open — the honest-visibility
-        contract: unknown is never "no data")."""
+        contract: unknown is never "no data").
+
+        [1.0.0.8] THE LENDING PROBE JOINS THEM — lending.db's own-ticker
+        rows (the BDI 'Empréstimos de ativos' chapter) light the tab
+        too (the same fail-open read)."""
         tk = (ticker or "").strip().upper()
         buckets, db_ok, _company = self._classified(tk)
         if not db_ok:
             return {"any": None, "db_ok": False,
                     **{b["id"]: True for b in _EXTRA_BUCKETS},
+                    # [1.0.0.8] the lending probe's own fail-open key
+                    # (unknown is never "no data" — the buckets' rule)
+                    "lending": True,
                     **{b["id"] + "_count": 0 for b in _EXTRA_BUCKETS}}
         caps: dict[str, Any] = {"any": False, "db_ok": True}
         for b in _EXTRA_BUCKETS:
@@ -1117,6 +1132,30 @@ class ExtraService:
         except Exception:
             caps["after_hours"] = True   # unknown — the fail-open read
         if caps["after_hours"]:
+            caps["any"] = True
+        # [1.0.0.8] THE LENDING PROBE — the page's OWN ticker's rows in
+        # lending.db (the BDI 'Empréstimos de ativos' chapter): a company
+        # with zero extra instruments but lent shares still lights the
+        # tab. A missing DB stays fail-open — the honest-visibility
+        # contract: unknown is never "no data".
+        caps["lending"] = False
+        try:
+            from data_sources.b3.api.catalog import \
+                connect as _lend_connect
+            conn = _lend_connect("lending", read_only=True)
+            try:
+                hit = conn.execute(
+                    "SELECT 1 FROM lending_open_positions"
+                    " WHERE TckrSymb = ? LIMIT 1", (tk,)).fetchone()
+                caps["lending"] = hit is not None
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        except Exception:
+            caps["lending"] = True    # unknown — the fail-open read
+        if caps["lending"]:
             caps["any"] = True
         return caps
 
@@ -3065,3 +3104,169 @@ class ExtraService:
         sections.append(trades_section)
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}
+
+    # ── [1.0.0.8] 🤝 Empréstimos — the BDI lending open positions ──────────
+
+    def lending(self, ticker: str) -> dict[str, Any]:
+        """[1.0.0.8] THE LENDING SUBTAB — 🤝 Empréstimos de ativos (the
+        user's ask: "is there any available related to lending?" — the
+        BDI portal's 'Empréstimos de ativos' chapter, the table
+        BTBLendingOpenPosition).
+
+        lending.db (the b3-api-lending source): the securities-lending
+        OPEN POSITION per ticker per session — the borrowed/loaned
+        share balance (StockBalance), the average price (AvgPric) and
+        the financial balance in R$ (Balance), per Company/Type/Market.
+        THE OWN-TICKER FENCE (the after_hours rule — only the page's
+        OWN ticker's rows; a sibling class PETR3 is PETR3's page's
+        data, never PETR4's).
+
+        THE SUPERSET CONTRACT — the payload answers BOTH renderers the
+        after_hours family owns: the FLAT ``kpis`` + ``sections`` the
+        company page's generic adapter rides (the registry binding
+        ``extra:lending``; validate_payload and the client renderer
+        both ignore the extra keys), plus the source-sub vocabulary the
+        ticker-tools renderer reads (``sub`` · ``label`` · ``rows`` ·
+        ``session_br`` · ``db_missing`` · ``src_note`` · ``counts``) —
+        rows carry the raw numbers (``qty`` · ``avg`` · ``val``) and
+        their ``*_br`` formatted strings, one dict per session record,
+        newest first.
+        """
+        tk = (ticker or "").strip().upper()
+        kpis: list[dict[str, Any]] = []
+        sections: list[dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
+        db_note = ("Fonte lending.db (B3 API — "
+                   "BTBLendingOpenPosition, o capítulo 'Empréstimos "
+                   "de ativos' do portal BDI).")
+        try:
+            from data_sources.b3.api.catalog import \
+                connect as _lend_connect
+            conn = _lend_connect("lending", read_only=True)
+        except Exception:
+            conn = None
+        db_missing = conn is None
+        try:
+            if conn is not None:
+                for r in conn.execute(
+                    "SELECT TckrSymb, RptDt, Company, Type, Market,"
+                    " StockBalance, AvgPric, Balance"
+                    " FROM lending_open_positions WHERE TckrSymb = ?"
+                    " ORDER BY RptDt DESC, TckrSymb", (tk,),
+                ).fetchall():
+                    t = str(r[0] or "").strip().upper()
+                    # [1.0.0.8] THE OWN-TICKER FENCE (the after_hours
+                    # own rule — "only the same ticker as the company"):
+                    # the page reads ITS OWN ticker's lent balances; a
+                    # sibling class (PETR3) is PETR3's page's data.
+                    if t != tk:
+                        continue
+                    qty = _br_float(r[5])
+                    avg = _br_float(r[6])
+                    val = _br_float(r[7])
+                    rows.append({
+                        "tk": t,
+                        "name": str(r[2] or "").strip() or "—",
+                        # the session key normalized [:10] at the source
+                        # (the mixed-representation rule every B3 read
+                        # rides — a timestamp row and a date row are ONE
+                        # session).
+                        "d": str(r[1] or "")[:10],
+                        "type": str(r[3] or "").strip() or "—",
+                        "market": str(r[4] or "").strip() or "—",
+                        "qty": qty, "avg": avg, "val": val,
+                        "qty_br": (_fmt_num(qty, decimals=0)
+                                   if qty is not None else "—"),
+                        "avg_br": (_fmt_num(avg, decimals=2)
+                                   if avg is not None else "—"),
+                        "val_br": (_fmt_num(val, decimals=2)
+                                   if val is not None else "—"),
+                    })
+        except Exception:
+            rows = []
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        # the source-sub vocabulary (the tickers renderer's own keys —
+        # the company renderer reads only kpis/sections)
+        src_note = db_note
+        sub = "lending"
+        label = "🤝 Empréstimos"
+        counts = {"lending": len(rows)}
+        if not rows:
+            return {"ticker": tk, "status": "ok",
+                    "sub": sub, "label": label, "rows": [],
+                    "session_br": None, "db_missing": db_missing,
+                    "src_note": src_note, "counts": counts,
+                    "kpis": [kpi("Saldo em empréstimo", "—",
+                                 "Nenhuma posição de empréstimo de ativos "
+                                 "em aberto para " + tk + " na última "
+                                 "leitura da fonte. " + db_note)],
+                    "sections": [table_section(
+                        "Empréstimos de ativos (posições em aberto)",
+                        ["Ticker", "Empresa", "Pregão", "Tipo", "Mercado",
+                         "Qtd (ações)", "Preço médio", "Saldo (R$)"],
+                        [], sortable=True,
+                        note="Nenhuma posição em aberto no capítulo "
+                             "'Empréstimos de ativos' (BDI — "
+                             "BTBLendingOpenPosition) para " + tk + " — "
+                             "as posições aparecem aqui quando houver. "
+                             + db_note)]}
+        # the LATEST session (rows are RptDt DESC — the first row owns it)
+        latest = max(r["d"] for r in rows)
+        latest_rows = [r for r in rows if r["d"] == latest]
+        session_br = _fmt_date(latest)
+        tot_val = sum((r["val"] or 0.0) for r in latest_rows)
+        tot_qty = sum((r["qty"] or 0.0) for r in latest_rows)
+        # [1.0.0.8] THE HONEST THREE (the after_hours family ships KPIs —
+        # the lending read ships its own): Σ Saldo R$ and Σ quantidade
+        # read the LATEST session only (never a sum across sessions — a
+        # two-session sum would double the balance); nº de registros
+        # counts every session record the read owns.
+        kpis = [
+            kpi("Saldo (R$)", _fmt_num(tot_val, decimals=2),
+                "Σ Balance de " + tk + " no último pregão da fonte ("
+                + str(session_br) + ") — o valor financeiro das "
+                "posições de empréstimo em aberto."),
+            kpi("Quantidade (ações)", _fmt_num(tot_qty, decimals=0),
+                "Σ StockBalance de " + tk + " no último pregão ("
+                + str(session_br) + ") — as ações emprestadas/tomadas "
+                "em aberto."),
+            kpi("Registros", str(len(rows)),
+                "O número de registros de " + tk + " que a leitura "
+                "carrega (um por pregão/tipo/mercado sincronizado — "
+                "BTBLendingOpenPosition)."),
+        ]
+        trows: list[list[Any]] = []
+        for r in rows:
+            trows.append([
+                _pill(r["tk"], _suffix_color(r["tk"]),
+                      "A classe com posição de empréstimo em aberto (a "
+                      "paleta por sufixo pinta quando é conhecida)."),
+                r["name"],
+                {"text": _iso2br(r["d"]),
+                 "tooltip": "O pregão da leitura (RptDt)."},
+                r["type"],
+                r["market"],
+                r["qty_br"] if r["qty"] is not None else "—",
+                r["avg_br"] if r["avg"] is not None else "—",
+                r["val_br"] if r["val"] is not None else "—",
+            ])
+        sections.append(table_section(
+            "Empréstimos de ativos (posições em aberto)",
+            ["Ticker", "Empresa", "Pregão", "Tipo", "Mercado",
+             "Qtd (ações)", "Preço médio", "Saldo (R$)"],
+            trows, sortable=True,
+            note="As posições de empréstimo de ativos em aberto do "
+                 "ticker da página (" + tk + ") — o saldo de ações "
+                 "emprestadas/tomadas (StockBalance), o preço médio "
+                 "(AvgPric) e o saldo financeiro (Balance) por pregão "
+                 "sincronizado. " + db_note))
+        return {"ticker": tk, "status": "ok",
+                "sub": sub, "label": label, "rows": rows,
+                "session_br": session_br, "db_missing": False,
+                "src_note": src_note, "counts": counts,
+                "kpis": kpis, "sections": sections}

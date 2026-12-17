@@ -116,12 +116,14 @@ for _p, _tag in zip(JS_MODULES, _JS_TAGS):
                 f"lexical scope owns one name (last-wins is silent)")
         _NAME_HOME[_nm] = _p.name
 
-# [1.0.0.1] THE PINNED COUNT — 544 unique top-level names across the
+# [1.0.0.1] THE PINNED COUNT — the unique top-level names across the
 # nine modules as of this round (the [v2.2.2.5] wording said "pinned"
 # while only uniqueness was checked; the count is the contract now:
 # adding or removing a top-level name is a deliberate act that must
 # touch this pin in the same commit).
-EXPECTED_TOP_NAMES = 544
+# [1.0.0.8] 545 — the one-name round: initFirstLoadBanner (the
+# first-load banner's boot, 30-ticker-tools.js) joins the count.
+EXPECTED_TOP_NAMES = 545
 assert len(_NAME_HOME) == EXPECTED_TOP_NAMES, (
     f"the nine modules declare {len(_NAME_HOME)} unique top-level names "
     f"— the pin says {EXPECTED_TOP_NAMES}. A deliberate add/rename "

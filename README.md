@@ -55,9 +55,12 @@ refactor must never silently change.
   [The network, named](#the-network-named), nothing hand-wavy).
 - **Official sources for the data that matters.** The sync engines
   pull CVM DFP/ITR/FRE/FCA/CGVN/IPE/CAD/bridge, B3 cotahist/proventos/
-  índices/opções and BCB SGS/Focus from their **official public
-  endpoints** — one Sincronização page drives them all, and a
-  preflight panel tells you exactly what's fresh, stale, or missing.
+  índices/opções, the BDI portal's instrument cadastros
+  (InstrumentsEquities · InstrumentsDerivatives · InstrumentRegistration)
+  and its securities-lending open positions (BTBLendingOpenPosition),
+  and BCB SGS/Focus from their **official public endpoints** — one
+  Sincronização page drives them all (29 fontes), and a preflight panel
+  tells you exactly what's fresh, stale, or missing.
 - **A money engine, not a spreadsheet.** The carteira replays your
   transaction book deterministically: preço médio with fee splits and
   mixed long/short legs, corporate-action re-bases (splits, bonus,
@@ -120,10 +123,17 @@ exist, and they are exactly these:
    `InstrumentsConsolidated` file was **retired by B3** (the download
    endpoint answers 400 for it since ~2026-11-14 while the trades
    family still works); the sync now tries the **BDI portal**
-   (arquivos.b3.com.br/bdi — the successor) and, on a fresh install
-   with both down, composes the catalog locally from the synced
-   cotahist (the rows are named `cotahist-compose` in the data — a
-   degraded-but-working day one).
+   (arquivos.b3.com.br/bdi — the successor). [1.0.0.8] The portal's
+   paged DRP query serves metadata with **zero rows** while its export
+   route (POST /bdi/table/export — the download button's own flow)
+   serves the **complete table**: the paged→export ladder lands the
+   full instruments catalog (70,900 rows verified live) for fresh and
+   existing installs alike — the stale-since-14/11 source ends. The
+   ladder now also serves the derivatives registrations, the
+   fixed-income registry and the securities-lending open positions.
+   On a fresh install with both routes down, the catalog is still
+   composed locally from the synced cotahist (the rows are named
+   `cotahist-compose` in the data — a degraded-but-working day one).
 2. **Live quote lookups — public market-data providers.** While the
    Painel/Carteira are open, the live overlay fetches intraday prices:
    **Yahoo Finance** first (`.SA` symbols; a cookie session bootstrapped
@@ -227,8 +237,10 @@ two doors:
   prints the six tools and exits 0 without touching a DB
   (`--version` and `-h/--help` answer too).
 
-The full contract lives in
-[`docs/webui/API.md`](docs/webui/API.md).
+The REST contract lives in
+[`docs/webui/API.md`](docs/webui/API.md); the MCP door's own reference
+in [`docs/webui/MCP.md`](docs/webui/MCP.md) [1.0.0.8 — split from
+API.md].
 
 ## Quick start
 
@@ -315,8 +327,8 @@ ruff check .                 # the lint truth gate — CI's exact verdict
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (**1170 passed / 2 skipped** — `python -m pytest -q` from
-the repo root on the 1.0.0.7 tree; the 2 skips are the environment-
+fresh clone (**1194 passed / 2 skipped** — `python -m pytest -q` from
+the repo root on the 1.0.0.8 tree; the 2 skips are the environment-
 dependent §16 pins — DB-gated reads that need real synced DBs). The
 suite is also
 **portable**: the path pins answer each platform's own truth (the
@@ -353,6 +365,7 @@ start where it hurts:
 
 - **Read the map first:** `docs/webui/ARCHITECTURE.md` (the file map
   + the app diagram), `docs/webui/API.md` (the JSON surface),
+  `docs/webui/MCP.md` (the MCP door),
   `docs/webui/INSTRUCTIONS.md` (the design system + the layer rules),
   `docs/webui/SPINOFF.md` (the repo's own history), and this file.
 - **Run the suite before anything:** `python -m pytest -q` — green is
@@ -437,7 +450,7 @@ default.
 
 ```
 run.py            the launcher (the old webui.py at the cut)
-mcp_server.py     [1.0.0.5] the casca's MCP door (stdio, 7 tools)
+mcp_server.py     [1.0.0.5] the casca's MCP door (stdio, 6 tools)
 webui/            the app — routes/ services/ adapters/ templates/ static/
 data_sources/     the query + sync engines + catalogs (moved wholesale)
 skills/           the calculation engines + color schemes (moved wholesale;
@@ -450,9 +463,9 @@ tests/            the compact suite + the VLMO/B3 engine families
                   (tests/conftest.py — the import-time env purge + the
                   .env neutralization + the guard)
 docs/webui/       SPINOFF.md (the plan that produced this repo), API,
-                  ARCHITECTURE, INSTRUCTIONS, CHANGELOG (1.0.0.0 = the
-                  cut), ROADMAP — and screenshots/ (the real captures
-                  this README embeds)
+                  MCP, ARCHITECTURE, INSTRUCTIONS, CHANGELOG
+                  (1.0.0.0 = the cut), ROADMAP — and screenshots/
+                  (the real captures this README embeds)
 ruff.toml         the lint gate's curated rules (the CI twin of the suite)
 .github/          workflows/lint.yml — ruff on every push/PR (the badge)
 ```

@@ -25,6 +25,22 @@ instrumentos", the InstrumentsEquities table, 31 columns of the same
 family); the BDI paging client + the cotahist fresh-install compose live
 in data_sources/b3/api/instruments_bdi.py.
 
+[1.0.0.8] THE BDI EXPANSION — the portal's full catalog (enumerated
+live 2026-12-16 via GET /bdi/table/classifications) registers three
+more families this repo now syncs, all through the paged→export ladder
+(instruments_bdi.py): InstrumentsDerivatives ("Derivativos de bolsa >
+Cadastro de instrumentos" — 9.6k rows, 39 cols; the CONTRACT SPECS of
+futures/options: maturity, base code, conversion…), InstrumentRegistration
+("Renda fixa > Cadastro de instrumentos" — ~270k rows: COE/CDB/LCI/LFV
+with Issuer, Indexer, Maturity), and BTBLendingOpenPosition ("Empréstimos
+de ativos > Posições em aberto" — the securities-lending daily balances
+per ticker+company). NOTE the relationships: InstrumentsDerivatives
+REGISTERS the derivatives instruments — it complements, not replaces,
+the DerivativesOpenPosition file (derivatives below — the DAILY open
+interest); the lending chapter also carries BTBLoanBalance (registered
+loans), Renewals and BTBTrade — the open-position table is the one
+synced here (the daily balance, the one the company pages read).
+
 Tables:
   InstrumentsConsolidated          → instruments (52 cols, ~169K rows) [RETIRED]
   TradeInformationConsolidated     → trades (15 cols, ~162K rows)
@@ -101,6 +117,38 @@ B3_TABLES = {
         "pk":         None,
         "description": "Derivatives open interest: futures and options positions, daily variation",
         "indexes":    ["TckrSymb", "ISIN", "Asst"],
+    },
+    # [1.0.0.8] THE BDI EXPANSION — three BDI-only tables (no legacy CSV
+    # file ever existed for them; the bdi_only flag routes sync() past
+    # the legacy token walk straight to the paged→export ladder).
+    "instruments_derivatives": {
+        "bdi_table":  "InstrumentsDerivatives",
+        "bdi_only":   True,
+        "db_file":    "instruments.db",
+        "table":      "instruments_derivatives",
+        "pk":         "TckrSymb",
+        "full_snapshot": True,
+        "description": "Derivatives instrument catalog (BDI — Cadastro): futures/options specs, maturities, base codes",
+        "indexes":    ["TckrSymb", "ISIN", "Asst"],
+    },
+    "instrument_registration": {
+        "bdi_table":  "InstrumentRegistration",
+        "bdi_only":   True,
+        "db_file":    "instruments.db",
+        "table":      "instrument_registration",
+        "pk":         "TckrSymb",
+        "full_snapshot": True,
+        "description": "Fixed income instrument registry (BDI — Cadastro): issuer, indexer, maturity, quantity issued",
+        "indexes":    ["TckrSymb", "Issuer"],
+    },
+    "lending": {
+        "bdi_table":  "BTBLendingOpenPosition",
+        "bdi_only":   True,
+        "db_file":    "lending.db",
+        "table":      "lending_open_positions",
+        "pk":         None,
+        "description": "Securities lending open positions (BDI — Empréstimos de ativos): daily balances per ticker/company",
+        "indexes":    ["TckrSymb", "RptDt"],
     },
 }
 

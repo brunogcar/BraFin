@@ -641,54 +641,10 @@ carries the digest's one documented write-on-read (the
 
 ## The casca: `mcp_server.py` — the MCP stdio door [1.0.0.5]
 
-`python mcp_server.py` (repo root) speaks the Model Context Protocol
-over stdio: newline-delimited JSON-RPC 2.0, the spec's tools subset
-(`initialize` echoing the client's protocol version,
-`notifications/*` swallowed, `tools/list`, `tools/call`, `ping`, and
-the empty lists Claude probes — `prompts/list`, `resources/list`,
-`resources/templates/list`, `logging/setLevel`). Unknown methods
-answer `-32601`, unknown tools `-32602`, a tool failure answers the
-`isError: true` result channel. ZERO new dependencies (stdlib
-`json`/`sys` only). Register:
-
-```json
-{ "command": "python",
-  "args": ["/path/to/BraFin/mcp_server.py"],
-  "cwd": "/path/to/BraFin" }
-```
-
-The six tools (each returns the same JSON the REST door serves, as a
-text content block), [1.0.0.7] the user's own set and naming — the
-company trio plus the market pair and the one-ticker quote:
-`quote`, `financeiro`, `valuation`, `proventos` (the four carry the
-required argument `ticker`, validated at the boundary against the
-SAME `webui.validators` rule the REST door pins — a malformed symbol
-answers JSON-RPC `-32602` where REST answers 422), `macro` and
-`mercados`. No `brafin_` prefix: the server's identity rides the
-handshake's `serverInfo`; `health` and `painel` stay the REST door's
-own surfaces. Pinned by
-`tests/webui/test_mcp_server.py` (the JSON-RPC contract, the honest
-degrade, the boundary validation, the stdout guard, and real
-stdin→stdout subprocess round-trips).
-
-**Standalone (terminal) [1.0.0.6]** — a bare `python mcp_server.py`
-WAITS for JSON-RPC on stdin by design (the "runs but nothing happens"
-report was the protocol working): a TTY-only stderr banner says what
-it's waiting for (piped clients never see it), and the flags answer
-and exit 0 without touching a DB — `--list-tools` (the 6 tools on
-stdout, engines asleep), `--version`, `-h/--help`:
-
-```bash
-python mcp_server.py --list-tools
-python mcp_server.py --help
-```
-
-Stdout discipline [1.0.0.7]: stdout is JSON-RPC only, always — the
-banner is stderr, the flags exit before the loop, and every
-`tools/call` executes with stdout redirected to stderr (a builder —
-or an engine it wakes — that print()s can never corrupt the
-called line-delimited JSON-RPC stream; the subprocess round-trip pins
-every stdout line parses).
+[1.0.0.8] Moved to its own document — [MCP.md](MCP.md) (the user's ask:
+"API.md, perhaps split into also MCP.md"). The REST casca stays here; the
+MCP door (transport, the six tools, registration, probes) now lives at
+MCP.md.
 
 ## The gateway routes (REMOVED at the cut)
 

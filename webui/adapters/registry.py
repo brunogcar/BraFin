@@ -430,6 +430,11 @@ def _register_builtins() -> None:
              family="extra", label="Extra — Termo")
     register("extra:after_hours", _bind(ExtraService, "after_hours"),
              family="extra", label="Extra — After Hours")
+    # [1.0.0.8] THE LENDING SUBTAB — the BDI 'Empréstimos de ativos'
+    # chapter (BTBLendingOpenPosition → lending.db): the company's own
+    # borrowed/loaned stock balances, per session.
+    register("extra:lending", _bind(ExtraService, "lending"),
+             family="extra", label="Extra — Empréstimos de Ativos")
 
     # [v1.11] Macro — the /webui/macro page (reference: skills/bcb/macro
     # static report + macro_dashboard.html). Ticker-less FLAT payloads

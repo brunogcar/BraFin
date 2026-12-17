@@ -8,7 +8,8 @@ Lot is another non common case").
 
 Seven subtabs, every pane a lazy /sections/extra:<sub> fetch through the
 GENERIC renderer (the governance/historical pattern — KPIs + sections;
-no custom client code beyond loadExtraSubtab in app.js):
+no custom client code beyond loadExtraSubtab in app.js) — [1.0.0.8]
+eight, the lending pane riding the same generic load.
 
 - 📈 Stock Future  — SctyCtgyNm 'STOCK FUTURE'
 - 🧾 Receipts      — SctyCtgyNm 'RECEIPTS'
@@ -23,6 +24,10 @@ no custom client code beyond loadExtraSubtab in app.js):
 - 🌙 After Hours   — [v2.2.1.3] the after-market session's negócios
                      (after_hours.db — the closing auction and the
                      post-pregão prints, per class)
+- 🤝 Empréstimos   — [1.0.0.8] the securities-lending open positions
+                     (lending.db — the BDI 'Empréstimos de ativos'
+                     chapter, BTBLendingOpenPosition: the page's own
+                     ticker's StockBalance · AvgPric · Balance)
 
 The tab itself only renders when the company has data in any bucket
 (routes/pages.py's has_extra probe — the termo/after-hours probes ride
@@ -52,9 +57,15 @@ when ITS bucket is empty.
     <a class="subtab-btn{{ ' active' if subtab == 'after_hours' else '' }}"
        data-nav-sub="after_hours"
        href="/webui/company/{{ ticker }}/extra/after-hours">🌙 After Hours</a>
+    {# [1.0.0.8] THE LENDING SUBTAB — the BDI 'Empréstimos de ativos'
+       chapter (lending.db): the page's own ticker's securities-lending
+       open positions. #}
+    <a class="subtab-btn{{ ' active' if subtab == 'lending' else '' }}"
+       data-nav-sub="lending"
+       href="/webui/company/{{ ticker }}/extra/emprestimos">🤝 Empréstimos</a>
   </nav>
 
-  {# ── the seven lazy panes (only the non-initial one hides) ── #}
+  {# ── the eight lazy panes (only the non-initial one hides) ── #}
   <div x-show="subtab === 'stock_futures'" id="tab-extra-stock_futures" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
@@ -74,6 +85,9 @@ when ITS bucket is empty.
     {% include "partials/_pane_loading.html" %}
   </div>
   <div x-show="subtab === 'after_hours'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'after_hours' else '' }} id="tab-extra-after_hours" data-ticker="{{ ticker }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+  <div x-show="subtab === 'lending'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'lending' else '' }} id="tab-extra-lending" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
 </div>
