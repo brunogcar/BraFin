@@ -747,6 +747,10 @@ var _TK_EXTRA_LABELS = { stock_futures: '📈 Stock Future',
                          block_trading: '🧊 Block Trading',
                          termo: '🧮 Termo',
                          after_hours: '🌙 After Hours',
+                         // [1.0.0.10] 🎛️ Opções — the market-wide
+                         // options book (derivatives.db), just before
+                         // the lending pane (the user's ask).
+                         options: '🎛️ Opções',
                          // [1.0.0.8] THE LENDING SUB — the BDI
                          // 'Empréstimos de ativos' chapter (lending.db).
                          lending: '🤝 Empréstimos' };
@@ -757,6 +761,7 @@ var _TK_EXTRA_NAMES = { stock_futures: 'stock futures',
                         block_trading: 'instrumentos de block trading',
                         termo: 'contrato a termo (EQUITY FORWARD)',
                         after_hours: 'negócio pós-pregão (after hours)',
+                        options: 'opções (EQUITY CALL/PUT)',
                         lending: 'empréstimo de ativos (securities lending)' };
 
 // [v2.2.1.4] THE SOURCE-DB RENDERER — the Extra family's source-database
@@ -785,26 +790,38 @@ function tkExtraSrcRender(data, body, rows) {
   // add Segmento - categoria - mercado - columns"): derivatives.db
   // owns the SEGMENTO (the termo's own SgmtNm); the categoria/mercado
   // read the class symbol's own instruments row (PETR4T → PETR4).
+  var isOpt = data.sub === 'options';
   var headCols = isTermo
     ? ['Termo', 'Empresa', 'Classe', 'Segmento', 'Categoria', 'Mercado',
        'Pregão', 'OI (contratos)', 'Qtd (ações)', 'Valor (R$)',
        'Preço/ação']
-    : (isLend
-      // [1.0.0.8] THE LENDING COLUMNS — the securities-lending open
-      // position: the borrowed/loaned share balance, the average price
-      // and the financial balance, per session.
-      ? ['Ticker', 'Empresa', 'Pregão', 'Tipo', 'Mercado',
-         'Qtd (ações)', 'Preço médio', 'Saldo (R$)']
-      : ['Ticker', 'Empresa', 'Pregão', 'Último', 'Osc.', 'Mín', 'Máx',
-         'Preço médio', 'Qtd', 'Vol. (R$)']);
+    : (isOpt
+      // [1.0.0.10] THE OPTIONS COLUMNS — one row per UNDERLYING: the
+      // day's series count, the CALL/PUT open interest totals, the
+      // P/C ratio and the covered share.
+      ? ['Ativo', 'Empresa', 'Séries', 'OI calls', 'OI puts',
+         'OI total', 'P/C', 'Cobertas']
+      : (isLend
+        // [1.0.0.8 → 1.0.0.10] THE LENDING COLUMNS — the market-wide
+        // pane's aggregate: one row per TICKER (the session's total
+        // lent quantity + the financial balance + the computed PM —
+        // the [1.0.0.10] total-row semantics; no per-row Tipo/Mercado
+        // at the aggregate level).
+        ? ['Ticker', 'Empresa', 'Pregão', 'Qtd (ações)',
+           'Preço médio', 'Saldo (R$)']
+        : ['Ticker', 'Empresa', 'Pregão', 'Último', 'Osc.', 'Mín', 'Máx',
+           'Preço médio', 'Qtd', 'Vol. (R$)']));
   var headNum = isTermo ? [6, 7, 8, 9, 10]
-    : (isLend ? [5, 6, 7] : [2, 3, 4, 5, 6, 7, 8, 9]);
+    : (isOpt ? [2, 3, 4, 5, 6, 7]
+    : (isLend ? [3, 4, 5] : [2, 3, 4, 5, 6, 7, 8, 9]));
   if (!rows.length) {
     body.innerHTML = '<div class="cart-empty"><h3>Nenhum ' +
       valEsc(_TK_EXTRA_NAMES[data.sub]) + '</h3><p>' +
       (data.db_missing
         ? 'A fonte (' +
-          (isLend ? 'lending.db' : 'derivatives.db / after_hours.db') +
+          (isLend ? 'lending.db'
+                  : (isOpt ? 'derivatives.db (EQUITY CALL/PUT)'
+                            : 'derivatives.db / after_hours.db')) +
           ') não foi encontrada ' +
           '— sincronize a fonte correspondente na página ' +
           '<a href="/webui/sync">Sincronização</a>.'
@@ -884,31 +901,60 @@ function tkExtraSrcRender(data, body, rows) {
             (r.per != null ? ' data-sort-value="' + r.per + '"' : '') +
             '>' + valEsc(r.per_br) + '</td></tr>';
       }
-      if (isLend) {
-        // [1.0.0.8] THE LENDING ROW — the after_hours non-termo
-        // branch's structure (ticker pill linking the company page,
-        // name cell, session cell) with the lending columns: Type and
-        // Market as plain valEsc cells, Qtd/Preço médio/Saldo with
-        // data-sort-value + the payload's own *_br strings.
+      if (isOpt) {
+        // [1.0.0.10] THE OPTIONS ROW — one row per UNDERLYING: the
+        // ticker pill links the company page (the first main), the
+        // series/call/put/total/P-C/covered cells with data-sort-value
+        // on every numeric column.
         return '<tr>' +
           '<td class="cart-tk"><a href="' + mainHref + '" title="' +
             (mains.length ? 'A página da empresa (' + mains.join(' · ') + ')'
                           : 'A página da empresa') + '">' +
             (r.suffix_color
               ? pill(r.suffix_color, r.ticker,
-                     'A classe com posição de empréstimo de ativos em ' +
+                     'O ativo-objeto das opções — ' + r.series +
+                     ' série(s) no pregão')
+              : valEsc(r.ticker)) + '</a></td>' +
+          nameCell +
+          '<td class="val-val" data-sort-value="' + (r.series || 0) + '">' +
+            valEsc(r.series_br || '—') + '</td>' +
+          '<td class="val-val" data-sort-value="' + (r.call_oi || 0) + '">' +
+            valEsc(r.call_br || '—') + '</td>' +
+          '<td class="val-val" data-sort-value="' + (r.put_oi || 0) + '">' +
+            valEsc(r.put_br || '—') + '</td>' +
+          '<td class="val-val" data-sort-value="' + (r.total || 0) + '">' +
+            valEsc(r.total_br || '—') + '</td>' +
+          '<td class="val-val"' + (r.pc != null
+              ? ' data-sort-value="' + r.pc + '"' : '') + '>' +
+            valEsc(r.pc_br || '—') + '</td>' +
+          '<td class="val-val"' + (r.cov_sh != null
+              ? ' data-sort-value="' + r.cov_sh + '"' : '') + '>' +
+            valEsc(r.cov_br || '—') + '</td></tr>';
+      }
+      if (isLend) {
+        // [1.0.0.8 → 1.0.0.10] THE LENDING ROW — the market-wide
+        // aggregate (ticker pill linking the company page, name cell,
+        // session cell) with the total-row columns: the session's
+        // total lent quantity, the computed PM and the financial
+        // balance, each with data-sort-value + the payload's own
+        // *_br strings.
+        return '<tr>' +
+          '<td class="cart-tk"><a href="' + mainHref + '" title="' +
+            (mains.length ? 'A página da empresa (' + mains.join(' · ') + ')'
+                          : 'A página da empresa') + '">' +
+            (r.suffix_color
+              ? pill(r.suffix_color, r.ticker,
+                     'O ticker com posição de empréstimo de ativos em ' +
                      'aberto — o sufixo pinta a cor (3 ON · 4 PN · 11 unit · ' +
                      '31-39 BDR)')
               : valEsc(r.ticker)) + '</a></td>' +
           nameCell +
           '<td class="val-val">' + valEsc(data.session_br || '—') + '</td>' +
-          '<td>' + valEsc(r.type || '—') + '</td>' +
-          '<td>' + valEsc(r.market || '—') + '</td>' +
           '<td class="val-val" data-sort-value="' + (r.qty || 0) + '">' +
             valEsc(r.qty_br || '—') + '</td>' +
-          '<td class="val-val"' + (r.avg != null
-              ? ' data-sort-value="' + r.avg + '"' : '') + '>' +
-            valEsc(r.avg_br || '—') + '</td>' +
+          '<td class="val-val"' + (r.pm != null
+              ? ' data-sort-value="' + r.pm + '"' : '') + '>' +
+            valEsc(r.pm_br || '—') + '</td>' +
           '<td class="val-val" data-sort-value="' + (r.val || 0) + '">' +
             valEsc(r.val_br || '—') + '</td></tr>';
       }
@@ -1007,8 +1053,10 @@ function tkExtraRender(data) {
   // rides) and its own empty state (a missing/empty source DB is not a
   // "catálogo" miss). [1.0.0.8] 🤝 Empréstimos (lending.db — the BDI
   // 'Empréstimos de ativos' chapter) joins the same gate.
+  // [1.0.0.10] 🎛️ Opções (derivatives.db aggregated per underlying)
+  // joins too.
   if (data.sub === 'termo' || data.sub === 'after_hours' ||
-      data.sub === 'lending') {
+      data.sub === 'options' || data.sub === 'lending') {
     tkExtraSrcRender(data, body, rows);
     return;
   }

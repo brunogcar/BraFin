@@ -1,10 +1,13 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
-[1.0.0.9] the JS family bump ?v=199: 00-bootstrap.js (the Empréstimos
-tab's boot row) + 20-company-charts.js (the pane's own loader) +
-30-ticker-tools.js (the first-run marker's per-install key) — the 🤝
-Empréstimos tab and the banner's install-scoped auto-start. CSS
-unchanged this round — app.css stays ?v=193.
+[1.0.0.10] the JS family bump ?v=200: 00-bootstrap.js + 20-company-
+charts.js (the 🤝 Empréstimos payload's new Total-row chart shape) +
+30-ticker-tools.js (the 🎛️ Opções + 🤝 Empréstimos panes on
+/webui/ticker/extra) + 80-settings-boot.js (the 📊 KPIs tickers
+2×2,5 default) — CSS unchanged this round; app.css stays ?v=193.
+([1.0.0.9] had bumped the family to v=199 — the Empréstimos tab's
+boot row, the pane's own loader, and the first-run marker's
+per-install key.)
 
 [1.0.0.6] the JS family bump ?v=197: 80-settings-boot.js — the 📊
 Indicadores macro widget's 3×3 default at the ⚙️ box (widthFor/
@@ -1849,14 +1852,14 @@ options opening tabs" round):
      loads it — base.html's script order). The next installments split
      the two remaining giants (20-company-charts 6.7k · 70-carteira-page
      9.4k — initCarteiraPage is the single biggest construct). ── #}
-  <script src="/static/js/modules/00-bootstrap.js?v=199"></script>
-  <script src="/static/js/modules/10-flight-charts.js?v=199"></script>
-  <script src="/static/js/modules/20-company-charts.js?v=199"></script>
-  <script src="/static/js/modules/30-ticker-tools.js?v=199"></script>
-  <script src="/static/js/modules/40-sim-widgets.js?v=199"></script>
-  <script src="/static/js/modules/50-grid-system.js?v=199"></script>
-  <script src="/static/js/modules/60-alerts-global.js?v=199"></script>
-  <script src="/static/js/modules/70-carteira-page.js?v=199"></script>
-  <script src="/static/js/modules/80-settings-boot.js?v=199"></script>
+  <script src="/static/js/modules/00-bootstrap.js?v=200"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=200"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=200"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=200"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=200"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=200"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=200"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=200"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=200"></script>
 </body>
 </html>

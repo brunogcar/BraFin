@@ -323,6 +323,64 @@ def test_digest_cluster_group_and_the_since_window(
     assert "semana de" in clu["items"][0]["due_br"]
 
 
+def _fmt(d: date) -> str:
+    return d.strftime("%d/%m/%Y")
+
+
+def test_prov_upcoming_puts_the_next_data_ex_dates_first(
+        tmp_path, monkeypatch):
+    """[1.0.0.10] 📅 Próximos proventos (the WIDGET card): the rows
+    whose ex-side is STILL AHEAD ride FIRST (ASC by the data ex — the
+    user's ask: "make it sort of DATA ex column, not DATA PAG. i want
+    to focus here to see the next data ex, i guess sort that ASC");
+    the already-earned rows (dex past, payment pending) fall to the
+    tail — still useful, never in front of the upcoming ex dates."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    # the card reads the REAL Brasília clock — the events ride TODAY's
+    # own offsets (a fixed date would drift past the upcoming filter)
+    _today = date.today()
+
+    class _FakeSvc:
+        def events_for(self, tk, offline=False):
+            return [
+                # the earned tail: dex 8 days BACK, pay 30 days ahead
+                {"rate": 1.0, "ex_date": (_today - timedelta(days=8)
+                                         ).isoformat(),
+                 "data_ex": (_today - timedelta(days=8)).isoformat(),
+                 "pay_date": (_today + timedelta(days=30)).isoformat(),
+                 "type_key": "div"},
+                # the next ex: 4-5 days AHEAD
+                {"rate": 2.0, "ex_date": (_today + timedelta(days=5)
+                                         ).isoformat(),
+                 "data_ex": (_today + timedelta(days=4)).isoformat(),
+                 "pay_date": (_today + timedelta(days=25)).isoformat(),
+                 "type_key": "div"},
+                # an EARLIER upcoming ex: 2 days ahead
+                {"rate": 3.0, "ex_date": (_today + timedelta(days=3)
+                                         ).isoformat(),
+                 "data_ex": (_today + timedelta(days=2)).isoformat(),
+                 "pay_date": (_today + timedelta(days=20)).isoformat(),
+                 "type_key": "jcp"},
+            ]
+
+    monkeypatch.setattr(homemod, "_proventos_service",
+                        lambda: _FakeSvc())
+    monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                        staticmethod(lambda: {"PETR4"}), raising=False)
+    card = homemod.HomeService._prov_alert_card()
+    assert "próximas datas ex primeiro" in card["subtitle"]
+    mine = [t for t in card["tabs"] if t["key"] == "mine"][0]
+    items = mine["items"]
+    # the two UPCOMING-ex rows first (ASC by data ex: today+2 then
+    # today+4), the earned row (dex today−8, pay today+30) LAST
+    assert ([i["ex_br"] for i in items] ==
+            [_fmt(_today + timedelta(days=2)),
+             _fmt(_today + timedelta(days=4)),
+             _fmt(_today - timedelta(days=8))])
+    assert [i["value_br"] for i in items] == ["R$ 3,00", "R$ 2,00",
+                                              "R$ 1,00"]
+
+
 def test_prov_last_orders_by_data_ex_newest_first(
         tmp_path, monkeypatch):
     """💰 Últimos proventos (the WIDGET card, not the digest): the
@@ -380,8 +438,9 @@ def test_the_height_read_boundary_accepts_ten_lines():
     assert _height_units({"section": "ticker", "height": 9.5}) == 9.5
     assert _height_units({"section": "ticker", "height": "9,5"}) == 9.5
     assert _height_units({"section": "ticker",
-                          "height": 10.5}) == 3      # out — the default
-    assert _height_units({"section": "ticker", "height": 0}) == 3
+                          "height": 10.5}) == 2.5    # out — the default
+    # [1.0.0.10] the ticker family default 3 → 2,5 (the user's 2×2,5)
+    assert _height_units({"section": "ticker", "height": 0}) == 2.5
     # the family defaults ride untouched (macro 1 · ranking 4,5)
     assert _height_units({"section": "macro"}) == 1
     assert _height_units({"section": "ranking"}) == 4.5

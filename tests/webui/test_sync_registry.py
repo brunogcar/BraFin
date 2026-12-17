@@ -70,6 +70,18 @@ def test_the_b3_family_dispatches_the_exact_tables():
         assert kwargs.get("force") is True, source
 
 
+def test_the_bulk_dispatch_rides_the_per_source_force():
+    """[1.0.0.10] THE BULK DISPATCH'S THIRD ELEMENT — b3_dividends
+    rides force=False (the engine's own INCREMENTAL semantics: issuers
+    fresh within 24h are skipped, the __bulk_run__ marker stamps the
+    source; the user's report — the bulk walk "never ends" — a
+    same-day re-click re-fetching the whole universe was the point);
+    bridge keeps force=True (its walk is a local-file relink)."""
+    from webui.services.sync import _BULK_SYNC
+    assert _BULK_SYNC["b3_dividends"][2] is False    # incremental
+    assert _BULK_SYNC["bridge"][2] is True           # local relink
+
+
 def test_every_registry_key_rides_the_sync_page_table():
     """[1.0.0.7 → 1.0.0.9 openai P3 #8] THE COVERAGE PIN, AGAINST THE
     REAL ROWS: the old pin built the table's key set as

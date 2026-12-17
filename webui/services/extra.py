@@ -3262,14 +3262,37 @@ class ExtraService:
         latest = max(r["d"] for r in rows)
         latest_rows = [r for r in rows if r["d"] == latest]
         session_br = _fmt_date(latest)
-        tot_val = sum((r["val"] or 0.0) for r in latest_rows)
-        tot_qty = sum((r["qty"] or 0.0) for r in latest_rows)
-        # [1.0.0.9] THE PM ("figure out preço medio for that — related
-        # to the total"): the lent position's own average price — the
-        # total's weighted price, Σ Balance ÷ Σ StockBalance over the
-        # session's rows (the BDI's own Total row semantics: the
-        # price the OPEN POSITION was struck at).
-        pm = (tot_val / tot_qty) if tot_qty else None
+        # [1.0.0.10] THE TOTAL-ROW SEMANTICS (the user's ask: "display
+        # just from column total"): the session's rows carry the three
+        # component markets (Neg. Eletrônica D+0/D+1, Registro) PLUS
+        # the BDI's own Total row — the old sum walked EVERY row
+        # (components + the Total), so the Saldo/Quantidade KPIs read
+        # DOUBLE the position (PETR4 12-16: 815M shares vs the Total
+        # row's honest 407M). The Total row owns the numbers when it
+        # rides (its own Balance/StockBalance are the sums the BDI
+        # publishes); the component sum is the no-Total-row fallback.
+        latest_total = [r for r in latest_rows
+                        if (r["market"] or "").strip().lower() == "total"]
+        latest_components = [r for r in latest_rows
+                             if (r["market"] or "").strip().lower()
+                             != "total"]
+        if latest_total:
+            tot_val = sum((r["val"] or 0.0) for r in latest_total)
+            tot_qty = sum((r["qty"] or 0.0) for r in latest_total)
+        else:
+            tot_val = sum((r["val"] or 0.0) for r in latest_components)
+            tot_qty = sum((r["qty"] or 0.0) for r in latest_components)
+        # [1.0.0.10] THE PM ("the average from Neg. Eletrônica D+1 and
+        # Registro with qtd (ações) to find total preço médio"): the
+        # components' quantity-weighted price — Σ Balance ÷ Σ
+        # StockBalance over the component rows (D+1, Registro, and
+        # D+0 when it rides — their weighted average IS the total's
+        # own price; the BDI's Total row itself ships AvgPric EMPTY,
+        # the price must be computed, exactly the user's rule).
+        comp_val = sum((r["val"] or 0.0) for r in latest_components)
+        comp_qty = sum((r["qty"] or 0.0) for r in latest_components)
+        pm = (comp_val / comp_qty) if comp_qty else (
+            (tot_val / tot_qty) if tot_qty else None)
         # the loan-balance aggregates (latest session, own-ticker)
         lb_latest = [r for r in lb_rows if r["d"] == latest]
         contracts = sum((r["contracts"] or 0.0) for r in lb_latest)
@@ -3299,10 +3322,12 @@ class ExtraService:
                 "em aberto."),
             kpi("Preço médio (R$)",
                 _fmt_num(pm, decimals=2) if pm is not None else "—",
-                "O preço médio da posição emprestada no último pregão "
-                "— Σ Balance ÷ Σ StockBalance (o total ponderado — a "
-                "leitura de 'preço médio' que o gráfico desenha como "
-                "PM)."),
+                "O preço médio total da posição emprestada no último "
+                "pregão — a média ponderada das linhas Neg. "
+                "Eletrônica D+1 + Registro (e D+0 quando há) pelo qtd "
+                "(ações): Σ Balance ÷ Σ StockBalance (o PM que o "
+                "gráfico desenha — a linha Total do BDI traz o "
+                "AvgPric vazio, o preço é calculado)."),
             kpi("Taxa média a.a.",
                 _fmt_num(taxa * 100.0, decimals=2) + "%"
                 if taxa is not None else "—",
@@ -3344,19 +3369,34 @@ class ExtraService:
                  "(AvgPric) e o saldo financeiro (Balance) por pregão "
                  "sincronizado. " + db_note))
 
-        # ── [1.0.0.9] THE CHART — the user's own emprestimo.png: the
-        #    four-series dual-axis read (Cotação + PM on the R$ right
-        #    axis, Contratos on the left, Taxa % on its own right
-        #    axis). The series ride whatever sessions the sources have
-        #    landed (the lending tables are per-date appends — the
-        #    chart grows a point per synced day).
+        # ── [1.0.0.9 → 1.0.0.10] THE CHART — the user's own
+        #    emprestimo.png: Cotação + PM on the R$ right axis, Qtd
+        #    (ações) GREEN on the left (the user's ask: "contratos =
+        #    qtd (ações) and use green for that line" — the series IS
+        #    the total lent quantity, from the session's TOTAL row),
+        #    Taxa % on its own right axis. The series ride whatever
+        #    sessions the sources have landed (the lending tables are
+        #    per-date appends — the chart grows a point per synced
+        #    day). [1.0.0.10] the per-date read follows the
+        #    TOTAL-ROW semantics (the old sum walked components + the
+        #    Total — every chart point was double the position).
         pos_by_date: dict[str, dict[str, float]] = {}
         for r in rows:
-            a = pos_by_date.setdefault(r["d"], {"qty": 0.0, "val": 0.0})
-            if r["qty"]:
-                a["qty"] += r["qty"]
-            if r["val"]:
-                a["val"] += r["val"]
+            is_total = (r["market"] or "").strip().lower() == "total"
+            a = pos_by_date.setdefault(
+                r["d"], {"qty": 0.0, "val": 0.0, "has_total": False})
+            if is_total:
+                # the session's own Total row — its numbers REPLACE the
+                # component accumulation (they are the BDI-published
+                # sums; the same session's components never add on top)
+                a["qty"] = (r["qty"] or 0.0)
+                a["val"] = (r["val"] or 0.0)
+                a["has_total"] = True
+            elif not a["has_total"]:
+                if r["qty"]:
+                    a["qty"] += r["qty"]
+                if r["val"]:
+                    a["val"] += r["val"]
         lb_by_date: dict[str, dict[str, float]] = {}
         for r in lb_rows:
             a = lb_by_date.setdefault(r["d"], {"w": 0.0, "wr": 0.0,
@@ -3378,13 +3418,27 @@ class ExtraService:
                 closes = {}
         labels = list(dates)   # ISO labels — the client renders dd/mm
         cotacao = [closes.get(d) for d in dates]
+        # [1.0.0.10] the PM per pregão follows the COMPONENT average
+        # (Neg. Eletrônica D+1 + Registro weighted by qtd — the user's
+        # own rule to find the total's preço médio); the pos map's
+        # val/qty are the Total row's own sums when it rides, so the
+        # ratio is the same weighted price.
         pm_series = [
             (pos_by_date[d]["val"] / pos_by_date[d]["qty"])
             if pos_by_date.get(d, {}).get("qty") else None
             for d in dates
         ]
-        contratos_series = [
-            lb_by_date[d]["contracts"] if d in lb_by_date else None
+        # [1.0.0.10] QTD (AÇÕES) — the user's ask ("also contratos =
+        # qtd (ações) and use green for that line"): the series is the
+        # session's TOTAL lent quantity (the Total row's
+        # StockBalance — the same number the Quantidade KPI reads),
+        # GREEN, on the left axis (the image's 0-300M scale was
+        # exactly this series). The old gray "Contratos" series (the
+        # loan_balances contracts) is retired from the chart — the
+        # contracts stay in the KPI + the registered-loans table.
+        qtd_series = [
+            (pos_by_date[d]["qty"] if pos_by_date.get(d, {}).get("qty")
+             else None)
             for d in dates
         ]
         taxa_series = [
@@ -3396,19 +3450,21 @@ class ExtraService:
             note_taxa = ("Taxa % = DnrAvrgRate ponderada pelos contratos "
                          "do dia (BTBLoanBalance — fonte "
                          "b3-api-lending-balance).") if lb_rows else (
-                         "Sem BTBLoanBalance sincronizado — as séries "
-                         "Contratos e Taxa pedem a fonte "
+                         "Sem BTBLoanBalance sincronizado — a série "
+                         "Taxa pede a fonte "
                          "'b3-api-lending-balance'.")
             sec = chart_section(
                 "Empréstimos × Cotação — " + tk,
                 {
                     "type": "line",
                     "data": {"labels": labels, "datasets": [
-                        # Contratos — the LEFT axis (the image's gray
-                        # line with markers: the day's registered loans)
-                        {"label": "Contratos", "type": "line",
-                         "data": contratos_series,
-                         "borderColor": "#94a3b8", "pointRadius": 2,
+                        # Qtd (ações) — GREEN, the LEFT axis (the
+                        # image's gray 0-300M line was this series; the
+                        # user's ask: green) — the session's total lent
+                        # quantity, the Total row's StockBalance.
+                        {"label": "Qtd (ações)", "type": "line",
+                         "data": qtd_series,
+                         "borderColor": "#22c55e", "pointRadius": 2,
                          "borderWidth": 1.5, "tension": 0.15,
                          "spanGaps": True, "yAxisID": "y", "order": 4},
                         # Cotação — right axis R$ (the house's own
@@ -3438,7 +3494,7 @@ class ExtraService:
                     "options": {"scales": {
                         "y": {"beginAtZero": True, "position": "left",
                               "title": {"display": True,
-                                        "text": "Contratos"}},
+                                        "text": "Qtd (ações)"}},
                         "y1": {"position": "right",
                                "grid": {"drawOnChartArea": False},
                                "title": {"display": True, "text": "R$"}},
@@ -3449,10 +3505,12 @@ class ExtraService:
                     }},
                 },
                 description=(
-                    "O saldo de ações emprestadas como PREÇO MÉDIO da "
-                    "posição (PM — Σ Balance ÷ Σ StockBalance, eixo R$) "
-                    "com a cotação; CONTRATOS no eixo esquerdo e a "
-                    "TAXA média ponderada no eixo próprio. " + note_taxa
+                    "A QTD (AÇÕES) emprestadas em aberto (linha verde, "
+                    "eixo esquerdo — o StockBalance da linha Total do "
+                    "BDI) com o PREÇO MÉDIO da posição (PM — a média "
+                    "ponderada de Neg. Eletrônica D+1 + Registro pelo "
+                    "qtd, eixo R$) e a cotação; a TAXA média ponderada "
+                    "no eixo próprio. " + note_taxa
                 ),
             )
             sec["chart_height"] = 375

@@ -68,11 +68,14 @@ def _mk_instruments(root: Path, tickers: list[str]) -> None:
 
 def _hermetic(monkeypatch, tracked: list[str]) -> None:
     """Kill every ambient seed read: the tracked list is the test's,
-    acoes + BDRX answer empty, and the sync never touches the
-    network."""
+    acoes + BDRX + bridge + ETF answer empty, and the sync never
+    touches the network ([1.0.0.10]: the bridge/ETF arms joined the
+    targeted universe; the whole-catalog walk retired)."""
     monkeypatch.setattr(se2, "_tracked_tickers", lambda: tracked)
     monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
     monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_etf_roots", lambda: [])
 
 
 # ── _catalog_roots ────────────────────────────────────────────────────────────
@@ -132,8 +135,14 @@ def test_sync_all_dedups_the_targets_into_issuing_roots(
     # PETR root: the seed count no longer calls it NEW (the old
     # overcount compared roots against FULL tickers)
     assert res["seeded"] is False
-    assert res["catalog_seeded"] == 0      # nothing NEW — already covered
+    # [1.0.0.10] the TARGETED universe: the whole-catalog walk retired
+    # (catalog_seeded/catalog_unavailable are gone); the two new arms
+    # answer their hermetic unavailability, and the ETF arm's implicit
+    # rule — PETR was already covered by the tracked PETR4, nothing NEW.
+    assert "catalog_seeded" not in res
     assert res["bdrx_unavailable"] is True  # the hermetic BDRX answer
+    assert res["bridge_unavailable"] is True
+    assert res["etf_unavailable"] is True
     assert progress and progress[-1]["done"] == 1
     assert progress[-1]["total"] == 1
     assert progress[-1]["ticker"] == "PETR"
@@ -143,9 +152,14 @@ def test_one_issuer_failure_never_kills_the_run(tmp_path, monkeypatch):
     """[1.0.0.8] THE FAULT ISOLATION — the old serial loop let ONE
     raise abort the whole sync-all; now _one() catches it, the pair
     counts as an error, and the run COMPLETES over the remaining
-    issuers (the count answers the caller)."""
-    _mk_instruments(tmp_path, ["PETR4", "VALE3", "MXRF11"])
-    _hermetic(monkeypatch, ["PETR4"])
+    issuers (the count answers the caller).
+
+    [1.0.0.10] the three issuers ride the TRACKED arm (the targeted
+    universe's own list — the whole-catalog walk that used to pull
+    VALE/MXRF from _mk_instruments is retired; the instruments file
+    stays only as the ETF-root source the hermetic patch bypasses)."""
+    _mk_instruments(tmp_path, [])
+    _hermetic(monkeypatch, ["PETR4", "VALE3", "MXRF11"])
     calls: list[str] = []
 
     def _fake_sync(ticker="", force=False, trace_id=""):
@@ -168,18 +182,15 @@ def test_one_issuer_failure_never_kills_the_run(tmp_path, monkeypatch):
     # run; a completed run WITH failures says partial (the counts name
     # what happened, the status never lies "ok" over a dead issuer)
     assert res["status"] == "partial"   # the run completed (not "error")
-    # [1.0.0.9] the implied-root fix: PETR was already covered by the
-    # tracked PETR4 — only VALE + MXRF were NEW this run (was 3 under
-    # the old overcount that compared roots against full tickers)
-    assert res["catalog_seeded"] == 2
 
 
 def test_an_empty_instruments_catalog_says_unavailable(
         tmp_path, monkeypatch):
-    """[1.0.0.8] The honest disclosure, mirroring the BDRX style: a
-    catalog whose read comes back EMPTY (the table exists, zero rows)
-    says "catalog_unavailable" — it never invents a catalog_seeded
-    count, and the tracked ticker still runs (as its root)."""
+    """[1.0.0.10] The honest disclosure, retargeted: the universe no
+    longer walks the whole catalog (the never-ending fix) — an EMPTY
+    instruments table now means only "no ETF roots" (etf_unavailable);
+    the tracked ticker still runs (as its root), and the retired
+    catalog_seeded/catalog_unavailable keys are GONE from the result."""
     _mk_instruments(tmp_path, [])
     _hermetic(monkeypatch, ["PETR4"])
     monkeypatch.setattr(se2, "sync",
@@ -187,8 +198,10 @@ def test_an_empty_instruments_catalog_says_unavailable(
 
     res = se2.sync_all(force=True)
 
-    assert res["catalog_unavailable"] is True
-    assert "catalog_seeded" not in res
+    assert res["etf_unavailable"] is True
+    assert "etf_seeded" not in res
+    assert "catalog_seeded" not in res        # the retired walk's keys
+    assert "catalog_unavailable" not in res   # are gone for good
     assert res["total"] == 1              # the tracked PETR4 → root PETR
 
 
@@ -206,7 +219,151 @@ def test_the_zero_target_run_discloses_both_blind_seeds(monkeypatch):
     assert res["status"] == "ok"
     assert res["total"] == 0
     assert res["bdrx_unavailable"] is True
-    assert res["catalog_unavailable"] is True
+    # [1.0.0.10] the bridge + ETF arms join the blind-seed disclosure
+    assert res["bridge_unavailable"] is True
+    assert res["etf_unavailable"] is True
+
+
+# ── [1.0.0.10] THE NEVER-ENDING WALK'S OWN PINS ──────────────────────────────
+
+def test_the_targeted_universe_unions_the_bridge_and_etf_arms(
+        tmp_path, monkeypatch):
+    """[1.0.0.10] THE TARGETED UNIVERSE (the user's ask — "perhaps
+    just try to fetch the tickers in the bridge? … some BDRs and ETFs
+    have proventos"): the execution universe is tracked ∪ BDRX ∪
+    bridge ∪ acoes ∪ ETF roots, ROOT-deduped — the user's own arms
+    ride alongside the BDRX half; the whole-catalog walk (~2,584
+    roots) is retired from the universe for good."""
+    # the ETF catalog with its own SctyCtgyNm (the real _etf_roots
+    # read — SctyCtgyNm LIKE 'ETF%')
+    from data_sources.b3.api.catalog import connect, ensure_schema
+    _c = connect("instruments", read_only=False)
+    try:
+        ensure_schema(_c, "instruments", ["TckrSymb", "SctyCtgyNm"])
+        _c.executemany(
+            "INSERT INTO instruments (TckrSymb, SctyCtgyNm) VALUES (?, ?)",
+            [("BOVA11", "ETF EQUITIES"), ("SMAL11", "ETF EQUITIES")])
+        _c.commit()
+    finally:
+        _c.close()
+    monkeypatch.setattr(se2, "_tracked_tickers", lambda: ["PETR4"])
+    monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bdrx_tickers", lambda: ["AAPL34"])
+    monkeypatch.setattr(se2, "_bridge_tickers", lambda: ["ITUB4", "PETR4"])
+    called: list[str] = []
+
+    def _fake_sync(ticker="", force=False, trace_id=""):
+        called.append(ticker)
+        return {"status": "empty", "ticker": ticker}
+
+    monkeypatch.setattr(se2, "sync", _fake_sync)
+    res = se2.sync_all(force=True)
+
+    # the ROOT dedup: PETR4 (tracked) + PETR4 (bridge) = ONE PETR;
+    # AAPL34 → AAPL; ITUB4 → ITUB; BOVA11/SMAL11 → BOVA/SMAL
+    assert sorted(set(called)) == ["AAPL", "BOVA", "ITUB", "PETR",
+                                   "SMAL"]
+    assert res["total"] == 5
+    assert res["bridge_seeded"] == 1     # ITUB4 — PETR4 already tracked
+    assert res["etf_seeded"] == 2         # BOVA + SMAL
+
+
+def test_the_incremental_skip_and_the_marker(tmp_path, monkeypatch):
+    """[1.0.0.10] THE INCREMENTAL SKIP + THE MARKER (the never-ending
+    walk's quiet half): with force=False (the SyncService's bulk
+    dispatch default) an issuer whose root carries a sync_state row
+    younger than 24h is SKIPPED — a same-day re-click re-fetches
+    nothing; a pure no-op run still stamps the __bulk_run__ marker so
+    freshness (which reads the LAST sync_state rowid) reads the run,
+    and the marker never rides the next run's own universe."""
+    _hermetic(monkeypatch, ["PETR4"])
+    from datetime import datetime as _dt
+    now = _dt.now()
+    conn = se2.connect(read_only=False)
+    try:
+        se2.ensure_schema(conn)
+        conn.execute(
+            "INSERT INTO sync_state (ticker, synced_at, cash_count,"
+            " stock_count, sub_count) VALUES (?, ?, 1, 0, 0)",
+            ("PETR", now.isoformat()))
+        conn.commit()
+    finally:
+        conn.close()
+
+    called: list[str] = []
+    monkeypatch.setattr(se2, "sync",
+                        lambda **k: called.append(k.get("ticker")) or
+                        {"status": "empty", "ticker": k.get("ticker")})
+
+    res = se2.sync_all(force=False)        # the incremental default
+    assert called == []                    # PETR is fresh — skipped
+    assert res["total"] == 0
+    assert res["skipped"] == 1
+    assert res["status"] == "ok"
+    # the marker rode the table — the no-op run is honestly fresh
+    conn = se2.connect(read_only=True)
+    try:
+        rows = [r["ticker"] for r in conn.execute(
+            "SELECT ticker FROM sync_state ORDER BY rowid").fetchall()]
+        assert rows == ["PETR", se2._BULK_MARKER]
+    finally:
+        conn.close()
+    # and the marker never joins the NEXT run's universe (the tracked
+    # read carries the seeded PER-TICKER identity — never the marker)
+    assert se2._tracked_tickers() == ["PETR4"]
+
+
+def test_the_circuit_breaker_aborts_the_dead_source(tmp_path, monkeypatch):
+    """[1.0.0.10] THE CIRCUIT BREAKER — 15 consecutive network ERRORs
+    with no ok/empty/degraded in between abort the remaining walk: the
+    result says partial + "breaker" (the issuers left unattempted) +
+    the honest reason; a live answer (ok/empty/degraded) RESETS the
+    streak — a mixed day never trips."""
+    issuers = [f"T{i:03d}" for i in range(40)]
+    monkeypatch.setattr(se2, "_tracked_tickers", lambda: issuers)
+    monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_etf_roots", lambda: [])
+    n = {"i": 0}
+
+    def _fake_sync(ticker="", force=False, trace_id=""):
+        time.sleep(0.02)          # the real walk's per-issuer latency —
+        n["i"] += 1                # without it the pool outruns the loop
+        return {"status": "error", "ticker": ticker,
+                "error": "simulated timeout"}
+
+    monkeypatch.setattr(se2, "sync", _fake_sync)
+    res = se2.sync_all(force=True)
+    assert res["errors"] == se2._BREAKER_LIMIT       # exactly 15, aborted
+    assert res["breaker"] == 25                     # 40 − 15 unattempted
+    assert res["status"] == "partial"
+    assert "circuit breaker" in res["detail"]
+    # the fetch count: the 15 counted + the ≤6 in-flight when the
+    # breaker fired (cancel can't stop a running future) — NEVER the
+    # whole 40 (the ~25 queued ones never started)
+    assert se2._BREAKER_LIMIT <= n["i"] < 40
+
+    # a live answer resets the streak: 40 issuers alternating error/ok
+    # never trip the breaker
+    flip = {"v": True}
+
+    def _flip_sync(ticker="", force=False, trace_id=""):
+        flip["v"] = not flip["v"]
+        return {"status": "error" if flip["v"] else "empty",
+                "ticker": ticker}
+
+    monkeypatch.setattr(se2, "sync", _flip_sync)
+    res2 = se2.sync_all(force=True)
+    assert "breaker" not in res2                    # never tripped
+    assert res2["total"] == 40
+    assert res2["errors"] == 20 and res2["ok"] == 20
+
+
+def test_the_fetch_timeout_is_eight_seconds():
+    """[1.0.0.10] the 8s timeout (was 30 — the healthy API answers in
+    <1s; a hanging issuer must not burn 30s of the walk)."""
+    assert se2._FETCH_TIMEOUT == 8.0
 
 
 # ── sync()'s own parse: the empty-payload answer ─────────────────────────────
@@ -421,12 +578,14 @@ def test_an_all_degraded_run_can_never_report_complete_success(
     assert res["degraded"] == 1
     assert res["errors"] == 0
     assert res["status"] == "partial"   # NOT "ok" — the honest verdict
-    # and nothing landed: no sync_state row, no event row
+    # and nothing landed: no ISSUER sync_state row, no event row (the
+    # [1.0.0.10] __bulk_run__ MARKER is the only row — the run's own
+    # freshness stamp, never an issuer's)
     from data_sources.b3.dividends.catalog import connect
     conn = connect(read_only=True)
     try:
-        n = conn.execute(
-            "SELECT COUNT(*) FROM sync_state").fetchone()[0]
-        assert n == 0
+        rows = [r["ticker"] for r in conn.execute(
+            "SELECT ticker FROM sync_state").fetchall()]
+        assert rows == [se2._BULK_MARKER]
     finally:
         conn.close()

@@ -1,13 +1,5 @@
 """webui/services/tickers.py — Ticker page data service (DDM/B3, EOD only).
 
-[1.0.0.8] THE LENDING SUB joins the Extra family's source-DB subs
-(the user's ask: "is there any available related to lending?" — the
-BDI 'Empréstimos de ativos' chapter): 🤝 Empréstimos rides lending.db
-(BTBLendingOpenPosition — the securities-lending open positions per
-class, market-wide, the latest session) through _extra_lending_rows
-+ its own _extra_src_counts badge, the same shape 🧮 Termo and 🌙
-After Hours own.
-
 [v2.2.1.14] The file's header dates its LAST round (the repo's own
 rule). The round's change (openai's review on v2.2.1.13): the Extra
 catalog COUNTS are NULL-SAFE — each bucket counts COUNT(*) over
@@ -530,12 +522,14 @@ class TickersService:
                   "src": "derivatives"},
         "after_hours": {"label": "🌙 After Hours", "ctgy": None, "sgmt": None,
                         "src": "after_hours"},
-        # [1.0.0.8] THE LENDING SUB (the user's ask: "is there any
-        # available related to lending?" — the BDI 'Empréstimos de
-        # ativos' chapter): BTBLendingOpenPosition → lending.db, the
-        # securities-lending open positions per class, market-wide
-        # (the same source the company Extra's 🤝 Empréstimos subtab
-        # reads).
+        # [1.0.0.10] THE USER'S ASK ("lets add 🎛️ Opções here as well
+        # just before emprestimo on the subtab") — the market-wide
+        # options pane (derivatives.db's EQUITY CALL/PUT positions
+        # aggregated per underlying) and the 🤝 Empréstimos pane
+        # (lending.db — the BDI chapter, market-wide) join the family;
+        # Opções sits JUST BEFORE Empréstimos on the pill bar.
+        "options": {"label": "🎛️ Opções", "ctgy": None, "sgmt": None,
+                    "src": "options"},
         "lending": {"label": "🤝 Empréstimos", "ctgy": None, "sgmt": None,
                     "src": "lending"},
     }
@@ -778,9 +772,16 @@ class TickersService:
                 if meta["src"] == "derivatives":
                     self._extra_termo_rows(out, name_by_root, mains_by_root,
                                            cls_vocab)
+                elif meta["src"] == "options":
+                    # [1.0.0.10] 🎛️ Opções — the market-wide options
+                    # pane (one row per UNDERLYING: the day's series
+                    # count + the CALL/PUT open interest totals).
+                    self._extra_options_rows(out, name_by_root,
+                                             mains_by_root)
                 elif meta["src"] == "lending":
-                    # [1.0.0.8] THE LENDING READER — the BDI
-                    # 'Empréstimos de ativos' open positions, market-wide.
+                    # [1.0.0.10] 🤝 Empréstimos — the market-wide
+                    # lending pane (lending.db's per-ticker Total rows:
+                    # the lent quantity + the financial balance).
                     self._extra_lending_rows(out, name_by_root,
                                              mains_by_root)
                 else:
@@ -1151,12 +1152,13 @@ class TickersService:
 
     @classmethod
     def _extra_src_counts(cls) -> dict[str, int]:
-        """The termo/after_hours/lending pill counts — the latest
-        session's DISTINCT symbols in each source DB (0 on a
-        missing/locked DB — the same fail-open 0 every other Extra
-        count answers)."""
+        """The termo/after_hours pill counts — the latest session's
+        DISTINCT symbols in each source DB (0 on a missing/locked DB —
+        the same fail-open 0 every other Extra count answers)."""
+        # [1.0.0.10] options + lending join the badge set (their own
+        # DBs answer their counts — the same fail-open 0 contract).
         counts: dict[str, int] = {"termo": 0, "after_hours": 0,
-                                  "lending": 0}
+                                  "options": 0, "lending": 0}
         # termo — EQUITY FORWARD open positions
         conn = cls._src_connect("derivatives")
         if conn is not None:
@@ -1233,30 +1235,51 @@ class TickersService:
                     conn.close()
                 except Exception:
                     pass
-        # [1.0.0.8] lending — the BDI 'Empréstimos de ativos' open
-        # positions (BTBLendingOpenPosition → lending.db): the latest
-        # session's DISTINCT share classes, the SAME ROOT+digits fence
-        # the after_hours count rides (a termo PETR4T or an option
-        # PETRL260 never inflates the badge).
+        # [1.0.0.10] 🎛️ Opções — the latest session's underlyings
+        # with EQUITY CALL/PUT open positions (derivatives.db, the
+        # same connection family the termo count owns).
+        conn = cls._src_connect("derivatives")
+        if conn is not None:
+            try:
+                row = conn.execute(
+                    "SELECT MAX(substr(RptDt, 1, 10)) FROM derivatives"
+                    " WHERE SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT'"
+                ).fetchone()
+                if row and row[0]:
+                    n = conn.execute(
+                        "SELECT COUNT(DISTINCT Asst) FROM derivatives"
+                        " WHERE (SgmtNm = 'EQUITY CALL'"
+                        " OR SgmtNm = 'EQUITY PUT')"
+                        " AND substr(RptDt, 1, 10) = ?"
+                        " AND Asst IS NOT NULL AND TRIM(Asst) != ''",
+                        (row[0],),
+                    ).fetchone()
+                    counts["options"] = (n[0] if n and n[0] else 0)
+            except Exception:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        # [1.0.0.10] 🤝 Empréstimos — the latest session's tickers
+        # carrying open lending positions (lending.db, the BDI
+        # BTBLendingOpenPosition chapter).
         conn = cls._src_connect("lending")
         if conn is not None:
             try:
                 row = conn.execute(
-                    "SELECT MAX(substr(RptDt, 1, 10))"
-                    " FROM lending_open_positions"
+                    "SELECT MAX(substr(RptDt, 1, 10)) FROM"
+                    " lending_open_positions"
                 ).fetchone()
                 if row and row[0]:
-                    from webui.services.extra import _norm_root
-                    n = 0
-                    for (t,) in conn.execute(
-                        "SELECT DISTINCT TckrSymb FROM lending_open_positions"
-                        " WHERE substr(RptDt, 1, 10) = ?", (row[0],),
-                    ).fetchall():
-                        t = str(t or "").strip().upper()
-                        rt = _norm_root(t)
-                        if rt and t[len(rt):].isdigit():
-                            n += 1
-                    counts["lending"] = n
+                    n = conn.execute(
+                        "SELECT COUNT(DISTINCT TckrSymb) FROM"
+                        " lending_open_positions"
+                        " WHERE substr(RptDt, 1, 10) = ?",
+                        (row[0],),
+                    ).fetchone()
+                    counts["lending"] = (n[0] if n and n[0] else 0)
             except Exception:
                 pass
             finally:
@@ -1565,91 +1588,177 @@ class TickersService:
             except Exception:
                 pass
 
-    def _extra_lending_rows(self, out: dict[str, Any],
+    # ── [1.0.0.10] 🎛️ Opções + 🤝 Empréstimos — the market-wide panes ──
+
+    def _extra_options_rows(self, out: dict[str, Any],
                             name_by_root: dict[str, str],
                             mains_by_root: dict[str, list[str]]) -> None:
-        """[1.0.0.8] 🤝 Empréstimos — the MARKET-WIDE securities-lending
-        open position, latest RptDt (lending.db — the BDI chapter
-        'Empréstimos de ativos', BTBLendingOpenPosition; the same source
-        the company Extra's 🤝 Empréstimos subtab reads; one row per
-        ticker/session/type/market, market-wide).
-
-        The share-class fence from the after_hours read applies here
-        too: ROOT+digits only (PETR3/PETR4/PETR11 — a termo PETR4T or
-        an option PETRL260 never rides the read). Rows carry BOTH the
-        raw numbers (the client's sort) and the formatted strings (the
-        payload's own *_br convention) — Type (DRN…) and Market ride as
-        the honest plain text B3 sends.
+        """[1.0.0.10] 🎛️ Opções — the MARKET-WIDE options book, latest
+        session (derivatives.db, segmentos EQUITY CALL/PUT — the same
+        source the company Opções tab reads). ONE row per UNDERLYING
+        (the Asst root): the day's series count, the CALL and PUT open
+        interest (TtlPos) totals, and the coverage split (covered ×
+        uncovered) — the market's options landscape in ~195 rows
+        (live 2026-12-17: 195 underlyings, 39.5k series).
         """
         from webui.services.extra import _br_float, _norm_root, _root_color
-        out["src_note"] = ("Fonte lending.db (B3 API — "
-                           "BTBLendingOpenPosition, o capítulo 'Empréstimos "
-                           "de ativos' do portal BDI).")
-        conn = self._src_connect("lending")
+        out["src_note"] = ("Fonte derivatives.db (B3 API — "
+                           "DerivativesOpenPosition, segmentos EQUITY "
+                           "CALL/PUT) — a mesma fonte da aba Opções da "
+                           "página da empresa; um registro por "
+                           "ativo-objeto, o pregão mais recente.")
+        conn = self._src_connect("derivatives")
         if conn is None:
             out["db_missing"] = True
             return
         try:
-            # the session key normalizes [:10] at the SOURCE (the same
-            # substr the badge owns — one session on every surface).
             mx = conn.execute(
-                "SELECT MAX(substr(RptDt, 1, 10))"
-                " FROM lending_open_positions"
+                "SELECT MAX(substr(RptDt, 1, 10)) FROM derivatives"
+                " WHERE SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT'"
             ).fetchone()
             latest = (mx[0] if mx else None) or ""
             if not latest:
                 return
             out["session_br"] = _fmt_date(latest)
-            # [1.0.0.8] THE (ticker × session × type × market) KEEP —
-            # the source table has no primary key, so a duplicate row
-            # would double-render a position; the full business key
-            # dedups (the same honest-winner rule the family rides).
-            _best: dict[tuple, tuple] = {}
+            # the per-underlying aggregates — Asst carries the
+            # underlying root (PETR serves PETR4D271 + PETR4A271…);
+            # TtlPos is the open interest per series.
+            agg: dict[str, dict[str, Any]] = {}
             for r in conn.execute(
-                "SELECT TckrSymb, Company, Type, Market, StockBalance,"
-                " AvgPric, Balance FROM lending_open_positions"
-                " WHERE substr(RptDt, 1, 10) = ?"
-                " ORDER BY TckrSymb", (latest,),
+                "SELECT Asst, TckrSymb, SgmtNm, TtlPos, CvrdQty,"
+                " UcvrdQty FROM derivatives"
+                " WHERE (SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT')"
+                " AND substr(RptDt, 1, 10) = ?"
+                " AND Asst IS NOT NULL AND TRIM(Asst) != ''",
+                (latest,),
             ).fetchall():
-                t = str(r[0] or "").strip().upper()
-                if not t:
+                asst = str(r[0] or "").strip().upper()
+                if not asst:
                     continue
-                root = _norm_root(t)
-                rest = t[len(root):] if root else ""
-                # the share-class fence (ROOT+digits)
-                if not (root and rest.isdigit()):
-                    continue
-                key = (t, str(r[2] or ""), str(r[3] or ""))
-                rk = (_br_float(r[6]) or 0.0, _br_float(r[4]) or 0.0)
-                cur = _best.get(key)
-                if cur is None or rk > cur[0]:
-                    _best[key] = (rk, r)
+                a = agg.setdefault(asst, {
+                    "series": 0, "call_oi": 0.0, "put_oi": 0.0,
+                    "covd": 0.0, "uncvd": 0.0, "samples": 0})
+                a["series"] += 1
+                if str(r[2] or "").strip().upper() == "EQUITY CALL":
+                    a["call_oi"] += (_br_float(r[3]) or 0.0)
+                else:
+                    a["put_oi"] += (_br_float(r[3]) or 0.0)
+                a["covd"] += (_br_float(r[4]) or 0.0)
+                a["uncvd"] += (_br_float(r[5]) or 0.0)
             rows: list[dict[str, Any]] = []
-            for key, (_rk, r) in _best.items():
-                t = key[0]
-                root = _norm_root(t)
-                qty = _br_float(r[4])
-                avg = _br_float(r[5])
-                val = _br_float(r[6])
-                name = str(r[1] or "").strip()
+            for asst, a in agg.items():
+                root = _norm_root(asst) or asst
+                total = a["call_oi"] + a["put_oi"]
+                # the PC ratio (put/call — the options market's own
+                # sentiment read) + the coverage share
+                pc = ((a["put_oi"] / a["call_oi"])
+                      if a["call_oi"] else None)
+                covd_total = a["covd"] + a["uncvd"]
+                cov_sh = ((a["covd"] / covd_total * 100.0)
+                          if covd_total else None)
                 rows.append({
-                    "ticker": t, "root": root,
-                    "name": name or name_by_root.get(root, ""),
+                    "ticker": asst, "root": root,
+                    "name": name_by_root.get(root, ""),
                     "mains": mains_by_root.get(root) or [],
-                    "type": str(r[2] or "").strip() or "—",
-                    "market": str(r[3] or "").strip() or "—",
-                    "qty": qty, "avg": avg, "val": val,
-                    "qty_br": (_fmt_num(qty, decimals=0)
-                               if qty is not None else "—"),
-                    "avg_br": (_fmt_num(avg, decimals=2)
-                               if avg is not None else "—"),
-                    "val_br": (_fmt_num(val, decimals=2)
-                               if val is not None else "—"),
-                    "root_color": _root_color(t),
-                    # the REGULAR scheme — the class suffix paints the
-                    # same 3/4/11/31-39 palette every table rides
-                    # (None → neutral, never the rainbow).
-                    "suffix_color": _suffix_color(t),
+                    "series": a["series"],
+                    "call_oi": a["call_oi"], "put_oi": a["put_oi"],
+                    "total": total, "pc": pc, "cov_sh": cov_sh,
+                    "series_br": _fmt_num(a["series"], decimals=0),
+                    "call_br": _fmt_num(a["call_oi"], decimals=0),
+                    "put_br": _fmt_num(a["put_oi"], decimals=0),
+                    "total_br": _fmt_num(total, decimals=0),
+                    "pc_br": (_fmt_num(pc * 100.0, decimals=1) + "%"
+                              if pc is not None else "—"),
+                    "cov_br": (_fmt_num(cov_sh, decimals=1) + "%"
+                               if cov_sh is not None else "—"),
+                    "root_color": _root_color(asst),
+                    "suffix_color": _suffix_color(asst),
+                })
+            rows.sort(key=lambda d: (-(d["total"]), d["ticker"]))
+            out["rows"] = rows
+        except Exception:
+            out["rows"] = []
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _extra_lending_rows(self, out: dict[str, Any],
+                            name_by_root: dict[str, str],
+                            mains_by_root: dict[str, list[str]]) -> None:
+        """[1.0.0.10] 🤝 Empréstimos — the MARKET-WIDE securities-lending
+        book, latest session (lending.db, the BDI 'Empréstimos de
+        ativos' chapter — the same source the company 🤝 Empréstimos
+        tab reads). ONE row per TICKER: the Total row's StockBalance
+        (the lent quantity) + Balance (the financial position) — the
+        [1.0.0.10] total-row semantics (never the components+Total
+        double sum), per ticker per session.
+        """
+        from webui.services.extra import _br_float, _norm_root, _root_color
+        out["src_note"] = ("Fonte lending.db (B3 API — BTBLendingOpen"
+                           "Position, o capítulo 'Empréstimos de ativos' "
+                           "do portal BDI) — a mesma fonte da aba 🤝 "
+                           "Empréstimos da página da empresa; um "
+                           "registro por ticker, o pregão mais recente.")
+        conn = self._src_connect("lending")
+        if conn is None:
+            out["db_missing"] = True
+            return
+        try:
+            mx = conn.execute(
+                "SELECT MAX(substr(RptDt, 1, 10)) FROM"
+                " lending_open_positions"
+            ).fetchone()
+            latest = (mx[0] if mx else None) or ""
+            if not latest:
+                return
+            out["session_br"] = _fmt_date(latest)
+            # per (ticker) aggregates over the session: the Total row
+            # REPLACES the component sum when it rides (the 1.0.0.10
+            # total-row semantics); the components accumulate only
+            # until a Total row lands.
+            per_tk: dict[str, dict[str, Any]] = {}
+            for r in conn.execute(
+                "SELECT TckrSymb, Company, Market, StockBalance,"
+                " AvgPric, Balance FROM lending_open_positions"
+                " WHERE substr(RptDt, 1, 10) = ? ORDER BY TckrSymb",
+                (latest,),
+            ).fetchall():
+                tk = str(r[0] or "").strip().upper()
+                if not tk:
+                    continue
+                mkt = str(r[2] or "").strip().lower()
+                qty = _br_float(r[3]) or 0.0
+                val = _br_float(r[5]) or 0.0
+                d = per_tk.setdefault(tk, {
+                    "name": str(r[1] or "").strip(), "qty": 0.0,
+                    "val": 0.0, "has_total": False})
+                if mkt == "total":
+                    d["qty"] = qty
+                    d["val"] = val
+                    d["has_total"] = True
+                elif not d["has_total"]:
+                    d["qty"] += qty
+                    d["val"] += val
+            rows: list[dict[str, Any]] = []
+            for tk, d in per_tk.items():
+                root = _norm_root(tk)
+                # the price is never read from the rows (the Total
+                # row's own AvgPric ships EMPTY — the company read's
+                # lesson): the quantity-weighted price is computed.
+                pm = (d["val"] / d["qty"]) if d["qty"] else None
+                rows.append({
+                    "ticker": tk, "root": root,
+                    "name": d["name"] or name_by_root.get(root, ""),
+                    "mains": mains_by_root.get(root) or [],
+                    "qty": d["qty"], "val": d["val"], "pm": pm,
+                    "qty_br": _fmt_num(d["qty"], decimals=0),
+                    "val_br": _fmt_num(d["val"], decimals=2),
+                    "pm_br": (_fmt_num(pm, decimals=2)
+                              if pm is not None else "—"),
+                    "root_color": _root_color(tk),
+                    "suffix_color": _suffix_color(tk),
                 })
             rows.sort(key=lambda d: (-(d["val"] or 0.0), d["ticker"]))
             out["rows"] = rows

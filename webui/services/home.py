@@ -701,7 +701,13 @@ _BUCKET_SPAN = {"small": 1, "medium": 2, "large": 3}
 # [v2.1.15.5] the ⭐ CARTEIRAS family — a starred account card:
 # the ranking's own 4.5 (a header strip + the rows read the same
 # band a 🃏 ranking card owns).
-_ROW_HEIGHT = {"macro": 1, "ticker": 3, "ranking": 4.5,
+# [1.0.0.10] THE TICKER DEFAULT 2×2,5 (the user's ask: "🔧 Gerenciar
+# Painel > 📊 KPIs tickers — make default size for widgets 2 col
+# 2.5 row"): a NEW ticker widget's default height rides 2,5 row units
+# (was 3 — the width default stays 'medium' = 2 cols, already the ask);
+# a SAVED explicit height never changes (the default only owns the
+# NEW widget + the un-stored one).
+_ROW_HEIGHT = {"macro": 1, "ticker": 2.5, "ranking": 4.5,
               "alert": 2, "star": 4.5}
 # [v2.1.4] the per-KEY alert heights (the seed's own defaults): the two
 # 📅 tabbed cards need the tab bar + 5 single-line rows — 3 row units
@@ -1083,7 +1089,7 @@ def _seed_layout() -> list[dict[str, Any]]:
     stay READABLE (delete painel.layout and the Painel re-seeds from
     them) — but the first grid save makes the flat layout the truth.
 
-    [v2.1.1] the heights ride the family defaults (macro 1 · ticker 3 ·
+    [v2.1.1 → 1.0.0.10] the heights ride the family defaults (macro 1 · ticker 2,5 (the user's 2×2,5 ask) ·
     ranking 4,5 · alert 2 row units — the user's ratio sheet: 3 macro =
     1 ticker, 1,5 tickers = 1 ranking) and every entry seeds UNPLACED
     (row 0/col 0): the client flows the flat order at the LIVE column
@@ -3008,7 +3014,7 @@ class HomeService:
             # user's ask: "DPA anunciados · por data com → change to
             # data ex"): the ex-date column + the ex-first sort; the
             # due column keeps the ACTIONABLE date (com/paga)
-            "subtitle": "DPA anunciados · por data ex",
+            "subtitle": "DPA anunciados · próximas datas ex primeiro",
             "href": "/webui/carteira",
             # [v2.2.2.4-fix1] the user's asks: "DATA" renames to
             # "DATA PAG." and the cell reads the DATE ALONE (never
@@ -3075,7 +3081,16 @@ class HomeService:
                    else "anunciado")
             if not ex and not pay:
                 due_fb = False
-            sort_date = dex or ex or pay
+            # [1.0.0.10] THE NEXT-DATA-EX FOCUS (the user's ask: "make
+            # it sort of DATA ex column, not DATA PAG. i want to focus
+            # here to see the next data ex, i guess sort that ASC"):
+            # the rows whose ex-side is STILL AHEAD ride FIRST (ASC by
+            # data ex — the next ex dates the widget exists to name);
+            # the already-earned rows (dex/com past, payment pending)
+            # fall to the tail (still useful — the credit is coming —
+            # but never in front of the next ex dates).
+            ex_side = (dex or ex or "")
+            sort_date = ex_side or pay
             return {
                 # [v2.1.10] the row reads TICKER + TIPO as SEPARATE
                 # slots (the user's widgets.png: "split DIV and JCP from
@@ -3104,7 +3119,8 @@ class HomeService:
                 # read on the cell — a com/ex date under the "Data
                 # pag." header)
                 "due_fb": due_fb,
-                "sort": (sort_date, tk, tkey),
+                "sort": (0 if (ex_side and ex_side >= today) else 1,
+                         sort_date, tk, tkey),
             }
 
         # ── tab 1: MINHA CARTEIRA — the held tickers' own events ──
@@ -3284,7 +3300,14 @@ class HomeService:
                                   # TRUE data-ex owns the order (the com
                                   # anchor as the unresolved fallback,
                                   # pay only as the no-ex one — the
-                                  # mine tab's own rule)
+                                  # mine tab's own rule). [1.0.0.10] the
+                                  # NEXT-DATA-EX FOCUS rides here too
+                                  # (the mine tab's own rule): ex-side
+                                  # ahead → group 0 (the next data-ex
+                                  # dates first, ASC); already-earned
+                                  # rows (pay pending) fall to the tail.
+                                  (0 if ((r.get("dex") or r["ex"]
+                                          or "") >= today) else 1),
                                   (r.get("dex") or r["ex"]
                                    or r["pay"] or ""),
                                   r["ticker"]))

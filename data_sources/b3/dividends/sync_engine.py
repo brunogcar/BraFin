@@ -39,6 +39,26 @@ status "partial" with the degraded count — never the old
 stores every event under its OWN share-class ticker (the event ISIN
 resolved through the instruments catalog), so the canonical
 `WHERE ticker = ?` reads finally see the root-fetched data.
+
+[1.0.0.10] THE END OF THE NEVER-ENDING WALK — the user's report
+("[b3_div] never ends because it is trying every ticker, and its
+slow … perhaps just try to fetch the tickers in the bridge? but
+there are some BDRs and ETFs that have proventos"): the 1.0.0.8
+universe walked the instruments catalog's EVERY root (~2,584 on the
+user's machine — live 2026-12-17 the per-issuer API times out at
+30s per call, so a dead source day = 2,584 × 30s ≈ never). Three
+moves: (1) THE TARGETED UNIVERSE — tracked ∪ bridge ∪ acoes ∪ BDRX
+∪ ETF roots (~500-700 issuers: the proventos-paying classes the
+user named — bridge's CVM companies, the BDRX BDRs, the ETF roots
+— never the whole 2,584-root catalog); (2) THE CIRCUIT BREAKER — 15
+consecutive network ERRORs with no ok/empty/degraded in between
+abort the remaining walk with the honest partial verdict (a timing-
+out source stops the run in ~20s, not hours); (3) THE 8s TIMEOUT
+(was 30 — the healthy API answers in <1s) + THE INCREMENTAL SKIP
+(sync_all(force=False) — the SyncService's bulk dispatch default —
+only fetches issuers whose root has no sync_state row or one older
+than 24h; a same-day re-click re-fetches nothing) + THE __bulk_run__
+MARKER (a no-op run still stamps the source fresh honestly).
 """
 
 from __future__ import annotations
@@ -71,6 +91,15 @@ from data_sources.b3.dividends.catalog import (
 # stored row lands under its OWN class ticker: the fetch stays
 # deduplicated, the reads stay exact, the data is visible.
 _ISIN_TICKERS: dict[str, str] | None = None
+
+# [1.0.0.10] THE BULK TUNING — the never-ending walk's three knobs:
+# the per-request timeout (8s — a healthy GetListedSupplementCompany
+# answers in <1s; a hanging one was 30s × 2,584), the circuit breaker
+# (15 consecutive network errors abort the walk), and the marker row
+# the no-op incremental run writes so freshness never reads stale.
+_FETCH_TIMEOUT = 8.0
+_BREAKER_LIMIT = 15
+_BULK_MARKER = "__bulk_run__"
 
 
 def _isin_tickers() -> dict[str, str]:
@@ -201,7 +230,10 @@ def sync(
         _progress(f"[b3_div] Fetching {ticker}...")
 
         try:
-            resp = httpx.get(url, timeout=30, headers={
+            # [1.0.0.10] 8s (was 30) — a healthy issuer answers in
+            # <1s; a hanging one must not burn 30s of the bulk walk
+            # (2,584 roots × 30s was the "never ends" the user named).
+            resp = httpx.get(url, timeout=_FETCH_TIMEOUT, headers={
                 "User-Agent": "Mozilla/5.0",
                 "Accept": "application/json",
             })
@@ -324,14 +356,19 @@ def sync(
 # ── Bulk sync (WebUI painel) [v1.5 fix1] ────────────────────────────────────
 
 def _tracked_tickers() -> list[str]:
-    """Tickers already tracked in dividends.db (from sync_state)."""
+    """Tickers already tracked in dividends.db (from sync_state).
+
+    [1.0.0.10] the __bulk_run__ marker row never rides the list (it is
+    the run's own freshness stamp, not an issuer — its '__bu' root
+    would otherwise join the fetch universe)."""
     try:
         conn = connect(read_only=True)
         rows = conn.execute(
             "SELECT ticker FROM sync_state ORDER BY ticker"
         ).fetchall()
         conn.close()
-        return [r["ticker"] for r in rows if r["ticker"]]
+        return [r["ticker"] for r in rows
+                if r["ticker"] and r["ticker"] != _BULK_MARKER]
     except Exception:
         return []
 
@@ -385,22 +422,14 @@ def _bdrx_tickers() -> list[str]:
 
 def _catalog_roots() -> list[str]:
     """[1.0.0.8] The full-market issuer universe from the instruments
-    catalog — the user's report ("we need to fix those dbs, they must
-    populate with data"): the fresh install seeded acoes.db's ~380
-    tickers while the old database carries the whole market. The B3
-    proventos API answers per ISSUING ROOT (PETR serves PETR3/PETR4/
-    PETR11's history at once); the catalog's share classes yield
-    ~2,045 distinct roots (live 2026-12-15), the complete market: one
-    seeded pass through them populates the whole dividend history
-    (~80k rows — parity with the old agent-era database).
-
-    [1.0.0.9] deepseek P2-2 — THE DIGIT-STEM FIX: the old regex
-    `^[A-Z]{4}[0-9]{1,2}$` skipped every share class whose STEM
-    carries a digit (the unit/BDR tickers whose root is not exactly
-    four letters); the stem now admits digits too (`^[A-Z0-9]{4}` —
-    option symbols like PETR4D271 stay excluded: their full symbol
-    is 5+4/5+5 characters, past the 5-6 length gate the suffix rule
-    pins).
+    catalog — [1.0.0.10] RETIRED from sync_all's universe (the user's
+    report: "[b3_div] never ends because it is trying every ticker,
+    and its slow" — the ~2,584-root walk on a dead source day was
+    the never-ending run). Kept as the coverage reader it still is
+    (the BDRs subtab's catalog counts ride the same read) with the
+    [1.0.0.9 deepseek P2-2] digit-stem fix: `^[A-Z0-9]{4}[0-9]{1,2}$`
+    → the ROOT (option symbols like PETR4D271 stay excluded — their
+    full symbol is 5+4/5+5 characters, past the 5-6 length gate).
     """
     import re as _re
     try:
@@ -418,6 +447,105 @@ def _catalog_roots() -> list[str]:
         return sorted(roots)
     except Exception:
         return []
+
+
+def _bridge_tickers() -> list[str]:
+    """[1.0.0.10] The CVM-companies universe — the user's own idea
+    ("perhaps just try to fetch the tickers in the bridge?"): bridge.db's
+    ticker_map carries every ticker the app could link to a CVM
+    company (~450 on a seeded machine) — the real dividend payers,
+    never the odd fixed-income/dead roots the whole-catalog walk
+    carried. Read defensively: no bridge.db yet (fresh install
+    before the first bridge sync) answers []."""
+    try:
+        from data_sources.cvm.bridge.catalog import \
+            db_path as _bridge_path
+        p = _bridge_path()
+        if not p.exists():
+            return []
+        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        try:
+            rows = conn.execute(
+                "SELECT ticker FROM ticker_map ORDER BY ticker").fetchall()
+            return [r[0] for r in rows if r[0]]
+        finally:
+            conn.close()
+    except Exception:
+        return []
+
+
+def _etf_roots() -> list[str]:
+    """[1.0.0.10] The ETF roots from the instruments catalog — the
+    user's own words ("there are some BDRs and ETFs that have
+    proventos"): every SctyCtgyNm LIKE 'ETF%' root (~195 live:
+    ETF EQUITIES 68 + ETF FOREIGN INDEX 127 — BOVA11/SMAL11 and the
+    index ETFs that pay rendimento). Read defensively: no catalog
+    answers []."""
+    import re as _re
+    try:
+        from data_sources.b3.api.catalog import connect as _ins_connect
+        conn = _ins_connect("instruments", read_only=True)
+        rows = conn.execute(
+            "SELECT DISTINCT TckrSymb FROM instruments "
+            "WHERE SctyCtgyNm LIKE 'ETF%'").fetchall()
+        conn.close()
+        roots = set()
+        for r in rows:
+            m = _re.match(r"^[A-Z0-9]{4}[0-9]{1,2}$",
+                          str(r[0] or "").strip().upper())
+            if m:
+                roots.add(m.group(0)[:4])
+        return sorted(roots)
+    except Exception:
+        return []
+
+
+def _root_last_sync() -> dict[str, str]:
+    """[1.0.0.10] The per-ROOT last-sync map — sync_state's rows
+    (the FETCH identity: roots from the bulk walk, full tickers from
+    the per-company flow) collapsed into {root: newest synced_at},
+    the table the incremental skip reads. The marker row never
+    contributes (it is the run's own stamp, not an issuer's)."""
+    out: dict[str, str] = {}
+    try:
+        conn = connect(read_only=True)
+        try:
+            for r in conn.execute(
+                "SELECT ticker, synced_at FROM sync_state"
+            ).fetchall():
+                tk = str(r["ticker"] or "").strip().upper()
+                if not tk or tk == _BULK_MARKER or len(tk) < 4:
+                    continue
+                root = tk[:4]
+                ts = str(r["synced_at"] or "")
+                if not ts or (root in out and ts <= out[root]):
+                    continue
+                out[root] = ts
+        finally:
+            conn.close()
+    except Exception:
+        return {}
+    return out
+
+
+def _write_bulk_marker(conn: sqlite3.Connection, now: str) -> None:
+    """[1.0.0.10] The __bulk_run__ marker row — get_freshness reads
+    sync_state's LAST rowid, and the incremental run that skipped
+    every fresh issuer fetches NOTHING (no per-issuer row rides the
+    table), so the source would read stale forever and every
+    "Sincronizar tudo" would re-trigger it. The marker (written
+    under the same lock the workers' writes serialize through)
+    stamps the run's own moment — a no-op run is honestly fresh."""
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_state "
+            "(ticker, synced_at, cash_count, stock_count, sub_count) "
+            "VALUES (?, ?, 0, 0, 0)",
+            (_BULK_MARKER, now),
+        )
+        conn.commit()
+    except Exception:
+        pass
 
 
 def sync_all(
@@ -479,60 +607,103 @@ def sync_all(
     Returns {"status": "ok"|"error", "total", "ok", "errors", ...}
     ("total" is the ISSUER count — the deduped execution universe).
     """
-    targets = _tracked_tickers()
+    from datetime import datetime as _dt
+
+    tracked = _tracked_tickers()
     seeded = False
-    if not targets:
-        targets = _acoes_tickers()
-        seeded = bool(targets)
+    if not tracked:
+        tracked = _acoes_tickers()
+        seeded = bool(tracked)
     # [v2.1.10] THE BDRX UNIVERSE — union with whatever is already
     # tracked (first run adds ~90 BDR tickers; later runs only pick
     # the quarterly rebalance's newcomers).
-    # [v2.1.14] The seed list is kept (not just its diff) so the
-    # result can disclose the coverage state — "bdrx_seeded": the
-    # count of NEW constituents this run pulled in, or
-    # "bdrx_unavailable" when the index read came back empty (the
-    # sync status page + the BDRs subtab read the same states).
     bdrx_tks = _bdrx_tickers()
-    seen = {t.upper() for t in targets}
+    seen = {t.upper() for t in tracked}
     bdr_new = [t for t in bdrx_tks if t not in seen]
     if bdr_new:
-        targets = sorted(set(targets) | set(bdr_new))
+        tracked = sorted(set(tracked) | set(bdr_new))
         seeded = True
 
-    # [1.0.0.8] THE CATALOG UNIVERSE — the whole market's issuing
-    # roots (the user's "they must populate with data"): same union +
-    # same disclosure style as the BDRX arm — the NEW roots this run
-    # pulled in, or the honest "unavailable" when the catalog read
-    # came back empty (missing db / no rows yet).
-    # [1.0.0.9] deepseek P2-2 — cat_new counts roots not already
-    # IMPLIED by the targets (the {t[:4]} set — the old code compared
-    # roots against FULL TICKERS, so PETR counted as "new" whenever
-    # PETR4 was tracked: the disclosure overcounted the seed).
-    cat_roots = _catalog_roots()
-    implied_roots = {t[:4] for t in targets if len(t) >= 4}
-    cat_new = [r for r in cat_roots if r not in implied_roots]
-    if cat_new:
-        targets = sorted(set(targets) | set(cat_new))
+    # [1.0.0.10] THE TARGETED UNIVERSE — the user's own two arms:
+    # the bridge's CVM companies + the ETF roots (BDRX above already
+    # covers the BDR half of "some BDRs and ETFs have proventos");
+    # the 1.0.0.8 whole-catalog walk (_catalog_roots — every ~2,584
+    # root, dead source day × 30s timeout = the never-ending run) is
+    # RETIRED from the universe.
+    bridge_tks = _bridge_tickers()
+    seen = {t.upper() for t in tracked}
+    bridge_new = [t for t in bridge_tks if t not in seen]
+    if bridge_new:
+        tracked = sorted(set(tracked) | set(bridge_new))
+        seeded = True
+    etf_roots = _etf_roots()
+    implied_roots = {t[:4] for t in tracked if len(t) >= 4}
+    etf_new = [r for r in etf_roots if r not in implied_roots]
+    if etf_new:
+        tracked = sorted(set(tracked) | set(etf_new))
         seeded = True
 
-    if not targets:
-        # bdrx_tks and cat_roots are necessarily empty here too (any
-        # constituent/root would have joined the targets above) — say
-        # BOTH, so a zero-run never reads as "nothing to do" when the
-        # SEED was blind.
+    if not tracked:
+        # every seed arm is necessarily empty here (any ticker would
+        # have joined above) — say ALL of them, so a zero-run never
+        # reads as "nothing to do" when the SEED was blind.
         return {
             "status": "ok", "total": 0, "ok": 0, "errors": 0,
             "bdrx_unavailable": True,
-            "catalog_unavailable": True,
+            "bridge_unavailable": True,
+            "etf_unavailable": True,
             "detail": "nenhum ticker rastreado (abra uma empresa para "
                       "sincronizar dividends sob demanda)",
         }
 
     # [1.0.0.8] THE ROOT DEDUP — the execution universe: the targets
     # mix full tickers (PETR4, tracked/BDRX) and issuer roots (PETR,
-    # catalog) whose fetches are the SAME company data — normalize to
-    # the issuing root so PETR4 never doubles PETR's one call.
-    issuers = sorted({t[:4] for t in targets if len(t) >= 4})
+    # the ETF arm) whose fetches are the SAME company data — normalize
+    # to the issuing root so PETR4 never doubles PETR's one call.
+    issuers = sorted({t[:4] for t in tracked if len(t) >= 4})
+
+    # [1.0.0.10] THE INCREMENTAL SKIP — force=False walks only the
+    # issuers whose root is MISSING or older than 24h (the same-day
+    # re-click answers "0 attempted, N skipped" in seconds; the
+    # freshness marker below keeps the source honestly fresh).
+    skipped = 0
+    if not force:
+        last = _root_last_sync()
+        now_iso = datetime.now().isoformat()
+        fresh_roots: set[str] = set()
+        for root, ts in last.items():
+            try:
+                age = (_dt.fromisoformat(now_iso)
+                       - _dt.fromisoformat(ts)).total_seconds()
+                if age < 24 * 3600:
+                    fresh_roots.add(root)
+            except (ValueError, TypeError):
+                pass
+        if fresh_roots:
+            skipped = sum(1 for i in issuers if i in fresh_roots)
+            issuers = [i for i in issuers if i not in fresh_roots]
+
+    if not issuers:
+        # a pure no-op run — the marker stamps the source fresh so the
+        # freshness walk (and every "Sincronizar tudo") reads the run,
+        # never a stale table the run just declined to re-fetch.
+        try:
+            conn = connect(read_only=False)
+            try:
+                ensure_schema(conn)
+                _write_bulk_marker(conn, datetime.now().isoformat())
+            finally:
+                conn.close()
+        except Exception:
+            pass
+        _progress(f"[b3_div] sync_all: {skipped} emissores já "
+                  "frescos (<24h) — nada a re-buscar")
+        return {
+            "status": "ok", "total": 0, "ok": 0, "errors": 0,
+            "skipped": skipped, "seeded": seeded,
+            "detail": f"{skipped} emissores já frescos (<24h) — "
+                      "nada a re-buscar (forçar: o botão da fonte)",
+        }
 
     ok = errors = degraded = done = 0
     from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -550,6 +721,15 @@ def sync_all(
             return issuer, {"status": "error",
                             "error": f"{type(e).__name__}: {e}"}
 
+    # [1.0.0.10] THE CIRCUIT BREAKER — 15 consecutive network ERRORs
+    # (timeout/5xx/parse — never "empty"/"degraded", both are the
+    # source ANSWERING) with no ok in between aborts the remaining
+    # walk: a dead source ends the run in ~20s, not hours. The
+    # unfetched issuers ride the result as "breaker" — the honest
+    # count of what the run declined to grind through.
+    consecutive_errs = 0
+    breaker_fired = False
+    breaker_left = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(_one, i) for i in issuers]
         for fut in as_completed(futures):
@@ -565,17 +745,30 @@ def sync_all(
             # the source answered a known-degraded payload).
             if st in ("ok", "skipped", "empty"):
                 ok += 1
+                consecutive_errs = 0
             elif st == "degraded":
                 degraded += 1
+                consecutive_errs = 0
             else:
                 errors += 1
+                consecutive_errs += 1
             done += 1
             if on_progress is not None:
                 try:
-                    on_progress({"ticker": issuer, "status": st, "done": done,
-                                 "total": len(issuers)})
+                    on_progress({"ticker": issuer, "status": st,
+                                 "done": done, "total": len(issuers)})
                 except Exception:
                     pass
+            if consecutive_errs >= _BREAKER_LIMIT:
+                breaker_fired = True
+                for f2 in futures:
+                    f2.cancel()
+                breaker_left = len(issuers) - done
+                _progress(
+                    f"[b3_div] sync_all: circuit breaker — "
+                    f"{_BREAKER_LIMIT} erros consecutivos, abortando "
+                    f"({breaker_left} emissores não tentados)")
+                break
 
     _progress(f"[b3_div] sync_all done: {ok} ok, {degraded} degraded, "
               f"{errors} errors")
@@ -584,7 +777,7 @@ def sync_all(
     # source answered its known-degraded payload — re-run later).
     if errors >= len(issuers) and len(issuers) > 0:
         overall = "error"
-    elif degraded or errors:
+    elif degraded or errors or breaker_fired:
         overall = "partial"
     else:
         overall = "ok"
@@ -594,8 +787,16 @@ def sync_all(
         "ok": ok,
         "degraded": degraded,
         "errors": errors,
+        "skipped": skipped,
         "seeded": seeded,
     }
+    if breaker_fired:
+        result["breaker"] = breaker_left
+        result["detail"] = (
+            f"circuit breaker: {_BREAKER_LIMIT} erros consecutivos — "
+            f"{breaker_left} emissores não tentados (a fonte não está "
+            "respondendo; rode novamente mais tarde)"
+        )
     # [v2.1.14] The BDRX seed disclosure: how many constituents this
     # run pulled in (0 when they were all tracked already — coverage
     # complete), or the honest "unavailable" when the seed list came
@@ -604,14 +805,31 @@ def sync_all(
         result["bdrx_seeded"] = len(bdr_new)
     else:
         result["bdrx_unavailable"] = True
-    # [1.0.0.8] The catalog seed disclosure — the same style as the
-    # BDRX arm: the count of NEW roots this run pulled in (0 when
-    # they were all tracked already), or the honest "unavailable"
-    # when the catalog read came back empty (missing db / no rows).
-    if cat_roots:
-        result["catalog_seeded"] = len(cat_new)
+    # [1.0.0.10] the two new arms' own disclosures — the bridge arm
+    # counts NEW tickers; the ETF arm counts NEW roots not already
+    # implied by the targets.
+    if bridge_tks:
+        result["bridge_seeded"] = len(bridge_new)
     else:
-        result["catalog_unavailable"] = True
+        result["bridge_unavailable"] = True
+    if etf_roots:
+        result["etf_seeded"] = len(etf_new)
+    else:
+        result["etf_unavailable"] = True
+
+    # [1.0.0.10] THE MARKER — every completed run (attempted or not)
+    # stamps the source's own moment; the incremental no-op arm wrote
+    # it above, the real walk writes it here (the per-issuer rows the
+    # workers stored are older-or-equal by definition).
+    try:
+        conn = connect(read_only=False)
+        try:
+            ensure_schema(conn)
+            _write_bulk_marker(conn, datetime.now().isoformat())
+        finally:
+            conn.close()
+    except Exception:
+        pass
     return result
 
 

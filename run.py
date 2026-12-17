@@ -25,9 +25,13 @@ is the spin-off destination this file was planned for — the CHANGELOG's
 
 Usage:
     python run.py                    # 127.0.0.1:8000, startup freshness check on
-    python run.py --port 7860        # custom port
+    python run.py --port 7860        # custom port (beats WEBUI_PORT for one run)
     python run.py --reload           # dev mode (auto-restart on change)
     python run.py --no-sync          # skip the startup freshness walk
+
+[1.0.0.10] WEBUI_PORT — the .env var that owns the DEFAULT port (8000
+when unset; the same value the example .env documents). ``--port``
+still overrides it for one run.
 """
 from __future__ import annotations
 
@@ -88,9 +92,20 @@ def _data_source_gate() -> int:
 
 def main() -> None:
     import argparse
+    # [1.0.0.10] the DEFAULT port reads WEBUI_PORT (the .env var —
+    # loaded above with override=True, so the line beats the process
+    # environment; 8000 when unset). --port overrides it for one run.
+    _env_port: str | int = os.environ.get("WEBUI_PORT", "") or 8000
+    try:
+        _env_port = int(_env_port)
+    except (TypeError, ValueError):
+        print(f"[startup] WARNING: WEBUI_PORT '{_env_port}' is not an "
+              f"integer — using 8000", file=sys.stderr)
+        _env_port = 8000
     parser = argparse.ArgumentParser(description="BraFin — the Brazilian financial data WebUI")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=8000, help="Port (default: 8000)")
+    parser.add_argument("--port", type=int, default=_env_port,
+                        help=f"Port (default: {_env_port} — WEBUI_PORT from .env)")
     parser.add_argument("--reload", action="store_true", help="Dev mode: auto-restart on file change")
     parser.add_argument("--no-sync", action="store_true", help="Skip startup freshness check / auto-sync")
     args = parser.parse_args()

@@ -245,10 +245,18 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     labels = cd["data"]["labels"]
     assert labels == ["2026-12-15", "2026-12-16"]   # ASC, two sessions
     ds = {d["label"]: d["data"] for d in cd["data"]["datasets"]}
-    # Contratos: per-day Σ (1700 | 2352) — the LEFT axis
-    assert ds["Contratos"] == [1700.0, 2352.0]
+    # [1.0.0.10] QTD (AÇÕES) — the user's ask ("contratos = qtd (ações)
+    # and use green for that line"): the left-axis series is the TOTAL
+    # lent quantity per pregão (this seed carries no Total rows — the
+    # component sum is the fallback: 100k | 108k), GREEN; the old gray
+    # Contratos series (the loan_balances contracts) left the chart.
+    assert ds["Qtd (ações)"] == [100000.0, 108000.0]
+    lend_ds = {d["label"]: d for d in cd["data"]["datasets"]}
+    assert lend_ds["Qtd (ações)"]["borderColor"] == "#22c55e"
     assert {d["label"]: d["yAxisID"] for d in cd["data"]["datasets"]} == {
-        "Contratos": "y", "Cotação": "y1", "PM": "y1", "Taxa %": "y2"}
+        "Qtd (ações)": "y", "Cotação": "y1", "PM": "y1", "Taxa %": "y2"}
+    assert "Contratos" not in ds   # retired from the chart (the KPI +
+    # the registered-loans table own the contracts)
     # Taxa: the weighted rate ×100 per day (0.31 | 0.49)
     assert ds["Taxa %"] == [0.31, 0.49]
     # PM: Σ Balance ÷ Σ StockBalance per day (34.00 | 35.50)
@@ -263,6 +271,47 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     assert lb["rows"] and len(lb["rows"]) == 3
     assert all("PETR3" not in str(r) for r in lb["rows"][:1])
     assert "b3-api-lending-balance" in lb["note"]
+
+
+# ── [1.0.0.10] THE TOTAL-ROW SEMANTICS — the user's own rule ──────────────────
+
+TOT_ROWS = [
+    # 16/12: the three components + the BDI's own Total row (its
+    # AvgPric ships EMPTY — the price must be computed)
+    ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+     "Neg. Eletrônica D+0", "1000", "39.00", "39000.00",
+     "BRPETRACNPR6"),
+    ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+     "Neg. Eletrônica D+1", "100000", "35.50", "3550000.00",
+     "BRPETRACNPR6"),
+    ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+     "Registro", "7000", "36.00", "252000.00", "BRPETRACNPR6"),
+    ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+     "Total", "108000", "", "3839000.00", "BRPETRACNPR6"),
+]
+
+
+def test_the_total_row_owns_the_kpis_the_pm_is_the_components_average():
+    """[1.0.0.10] THE USER'S OWN RULE ("display just from column total
+    and so average from Neg. Eletrônica D+1 and Registro with qtd
+    (ações) to find total preço médio"): the session's rows carry the
+    components PLUS the BDI's Total row — the OLD code summed EVERY
+    row (components + Total = DOUBLE: 216.000 shares, R$ 7.678.000);
+    the KPIs now read the TOTAL row's own numbers (108.000 · R$
+    3.839.000,00), and the PM is the components' quantity-weighted
+    average (D+0 + D+1 + Registro: 3.841.000 ÷ 108.000 = 35,565 — the
+    Total row's own AvgPric ships EMPTY, the price is computed).
+    """
+    _mk_db("lending", LEND_COLS, TOT_ROWS)
+    from webui.services.extra import ExtraService
+    out = ExtraService().lending("PETR4")
+    kpis = {k["label"]: k["value"] for k in out["kpis"]}
+    # the TOTAL row owns the saldo/quantidade (never the doubled sum)
+    assert kpis["Quantidade (ações)"] == "108.000"
+    assert kpis["Saldo (R$)"] == "3.839.000,00"
+    # the PM — the components' weighted average (39.000 + 3.550.000 +
+    # 252.000) ÷ (1.000 + 100.000 + 7.000) = 35,56 (rounded)
+    assert kpis["Preço médio (R$)"] == "35,56"
 
 
 # ── [1.0.0.9] THE TAB PLACEMENT — the main company tab bar ───────────────────
@@ -289,12 +338,18 @@ def test_the_lending_tab_renders_in_the_main_bar_after_options(client):
     i_lend = html.find("/webui/company/PETR4/emprestimos")
     i_extra = html.find("/webui/company/PETR4/extra")
     assert 0 < i_opt < i_lend < i_extra
-    # the Extra tab KEEPS its lending subtab too (the same payload,
-    # three doors) — the subtab link rides the Extra PARTIAL (fetched
-    # on click), not the initial shell
+    # [1.0.0.10] THE EXTRA SUBTAB RETIRED (the user's ask: "no need
+    # to be in extra") — the Extra tab's partial carries NO lending
+    # subtab link anymore, and the old deep link 302s to the MAIN tab
+    # (a bookmark lands on the live data, never the Extra root).
     rx = client.get("/api/webui/company/PETR4/tab/extra")
     assert rx.status_code == 200
-    assert "/webui/company/PETR4/extra/emprestimos" in rx.text
+    assert "/webui/company/PETR4/extra/emprestimos" not in rx.text
+    r302 = client.get("/webui/company/PETR4/extra/emprestimos",
+                      follow_redirects=False)
+    assert r302.status_code == 302
+    assert r302.headers["location"].endswith(
+        "/webui/company/PETR4/emprestimos")
 
 
 def test_the_tab_fragment_answers_the_lending_shell(client):

@@ -346,49 +346,6 @@ def test_sync_all_force_param_reaches_the_service():
     assert calls == [True, False]
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-# [1.0.0.6] THE B3 FAMILY AT THE SYNC DOORS — the registry, the freshness
-# walk and the status table's own union (the user's report: the B3 dbs
-# "are not on the option to force sync" — a fresh machine's first sync).
-# The two DB-reading pins ride the database_root fixture (an isolated
-# empty root — the same discipline the rest of this file keeps).
-# ═════════════════════════════════════════════════════════════════════════════
-
-def test_the_b3_family_joins_the_syncable_registry():
-    """[1.0.0.6] the four B3 sources the Sync page was missing (the
-    user's report: the diagnostics panel lists instruments/trades/
-    after_hours/index/isin, but the force-sync table never showed
-    them): trades + after-hours join the CSV-family registry, and
-    b3-index/b3-isin — the two local-engine sources — join it too."""
-    from webui.services.sync import syncable_sources
-    src = set(syncable_sources())
-    for s in ("b3-api-trades", "b3-api-after-hours", "b3-index",
-              "b3-isin", "b3-api-instruments", "b3-api-derivatives"):
-        assert s in src, s
-
-
-def test_freshness_probes_the_b3_family(database_root):
-    """[1.0.0.6] the six keys the walk never probed — a key with no
-    row meant no Sincronizar button on the Sync page."""
-    from skills._freshness import get_freshness
-    fresh = get_freshness()
-    for k in ("b3-api-instruments", "b3-api-trades", "b3-api-after-hours",
-              "b3-api-derivatives", "b3-index", "b3-isin"):
-        assert k in fresh, k
-
-
-def test_the_status_table_unions_every_syncable_source(database_root):
-    """[1.0.0.6] the never-synced sources get their row (and their
-    button): the rows union the registry now, not the freshness dict
-    alone — the first sync of a fresh machine is the whole point."""
-    from webui.routes import sync as syncmod
-    rows = {r["source"]: r for r in syncmod._status_rows()}
-    for s in ("b3-api-trades", "b3-index", "b3-isin"):
-        assert s in rows, s
-        assert rows[s]["can_sync"] is True
-        assert rows[s]["last_sync"] == "—"
-
-
 class TestBdrxSeed:
     def test_bdrx_tickers_reads_the_index(self, tmp_path, monkeypatch):
         import data_sources.b3.dividends.sync_engine as se
@@ -401,21 +358,16 @@ class TestBdrxSeed:
         assert tks == ["AAPL34", "MSFT34"]      # upper + deduped + sorted
 
     def test_sync_all_unions_the_bdrx_universe(self, tmp_path, monkeypatch):
-        """[1.0.0.8] The BDRX union + the ROOT execution universe: the
-        BDRX constituents join the targets as before, but the EXECUTION
-        now normalizes to the issuing root (the proventos API answers
-        per ROOT — PETR serves PETR3/PETR4/PETR11 at once), so AAPL34
-        and PETR4 each fetch as their root exactly once (the [1.0.0.8]
-        bulk repair; see tests/data_sources/b3/api/test_dividends_bulk.py
-        for the full pin family)."""
         import data_sources.b3.dividends.sync_engine as se
         monkeypatch.setattr(se, "_tracked_tickers", lambda: ["PETR4"])
         monkeypatch.setattr(se, "_acoes_tickers", lambda: [])
         monkeypatch.setattr(se, "_bdrx_tickers",
                             lambda: ["AAPL34", "PETR4"])
-        # hermetic catalog read (a machine with instruments.db would
-        # otherwise union the whole market into the pin)
-        monkeypatch.setattr(se, "_catalog_roots", lambda: [])
+        # [1.0.0.10] the targeted universe's other arms answer empty
+        # (the whole-catalog walk retired — the bridge/ETF arms are
+        # the new universe alongside BDRX).
+        monkeypatch.setattr(se, "_bridge_tickers", lambda: [])
+        monkeypatch.setattr(se, "_etf_roots", lambda: [])
         called: list[str] = []
 
         def _fake_sync(ticker="", force=False, trace_id=""):
@@ -427,4 +379,3 @@ class TestBdrxSeed:
         assert res["status"] == "ok"
         assert sorted(set(called)) == ["AAPL", "PETR"]
         assert called.count("PETR") == 1
-        assert res["catalog_unavailable"] is True

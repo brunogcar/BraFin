@@ -430,11 +430,15 @@ def _register_builtins() -> None:
              family="extra", label="Extra — Termo")
     register("extra:after_hours", _bind(ExtraService, "after_hours"),
              family="extra", label="Extra — After Hours")
-    # [1.0.0.8] THE LENDING SUBTAB — the BDI 'Empréstimos de ativos'
-    # chapter (BTBLendingOpenPosition → lending.db): the company's own
-    # borrowed/loaned stock balances, per session.
+    # [1.0.0.9→1.0.0.10] THE MISSING REGISTRATION — the 1.0.0.9 round
+    # shipped the company 🤝 Empréstimos tab whose pane fetches the
+    # generic /sections/extra:lending payload, but the registry entry
+    # never landed: the pane answered 404 "Subtab 'extra:lending' não
+    # encontrada" (live-verified in the sandbox). The binding rides
+    # now — the SAME ExtraService.lending payload the main tab, the
+    # ticker/extra pane and the (retired) Extra subtab always shared.
     register("extra:lending", _bind(ExtraService, "lending"),
-             family="extra", label="Extra — Empréstimos de Ativos")
+             family="extra", label="Extra — Empréstimos")
 
     # [v1.11] Macro — the /webui/macro page (reference: skills/bcb/macro
     # static report + macro_dashboard.html). Ticker-less FLAT payloads

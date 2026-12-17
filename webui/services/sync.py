@@ -79,9 +79,16 @@ def syncable_sources() -> list[str]:
 # the tracking table is empty). NOT a domain_map revival — same registry
 # keys, just a different entry point for the two sources whose engines
 # are per-ticker by design.
-_BULK_SYNC: dict[str, tuple[str, str]] = {
-    "bridge":       ("data_sources.cvm.bridge.sync_engine", "sync_all"),
-    "b3_dividends": ("data_sources.b3.dividends.sync_engine", "sync_all"),
+# [1.0.0.10] THE THIRD ELEMENT — the force the dispatch passes the bulk
+# entry: b3_dividends rides force=False (the engine's own INCREMENTAL
+# semantics — issuers whose root is fresh (<24h) are skipped, the
+# __bulk_run__ marker stamps the source; the user's report: the bulk
+# walk "never ends" — a same-day re-click re-fetching 2,584 issuers
+# was the never-ending run). bridge keeps force=True (its walk is a
+# local-file relink — seconds, no network).
+_BULK_SYNC: dict[str, tuple[str, str, bool]] = {
+    "bridge":       ("data_sources.cvm.bridge.sync_engine", "sync_all", True),
+    "b3_dividends": ("data_sources.b3.dividends.sync_engine", "sync_all", False),
 }
 
 
@@ -282,12 +289,14 @@ class SyncService:
     def _run_bulk_sync(self, job_id: str, source: str) -> dict:
         """[v1.5 fix1] Bulk path for per-ticker sources (bridge, b3_dividends).
 
-        Calls the engine's sync_all(force=True) with a progress callback
-        that publishes sync.progress SSE events — the painel log shows
+        Calls the engine's sync_all() with a progress callback that
+        publishes sync.progress SSE events — the painel log shows
         "PETR4: ok (12/380)" lines as the loop advances.
+        [1.0.0.10] the force rides the _BULK_SYNC entry (b3_dividends
+        = False — the incremental skip; bridge = True as ever).
         """
         import importlib
-        module_path, fn_name = _BULK_SYNC[source]
+        module_path, fn_name, bulk_force = _BULK_SYNC[source]
         mod = importlib.import_module(module_path)
         bulk_fn = getattr(mod, fn_name)
 
@@ -302,7 +311,7 @@ class SyncService:
             })
             syslog.log("info", "sync", f"{source}: {msg}")
 
-        result = bulk_fn(force=True, trace_id="", on_progress=_on_progress)
+        result = bulk_fn(force=bulk_force, trace_id="", on_progress=_on_progress)
         # Shape like _trigger_sync's contract so _run_sync's status logic
         # sees a plain ok/error status.
         status = result.get("status", "unknown")

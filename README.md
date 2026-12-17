@@ -333,8 +333,8 @@ ruff check .                 # the lint truth gate — CI's exact verdict
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (**1211 passed / 2 skipped** — `python -m pytest -q` from
-the repo root on the 1.0.0.9 tree; the 2 skips are the environment-
+fresh clone (**1566 passed / 2 skipped** — `python -m pytest -q` from
+the repo root on the 1.0.0.10 tree; the 2 skips are the environment-
 dependent §16 pins — DB-gated reads that need real synced DBs). The
 suite is also
 **portable**: the path pins answer each platform's own truth (the

@@ -35,26 +35,26 @@ TAB_PARTIALS = [
 # ── the cache-bust pins (the ?v= contract) ──────────────────────────────────
 
 def test_css_and_asset_versions():
-    """The live cache-bust versions ride base.html — [1.0.0.8] the
-    round: [1.0.0.9] the JS family bumped v=198 → v=199 (the 🤝
-    Empréstimos tab's boot row + its pane loader + the first-run
-    marker's per-install key); CSS unchanged — v=193 stays (the
-    1.0.0.8 amber card)."""
-    assert "00-bootstrap.js?v=199" in _BASE
+    """The live cache-bust versions ride base.html — [1.0.0.10] the
+    round: the JS family bumped v=199 → v=200 (the 🤝 Empréstimos
+    Total-row chart + the ticker/extra 🎛️ Opções/🤝 Empréstimos
+    panes + the 📊 KPIs tickers 2×2,5 default); CSS unchanged —
+    v=193 stays (the 1.0.0.8 amber card)."""
+    assert "00-bootstrap.js?v=200" in _BASE
     assert "app.css?v=193" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot"):
-        assert f"{name}.js?v=199" in _BASE
+        assert f"{name}.js?v=200" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=193" in base
-    assert "00-bootstrap.js?v=199" in base
+    assert "00-bootstrap.js?v=200" in base
     # the stale versions never ride a live tag
     assert "app.css?v=192\"" not in base
-    assert "00-bootstrap.js?v=197\"" not in base
+    assert "00-bootstrap.js?v=199\"" not in base
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -379,13 +379,16 @@ class TestTheLendingAndFirstLoadFrontend:
         assert ("lending: 'empréstimo de ativos (securities "
                 "lending)'") in js30
         # the dispatch gate routes the lending sub through the
-        # source-DB renderer
+        # source-DB renderer ([1.0.0.10] 🎛️ Opções joined the same
+        # gate — the market-wide options pane is a source-DB read)
         assert ("data.sub === 'termo' || data.sub === 'after_hours' ||\n"
-                "      data.sub === 'lending'") in js30
+                "      data.sub === 'options' || data.sub === 'lending'") in js30
         assert "var isLend = data.sub === 'lending';" in js30
-        # the lending column family (Qtd/Preço/Saldo sortable — 5/6/7)
-        assert "'Qtd (ações)', 'Preço médio', 'Saldo (R$)'" in js30
-        assert "isLend ? [5, 6, 7]" in js30
+        # the lending column family ([1.0.0.10] the market-wide
+        # aggregate: Qtd/Preço/Saldo sortable at 3/4/5 — the per-row
+        # Tipo/Mercado left with the company pane's own columns)
+        assert "'Qtd (ações)',\n           'Preço médio', 'Saldo (R$)'" in js30
+        assert "isLend ? [3, 4, 5]" in js30
 
     def test_the_first_load_banner_boot(self):
         js30 = self._js30()

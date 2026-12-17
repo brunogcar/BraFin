@@ -235,9 +235,12 @@ COMPANY_TABS: list[dict] = [
     # [1.0.0.9] 🤝 Empréstimos — the securities-lending tab, the user's
     # own placement: "isnt in the Extra tab, place in the maiin company
     # tab after opções". The BDI 'Empréstimos de ativos' chapter's own
-    # tab (the positions + contracts + taxas + the evolution chart);
-    # the Extra tab KEEPS its lending subtab and /webui/ticker/extra
-    # keeps its pane (the same extra:lending payload, three doors).
+    # tab (the positions + contracts + taxas + the evolution chart).
+    # [1.0.0.10] THE EXTRA SUBTAB RETIRED (the user's ask: "no need to
+    # be in extra" — /webui/company/PGMN3/extra/emprestimos): the ONE
+    # door is this main tab (the old deep link 302s to it in
+    # routes/pages.py); /webui/ticker/extra keeps its pane (the same
+    # extra:lending payload, two doors).
     # The tab only RENDERS when the ticker has lending data (the
     # honest-visibility rule — routes/pages.py's has_lending probe);
     # the deep link stays live either way.
@@ -264,11 +267,6 @@ COMPANY_TABS: list[dict] = [
          # FORWARD) and the after-market session's negócios.
          {"id": "termo", "slug": "termo", "label": "Termo"},
          {"id": "after_hours", "slug": "after-hours", "label": "After Hours"},
-         # [1.0.0.8] THE LENDING SUB (the user's ask: "is there any
-         # available related to lending?" — the BDI 'Empréstimos de
-         # ativos' chapter): lending.db's securities-lending open
-         # positions for the page's own ticker.
-         {"id": "lending", "slug": "emprestimos", "label": "Empréstimos"},
      ]},
     {"id": "shareholders", "slug": "acionistas", "label": "Acionistas",
      "subs": [

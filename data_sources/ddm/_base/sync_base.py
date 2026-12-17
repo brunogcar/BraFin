@@ -260,6 +260,35 @@ class BaseDDMSyncEngine:
 
         observations = parse_fn(page.get("html", ""))
 
+        # [1.0.0.10] THE ZERO-OBSERVATION RETRY — the user's fresh-install
+        # report ("[ddm.focus WARNING] normal-table class not found, using
+        # fallback … parser respondeu 0 observações"): the CloudFront WAF
+        # in front of /boletim-focus INTERMITTENTLY answers the challenge
+        # page instead of the real one (live-verified the same minute:
+        # the same headers, the same URL — the real page with its four
+        # normal-tables answered on the very next request; the 5-min
+        # FETCH CACHE would otherwise pin the bad page). When the parse
+        # answers ZERO rows the sync re-fetches with force=True (the
+        # cache bypass), up to 2 retries with a 2s pause — the WAF
+        # challenge usually clears on a fresh connection. Still zero →
+        # the [1.0.0.8] honest error below (unchanged).
+        if not observations:
+            for attempt in (1, 2):
+                try:
+                    import time as _t
+                    _t.sleep(2.0)
+                except Exception:
+                    pass
+                cls._progress(
+                    f"[ddm] parse vazio — re-buscando (tentativa "
+                    f"{attempt}/2, força cache)")
+                page = fetch_fn(force=True)
+                if page.get("status") != "ok":
+                    return page          # the retry's fetch error rides
+                observations = parse_fn(page.get("html", ""))
+                if observations:
+                    break
+
         # [1.0.0.8] THE ZERO-OBSERVATION HONESTY — the user's fresh-
         # install report ("focus.db … tabela principal vazia"): a page
         # that fetches but parses to ZERO rows is a FAILURE (layout

@@ -153,9 +153,11 @@ rankings/listing, instruments.db for the search). #}
          after_hours.db, the same sources the company Extra tab reads. #}
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'termo' else '' }}" data-extra-sub="termo" href="/webui/ticker/extra?sub=termo">🧮 Termo</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'after_hours' else '' }}" data-extra-sub="after_hours" href="/webui/ticker/extra?sub=after_hours">🌙 After Hours</a>
-      {# [1.0.0.8] THE LENDING SUB — the BDI 'Empréstimos de ativos'
-         chapter (lending.db), the same source the company Extra tab
-         reads. #}
+      {# [1.0.0.10] THE USER'S ASK ("lets add 🎛️ Opções here as well
+         just before emprestimo on the subtab") — the market-wide
+         options pane (derivatives.db EQUITY CALL/PUT per underlying),
+         then the 🤝 Empréstimos pane (lending.db, the BDI chapter). #}
+      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'options' else '' }}" data-extra-sub="options" href="/webui/ticker/extra?sub=options">🎛️ Opções</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'lending' else '' }}" data-extra-sub="lending" href="/webui/ticker/extra?sub=lending">🤝 Empréstimos</a>
     </nav>
     <div id="ticker-extra-body" data-sub="{{ ticker_extra_sub or 'stock_futures' }}">

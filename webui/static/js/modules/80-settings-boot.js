@@ -756,15 +756,8 @@ function initHomeManage(fromPanel) {
   // moves — a dragged card keeps its buckets) with the family default
   // for a new id (macro → small/1; ticker/ranking/alert → medium,
   // ticker 3 / ranking 6 / alert 3 rows).
-  // [1.0.0.6] THE 📊 INDICADORES MACRO WIDGET'S OWN 3×3 (the user's
-  // ask: "make default size for this widget 3 x 3") — the manager's
-  // NEW-card default is large (3 columns) for exactly this one id,
-  // mirroring the server seed's own width (home.py _seed_layout plants
-  // alert:macro at large · 3 — the seed and the ⚙️ box speak one
-  // default, never two).
   function widthFor(id) {
-    var dflt = id.indexOf('macro:') === 0 ? 'small' :
-      (id === 'alert:macro' ? 'large' : 'medium');
+    var dflt = id.indexOf('macro:') === 0 ? 'small' : 'medium';
     for (var i = 0; i < st.layout.length; i++) {
       if (st.layout[i] && st.layout[i].id === id) {
         return st.layout[i].width || dflt;
@@ -781,16 +774,18 @@ function initHomeManage(fromPanel) {
     // [v2.1.10] the per-KEY alert heights mirror the server's
     // _ALERT_KEY_HEIGHT: the two 📅-shaped bodies (🔥 heatmap + 💼
     // resumo) ride 3 like the tabbed cards, the compact ⚠️ pair rides 2.
-    // [1.0.0.6] macro joins the mirror at 3 (the 📊 Indicadores macro
-    // widget's 3×3 default — the second half of the user's ask).
-    var ALERT_H = { prov: 3, prov_last: 3, div_heat: 3, port: 3,
-                    macro: 3 };
+    var ALERT_H = { prov: 3, prov_last: 3, div_heat: 3, port: 3 };
+    // [1.0.0.10] THE TICKER DEFAULT 2,5 (the user's ask: "make
+    // default size for widgets 2 col 2.5 row" — the width default
+    // stays medium = 2 cols): a NEW 📊 KPIs tickers widget rides 2,5
+    // row units (was 3) — the server twin (home._ROW_HEIGHT) rides
+    // the same bump.
     var dflt = id.indexOf('macro:') === 0 ? 1 :
       (id.indexOf('ranking:') === 0 ? 4.5 :
        // [v2.1.15.5] the ⭐ account card — the ranking's own band.
        (id.indexOf('star:') === 0 ? 4.5 :
        (id.indexOf('alert:') === 0
-         ? (ALERT_H[id.slice(6)] || 2) : 3)));
+         ? (ALERT_H[id.slice(6)] || 2) : 2.5)));
     for (var i = 0; i < st.layout.length; i++) {
       if (st.layout[i] && st.layout[i].id === id) {
         var h = parseFloat(st.layout[i].height);

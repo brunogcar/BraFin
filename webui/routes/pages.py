@@ -354,6 +354,15 @@ def company_subtab(request: Request, ticker: str, tab: str, sub: str):
     tab_entry = company_tab_from_slug(tab)
     if not tab_entry:
         return RedirectResponse(url=company_href(tk), status_code=302)
+    # [1.0.0.10] THE RETIRED EXTRA/EMPRÉSTIMOS SUBTAB — the lending
+    # data moved to the MAIN 🤝 Empréstimos tab (the user's ask: "no
+    # need to be in extra"); the old deep link
+    # /webui/company/X/extra/emprestimos 302s to it so a bookmark
+    # lands on the live data, never the Extra tab's root.
+    if (tab_entry["id"] == "extra" and sub.strip().lower()
+            in ("emprestimos", "lending")):
+        return RedirectResponse(
+            url=f"/webui/company/{tk}/emprestimos", status_code=302)
     sub_entry = company_sub_from_slug(tab_entry["id"], sub)
     if not sub_entry:
         return RedirectResponse(

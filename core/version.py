@@ -1,11 +1,15 @@
-"""core/version.py — [1.0.0.9] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.10] THE ONE VERSION STAMP.
 
-[1.0.0.9] the reviews round — the dividends identity fix (the ISIN
-class-ticker storage), the honest verdicts (the degraded proventos
-answer, the BDI malformed-200), the lending completion (BTBLoanBalance
-+ the 🤝 Empréstimos company tab with the evolution chart), the CSV 401
-rescue (the BDI successors for trades/after-hours), and the MCP's own
-seventh tool (emprestimos).
+[1.0.0.10] the never-ending-bulk round — the dividends universe cut to
+the proventos-paying classes (bridge ∪ acoes ∪ BDRX ∪ ETF, the circuit
+breaker + the 8s timeout + the incremental skip with the __bulk_run__
+marker), the DDM zero-parse retry, the lending Total-row semantics (the
+KPIs' double-count died, the chart's Qtd (ações) line is green from
+the Total row, the PM is the D+1+Registro weighted average), the
+missing extra:lending registration (the 1.0.0.9 pane's 404), the
+ticker/extra 🎛️ Opções + 🤝 Empréstimos panes, the KPIs-tickers 2×2,5
+default, the próximos-proventos next-data-ex-first sort, and
+WEBUI_PORT (.env.example).
 
 The 1.0.0.5→.6 external reviews both caught the drift: BRAFIN_VERSION
 lived as a second hard-coded copy in webui/services/public_api.py while
@@ -19,4 +23,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.9"
+__version__ = "1.0.0.10"
