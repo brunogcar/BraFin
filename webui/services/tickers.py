@@ -1714,10 +1714,19 @@ class TickersService:
             if not latest:
                 return
             out["session_br"] = _fmt_date(latest)
-            # per (ticker) aggregates over the session: the Total row
-            # REPLACES the component sum when it rides (the 1.0.0.10
-            # total-row semantics); the components accumulate only
-            # until a Total row lands.
+            # [1.0.0.11] THE SHARED TOTAL-ROW RESOLUTION — the combined
+            # review's P2-6: this market-wide pane kept whichever Total
+            # row the query happened to process LAST (last-wins) while the
+            # company pane summed every Total row — the two surfaces could
+            # disagree on the same ticker. ONE rule now: the session's
+            # Total rows resolve through the SAME pure helper
+            # (_resolve_lending_total — identical duplicates collapse,
+            # conflicts pick the greatest (qty, val) deterministically),
+            # and the PM is the components' quantity-weighted price (the
+            # user's own rule, the company pane's exact twin).
+            from webui.services.extra import (
+                _lending_pm, _resolve_lending_total,
+            )
             per_tk: dict[str, dict[str, Any]] = {}
             for r in conn.execute(
                 "SELECT TckrSymb, Company, Market, StockBalance,"
@@ -1728,26 +1737,36 @@ class TickersService:
                 tk = str(r[0] or "").strip().upper()
                 if not tk:
                     continue
-                mkt = str(r[2] or "").strip().lower()
                 qty = _br_float(r[3]) or 0.0
+                avg = _br_float(r[4])
                 val = _br_float(r[5]) or 0.0
+                row = {"market": str(r[2] or "").strip(), "qty": qty,
+                       "avg": avg, "val": val}
                 d = per_tk.setdefault(tk, {
-                    "name": str(r[1] or "").strip(), "qty": 0.0,
-                    "val": 0.0, "has_total": False})
-                if mkt == "total":
-                    d["qty"] = qty
-                    d["val"] = val
-                    d["has_total"] = True
-                elif not d["has_total"]:
-                    d["qty"] += qty
-                    d["val"] += val
+                    "name": str(r[1] or "").strip(), "rows": [],
+                    "qty": 0.0, "val": 0.0, "has_total": False,
+                    "comps": []})
+                d["rows"].append(row)
             rows: list[dict[str, Any]] = []
             for tk, d in per_tk.items():
+                comps = [r for r in d["rows"]
+                         if (r["market"] or "").strip().lower() != "total"]
+                d["comps"] = comps
+                trow, _note = _resolve_lending_total(d["rows"])
+                if trow is not None:
+                    d["qty"] = trow["qty"] or 0.0
+                    d["val"] = trow["val"] or 0.0
+                    d["has_total"] = True
+                else:
+                    d["qty"] = sum((r["qty"] or 0.0) for r in comps)
+                    d["val"] = sum((r["val"] or 0.0) for r in comps)
                 root = _norm_root(tk)
-                # the price is never read from the rows (the Total
-                # row's own AvgPric ships EMPTY — the company read's
-                # lesson): the quantity-weighted price is computed.
-                pm = (d["val"] / d["qty"]) if d["qty"] else None
+                # the PM is computed (the Total row's own AvgPric ships
+                # EMPTY — the company read's lesson): the components'
+                # quantity-weighted preço médio, the company pane's twin.
+                pm = _lending_pm(comps)
+                if pm is None and d["qty"]:
+                    pm = (d["val"] / d["qty"]) if d["qty"] else None
                 rows.append({
                     "ticker": tk, "root": root,
                     "name": d["name"] or name_by_root.get(root, ""),

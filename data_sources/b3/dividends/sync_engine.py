@@ -59,6 +59,39 @@ out source stops the run in ~20s, not hours); (3) THE 8s TIMEOUT
 only fetches issuers whose root has no sync_state row or one older
 than 24h; a same-day re-click re-fetches nothing) + THE __bulk_run__
 MARKER (a no-op run still stamps the source fresh honestly).
+
+[1.0.0.11] THE MARKER/FRESHNESS REPAIR (the 1.0.0.9+1.0.0.10 combined
+review's P1 — "a partial or failed dividends run writes a marker that
+makes the source look fresh"): the marker now stamps a timestamp ONLY
+on a fully-OK run (ok with zero errors, zero degraded, no breaker); a
+partial/error run writes the SAME marker row with an EMPTY synced_at
+— the freshness probe (skills/_freshness's b3_dividends arm) reads
+the LAST row, sees the failed marker, and answers "" so the source
+reads STALE and the next startup/auto-sync/stale-only pass retries
+it (the OK'd issuers keep their own fresh per-root rows, so the retry
+only walks what failed — the incremental skip's own honesty).
+
+[1.0.0.11] THE ROOT-IDENTITY REPAIR (the same review's P2 — "a
+per-company sync can incorrectly mark the whole issuing root
+fresh"): _root_last_sync now accepts ONLY the 4-character issuing-root
+rows the BULK pass writes (PETR); a per-company full-ticker row
+(PETR4 — 5+ chars) can never suppress the PETR root's bulk refresh
+(the sibling classes PETR3/PETR11 keep their coverage). The
+regression is pinned: a fresh PETR4 row + no PETR root row +
+force=False still fetches PETR.
+
+[1.0.0.11] THE BREAKER REPAIR (the same review's P2 — "degraded
+resets the breaker even though it represents the outage" + "the
+reported unattempted count is inaccurate"): (1) a DEGRADED answer no
+longer resets the error streak — the mixed outage (error, error,
+degraded, …) the user's machine actually served now trips on EITHER
+15 consecutive not-ok results OR 15 consecutive degraded ones;
+(2) LAZY SUBMISSION — the universe is no longer submitted upfront:
+the pool keeps at most `workers` futures in flight and submits the
+next issuer only as one completes, so at trip time "not started" is a
+REAL number (never a queued future the cancel can't reach), and the
+disclosure carries the three honest counts (completed · in_flight ·
+not_started).
 """
 
 from __future__ import annotations
@@ -502,10 +535,19 @@ def _etf_roots() -> list[str]:
 
 def _root_last_sync() -> dict[str, str]:
     """[1.0.0.10] The per-ROOT last-sync map — sync_state's rows
-    (the FETCH identity: roots from the bulk walk, full tickers from
-    the per-company flow) collapsed into {root: newest synced_at},
-    the table the incremental skip reads. The marker row never
-    contributes (it is the run's own stamp, not an issuer's)."""
+    collapsed into {root: newest synced_at}, the table the
+    incremental skip reads. The marker row never contributes (it is
+    the run's own stamp, not an issuer's).
+
+    [1.0.0.11] THE BULK-ROOT IDENTITY ONLY (the combined review's P2
+    — "a per-company sync can incorrectly mark the whole issuing
+    root fresh"): ONLY the 4-character issuing-ROOT rows the bulk
+    pass writes count (PETR). A per-company full-ticker row (PETR4
+    — a 5+ char class symbol) NEVER marks its root fresh: a company
+    page's on-demand sync must not suppress the issuer's bulk
+    refresh (PETR3/PETR11 ride the same root and would stay stale).
+    The failed marker's empty synced_at never contributes either.
+    """
     out: dict[str, str] = {}
     try:
         conn = connect(read_only=True)
@@ -514,7 +556,10 @@ def _root_last_sync() -> dict[str, str]:
                 "SELECT ticker, synced_at FROM sync_state"
             ).fetchall():
                 tk = str(r["ticker"] or "").strip().upper()
-                if not tk or tk == _BULK_MARKER or len(tk) < 4:
+                if tk == _BULK_MARKER or len(tk) != 4:
+                    # the marker is the run's own stamp; a 5+ char row
+                    # is a CLASS row the per-company flow wrote — never
+                    # a completed issuer-root fetch.
                     continue
                 root = tk[:4]
                 ts = str(r["synced_at"] or "")
@@ -528,20 +573,34 @@ def _root_last_sync() -> dict[str, str]:
     return out
 
 
-def _write_bulk_marker(conn: sqlite3.Connection, now: str) -> None:
-    """[1.0.0.10] The __bulk_run__ marker row — get_freshness reads
-    sync_state's LAST rowid, and the incremental run that skipped
-    every fresh issuer fetches NOTHING (no per-issuer row rides the
-    table), so the source would read stale forever and every
-    "Sincronizar tudo" would re-trigger it. The marker (written
-    under the same lock the workers' writes serialize through)
-    stamps the run's own moment — a no-op run is honestly fresh."""
+def _write_bulk_marker(conn: sqlite3.Connection, now: str,
+                       ok: bool = True) -> None:
+    """[1.0.0.10 → 1.0.0.11] The __bulk_run__ marker row — get_freshness
+    reads sync_state's LAST rowid, and the incremental run that
+    skipped every fresh issuer fetches NOTHING (no per-issuer row
+    rides the table), so the source would read stale forever and
+    every "Sincronizar tudo" would re-trigger it. The marker
+    (written under the same lock the workers' writes serialize
+    through) stamps the run's own moment — a no-op run is honestly
+    fresh.
+
+    [1.0.0.11] THE FRESHNESS POLICY (the combined review's P1 — the
+    marker used to ride unconditionally, so a PARTIAL/ERROR run made
+    the source look fresh for 24h while most issuers were never
+    attempted): `ok` gates the timestamp. A fully-OK run stamps `now`
+    (the source reads fresh); a partial/error run writes the SAME
+    row with an EMPTY synced_at — the newest row reads "" and the
+    freshness probe (the b3_dividends arm reads the marker's own
+    status) answers STALE, so the next startup/auto-sync/stale-only
+    pass retries the source. The OK'd issuers keep their own fresh
+    per-root rows, so the retry walks only what did not land.
+    """
     try:
         conn.execute(
             "INSERT OR REPLACE INTO sync_state "
             "(ticker, synced_at, cash_count, stock_count, sub_count) "
             "VALUES (?, ?, 0, 0, 0)",
-            (_BULK_MARKER, now),
+            (_BULK_MARKER, (now if ok else "")),
         )
         conn.commit()
     except Exception:
@@ -706,7 +765,9 @@ def sync_all(
         }
 
     ok = errors = degraded = done = 0
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from concurrent.futures import (
+        ThreadPoolExecutor, wait, FIRST_COMPLETED,
+    )
     workers = min(6, max(1, len(issuers)))
     _progress(f"[b3_div] sync_all: {len(issuers)} emissores"
               f"{' (seeded)' if seeded else ''} — {workers} workers em"
@@ -721,54 +782,94 @@ def sync_all(
             return issuer, {"status": "error",
                             "error": f"{type(e).__name__}: {e}"}
 
-    # [1.0.0.10] THE CIRCUIT BREAKER — 15 consecutive network ERRORs
-    # (timeout/5xx/parse — never "empty"/"degraded", both are the
-    # source ANSWERING) with no ok in between aborts the remaining
-    # walk: a dead source ends the run in ~20s, not hours. The
-    # unfetched issuers ride the result as "breaker" — the honest
-    # count of what the run declined to grind through.
+    # [1.0.0.10 → 1.0.0.11] THE CIRCUIT BREAKER, REPAIRED (the combined
+    # review's P2s): (1) 15 consecutive NOT-OK results abort the walk —
+    # and a DEGRADED answer (the empty-string HTTP 200 the module itself
+    # documents as the upstream outage) no longer RESETS the streak
+    # (the user's live outage was errors × degraded mixed: the old
+    # reset made the breaker mathematically untrippable); a healthy
+    # ok/empty still resets. (2) LAZY SUBMISSION — the universe is NOT
+    # submitted upfront: the pool keeps at most `workers` futures in
+    # flight and submits the next issuer only as one completes, so at
+    # trip time "not started" is a REAL number (never a queued future
+    # Future.cancel() cannot reach), and the disclosure carries the
+    # three honest counts: completed · in_flight · not_started.
     consecutive_errs = 0
+    consecutive_degraded = 0
     breaker_fired = False
-    breaker_left = 0
+    breaker_left = breaker_inflight = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(_one, i) for i in issuers]
-        for fut in as_completed(futures):
-            issuer, r = fut.result()
-            st = r.get("status")
-            # [1.0.0.9] openai P2 — THE THREE BUCKETS: "empty" (a valid
-            # empty list — the API was consulted and answered no
-            # dividends) stays ok; "degraded" (the empty-STRING body
-            # the module itself documents as the upstream outage) is
-            # its own bucket — NOT ok (an all-degraded run can never
-            # report complete success — no rows landed, no sync_state
-            # was written) and not error (the issuers did not fail —
-            # the source answered a known-degraded payload).
-            if st in ("ok", "skipped", "empty"):
-                ok += 1
-                consecutive_errs = 0
-            elif st == "degraded":
-                degraded += 1
-                consecutive_errs = 0
-            else:
-                errors += 1
-                consecutive_errs += 1
-            done += 1
-            if on_progress is not None:
-                try:
-                    on_progress({"ticker": issuer, "status": st,
-                                 "done": done, "total": len(issuers)})
-                except Exception:
-                    pass
-            if consecutive_errs >= _BREAKER_LIMIT:
-                breaker_fired = True
-                for f2 in futures:
-                    f2.cancel()
-                breaker_left = len(issuers) - done
-                _progress(
-                    f"[b3_div] sync_all: circuit breaker — "
-                    f"{_BREAKER_LIMIT} erros consecutivos, abortando "
-                    f"({breaker_left} emissores não tentados)")
-                break
+        pending: set = set()
+        submitted = 0
+
+        def _submit_more() -> None:
+            nonlocal submitted
+            while len(pending) < workers and submitted < len(issuers):
+                pending.add(pool.submit(_one, issuers[submitted]))
+                submitted += 1
+
+        _submit_more()
+        while pending and not breaker_fired:
+            done_futs, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for fut in done_futs:
+                pending.discard(fut)
+                issuer, r = fut.result()
+                st = r.get("status")
+                # [1.0.0.9] openai P2 — THE THREE BUCKETS: "empty" (a
+                # valid empty list — the API was consulted and answered
+                # no dividends) stays ok; "degraded" (the empty-STRING
+                # body the module itself documents as the upstream
+                # outage) is its own bucket — NOT ok (an all-degraded
+                # run can never report complete success — no rows
+                # landed, no sync_state was written) and not error (the
+                # issuers did not fail — the source answered a known-
+                # degraded payload).
+                # [1.0.0.11] …but a degraded answer is NOT HEALTHY
+                # either (the review's outage finding): it feeds its
+                # own consecutive streak and never resets the error
+                # one — the mixed outage (error, degraded, error…)
+                # trips on EITHER streak reaching the limit.
+                if st in ("ok", "skipped", "empty"):
+                    ok += 1
+                    consecutive_errs = 0
+                    consecutive_degraded = 0
+                elif st == "degraded":
+                    degraded += 1
+                    consecutive_degraded += 1
+                    # degraded NEVER resets the error streak (the known
+                    # outage shape); an ok/empty still resets BOTH.
+                else:
+                    errors += 1
+                    consecutive_errs += 1
+                    consecutive_degraded = 0
+                done += 1
+                if on_progress is not None:
+                    try:
+                        on_progress({"ticker": issuer, "status": st,
+                                     "done": done,
+                                     "total": len(issuers)})
+                    except Exception:
+                        pass
+                if (consecutive_errs >= _BREAKER_LIMIT
+                        or consecutive_degraded >= _BREAKER_LIMIT):
+                    breaker_fired = True
+                    # the queued-but-unstarted futures die here (the
+                    # lazy submission's whole point: everything in
+                    # `pending` is genuinely RUNNING); the
+                    # never-submitted tail is the honest not_started.
+                    for f2 in pending:
+                        f2.cancel()
+                    breaker_left = len(issuers) - submitted
+                    breaker_inflight = len(pending)
+                    _progress(
+                        f"[b3_div] sync_all: circuit breaker — "
+                        f"{consecutive_errs} erros / "
+                        f"{consecutive_degraded} degradados "
+                        f"consecutivos, abortando ({breaker_left} "
+                        f"não tentados, {breaker_inflight} em voo)")
+                    break
+            if not breaker_fired:
+                _submit_more()
 
     _progress(f"[b3_div] sync_all done: {ok} ok, {degraded} degraded, "
               f"{errors} errors")
@@ -792,10 +893,14 @@ def sync_all(
     }
     if breaker_fired:
         result["breaker"] = breaker_left
+        result["breaker_inflight"] = breaker_inflight
+        result["breaker_completed"] = done
         result["detail"] = (
-            f"circuit breaker: {_BREAKER_LIMIT} erros consecutivos — "
-            f"{breaker_left} emissores não tentados (a fonte não está "
-            "respondendo; rode novamente mais tarde)"
+            f"circuit breaker: {consecutive_errs} erros / "
+            f"{consecutive_degraded} degradados consecutivos — "
+            f"{breaker_left} emissores não tentados, "
+            f"{breaker_inflight} em voo, {done} concluídos (a fonte "
+            "não está respondendo; rode novamente mais tarde)"
         )
     # [v2.1.14] The BDRX seed disclosure: how many constituents this
     # run pulled in (0 when they were all tracked already — coverage
@@ -817,15 +922,23 @@ def sync_all(
     else:
         result["etf_unavailable"] = True
 
-    # [1.0.0.10] THE MARKER — every completed run (attempted or not)
-    # stamps the source's own moment; the incremental no-op arm wrote
-    # it above, the real walk writes it here (the per-issuer rows the
-    # workers stored are older-or-equal by definition).
+    # [1.0.0.10 → 1.0.0.11] THE MARKER — ONLY a fully-OK run stamps
+    # the source fresh (the combined review's P1: the marker used to
+    # ride unconditionally, so a partial/error run made the source look
+    # fresh for 24h while most issuers never landed); a partial/error
+    # run writes the marker with an EMPTY synced_at — the freshness
+    # probe reads the failed row and answers stale, so the next sync
+    # retries exactly the roots that did not land. The incremental
+    # no-op arm above keeps its own ok stamp (every root it skipped
+    # was genuinely verified fresh <24h).
     try:
         conn = connect(read_only=False)
         try:
             ensure_schema(conn)
-            _write_bulk_marker(conn, datetime.now().isoformat())
+            # the gate: ONLY a fully-OK run stamps the source fresh; a
+            # partial/error run writes the failed marker (empty ts).
+            _write_bulk_marker(conn, datetime.now().isoformat(),
+                               ok=(overall == "ok"))
         finally:
             conn.close()
     except Exception:

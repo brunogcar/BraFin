@@ -43,8 +43,10 @@ with _now().
 from __future__ import annotations
 
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 
@@ -55,6 +57,93 @@ if not _logger.handlers:
     _handler.setFormatter(logging.Formatter("[%(name)s] %(message)s"))
     _logger.addHandler(_handler)
     _logger.setLevel(logging.INFO)
+
+
+# ── [1.0.0.11] THE CHALLENGE FINGERPRINTS + THE SNAPSHOT CACHE ─────────────
+# The combined review's PARTIAL verdict on the 1.0.0.10 retry ("the
+# retry should be paired with a challenge detector … not make zero
+# parsed observations the sole challenge detector") + the user's own
+# fresh-install report (THREE forced fetches inside ~6s all answered
+# the challenge page — the old 2s-flat double-retry was one episode
+# from the WAF's perspective, while the old-tree install fetched ONCE
+# 20s later and got the real page): the zero-parse path now (1)
+# CLASSIFIES the HTML (challenge markers vs a real layout change),
+# (2) retries a CHALLENGE with a bounded backoff that spans the WAF's
+# own clearance window (5s → 15s → 45s, max 3 attempts), (3) falls
+# back to the LAST-GOOD SNAPSHOT (the per-source HTML saved on the
+# last successful parse — the sync rides it with the honest
+# "degraded" verdict instead of hard-failing a whole source over a
+# WAF episode), and (4) logs the page's own title + first 200 chars so
+# the next failure on the user's machine tells us exactly what came
+# back.
+
+_CHALLENGE_MARKERS = (
+    "cloudfront", "aws-waf-token", "awsalb", "captcha", "challenge",
+    "cf-chl", "cf-challenge", "attention required", "just a moment",
+    "verifying you are human", "verify you are human", "request blocked",
+    "access denied", "acesso negado", "ddos protection", "incapsula",
+    "request unsuccessful", "enable javascript and cookies",
+    "are you a robot", "bot verification",
+)
+
+
+def classify_html(html: str) -> str:
+    """[1.0.0.11] Classify a fetched page: "challenge" when the HTML
+    carries WAF/CDN interstitial markers, "" otherwise (a real page —
+    layout-change or healthy alike; the caller's own zero-parse decides
+    what that means). Case-insensitive scan of the first ~8KB (the
+    interstitials are small pages; the real 260KB focus page never
+    matches the markers)."""
+    if not html:
+        return ""
+    head = html[:8192].lower()
+    for m in _CHALLENGE_MARKERS:
+        if m in head:
+            return "challenge"
+    return ""
+
+
+def _html_title(html: str) -> str:
+    m = re.search(r"<title[^>]*>([\s\S]{0,120}?)</title>", html[:8192], re.I)
+    return (m.group(1).strip() if m else "")
+
+
+def _snapshot_dir() -> Path:
+    """[1.0.0.11] The per-source last-good-HTML cache's home —
+    <database_root>/.ddm_cache/ (the data root's own hidden dir; never
+    the repo, never the zip)."""
+    try:
+        from core.config import cfg
+        d = Path(cfg.database_root) / ".ddm_cache"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+    except Exception:
+        return Path(".ddm_cache")
+
+
+def _snapshot_path(slug: str) -> Path:
+    return _snapshot_dir() / f"{slug}.html"
+
+
+def _save_snapshot(slug: str, html: str) -> None:
+    """[1.0.0.11] Persist the last-good HTML for a source (atomic —
+    best-effort: a failure never breaks the sync that owns it)."""
+    try:
+        from core.atomic_write import atomic_write
+        atomic_write(_snapshot_path(slug), html)
+    except Exception:
+        try:
+            _snapshot_path(slug).write_text(html, encoding="utf-8")
+        except Exception:
+            pass
+
+
+def _load_snapshot(slug: str) -> str:
+    try:
+        p = _snapshot_path(slug)
+        return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+    except Exception:
+        return ""
 
 
 class BaseDDMSyncEngine:
@@ -258,36 +347,95 @@ class BaseDDMSyncEngine:
         if page.get("status") != "ok":
             return page
 
-        observations = parse_fn(page.get("html", ""))
+        html = page.get("html", "")
+        observations = parse_fn(html)
+        page_degraded_note = ""
 
-        # [1.0.0.10] THE ZERO-OBSERVATION RETRY — the user's fresh-install
-        # report ("[ddm.focus WARNING] normal-table class not found, using
-        # fallback … parser respondeu 0 observações"): the CloudFront WAF
-        # in front of /boletim-focus INTERMITTENTLY answers the challenge
-        # page instead of the real one (live-verified the same minute:
-        # the same headers, the same URL — the real page with its four
-        # normal-tables answered on the very next request; the 5-min
-        # FETCH CACHE would otherwise pin the bad page). When the parse
-        # answers ZERO rows the sync re-fetches with force=True (the
-        # cache bypass), up to 2 retries with a 2s pause — the WAF
-        # challenge usually clears on a fresh connection. Still zero →
-        # the [1.0.0.8] honest error below (unchanged).
+        # [1.0.0.10 → 1.0.0.11] THE ZERO-OBSERVATION LADDER — the user's
+        # fresh-install report (THREE fetches inside ~6s, all answering
+        # the WAF challenge page) exposed both halves of the old retry:
+        # (a) the flat 2s double-retry was ONE episode from the WAF's
+        # perspective (the old-tree install's single fetch 20s later got
+        # the real page — the clearance window is tens of seconds, not
+        # 2); (b) zero-parse was the ONLY signal (the combined review's
+        # PARTIAL verdict — "do not make zero parsed observations the
+        # sole challenge detector"). The ladder now:
+        #   1. CLASSIFY the HTML — challenge markers (cloudfront,
+        #      captcha, "Attention Required"…) vs a real page;
+        #   2. a CHALLENGE retries with a bounded BACKOFF that spans
+        #      the WAF's own clearance window — 5s → 15s → 45s, max 3
+        #      attempts (the user's paste: 20s later the same machine
+        #      got the real page);
+        #   3. a real-page zero-parse keeps the QUICK retry (2s × 2 —
+        #      a transient empty or a cache pin, not a challenge);
+        #   4. still zero + a LAST-GOOD SNAPSHOT → sync FROM the
+        #      snapshot with the honest "degraded (challenge — dados
+        #      do último snapshot bom)" verdict (never a hard failure
+        #      over a WAF episode; the user's old install keeps its
+        #      data precisely because its db was seeded when the WAF
+        #      was quiet);
+        #   5. still zero with NO snapshot → the honest error, now with
+        #      the page's own TITLE + first 200 chars + the negotiated
+        #      HTTP version logged, so the next failure on the user's
+        #      machine says exactly WHAT came back.
         if not observations:
-            for attempt in (1, 2):
-                try:
-                    import time as _t
-                    _t.sleep(2.0)
-                except Exception:
-                    pass
-                cls._progress(
-                    f"[ddm] parse vazio — re-buscando (tentativa "
-                    f"{attempt}/2, força cache)")
-                page = fetch_fn(force=True)
-                if page.get("status") != "ok":
-                    return page          # the retry's fetch error rides
-                observations = parse_fn(page.get("html", ""))
-                if observations:
-                    break
+            kind = classify_html(html)
+            if kind == "challenge":
+                for attempt, backoff in enumerate((5.0, 15.0, 45.0), 1):
+                    try:
+                        import time as _t
+                        _t.sleep(backoff)
+                    except Exception:
+                        pass
+                    cls._progress(
+                        f"[ddm] desafio WAF (challenge) — re-buscando "
+                        f"({attempt}/3, aguardando {backoff:.0f}s)")
+                    page = fetch_fn(force=True)
+                    if page.get("status") != "ok":
+                        return page          # the retry's fetch error rides
+                    html = page.get("html", "")
+                    observations = parse_fn(html)
+                    if observations:
+                        break
+            else:
+                for attempt in (1, 2):
+                    try:
+                        import time as _t
+                        _t.sleep(2.0)
+                    except Exception:
+                        pass
+                    cls._progress(
+                        f"[ddm] parse vazio — re-buscando (tentativa "
+                        f"{attempt}/2, força cache)")
+                    page = fetch_fn(force=True)
+                    if page.get("status") != "ok":
+                        return page          # the retry's fetch error rides
+                    html = page.get("html", "")
+                    observations = parse_fn(html)
+                    if observations:
+                        break
+            # [1.0.0.11] THE SNAPSHOT FALLBACK — a still-zero challenge
+            # with a LAST-GOOD HTML on disk syncs from it (the honest
+            # degraded verdict; the fresh-install empty db has no
+            # snapshot — the honest error stands there, as it must).
+            if (not observations and slug
+                    and classify_html(html) == "challenge"):
+                snap = _load_snapshot(slug)
+                if snap:
+                    snap_obs = parse_fn(snap)
+                    if snap_obs:
+                        observations = snap_obs
+                        html = snap
+                        page_degraded_note = (
+                            "desafio WAF persistente — dados do "
+                            "último snapshot bom (a página viva "
+                            "respondeu o challenge em todas as "
+                            "tentativas; o snapshot é a última "
+                            "resposta real parseada)")
+                        cls._progress(
+                            f"[ddm] desafio WAF persistente — "
+                            f"sincronizando do snapshot "
+                            f"({len(snap_obs)} observações)")
 
         # [1.0.0.8] THE ZERO-OBSERVATION HONESTY — the user's fresh-
         # install report ("focus.db … tabela principal vazia"): a page
@@ -297,13 +445,24 @@ class BaseDDMSyncEngine:
         # the table stays empty forever. An error verdict, NO sync_state
         # write: the source stays honestly unsynced and the sync box
         # shows the failure.
+        # [1.0.0.11] the error now carries the DIAGNOSTICS (title +
+        # first 200 chars + the HTTP version — the next failure on the
+        # user's machine tells us exactly what the WAF answered).
         if not observations:
+            title = _html_title(html)
+            snippet = re.sub(r"\s+", " ", (html or "")[:200]).strip()
+            cls._progress(
+                f"[ddm] zero-parse — {len(html or '')} chars, título "
+                f"{title or '(sem título)'!r}, http="
+                f"{page.get('http_version', '?')}, trecho: {snippet!r}")
             return {
                 "status": "error",
                 "error": ("A página foi baixada porém o parser respondeu "
                           "0 observações (layout mudou? bloqueio?) — nada "
                           "gravado, o sync_state não foi escrito."),
-                "fetched_html_len": len(page.get("html", "") or ""),
+                "fetched_html_len": len(html or ""),
+                "html_title": title,
+                "http_version": page.get("http_version", ""),
             }
 
         now = cls._now()
@@ -351,6 +510,13 @@ class BaseDDMSyncEngine:
         finally:
             conn.close()
 
+        # [1.0.0.11] THE SNAPSHOT SAVE — the successful parse's own HTML
+        # rides the last-good cache (the NEXT WAF episode syncs from it
+        # instead of hard-failing). Only a LIVE page's html saves (the
+        # snapshot path never re-saves itself).
+        if slug and not page_degraded_note:
+            _save_snapshot(slug, html)
+
         label = f"[ddm.{cls.SOURCE_NAME}]"
         cls._progress(
             f"{label} sync_all: {len(rows)} observations synced"
@@ -362,6 +528,11 @@ class BaseDDMSyncEngine:
             "rows": len(rows),
             "synced_at": now,
         }
+        if page_degraded_note:
+            # the honest provenance: rows landed, but they are the
+            # last-good snapshot's, not the live page's.
+            result["note"] = page_degraded_note
+            result["degraded"] = True
         if result_extras:
             result.update(result_extras(observations, last_date, now))
         return result

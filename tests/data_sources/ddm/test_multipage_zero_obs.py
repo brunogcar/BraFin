@@ -128,3 +128,147 @@ def test_the_all_zero_parse_run_is_an_error_never_ok(monkeypatch):
                for r in res["results"].values())
     obs, n_state, _ = _counts()
     assert (obs, n_state) == (0, 0)
+
+
+# ── [1.0.0.11] THE CHALLENGE LADDER — classify, backoff, snapshot ────────────
+
+def test_the_challenge_fingerprint_classifier():
+    """[1.0.0.11] THE CLASSIFIER (the combined review's PARTIAL verdict
+    on the 1.0.0.10 retry — "do not make zero parsed observations the
+    sole challenge detector"): a WAF interstitial (CloudFront/
+    "Attention Required"/captcha vocabulary) classifies as a
+    challenge; a real page (the focus page's own markup) does not."""
+    from data_sources.ddm._base.sync_base import classify_html
+    assert classify_html(
+        "<html><head><title>Attention Required! | Cloudflare</title>"
+        "<script>challenge</script></head></html>") == "challenge"
+    assert classify_html(
+        "<!DOCTYPE html><html lang='pt-BR'><head><title>Boletim Focus"
+        " - Dados de Mercado</title></head><body><table class='normal-"
+        "table'>…</table></body></html>") == ""
+    assert classify_html("") == ""
+
+
+def test_the_challenge_backoff_and_the_snapshot_fallback(tmp_path,
+                                                          monkeypatch):
+    """[1.0.0.11] THE LADDER (the user's fresh-install report: three
+    fetches inside ~6s all answered the challenge — the flat 2s retry
+    was ONE episode from the WAF's perspective, while the old install's
+    single fetch 20s later got the real page): (1) a CHALLENGE retries
+    with the 5s→15s→45s backoff (never the old 2s-flat); (2) a
+    persistent challenge with a LAST-GOOD SNAPSHOT on disk syncs FROM
+    the snapshot — the honest degraded verdict, rows land, the note
+    names the provenance; (3) the backoff never runs for a real-page
+    zero-parse (the quick 2s retry owns that path)."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    import time as _time
+    sleeps: list[float] = []
+    monkeypatch.setattr(_time, "sleep", lambda s: sleeps.append(s))
+
+    from data_sources.ddm._base.sync_base import _save_snapshot
+    CHALLENGE = ("<html><head><title>Attention Required! | Cloudflare"
+                 "</title><script>cf-challenge</script></head></html>")
+    REAL = ("<html><head><title>Boletim Focus - Dados de Mercado"
+            "</title></head><body><table class='normal-table'>"
+            "</table></body></html>")
+
+    # the LAST-GOOD snapshot: the previous good run's HTML
+    _save_snapshot("focus", REAL)
+
+    calls = {"n": 0}
+
+    def fetch_fn(force=False):
+        calls["n"] += 1
+        return {"status": "ok", "html": CHALLENGE,
+                "synced_at": "2026-12-17T00:00:00"}
+
+    # the parser answers rows ONLY for the real page (the challenge
+    # page parses to zero — the user's exact failure)
+    def parse_fn(html):
+        return [{"year": 2026, "indicator": "IPCA", "today": 5.2,
+                 "respondents": 145}] if "normal-table" in html else []
+
+    def connect_fn(read_only=False):
+        import sqlite3
+        conn = sqlite3.connect(str(tmp_path / "focus.db"))
+        conn.execute("CREATE TABLE IF NOT EXISTS focus_observations ("
+                     "year INTEGER, indicator TEXT, today REAL,"
+                     " respondents INTEGER, ref_date TEXT,"
+                     " synced_at TEXT)")
+        return conn
+
+    def ensure_schema_fn(conn):
+        conn.execute("CREATE TABLE IF NOT EXISTS sync_state ("
+                     "slug TEXT PRIMARY KEY, last_date TEXT,"
+                     " synced_at TEXT, row_count INTEGER)")
+
+    def row_mapper(obs, now):
+        return (obs["year"], obs["indicator"], obs["today"],
+                obs["respondents"], "", now)
+
+    from data_sources.ddm._base.sync_base import BaseDDMSyncEngine
+
+    class _E(BaseDDMSyncEngine):
+        SOURCE_NAME = "focus"
+
+    res = _E.sync_single_page(
+        fetch_fn=fetch_fn, parse_fn=parse_fn, connect_fn=connect_fn,
+        ensure_schema_fn=ensure_schema_fn,
+        insert_sql="INSERT OR REPLACE INTO focus_observations"
+                   " (year, indicator, today, respondents, ref_date,"
+                   " synced_at) VALUES (?, ?, ?, ?, ?, ?)",
+        row_mapper=row_mapper, slug="focus")
+    # the challenge path: 1 initial + 3 backoff retries, then the
+    # snapshot answers
+    assert calls["n"] == 4
+    # THE BACKOFF — 5s → 15s → 45s (never the old flat 2s × 2)
+    assert sleeps == [5.0, 15.0, 45.0]
+    # the snapshot landed: rows + the honest degraded note
+    assert res["status"] == "ok" and res["rows"] == 1
+    assert res.get("degraded") is True
+    assert "snapshot" in res["note"]
+
+
+def test_a_persistent_challenge_without_a_snapshot_is_the_honest_error(
+        tmp_path, monkeypatch):
+    """[1.0.0.11] The fresh-install case (the user's NEW focus.db —
+    empty, no snapshot ever saved): a persistent challenge with NO
+    last-good HTML answers the honest ERROR (nothing lands, no
+    sync_state) — now carrying the DIAGNOSTICS (the page's title + the
+    HTTP version) so the next failure on the user's machine says
+    exactly what the WAF answered."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    import time as _time
+    monkeypatch.setattr(_time, "sleep", lambda s: None)
+
+    CHALLENGE = ("<html><head><title>Attention Required! | Cloudflare"
+                 "</title></head></html>")
+
+    def fetch_fn(force=False):
+        return {"status": "ok", "html": CHALLENGE,
+                "http_version": "HTTP/2"}
+
+    def parse_fn(html):
+        return []
+
+    from data_sources.ddm._base.sync_base import BaseDDMSyncEngine
+
+    class _E(BaseDDMSyncEngine):
+        SOURCE_NAME = "focus"
+
+    res = _E.sync_single_page(
+        fetch_fn=fetch_fn, parse_fn=parse_fn,
+        connect_fn=lambda read_only=False: None,
+        ensure_schema_fn=lambda conn: None,
+        insert_sql="INSERT INTO x VALUES (?)",
+        row_mapper=lambda o, n: (0,), slug="focus")
+    assert res["status"] == "error"
+    assert res["html_title"] == "Attention Required! | Cloudflare"
+    assert res["http_version"] == "HTTP/2"
+    assert res["fetched_html_len"] == len(CHALLENGE)

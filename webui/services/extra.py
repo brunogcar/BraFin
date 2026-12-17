@@ -433,6 +433,91 @@ def _br_float(v: Any, thousands: bool = False) -> float | None:
         return None
 
 
+# ── [1.0.0.11] THE SHARED LENDING TOTAL-ROW RESOLUTION ─────────────────────
+# The combined review's P2-5/P2-6: the company pane summed EVERY Total
+# row (duplicates double-counted), the market-wide pane kept whichever
+# Total row the query happened to process LAST (last-wins) — the two
+# surfaces could disagree on the same ticker. ONE pure helper, both
+# consumers: the session's Total rows resolve to a SINGLE
+# deterministic row.
+
+def _resolve_lending_total(session_rows: list[dict]) -> tuple[dict | None, str]:
+    """[1.0.0.11] Resolve ONE deterministic Total row for a session.
+
+    Input: the session's rows (dicts carrying 'market', 'qty', 'val').
+    Output: (resolved_total_row_or_None, quality_note).
+
+      - no Total row → (None, "") — the component sum is the caller's
+        own fallback;
+      - identical duplicate Total rows (same qty + val) → they
+        collapse into one, no note;
+      - conflicting duplicate Total rows → the row with the greatest
+        (qty, val) wins deterministically, with a data-quality note
+        disclosing the conflict (never a silent double-sum).
+    """
+    totals = [r for r in session_rows
+              if (r.get("market") or "").strip().lower() == "total"]
+    if not totals:
+        return None, ""
+    if len(totals) == 1:
+        return totals[0], ""
+    distinct = {(r.get("qty"), r.get("val")) for r in totals}
+    if len(distinct) == 1:
+        return totals[0], ""
+    winner = max(totals, key=lambda r: ((r.get("qty") or 0.0),
+                                        (r.get("val") or 0.0)))
+    note = (f"{len(totals)} linhas TOTAL conflitantes na mesma sessão "
+            "— a maior (qtd, saldo) vence (duplicata da fonte BDI)")
+    return winner, note
+
+
+def _lending_pm(components: list[dict]) -> float | None:
+    """[1.0.0.11] THE PREÇO MÉDIO — the user's own rule ("will need to
+    calculate the preço médio from Neg. Eletrônica D+0 - Neg.
+    Eletrônica D+1 - Registro from preço médio e qnt (ações) as total
+    has -"): the components' quantity-weighted average of their own
+    preço médios — Σ(preço médio × qtd) ÷ Σ(qtd). The Total row's own
+    AvgPric ships empty (the BDI publishes no price for it); the price
+    is always computed. Falls back to Σ saldo ÷ Σ qtd only when no
+    component carries its own price (the ratio is the same weighted
+    price when Balance = AvgPric × StockBalance, the BDI's own
+    arithmetic)."""
+    w = wr = 0.0
+    for r in components:
+        q = r.get("qty")
+        a = r.get("avg")
+        if q and a is not None:
+            w += q
+            wr += q * a
+    if w:
+        return wr / w
+    val = sum((r.get("val") or 0.0) for r in components)
+    qty = sum((r.get("qty") or 0.0) for r in components)
+    return (val / qty) if qty else None
+
+
+def _lending_pm_sources(components: list[dict]) -> str:
+    """[1.0.0.11] The PM's own disclosure — WHICH component rows fed
+    the weighted average ("Neg. Eletrônica D+0 · D+1 · Registro"), the
+    honest partial-set guard (the combined review's P2-7: a partial
+    component set must not silently produce a plausible PM — the
+    tooltip names exactly what rode)."""
+    names = [str(r.get("market") or "").strip() for r in components]
+    return " · ".join(n for n in names if n) or "—"
+
+
+def _lending_taxa_med(lb_session: list[dict]) -> float | None:
+    """[1.0.0.11] THE TAXA DOADOR (MÉD.) — the user's simplification
+    ("taxa to simplify lets use taxa doador (méd.) on the chart"): the
+    session's DnrAvrgRate SIMPLE mean (never the contract-weighted
+    average the old code computed — the disclosure reads "méd." in
+    the BDI's own vocabulary). Rows without a doador rate never ride
+    the denominator."""
+    vals = [r.get("dnr_rate") for r in lb_session
+            if r.get("dnr_rate") is not None]
+    return (sum(vals) / len(vals)) if vals else None
+
+
 def _money_br(v: Any) -> str:
     """B3 sends exercise prices as comma-decimal strings ('26,00') —
     and the file/sqlite read can also be a plain float (26.0) or a
@@ -3262,45 +3347,46 @@ class ExtraService:
         latest = max(r["d"] for r in rows)
         latest_rows = [r for r in rows if r["d"] == latest]
         session_br = _fmt_date(latest)
-        # [1.0.0.10] THE TOTAL-ROW SEMANTICS (the user's ask: "display
-        # just from column total"): the session's rows carry the three
-        # component markets (Neg. Eletrônica D+0/D+1, Registro) PLUS
-        # the BDI's own Total row — the old sum walked EVERY row
-        # (components + the Total), so the Saldo/Quantidade KPIs read
-        # DOUBLE the position (PETR4 12-16: 815M shares vs the Total
-        # row's honest 407M). The Total row owns the numbers when it
-        # rides (its own Balance/StockBalance are the sums the BDI
-        # publishes); the component sum is the no-Total-row fallback.
-        latest_total = [r for r in latest_rows
-                        if (r["market"] or "").strip().lower() == "total"]
+        # [1.0.0.10 → 1.0.0.11] THE TOTAL-ROW SEMANTICS — the session's
+        # rows carry the three component markets (Neg. Eletrônica
+        # D+0/D+1, Registro) PLUS the BDI's own Total row; the Total row
+        # owns the numbers when it rides (its Balance/StockBalance are
+        # the sums the BDI publishes), the component sum is the
+        # no-Total fallback. [1.0.0.11] the resolution is the SHARED
+        # helper now (the combined review's P2-5/P2-6: duplicate Total
+        # rows double-counted here while the market pane kept the last
+        # one — the two surfaces could disagree); the conflict note
+        # rides the table's own footer.
         latest_components = [r for r in latest_rows
                              if (r["market"] or "").strip().lower()
                              != "total"]
-        if latest_total:
-            tot_val = sum((r["val"] or 0.0) for r in latest_total)
-            tot_qty = sum((r["qty"] or 0.0) for r in latest_total)
+        total_row, total_note = _resolve_lending_total(latest_rows)
+        if total_row is not None:
+            tot_val = total_row["val"] or 0.0
+            tot_qty = total_row["qty"] or 0.0
         else:
             tot_val = sum((r["val"] or 0.0) for r in latest_components)
             tot_qty = sum((r["qty"] or 0.0) for r in latest_components)
-        # [1.0.0.10] THE PM ("the average from Neg. Eletrônica D+1 and
-        # Registro with qtd (ações) to find total preço médio"): the
-        # components' quantity-weighted price — Σ Balance ÷ Σ
-        # StockBalance over the component rows (D+1, Registro, and
-        # D+0 when it rides — their weighted average IS the total's
-        # own price; the BDI's Total row itself ships AvgPric EMPTY,
-        # the price must be computed, exactly the user's rule).
-        comp_val = sum((r["val"] or 0.0) for r in latest_components)
-        comp_qty = sum((r["qty"] or 0.0) for r in latest_components)
-        pm = (comp_val / comp_qty) if comp_qty else (
-            (tot_val / tot_qty) if tot_qty else None)
+        # [1.0.0.11] THE PM — the user's own rule, verbatim now
+        # ("calculate the preço médio from Neg. Eletrônica D+0 - Neg.
+        # Eletrônica D+1 - Registro from preço médio e qnt (ações) as
+        # total has -"): Σ(preço médio × qtd) ÷ Σ(qtd) over the
+        # component rows (the BDI's Total row ships AvgPric EMPTY —
+        # the price is computed, never read); the tooltip names the
+        # exact components that fed it (the honest partial-set
+        # guard).
+        pm = _lending_pm(latest_components)
+        if pm is None and tot_qty:
+            pm = (tot_val / tot_qty) if tot_qty else None
+        pm_src = _lending_pm_sources(latest_components)
         # the loan-balance aggregates (latest session, own-ticker)
         lb_latest = [r for r in lb_rows if r["d"] == latest]
         contracts = sum((r["contracts"] or 0.0) for r in lb_latest)
-        _w = sum((r["contracts"] or 0.0) for r in lb_latest
-                 if r["dnr_rate"] is not None)
-        _wr = sum((r["contracts"] or 0.0) * r["dnr_rate"]
-                  for r in lb_latest if r["dnr_rate"] is not None)
-        taxa = (_wr / _w) if _w else None
+        # [1.0.0.11] THE TAXA DOADOR (MÉD.) — the user's simplification
+        # ("taxa to simplify lets use taxa doador (méd.)"): the
+        # session's DnrAvrgRate SIMPLE mean (was the contract-weighted
+        # average).
+        taxa = _lending_taxa_med(lb_latest)
 
         # [1.0.0.8] THE HONEST THREE (the after_hours family ships KPIs —
         # the lending read ships its own): Σ Saldo R$ and Σ quantidade
@@ -3323,17 +3409,17 @@ class ExtraService:
             kpi("Preço médio (R$)",
                 _fmt_num(pm, decimals=2) if pm is not None else "—",
                 "O preço médio total da posição emprestada no último "
-                "pregão — a média ponderada das linhas Neg. "
-                "Eletrônica D+1 + Registro (e D+0 quando há) pelo qtd "
-                "(ações): Σ Balance ÷ Σ StockBalance (o PM que o "
-                "gráfico desenha — a linha Total do BDI traz o "
-                "AvgPric vazio, o preço é calculado)."),
-            kpi("Taxa média a.a.",
+                "pregão — a média ponderada do PREÇO MÉDIO das linhas "
+                "componentes pelo qtd (ações): Σ(preço médio × qtd) ÷ "
+                "Σ qtd (a linha Total do BDI traz o AvgPric vazio, o "
+                "preço é calculado). Fontes do PM: " + pm_src + "."),
+            kpi("Taxa doador (méd.)",
                 _fmt_num(taxa * 100.0, decimals=2) + "%"
                 if taxa is not None else "—",
-                "A taxa média doador (DnrAvrgRate) ponderada pelos "
-                "contratos do dia — BTBLoanBalance, o 'Empréstimos "
-                "registrados' do BDI (fonte b3-api-lending-balance)."),
+                "A taxa doador MÉDIA (DnrAvrgRate) do último pregão — "
+                "a média simples das taxas do dia (BTBLoanBalance, o "
+                "'Empréstimos registrados' do BDI — fonte "
+                "b3-api-lending-balance)."),
             kpi("Contratos", _fmt_num(contracts, decimals=0)
                 if contracts else "—",
                 "Σ QtyCtrctsDay do último pregão — os contratos "
@@ -3343,20 +3429,48 @@ class ExtraService:
                 "carrega (um por pregão/tipo/mercado sincronizado — "
                 "BTBLendingOpenPosition)."),
         ]
-        trows: list[list[Any]] = []
+        # [1.0.0.11] THE TABLE SHOWS ONLY THE TOTAL ROWS (the user's
+        # ask: "just display the entries with column mercado = TOTAL,
+        # but will need to calculate the preço médio from Neg.
+        # Eletrônica D+0 - Neg. Eletrônica D+1 - Registro from preço "
+        # "médio e qtd (ações) as total has -"): one row per SESSION
+        # (the resolved Total row — the shared helper's deterministic
+        # winner), the Preço médio cell carrying the session's own
+        # components-weighted PM (the Total row's own AvgPric ships
+        # empty). A session without the BDI's own Total row rides the
+        # component sum with the "(soma)" marker (the honest fallback
+        # the KPIs own too).
+        by_date: dict[str, list[dict]] = {}
         for r in rows:
+            by_date.setdefault(r["d"], []).append(r)
+        trows: list[list[Any]] = []
+        for d in sorted(by_date, reverse=True):
+            sess = by_date[d]
+            comps = [r for r in sess
+                     if (r["market"] or "").strip().lower() != "total"]
+            trow, _note = _resolve_lending_total(sess)
+            if trow is not None:
+                mkt_cell = "TOTAL"
+                qty, val = trow["qty"], trow["val"]
+            else:
+                mkt_cell = "TOTAL (soma)"
+                qty = sum((r["qty"] or 0.0) for r in comps) or None
+                val = sum((r["val"] or 0.0) for r in comps) or None
+            s_pm = _lending_pm(comps)
             trows.append([
-                _pill(r["tk"], _suffix_color(r["tk"]),
+                _pill(tk, _suffix_color(tk),
                       "A classe com posição de empréstimo em aberto (a "
                       "paleta por sufixo pinta quando é conhecida)."),
-                r["name"],
-                {"text": _iso2br(r["d"]),
+                (comps[0]["name"] if comps else
+                 (trow["name"] if trow else "—")),
+                {"text": _iso2br(d),
                  "tooltip": "O pregão da leitura (RptDt)."},
-                r["type"],
-                r["market"],
-                r["qty_br"] if r["qty"] is not None else "—",
-                r["avg_br"] if r["avg"] is not None else "—",
-                r["val_br"] if r["val"] is not None else "—",
+                (comps[0]["type"] if comps else
+                 (trow["type"] if trow else "—")),
+                mkt_cell,
+                _fmt_num(qty, decimals=0) if qty is not None else "—",
+                _fmt_num(s_pm, decimals=2) if s_pm is not None else "—",
+                _fmt_num(val, decimals=2) if val is not None else "—",
             ])
         sections.append(table_section(
             "Empréstimos de ativos (posições em aberto)",
@@ -3364,12 +3478,13 @@ class ExtraService:
              "Qtd (ações)", "Preço médio", "Saldo (R$)"],
             trows, sortable=True,
             note="As posições de empréstimos de ativos em aberto do "
-                 "ticker da página (" + tk + ") — o saldo de ações "
-                 "emprestadas/tomadas (StockBalance), o preço médio "
-                 "(AvgPric) e o saldo financeiro (Balance) por pregão "
-                 "sincronizado. " + db_note))
+                 "ticker da página (" + tk + ") — apenas as linhas "
+                 "TOTAL por pregão; o preço médio é a média ponderada "
+                 "das linhas Neg. Eletrônica D+0 · D+1 · Registro pelo "
+                 "qtd (ações) (a linha TOTAL do BDI não publica preço "
+                 "próprio). " + (total_note + " ") + db_note))
 
-        # ── [1.0.0.9 → 1.0.0.10] THE CHART — the user's own
+        # ── [1.0.0.9 → 1.0.0.11] THE CHART — the user's own
         #    emprestimo.png: Cotação + PM on the R$ right axis, Qtd
         #    (ações) GREEN on the left (the user's ask: "contratos =
         #    qtd (ações) and use green for that line" — the series IS
@@ -3377,35 +3492,33 @@ class ExtraService:
         #    Taxa % on its own right axis. The series ride whatever
         #    sessions the sources have landed (the lending tables are
         #    per-date appends — the chart grows a point per synced
-        #    day). [1.0.0.10] the per-date read follows the
-        #    TOTAL-ROW semantics (the old sum walked components + the
-        #    Total — every chart point was double the position).
-        pos_by_date: dict[str, dict[str, float]] = {}
-        for r in rows:
-            is_total = (r["market"] or "").strip().lower() == "total"
-            a = pos_by_date.setdefault(
-                r["d"], {"qty": 0.0, "val": 0.0, "has_total": False})
-            if is_total:
-                # the session's own Total row — its numbers REPLACE the
-                # component accumulation (they are the BDI-published
-                # sums; the same session's components never add on top)
-                a["qty"] = (r["qty"] or 0.0)
-                a["val"] = (r["val"] or 0.0)
-                a["has_total"] = True
-            elif not a["has_total"]:
-                if r["qty"]:
-                    a["qty"] += r["qty"]
-                if r["val"]:
-                    a["val"] += r["val"]
-        lb_by_date: dict[str, dict[str, float]] = {}
+        #    day). [1.0.0.11] the per-date read rides the SHARED
+        #    Total-row resolution (duplicate Totals can never double
+        #    or last-win a chart point), the PM series is each
+        #    session's components-weighted price (the user's own PM
+        #    rule), and the Taxa series is the TAXA DOADOR (MÉD.) —
+        #    the session's DnrAvrgRate simple mean (the user's
+        #    simplification).
+        pos_by_date: dict[str, dict[str, Any]] = {}
+        for d, sess in by_date.items():
+            comps = [r for r in sess
+                     if (r["market"] or "").strip().lower() != "total"]
+            trow, _note = _resolve_lending_total(sess)
+            if trow is not None:
+                qty = trow["qty"] or 0.0
+                val = trow["val"] or 0.0
+            else:
+                qty = sum((r["qty"] or 0.0) for r in comps)
+                val = sum((r["val"] or 0.0) for r in comps)
+            pos_by_date[d] = {"qty": qty, "val": val,
+                              "pm": _lending_pm(comps)}
+        lb_by_date: dict[str, dict[str, Any]] = {}
         for r in lb_rows:
-            a = lb_by_date.setdefault(r["d"], {"w": 0.0, "wr": 0.0,
-                                                "contracts": 0.0})
-            c = r["contracts"] or 0.0
-            a["contracts"] += c
+            a = lb_by_date.setdefault(r["d"], {"rates": [],
+                                                 "contracts": 0.0})
+            a["contracts"] += (r["contracts"] or 0.0)
             if r["dnr_rate"] is not None:
-                a["w"] += c
-                a["wr"] += c * r["dnr_rate"]
+                a["rates"].append(r["dnr_rate"])
         dates = sorted(set(pos_by_date) | set(lb_by_date))
         closes: dict[str, float] = {}
         if dates:
@@ -3418,38 +3531,42 @@ class ExtraService:
                 closes = {}
         labels = list(dates)   # ISO labels — the client renders dd/mm
         cotacao = [closes.get(d) for d in dates]
-        # [1.0.0.10] the PM per pregão follows the COMPONENT average
-        # (Neg. Eletrônica D+1 + Registro weighted by qtd — the user's
-        # own rule to find the total's preço médio); the pos map's
-        # val/qty are the Total row's own sums when it rides, so the
-        # ratio is the same weighted price.
-        pm_series = [
-            (pos_by_date[d]["val"] / pos_by_date[d]["qty"])
-            if pos_by_date.get(d, {}).get("qty") else None
-            for d in dates
-        ]
-        # [1.0.0.10] QTD (AÇÕES) — the user's ask ("also contratos =
-        # qtd (ações) and use green for that line"): the series is the
-        # session's TOTAL lent quantity (the Total row's
-        # StockBalance — the same number the Quantidade KPI reads),
-        # GREEN, on the left axis (the image's 0-300M scale was
-        # exactly this series). The old gray "Contratos" series (the
-        # loan_balances contracts) is retired from the chart — the
-        # contracts stay in the KPI + the registered-loans table.
+        # [1.0.0.11] the PM per pregão is each session's components'
+        # quantity-weighted price (Σ preço médio × qtd ÷ Σ qtd — the
+        # same rule the table's PM cell and the KPI read; a session
+        # without price-bearing components falls back to the resolved
+        # Total's own Balance ÷ StockBalance).
+        pm_series = []
+        for d in dates:
+            p = pos_by_date.get(d)
+            if not p:
+                pm_series.append(None)
+                continue
+            pm_series.append(p["pm"] if p["pm"] is not None else
+                             ((p["val"] / p["qty"]) if p.get("qty")
+                              else None))
+        # [1.0.0.11] QTD (AÇÕES) — the session's resolved TOTAL lent
+        # quantity (the shared helper's row — the same number the
+        # Quantidade KPI reads), GREEN, on the left axis.
         qtd_series = [
             (pos_by_date[d]["qty"] if pos_by_date.get(d, {}).get("qty")
              else None)
             for d in dates
         ]
+        # [1.0.0.11] THE TAXA DOADOR (MÉD.) — the user's simplification
+        # ("taxa to simplify lets use taxa doador (méd.) on the chart"):
+        # the session's DnrAvrgRate simple mean (was the contract-
+        # weighted average).
         taxa_series = [
-            (lb_by_date[d]["wr"] / lb_by_date[d]["w"] * 100.0)
-            if lb_by_date.get(d, {}).get("w") else None
+            ((sum(lb_by_date[d]["rates"]) / len(lb_by_date[d]["rates"]))
+             * 100.0)
+            if lb_by_date.get(d, {}).get("rates") else None
             for d in dates
         ]
         if len(dates) > 1:
-            note_taxa = ("Taxa % = DnrAvrgRate ponderada pelos contratos "
-                         "do dia (BTBLoanBalance — fonte "
-                         "b3-api-lending-balance).") if lb_rows else (
+            note_taxa = ("Taxa % = taxa doador (méd.) — a média simples "
+                         "das DnrAvrgRate do dia (BTBLoanBalance — "
+                         "fonte b3-api-lending-balance).") if lb_rows else (
                          "Sem BTBLoanBalance sincronizado — a série "
                          "Taxa pede a fonte "
                          "'b3-api-lending-balance'.")

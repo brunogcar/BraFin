@@ -734,16 +734,19 @@ _ROW_HEIGHT = {"macro": 1, "ticker": 2.5, "ranking": 4.5,
 _ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3, "div_heat": 3,
                      "port": 4, "cash": 3,
                      "insider_cluster": 3, "market": 3,
-                     # [v2.2.0.13] the 🧪 what-if widget — the form +
-                     # the KPI/total reads ride 4 units on a fresh
-                     # grid (the interactive pair the carteira's own
-                     # panel section carries).
-                     "sim": 4,
-                     # [v2.2.1.16] THE USER'S MACRO WIDGET — the four
-                     # family rows (TR · juros · IPCA · IGP-M · INPC)
-                     # with their three-per-row compact cells read
-                     # whole at 3 units, no scroll.
-                     "macro": 3,
+                     # [1.0.0.11] THE SIMULAR 2×3,5 (the user's ask:
+                     # "make defauçt size 2 x 3,5" — 2 cols × 3,5 row
+                     # units, was 4): the form + the KPI/total reads fit
+                     # the band with the 0,5-step granularity the
+                     # heights speak.
+                     "sim": 3.5,
+                     # [1.0.0.11] THE MACRO WIDGET 3×2,5 (the user's ask:
+                     # "make default size 3 x 2,5" — 3 cols × 2,5 row
+                     # units, was 3): the four family rows (TR · juros ·
+                     # IPCA · IGP-M · INPC) read whole with room to
+                     # breathe at the WIDER 3-col default (the seed entry
+                     # keeps width large = 3 cols).
+                     "macro": 2.5,
                      # [v2.2.1.16] THE DPA-CUT RULE (the painel item):
                      # a handful of one-line rows (the latest DPA vs
                      # the trailing 4 average) — the compact 2-unit
@@ -1103,8 +1106,8 @@ def _seed_layout() -> list[dict[str, Any]]:
     themselves shrank (settings.py: home.kpis → IBOV + USD/BRL ·
     home.cards → Maiores Altas + Maiores Baixas — a stored copy of
     either retired wall upgrades on read), and the alert band plants
-    ONE widget: 📊 Indicadores macro at its 3×3 default (large · 3
-    row units). [1.0.0.7] the ticker band is the user's own four —
+    ONE widget: 📊 Indicadores macro at its [1.0.0.11] 3×2,5 default
+    (large · 2,5 row units). [1.0.0.7] the ticker band is the user's own four —
     IVVB11 · PETR4 · NVDC34 · MXRF11 (one of each kind: ETF, share,
     BDR, FII) — so a fresh grid opens with NINE widgets; the rest is
     the ⚙️ box's own catalog, one click away."""
@@ -1126,10 +1129,10 @@ def _seed_layout() -> list[dict[str, Any]]:
     # fresh machine opened with THIRTEEN alert/carteira widgets on top
     # of the wall of macro/ranking cards). The seed now plants EXACTLY
     # ONE: 📊 Indicadores macro — the user's named survivor, at its
-    # own 3×3 default (width large = 3 columns · height 3 row units,
-    # the size the user asked for). Every other card stays ONE click
-    # away in the ⚙️ box (the catalog rides the payload unchanged);
-    # a saved layout keeps its own truth, as ever.
+    # [1.0.0.11] 3×2,5 default (width large = 3 columns · height 2,5
+    # row units, the size the user asked for). Every other card stays
+    # ONE click away in the ⚙️ box (the catalog rides the payload
+    # unchanged); a saved layout keeps its own truth, as ever.
     entries.append({"id": "alert:macro", "section": "alert",
                     "row": 0, "col": 0, "width": "large",
                     "height": _ALERT_KEY_HEIGHT["macro"]})

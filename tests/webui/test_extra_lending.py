@@ -124,7 +124,7 @@ def test_the_honest_three_kpis_and_the_flat_half():
     # 35,50); taxa/contratos answer their honest "—" (no loan_balances
     # table in this seed — the second source's own degrade).
     assert kpis["Preço médio (R$)"] == "35,50"
-    assert kpis["Taxa média a.a."] == "—"
+    assert kpis["Taxa doador (méd.)"] == "—"
     assert kpis["Contratos"] == "—"
     # the src_note + counts contribution (the sub-pill badge)
     assert "lending.db" in out["src_note"]
@@ -219,8 +219,9 @@ LB_ROWS = [
 
 
 def test_the_loan_balance_half_taxas_and_the_chart():
-    """[1.0.0.9] BTBLoanBalance joins the read: the taxa média ponderada
-    (0.49% — the contracts-weighted DnrAvrgRate), the contratos KPI
+    """[1.0.0.9 → 1.0.0.11] BTBLoanBalance joins the read: the taxa
+    doador (méd.) (0.49% — the session's DnrAvrgRate simple mean, the
+    user's simplification), the contratos KPI
     (1894 + 458 = 2.352), the contracts/taxas TABLE, and the
     four-series EVOLUTION CHART (Cotação × PM on R$ · Contratos left ·
     Taxa % own axis) once two sessions exist. The sibling PETR3's rows
@@ -232,7 +233,7 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     kpis = {k["label"]: k["value"] for k in out["kpis"]}
     # the latest-session aggregates: Σ contratos, taxa ponderada ×100
     assert kpis["Contratos"] == "2.352"
-    assert kpis["Taxa média a.a."] == "0,49%"
+    assert kpis["Taxa doador (méd.)"] == "0,49%"
     assert kpis["Preço médio (R$)"] == "35,50"
     assert out["counts"] == {"lending": 2, "lending_balance": 3}
     # the sections: positions table + THE CHART + the contracts table
@@ -359,3 +360,107 @@ def test_the_tab_fragment_answers_the_lending_shell(client):
     assert r.status_code == 200
     assert "tab-emprestimos-pane" in r.text
     assert 'data-ticker="PETR4"' in r.text
+
+
+# ── [1.0.0.11] THE SHARED TOTAL-ROW RESOLUTION — the combined review's P2s ────
+
+def test_identical_duplicate_total_rows_collapse():
+    """[1.0.0.11] P2-5 (the combined review: "if the table contains two
+    Total rows, the KPI logic does this: tot_val = sum(total_rows) —
+    that doubles the values"): two IDENTICAL Total rows in the same
+    session collapse into ONE — the KPIs read 108.000 · R$ 3.839.000
+    (never the doubled 216.000 · R$ 7.678.000), and the table carries
+    ONE row for the session."""
+    dup = list(TOT_ROWS) + [list(TOT_ROWS[3])]      # the Total row ×2
+    _mk_db("lending", LEND_COLS, [tuple(r) for r in dup])
+    from webui.services.extra import ExtraService
+    out = ExtraService().lending("PETR4")
+    kpis = {k["label"]: k["value"] for k in out["kpis"]}
+    assert kpis["Quantidade (ações)"] == "108.000"     # not 216.000
+    assert kpis["Saldo (R$)"] == "3.839.000,00"        # not 7.678.000
+    sec = out["sections"][0]
+    assert len(sec["rows"]) == 1                        # ONE session row
+
+
+def test_conflicting_duplicate_total_rows_pick_the_greatest():
+    """[1.0.0.11] P2-5/P2-6 (the two surfaces disagreed: the company
+    pane summed conflicting duplicates, the market pane kept the last
+    one): CONFLICTING Total rows resolve to the greatest (qty, val)
+    deterministically — with a data-quality note in the table footer
+    (never a silent double-sum, never query-order luck)."""
+    bigger = ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+              "Total", "150000", "", "5000000.00", "BRPETRACNPR6")
+    rows_ = [r for r in TOT_ROWS if r[4] != "Total"] + [TOT_ROWS[3], bigger]
+    _mk_db("lending", LEND_COLS, rows_)
+    from webui.services.extra import ExtraService
+    out = ExtraService().lending("PETR4")
+    kpis = {k["label"]: k["value"] for k in out["kpis"]}
+    # the greatest (qty, val) wins — 150.000 · R$ 5.000.000
+    assert kpis["Quantidade (ações)"] == "150.000"
+    assert kpis["Saldo (R$)"] == "5.000.000,00"
+    # the disclosure note rides the table
+    sec = out["sections"][0]
+    assert "conflitantes" in sec["note"]
+
+
+def test_the_table_shows_only_the_total_rows_with_the_computed_pm():
+    """[1.0.0.11] THE USER'S OWN ASK ("on the table just display the
+    entries with column mercado = TOTAL, but will need to calculate
+    the preço médio from Neg. Eletrônica D+0 - D+1 - Registro from
+    preço médio e qtd (ações) as total has -"): the positions table
+    carries ONE row per session (the resolved TOTAL row), the Preço
+    médio cell is the components' qtd-weighted average (the Total
+    row's own AvgPric ships empty); a session WITHOUT the BDI's own
+    Total row rides the component sum with the '(soma)' marker."""
+    _mk_db("lending", LEND_COLS, TOT_ROWS)
+    from webui.services.extra import ExtraService
+    out = ExtraService().lending("PETR4")
+    sec = out["sections"][0]
+    # ONE row (the two-session TOT_ROWS carry only 16/12) — the
+    # component rows (D+0/D+1/Registro) never ride the table
+    assert len(sec["rows"]) == 1
+    r = sec["rows"][0]
+    assert r[4] == "TOTAL"                       # Mercado cell
+    assert r[5] == "108.000"                      # Qtd (ações)
+    assert r[6] == "35,56"                        # the computed PM
+    assert r[7] == "3.839.000,00"                 # Saldo (R$)
+    # a separate ticker's no-Total session (the seed db APPENDS — a
+    # second scenario rides its own rows): VALE3's 16/12 components
+    # only, no BDI Total row.
+    _mk_db("lending", LEND_COLS, [
+        ("2026-12-16", "VALE3", "VALE S.A.", "ON",
+         "Neg. Eletrônica D+1", "1000", "60.00", "60000.00",
+         "BRVALEACNPR3"),
+        ("2026-12-16", "VALE3", "VALE S.A.", "ON",
+         "Registro", "500", "62.00", "31000.00", "BRVALEACNPR3"),
+    ])
+    out2 = ExtraService().lending("VALE3")
+    sec2 = out2["sections"][0]
+    assert len(sec2["rows"]) == 1                 # one session row
+    r2 = sec2["rows"][0]
+    assert r2[4] == "TOTAL (soma)"                 # the fallback marker
+    assert r2[5] == "1.500"                        # 1000 + 500
+    assert r2[6] == "60,67"                        # PM: (60000+31000)/1500
+    assert r2[7] == "91.000,00"                    # 60000 + 31000
+
+
+def test_the_market_pane_reads_the_same_resolved_total():
+    """[1.0.0.11] P2-6 (the cross-surface agreement): the market-wide
+    pane (🤝 Empréstimos on /webui/ticker/extra) resolves the Total
+    row through the SAME helper — two IDENTICAL Total rows collapse
+    there too (the old pane kept whichever row the query processed
+    last, and the company pane summed both: the surfaces disagreed)."""
+    dup = list(TOT_ROWS) + [list(TOT_ROWS[3])]
+    _mk_db("lending", LEND_COLS, [tuple(r) for r in dup])
+    from webui.services.tickers import TickersService
+    out = {"rows": [], "counts": {}, "kpis": []}
+    TickersService()._extra_lending_rows(
+        out, {"PETR": "PETROLEO BRASILEIRO S.A."}, {"PETR": ["PETR4"]})
+    rows_ = out["rows"]
+    assert len(rows_) == 1
+    r = rows_[0]
+    assert r["ticker"] == "PETR4"
+    assert r["qty"] == 108000.0                    # collapsed, not 216000
+    assert r["val"] == 3839000.0
+    # the PM is the components' weighted price — the company pane's twin
+    assert abs(r["pm"] - 35.56481481481482) < 1e-6

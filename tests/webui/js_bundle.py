@@ -123,7 +123,9 @@ for _p, _tag in zip(JS_MODULES, _JS_TAGS):
 # touch this pin in the same commit).
 # [1.0.0.8] 545 — the one-name round: initFirstLoadBanner (the
 # first-load banner's boot, 30-ticker-tools.js) joins the count.
-EXPECTED_TOP_NAMES = 546
+# [1.0.0.11] 547 — the one-name round: window.__painelWidgetsRefresh
+# (the alerts widgets' live repaint, 30-ticker-tools.js) joins.
+EXPECTED_TOP_NAMES = 547
 assert len(_NAME_HOME) == EXPECTED_TOP_NAMES, (
     f"the nine modules declare {len(_NAME_HOME)} unique top-level names "
     f"— the pin says {EXPECTED_TOP_NAMES}. A deliberate add/rename "

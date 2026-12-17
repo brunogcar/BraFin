@@ -100,3 +100,108 @@ def test_every_registry_key_rides_the_sync_page_table():
     assert not missing, (
         f"registry keys with no status row: {sorted(missing)} — a "
         f"source the Sync page can trigger but never shows")
+
+
+def test_the_lending_pair_freshness_is_keyed_by_table():
+    """[1.0.0.11] THE (DATABASE, TABLE_NAME) KEY (the combined review's
+    startup finding): b3-api-lending and b3-api-lending-balance BOTH
+    live in lending.db, and the old un-filtered probe answered the
+    file's NEWEST row for BOTH sources — syncing lending_open_positions
+    made the BALANCE source look fresh (and vice versa), so the startup
+    auto-sync could skip a source whose own table was missing. The
+    probe now filters sync_state by table_name: one db, TWO honest
+    answers."""
+    import sqlite3
+
+    from skills._freshness import _check_db_freshness
+    from data_sources.b3.api.catalog import db_path as _b3_api_db
+    import tempfile, os
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as td:
+        # the shared lending.db, both tables' sync_state rows
+        p = Path(td) / "lending.db"
+        conn = sqlite3.connect(str(p))
+        conn.execute(
+            "CREATE TABLE sync_state (table_name TEXT, date TEXT,"
+            " synced_at TEXT, row_count INTEGER, page_count INTEGER,"
+            " last_page INTEGER, PRIMARY KEY (table_name, date))")
+        conn.execute(
+            "INSERT INTO sync_state (table_name, date, synced_at,"
+            " row_count) VALUES ('lending', '2026-12-17',"
+            " '2026-12-17T11:00:00', 100)")
+        # the balance table synced EARLIER (its own honest moment)
+        conn.execute(
+            "INSERT INTO sync_state (table_name, date, synced_at,"
+            " row_count) VALUES ('lending_balance', '2026-12-17',"
+            " '2026-12-17T10:00:00', 50)")
+        conn.commit()
+        conn.close()
+
+        pos = _check_db_freshness(p, table_name="lending")
+        bal = _check_db_freshness(p, table_name="lending_balance")
+        # each source reads ITS OWN table's moment — the un-filtered
+        # read answered 11:00 for both (the newer row).
+        assert pos == "2026-12-17T11:00:00"
+        assert bal == "2026-12-17T10:00:00"
+
+        # a table with NO row of its own reads empty — the honest
+        # "not landed", even though the shared file carries the
+        # sibling table's fresh row.
+        none_ = _check_db_freshness(p, table_name="lending_balance_x")
+        assert none_ == ""
+
+
+def test_the_failed_dividends_marker_reads_stale():
+    """[1.0.0.11] THE MARKER-STATUS PROBE (the combined review's P1):
+    the dividends bulk run's __bulk_run__ marker row decides the
+    source's freshness by its OWN status — the ok run's stamp reads
+    fresh, the partial/error run's EMPTY synced_at reads stale (the
+    newest row exists but carries no moment), so the next sync retries
+    the roots that did not land."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+
+    from skills._freshness import _check_b3_dividends_freshness
+    import data_sources.b3.dividends.catalog as _cat
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "dividends.db"
+        conn = sqlite3.connect(str(p))
+        conn.execute(
+            "CREATE TABLE sync_state (ticker TEXT PRIMARY KEY,"
+            " synced_at TEXT, cash_count INTEGER, stock_count INTEGER,"
+            " sub_count INTEGER)")
+        # an issuer row, then the FAILED marker (empty stamp) — the
+        # newest row is the poison marker.
+        conn.execute(
+            "INSERT INTO sync_state (ticker, synced_at, cash_count)"
+            " VALUES ('PETR', '2026-12-17T10:00:00', 1)")
+        conn.execute(
+            "INSERT INTO sync_state (ticker, synced_at, cash_count)"
+            " VALUES ('__bulk_run__', '', 0)")
+        conn.commit()
+        conn.close()
+
+        old = _cat.db_path
+        _cat.db_path = lambda: p
+        try:
+            # the failed marker: the source reads STALE ("") even
+            # though rows exist — the retry is armed.
+            assert _check_b3_dividends_freshness() == ""
+        finally:
+            _cat.db_path = old
+
+        # the ok stamp: the same probe reads the run's moment.
+        conn = sqlite3.connect(str(p))
+        conn.execute(
+            "UPDATE sync_state SET synced_at = '2026-12-17T12:00:00'"
+            " WHERE ticker = '__bulk_run__'")
+        conn.commit()
+        conn.close()
+        _cat.db_path = lambda: p
+        try:
+            assert _check_b3_dividends_freshness() == "2026-12-17T12:00:00"
+        finally:
+            _cat.db_path = old

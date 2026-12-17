@@ -1,57 +1,118 @@
 {% extends "base.html" %}
-{% block title %}{{ t("nav.sync") }} — Agent{% endblock %}
+{% block title %}{{ t("nav.sync") }} — BraFin{% endblock %}
 {% block content %}
 <div class="page-sync">
   <h1>{{ t("sync.sources") }}</h1>
 
-  {# [v1.7] Pre-flight diagnostics — DB existence/schema/WAL/rows, sync
-     coverage, system, adapter registry, config. Runs per request (cheap);
-     the card doubles as post-sync verification. The "Verificar novamente"
-     button re-fetches via the delegated .pf-rerun listener in app.js. #}
-  <div id="preflight-panel" data-preflight-root
-       hx-get="/api/webui/preflight/panel"
-       hx-trigger="load"
-       hx-target="this"
-       hx-swap="innerHTML">
-    <div class="loading">Executando diagnóstico…</div>
+  {# [1.0.0.11] THE TABBED SHELL — the user's ask: "make like Painel >
+     ⚙️ Configurações > 🔄 Sincronização with tabs 📋 Fontes / 🩺
+     Diagnóstico": the page carries the SAME two views the ⚙️ sidebar's
+     Sincronização section owns (the sp-subsec chip vocabulary), one
+     tab per view — 📋 Fontes (the sources table + the actions + the
+     live sync log, the page's own permanence) and 🩺 Diagnóstico
+     (the pre-flight system checks, lazy-loaded on its first
+     activation exactly like the sidebar's own twin). The chip markup
+     and the switching behavior mirror bootSyncSection's own contract
+     (20-company-charts.js) so the two surfaces read as one. #}
+  <nav class="sp-subsec-row" id="sync-page-subsecs" aria-label="Visões da sincronização">
+    <button type="button" class="sp-subsec is-active" data-sync-view="fontes">📋 Fontes</button>
+    <button type="button" class="sp-subsec" data-sync-view="diag">🩺 Diagnóstico</button>
+  </nav>
+
+  {# ── 📋 FONTES — the sources table + the actions + the live log ── #}
+  <div id="sync-view-fontes">
+    {# [v1.5 fix1] "Sincronizar tudo" — one POST to /api/webui/sync/all
+       (stale sources only). Placed OUTSIDE #sync-status on purpose: the
+       div's innerHTML is re-swapped every 30s by HTMX and would wipe the
+       button's disabled/"Iniciado (N fontes)" state mid-run. The click is
+       handled by the delegated .sync-all-btn listener in app.js.
+       [v2.0.10] "Forçar sincronização" — the same POST with ?force=1: the
+       user's ask ("option on sync page to force sync" — everything already
+       fresh within the window answered "Tudo atualizado" with no way to
+       re-run on demand). Both share the .sync-all-btn handler; the force
+       button rides data-force. #}
+    <div class="sync-actions">
+      <button class="sync-btn sync-all-btn"
+              title="Sincroniza apenas as fontes desatualizadas (&gt; {{ settings_stale_hours }}h)">Sincronizar tudo</button>
+      <button class="sync-btn sync-all-btn sync-force-btn" data-force="1"
+              title="Sincroniza TODAS as fontes, mesmo as atualizadas (ignora o limite de horas)">Forçar sincronização</button>
+    </div>
+
+    {# Freshness table + per-source "Sincronizar" buttons (HTML partial,
+       auto-refreshes via HTMX every 30s). [WebUI v1.5] was raw JSON swapped
+       as innerHTML — now a proper partial. #}
+    <div id="sync-status"
+         hx-get="/api/webui/sync/status"
+         hx-trigger="load, every 30s"
+         hx-target="this"
+         hx-swap="innerHTML">
+      <div class="loading">{{ t("sync.checking") }}</div>
+    </div>
+
+    {# Live sync log — [WebUI v1.5] native EventSource in app.js
+       (initSyncPage). The old hx-ext="sse" markup never worked: the HTMX
+       SSE extension was never vendored, so the log stayed empty forever. #}
+    <div class="sync-log-section">
+      <h3>Sync Log</h3>
+      <div class="sync-log" id="sync-log" data-sync-stream="/api/webui/sync/stream">
+        <div class="loading">Aguardando eventos…</div>
+      </div>
+    </div>
   </div>
 
-  {# [v1.5 fix1] "Sincronizar tudo" — one POST to /api/webui/sync/all
-     (stale sources only). Placed OUTSIDE #sync-status on purpose: the
-     div's innerHTML is re-swapped every 30s by HTMX and would wipe the
-     button's disabled/"Iniciado (N fontes)" state mid-run. The click is
-     handled by the delegated .sync-all-btn listener in app.js.
-     [v2.0.10] "Forçar sincronização" — the same POST with ?force=1: the
-     user's ask ("option on sync page to force sync" — everything already
-     fresh within the window answered "Tudo atualizado" with no way to
-     re-run on demand). Both share the .sync-all-btn handler; the force
-     button rides data-force. #}
-  <div class="sync-actions">
-    <button class="sync-btn sync-all-btn"
-            title="Sincroniza apenas as fontes desatualizadas (&gt; {{ settings_stale_hours }}h)">Sincronizar tudo</button>
-    <button class="sync-btn sync-all-btn sync-force-btn" data-force="1"
-            title="Sincroniza TODAS as fontes, mesmo as atualizadas (ignora o limite de horas)">Forçar sincronização</button>
-  </div>
-
-  {# Freshness table + per-source "Sincronizar" buttons (HTML partial,
-     auto-refreshes via HTMX every 30s). [WebUI v1.5] was raw JSON swapped
-     as innerHTML — now a proper partial. #}
-  <div id="sync-status"
-       hx-get="/api/webui/sync/status"
-       hx-trigger="load, every 30s"
-       hx-target="this"
-       hx-swap="innerHTML">
-    <div class="loading">{{ t("sync.checking") }}</div>
-  </div>
-
-  {# Live sync log — [WebUI v1.5] native EventSource in app.js
-     (initSyncPage). The old hx-ext="sse" markup never worked: the HTMX
-     SSE extension was never vendored, so the log stayed empty forever. #}
-  <div class="sync-log-section">
-    <h3>Sync Log</h3>
-    <div class="sync-log" id="sync-log" data-sync-stream="/api/webui/sync/stream">
-      <div class="loading">Aguardando eventos…</div>
+  {# ── 🩺 DIAGNÓSTICO — the pre-flight system checks (lazy: the first
+     activation fires the fetch, exactly the sidebar's own twin — the
+     checks run per request and a boot nobody opens doesn't pay for
+     them). [v1.7] DB existence/schema/WAL/rows, sync coverage, system,
+     adapter registry, config; the "Verificar novamente" button
+     re-fetches via the delegated .pf-rerun listener in app.js. ── #}
+  <div id="sync-view-diag" hidden>
+    <div id="preflight-panel" data-preflight-root>
+      <div class="loading">Executando diagnóstico…</div>
     </div>
   </div>
 </div>
+
+<script>
+(function () {
+  // [1.0.0.11] the page's own two-view switch — the ⚙️ sidebar's
+  // bootSyncSection contract (paintView) in the page's size: the chips
+  // toggle, the 🩺 view lazy-loads its pre-flight ONCE (the same
+  // /api/webui/preflight/panel partial the sidebar reads), and the
+  // re-run button keeps its own delegated listener (app.js).
+  var chips = document.getElementById('sync-page-subsecs');
+  var fontes = document.getElementById('sync-view-fontes');
+  var diag = document.getElementById('sync-view-diag');
+  var holder = document.getElementById('preflight-panel');
+  if (!chips || !fontes || !diag) return;
+
+  function paint(view) {
+    fontes.hidden = view !== 'fontes';
+    diag.hidden = view !== 'diag';
+    Array.prototype.forEach.call(
+      chips.querySelectorAll('.sp-subsec'), function (ch) {
+        ch.classList.toggle('is-active',
+          ch.getAttribute('data-sync-view') === view);
+      });
+    if (view === 'diag' && holder && !holder._loaded) {
+      holder._loaded = true;
+      fetch('/api/webui/preflight/panel')
+        .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+        .then(function (html) { holder.innerHTML = html; })
+        .catch(function () {
+          holder._loaded = false;   // the next activation retries
+          holder.innerHTML = '<div class="error">Falha ao executar o ' +
+            'diagnóstico.</div><button type="button" class="settings-btn" ' +
+            'onclick="location.reload()">Tentar novamente</button>';
+        });
+    }
+  }
+  chips.addEventListener('click', function (e) {
+    var ch = e.target && e.target.closest
+      ? e.target.closest('.sp-subsec') : null;
+    if (!ch) return;
+    paint(ch.getAttribute('data-sync-view') || 'fontes');
+  });
+})();
+</script>
 {% endblock %}

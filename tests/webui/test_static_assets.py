@@ -36,22 +36,22 @@ TAB_PARTIALS = [
 
 def test_css_and_asset_versions():
     """The live cache-bust versions ride base.html — [1.0.0.10] the
-    round: the JS family bumped v=199 → v=200 (the 🤝 Empréstimos
+    round: the JS family bumped v=200 → v=201 (the alerts' live repaint
     Total-row chart + the ticker/extra 🎛️ Opções/🤝 Empréstimos
     panes + the 📊 KPIs tickers 2×2,5 default); CSS unchanged —
     v=193 stays (the 1.0.0.8 amber card)."""
-    assert "00-bootstrap.js?v=200" in _BASE
+    assert "00-bootstrap.js?v=201" in _BASE
     assert "app.css?v=193" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot"):
-        assert f"{name}.js?v=200" in _BASE
+        assert f"{name}.js?v=201" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=193" in base
-    assert "00-bootstrap.js?v=200" in base
+    assert "00-bootstrap.js?v=201" in base
     # the stale versions never ride a live tag
     assert "app.css?v=192\"" not in base
     assert "00-bootstrap.js?v=199\"" not in base

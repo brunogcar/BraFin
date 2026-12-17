@@ -3266,6 +3266,21 @@ window.loadHomeData = function() {
     });
 };
 
+// [1.0.0.11] THE LIVE WIDGET REFRESH — the user's report ("⚠️
+// Configurações > adding new item, doesnt automatically update the
+// widgets ⚠️ Alertas de preço - 🌐 Alertas de mercado, i have to F5"):
+// a price alert added/removed in the ⚙️ sidebar (or a market rule
+// saved) now repaints the Painel's alert widgets WITHOUT the reload —
+// the home payload refetches (the ⚠️/🌐 cards rebuild with the new
+// state) and the ⭐ observados box follows. No-op away from the Painel
+// (loadHomeData needs the #home-grid; the guard owns it) — and on the
+// Painel the memo busts so the refetch really runs.
+window.__painelWidgetsRefresh = function() {
+  _homeReq = null;                 // the memo busts — the walk reruns
+  loadHomeData();
+  if (typeof loadPortfolioWidget === 'function') loadPortfolioWidget(true);
+};
+
 // ═══ [1.0.0.8] 🚀 THE FIRST-LOAD BANNER — the fresh-install's own voice ═══
 // The user's ask: "on fresh install make webui display that its first
 // loading, so its downloading db, etc and will take a while to be ready

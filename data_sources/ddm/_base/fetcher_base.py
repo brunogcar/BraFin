@@ -39,6 +39,22 @@ from datetime import datetime, timezone
 
 import httpx
 
+# [1.0.0.11] THE h2 TRANSPORT — a real Chrome speaks HTTP/2 to
+# CloudFront; the old plain httpx.get spoke HTTP/1.1, the single
+# loudest bot tell a WAF can fingerprint (the user's own report: the
+# same machine, the same URL, one install answered the REAL page
+# while the fresh one got the challenge consistently — the old
+# tree's request answered h2). The shared per-source Client rides
+# http2=True when the h2 package is available and falls back to the
+# plain transport when it is not; its cookie jar PERSISTS across the
+# requests (a clearance cookie a challenged answer hands back rides
+# the next one).
+try:
+    import h2  # noqa: F401 — the h2 extra enables httpx's http2=True
+    _H2_AVAILABLE = True
+except ImportError:  # pragma: no cover — the requirements carry h2
+    _H2_AVAILABLE = False
+
 
 # [I9] Set up a per-source logger. Each subclass gets its own logger via
 # SOURCE_NAME (e.g. "ddm.focus"). Falls back to "ddm" if SOURCE_NAME is empty.
@@ -67,13 +83,27 @@ CLOUDFRONT_HEADERS = {
     ),
     "Accept": (
         "text/html,application/xhtml+xml,application/xml;q=0.9,"
-        "image/webp,*/*;q=0.8"
+        "image/avif,image/webp,image/apng,*/*;q=0.8,"
+        "application/signed-exchange;v=b3;q=0.7"
     ),
     "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
     "Accept-Encoding": "gzip, deflate, br",
-    "Connection": "keep-alive",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-User": "?1",
     "Upgrade-Insecure-Requests": "1",
+    "sec-ch-ua": ('"Not/A)Brand";v="8", "Chromium";v="127", '
+                   '"Google Chrome";v="127"'),
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "Connection": "keep-alive",
 }
+# [1.0.0.11] THE Sec-Fetch FAMILY — a real Chrome ALWAYS sends the
+# Sec-Fetch-* + Sec-CH-UA headers on a top-level navigation; their
+# absence is its own bot tell (the WAF scored the old leaner set fine
+# for years — the user's fresh-install report is the WAF tightening:
+# the same machine got the challenge on every request).
 
 # Chrome 127 set WITHOUT Accept-Encoding (fluxo variant). The /fluxo
 # endpoint is also CloudFront-protected but accepts this slightly leaner
@@ -139,6 +169,28 @@ class BaseDDMFetcher:
         cls._concurrency_semaphore = threading.Semaphore(5)
         # [I9] Per-subclass logger.
         cls._logger = logging.getLogger(f"ddm.{cls.SOURCE_NAME}") if cls.SOURCE_NAME else _logger
+        # [1.0.0.11] THE SHARED h2 CLIENT — one persistent Client per
+        # source (cookies ride it; http2 negotiated when h2 is
+        # available). Lazily built under the lock.
+        cls._http_client: "httpx.Client | None" = None
+        cls._http_client_lock = threading.Lock()
+
+    @classmethod
+    def _client(cls) -> "httpx.Client":
+        """[1.0.0.11] The per-source persistent Client (h2 when the h2
+        package answers; the cookie jar persists across requests — a
+        clearance cookie the WAF hands back rides the retry)."""
+        with cls._http_client_lock:
+            if (cls._http_client is None
+                    or getattr(cls._http_client, "is_closed", False)):
+                try:
+                    cls._http_client = httpx.Client(
+                        http2=_H2_AVAILABLE, follow_redirects=True,
+                        timeout=30)
+                except Exception:
+                    cls._http_client = httpx.Client(
+                        follow_redirects=True, timeout=30)
+            return cls._http_client
 
     @classmethod
     def _progress(cls, msg: str) -> None:
@@ -208,9 +260,12 @@ class BaseDDMFetcher:
 
         with cls._concurrency_semaphore:
             try:
-                resp = httpx.get(
-                    url, headers=headers, timeout=30, follow_redirects=True,
-                )
+                # [1.0.0.11] the persistent h2 CLIENT rides the fetch
+                # (HTTP/2 like a real Chrome; cookies persist across
+                # the retries); the result carries the negotiated HTTP
+                # version so the zero-parse diagnostics can tell a
+                # degraded transport from a layout change.
+                resp = cls._client().get(url, headers=headers)
                 resp.raise_for_status()
             except httpx.HTTPError as e:
                 err = f"ddm.{src}: {e}"
@@ -228,6 +283,13 @@ class BaseDDMFetcher:
             "html":      html,
             "synced_at": cls._now_iso(),
         }
+        # [1.0.0.11] the transport's own disclosure — the zero-parse
+        # diagnostics read it (an HTTP/1.1 answer through the h2
+        # client names a WAF-forced downgrade).
+        try:
+            result["http_version"] = resp.http_version
+        except Exception:
+            pass
         if slug is not None:
             # Insert slug as the 2nd key to match the pre-extraction shape
             # {"status", "slug", "html", "synced_at"}.

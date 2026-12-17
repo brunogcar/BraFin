@@ -5127,6 +5127,14 @@ function initSidePanel() {
             window.__settingsRev = (window.__settingsRev || 0) + 1;
             document.dispatchEvent(
               new CustomEvent('webui:settings-saved'));
+            // [1.0.0.11] THE LIVE WIDGET REFRESH — the user's report
+            // ("adding new item doesnt automatically update the
+            // widgets 🌐 Alertas de mercado, i have to F5"): the
+            // Painel's 🌐 card repaints with the new rules right away
+            // (loadHomeData's memo busts; away from the Painel it is
+            // a no-op — the guard owns it).
+            if (typeof window.__painelWidgetsRefresh === 'function')
+              window.__painelWidgetsRefresh();
             flash('✅ Salvo', true);
           })
           .catch(function() {

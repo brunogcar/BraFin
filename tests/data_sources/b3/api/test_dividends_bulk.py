@@ -313,12 +313,126 @@ def test_the_incremental_skip_and_the_marker(tmp_path, monkeypatch):
     assert se2._tracked_tickers() == ["PETR4"]
 
 
+def test_a_partial_run_writes_the_failed_marker(tmp_path, monkeypatch):
+    """[1.0.0.11] THE MARKER'S FRESHNESS POLICY (the combined review's
+    P1 — "a partial or failed dividends run writes a marker that makes
+    the source look fresh … startup auto-sync and the global stale-only
+    sync can skip the source for the next 24 hours, even though the
+    last bulk run failed or was incomplete"): a PARTIAL run (errors or
+    degraded landed) writes the __bulk_run__ marker with an EMPTY
+    synced_at — the newest row reads "" and the source reads STALE; a
+    fully-OK run stamps the marker with the run's own moment. The
+    OK'd issuers keep their own per-root rows either way (the retry
+    walks only what failed)."""
+    _hermetic(monkeypatch, ["PETR4", "VALE3", "ITUB4"])
+    called = {"n": 0}
+
+    def _flaky(**k):
+        called["n"] += 1
+        # the first issuer ok, the rest degrade — the run is partial
+        return ({"status": "ok", "ticker": k.get("ticker")}
+                if called["n"] == 1 else
+                {"status": "degraded", "ticker": k.get("ticker")})
+
+    monkeypatch.setattr(se2, "sync", _flaky)
+    res = se2.sync_all(force=True)
+    assert res["status"] == "partial" and res["degraded"] == 2
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT ticker, synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None
+        # THE POISON ROW: the failed run's marker carries NO timestamp
+        assert (row["synced_at"] or "") == ""
+    finally:
+        conn.close()
+
+    # the fully-OK run stamps the fresh marker (the same row, with ts)
+    monkeypatch.setattr(se2, "sync",
+                        lambda **k: {"status": "empty",
+                                     "ticker": k.get("ticker")})
+    res2 = se2.sync_all(force=True)
+    assert res2["status"] == "ok"
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT ticker, synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None
+        assert (row["synced_at"] or "") != ""    # the ok stamp
+    finally:
+        conn.close()
+
+
+def test_a_company_ticker_row_never_marks_its_root_fresh(
+        tmp_path, monkeypatch):
+    """[1.0.0.11] THE ROOT-IDENTITY REPAIR (the combined review's P2 —
+    "a per-company sync can incorrectly mark the whole issuing root
+    fresh"): a fresh PETR4 row (the per-company flow's own identity)
+    with NO PETR root row must NEVER suppress the PETR root's bulk
+    fetch — the sibling classes PETR3/PETR11 ride the same root and
+    would stay stale. _root_last_sync accepts ONLY the 4-character
+    bulk-root rows."""
+    _hermetic(monkeypatch, ["PETR4"])
+    from datetime import datetime as _dt
+    conn = se2.connect(read_only=False)
+    try:
+        se2.ensure_schema(conn)
+        # a COMPANY sync's own row — the full class ticker
+        conn.execute(
+            "INSERT INTO sync_state (ticker, synced_at, cash_count,"
+            " stock_count, sub_count) VALUES (?, ?, 1, 0, 0)",
+            ("PETR4", _dt.now().isoformat()))
+        conn.commit()
+    finally:
+        conn.close()
+
+    # the company row never rides the root map
+    assert "PETR" not in se2._root_last_sync()
+
+    called: list[str] = []
+    monkeypatch.setattr(se2, "sync",
+                        lambda **k: called.append(k.get("ticker")) or
+                        {"status": "empty", "ticker": k.get("ticker")})
+    res = se2.sync_all(force=False)        # the incremental default
+    assert "PETR" in called                # the root is still fetched
+    assert res["total"] == 1
+
+    # the bulk root row (PETR — exactly 4 chars) DOES ride the map
+    conn = se2.connect(read_only=False)
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_state (ticker, synced_at,"
+            " cash_count, stock_count, sub_count)"
+            " VALUES (?, ?, 1, 0, 0)",
+            ("PETR", _dt.now().isoformat()))
+        conn.commit()
+    finally:
+        conn.close()
+    assert "PETR" in se2._root_last_sync()
+    called2: list[str] = []
+    monkeypatch.setattr(se2, "sync",
+                        lambda **k: called2.append(k.get("ticker")) or
+                        {"status": "empty", "ticker": k.get("ticker")})
+    res2 = se2.sync_all(force=False)
+    assert called2 == [] and res2["skipped"] == 1
+
+
 def test_the_circuit_breaker_aborts_the_dead_source(tmp_path, monkeypatch):
-    """[1.0.0.10] THE CIRCUIT BREAKER — 15 consecutive network ERRORs
-    with no ok/empty/degraded in between abort the remaining walk: the
-    result says partial + "breaker" (the issuers left unattempted) +
-    the honest reason; a live answer (ok/empty/degraded) RESETS the
-    streak — a mixed day never trips."""
+    """[1.0.0.10 → 1.0.0.11] THE CIRCUIT BREAKER — 15 consecutive
+    network ERRORs with no ok/empty in between abort the remaining
+    walk: the result says partial + the honest three-count disclosure.
+    [1.0.0.11] THE ACCOUNTING (the combined review's P2 — the old
+    breaker_left counted everything not-yet-yielded, including futures
+    that were RUNNING when the breaker fired): the universe is
+    submitted LAZILY (at most `workers` in flight), so at trip time
+    "not started" is a real number, and completed + in_flight +
+    not_started == total — the whole accounting identity. A live
+    answer (ok/empty) still RESETS the streak — a mixed day never
+    trips."""
     issuers = [f"T{i:03d}" for i in range(40)]
     monkeypatch.setattr(se2, "_tracked_tickers", lambda: issuers)
     monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
@@ -336,13 +450,21 @@ def test_the_circuit_breaker_aborts_the_dead_source(tmp_path, monkeypatch):
     monkeypatch.setattr(se2, "sync", _fake_sync)
     res = se2.sync_all(force=True)
     assert res["errors"] == se2._BREAKER_LIMIT       # exactly 15, aborted
-    assert res["breaker"] == 25                     # 40 − 15 unattempted
+    # [1.0.0.11] THE HONEST IDENTITY: completed (15) + in_flight +
+    # not_started == 40 — and each count is what it says (lazy
+    # submission keeps everything in `pending` genuinely RUNNING, so
+    # the fetch count n == completed + in_flight exactly).
+    assert res["breaker_completed"] == se2._BREAKER_LIMIT
+    assert res["breaker_inflight"] >= 0
+    assert res["breaker"] == 40 - 15 - res["breaker_inflight"]
+    assert 15 + res["breaker_inflight"] + res["breaker"] == 40
     assert res["status"] == "partial"
     assert "circuit breaker" in res["detail"]
-    # the fetch count: the 15 counted + the ≤6 in-flight when the
-    # breaker fired (cancel can't stop a running future) — NEVER the
-    # whole 40 (the ~25 queued ones never started)
+    # the fetch count: the 15 counted + ONLY the in-flight ones when
+    # the breaker fired (the lazy submission means no queued future
+    # ever started) — never the whole 40.
     assert se2._BREAKER_LIMIT <= n["i"] < 40
+    assert n["i"] == 15 + res["breaker_inflight"]
 
     # a live answer resets the streak: 40 issuers alternating error/ok
     # never trip the breaker
@@ -358,6 +480,40 @@ def test_the_circuit_breaker_aborts_the_dead_source(tmp_path, monkeypatch):
     assert "breaker" not in res2                    # never tripped
     assert res2["total"] == 40
     assert res2["errors"] == 20 and res2["ok"] == 20
+
+
+def test_degraded_answers_never_reset_the_breaker(tmp_path, monkeypatch):
+    """[1.0.0.11] THE MIXED OUTAGE (the combined review's P2 — "a valid
+    degraded response resets the breaker even though it represents the
+    outage"): the user's live outage shape was errors × the degraded
+    empty-string HTTP 200 mixed. The old breaker reset the streak on
+    every degraded answer, so error, error, degraded, error, error,
+    degraded, … NEVER tripped — mathematically untrippable on the
+    exact outage the breaker exists for. NOW: degraded feeds its own
+    streak and never resets the error one — the alternation trips on
+    EITHER streak reaching the limit."""
+    issuers = [f"T{i:03d}" for i in range(40)]
+    monkeypatch.setattr(se2, "_tracked_tickers", lambda: issuers)
+    monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_etf_roots", lambda: [])
+    flip = {"v": True}
+
+    def _mixed_sync(ticker="", force=False, trace_id=""):
+        time.sleep(0.01)
+        flip["v"] = not flip["v"]
+        return {"status": ("error" if flip["v"] else "degraded"),
+                "ticker": ticker}
+
+    monkeypatch.setattr(se2, "sync", _mixed_sync)
+    res = se2.sync_all(force=True)
+    # the alternation trips: 15 errors + 15 degraded land before the
+    # walk finishes (either streak reaches 15).
+    assert "breaker" in res
+    assert res["status"] == "partial"
+    assert res["errors"] + res["degraded"] == res["breaker_completed"]
+    assert res["breaker"] > 0           # issuers genuinely not attempted
 
 
 def test_the_fetch_timeout_is_eight_seconds():

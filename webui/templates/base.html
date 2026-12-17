@@ -1,6 +1,6 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
-[1.0.0.10] the JS family bump ?v=200: 00-bootstrap.js + 20-company-
+[1.0.0.10] the JS family bump ?v=201: 00-bootstrap.js + 20-company-
 charts.js (the 🤝 Empréstimos payload's new Total-row chart shape) +
 30-ticker-tools.js (the 🎛️ Opções + 🤝 Empréstimos panes on
 /webui/ticker/extra) + 80-settings-boot.js (the 📊 KPIs tickers
@@ -1124,7 +1124,7 @@ options opening tabs" round):
           <a href="{{ tab.href }}"
              class="left-drawer-link{{ ' active' if tab.active else '' }}"
              data-tab="{{ tab.id }}"
-             data-title="{{ t(tab.key) }} — Agent"
+             data-title="{{ t(tab.key) }} — BraFin"
              title="{{ t(tab.key) }}"
              {% if tab.active %}aria-current="page"{% endif %}
              hx-get="{{ tab.href }}"
@@ -1205,8 +1205,15 @@ options opening tabs" round):
            side bar"): the rules editor's own panel section — the rules
            left 🛠️ Global's Painel subsection (the schema row is hidden
            now) and this dedicated tab renders the same 🌐 rules editor
-           with immediate saves. #}
+           with immediate saves.
+           [1.0.0.11] THE PAINEL-ONLY GATE (the user's ask: "both
+           configs for ⚠️ Alertas de preço - 🌐 Alertas de mercado -
+           should be avaiable only on painel, not company, tickers,
+           etc"): data-sp-page="dashboard" — the tab rides the
+           PAINEL's own ⚙️ sidebar only (the carteira/company/ticker
+           pages lose it; syncSpNav hides the button off-Painel). #}
         <button type="button" class="sp-nav-btn" data-sp-sec="market"
+                data-sp-page="dashboard"
                 role="tab" aria-selected="false" id="sp-tab-market"
                 aria-controls="sp-sec-market">🌐<span>Alertas de mercado</span></button>
         {# [v2.2.0.7] 🔧 Gerenciar Grid — the per-page KPI grid manager
@@ -1261,8 +1268,15 @@ options opening tabs" round):
            well"): no more data-sp-page="carteira" — the tab rides
            EVERY page's ⚙️ sidebar (the renderer is the top-level
            alerts module in app.js now, so the form + the live list
-           answer anywhere, not only on the Carteira). #}
+           answer anywhere, not only on the Carteira).
+           [1.0.0.11] THE PAINEL-ONLY GATE IS BACK (the user's ask:
+           "both configs … should be avaiable only on painel, not
+           company, tickers, etc. ⚠️ Alertas de preço config is
+           available at 💼 Carteira as well" — the v2.2.1.11
+           every-page widening is RETIRED): data-sp-page="dashboard"
+           — the tab rides the PAINEL's own ⚙️ sidebar only. #}
         <button type="button" class="sp-nav-btn" data-sp-sec="alerts"
+                data-sp-page="dashboard"
                 role="tab" aria-selected="false" id="sp-tab-alerts"
                 aria-controls="sp-sec-alerts">⚠️<span>Alertas de preço</span></button>
         {# [v2.2.0.12] 🧪 Simular — the what-if simulator retired from the
@@ -1852,14 +1866,14 @@ options opening tabs" round):
      loads it — base.html's script order). The next installments split
      the two remaining giants (20-company-charts 6.7k · 70-carteira-page
      9.4k — initCarteiraPage is the single biggest construct). ── #}
-  <script src="/static/js/modules/00-bootstrap.js?v=200"></script>
-  <script src="/static/js/modules/10-flight-charts.js?v=200"></script>
-  <script src="/static/js/modules/20-company-charts.js?v=200"></script>
-  <script src="/static/js/modules/30-ticker-tools.js?v=200"></script>
-  <script src="/static/js/modules/40-sim-widgets.js?v=200"></script>
-  <script src="/static/js/modules/50-grid-system.js?v=200"></script>
-  <script src="/static/js/modules/60-alerts-global.js?v=200"></script>
-  <script src="/static/js/modules/70-carteira-page.js?v=200"></script>
-  <script src="/static/js/modules/80-settings-boot.js?v=200"></script>
+  <script src="/static/js/modules/00-bootstrap.js?v=201"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=201"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=201"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=201"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=201"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=201"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=201"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=201"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=201"></script>
 </body>
 </html>

@@ -757,7 +757,14 @@ function initHomeManage(fromPanel) {
   // for a new id (macro → small/1; ticker/ranking/alert → medium,
   // ticker 3 / ranking 6 / alert 3 rows).
   function widthFor(id) {
-    var dflt = id.indexOf('macro:') === 0 ? 'small' : 'medium';
+    // [1.0.0.11] the per-KEY alert widths join the family defaults —
+    // the user's own two asks: "🧪 Simular (what-if) make default
+    // size 2 x 3,5" (medium = 2 cols) and "📊 Indicadores macro make
+    // default size 3 x 2,5" (large = 3 cols — the SEED's own width,
+    // which a NEW widget from the ⚙️ manager now inherits too).
+    var akey = id.indexOf('alert:') === 0 ? id.slice(6) : null;
+    var adflt = akey === 'macro' ? 'large' : 'medium';
+    var dflt = id.indexOf('macro:') === 0 ? 'small' : adflt;
     for (var i = 0; i < st.layout.length; i++) {
       if (st.layout[i] && st.layout[i].id === id) {
         return st.layout[i].width || dflt;
@@ -774,7 +781,14 @@ function initHomeManage(fromPanel) {
     // [v2.1.10] the per-KEY alert heights mirror the server's
     // _ALERT_KEY_HEIGHT: the two 📅-shaped bodies (🔥 heatmap + 💼
     // resumo) ride 3 like the tabbed cards, the compact ⚠️ pair rides 2.
-    var ALERT_H = { prov: 3, prov_last: 3, div_heat: 3, port: 3 };
+    var ALERT_H = { prov: 3, prov_last: 3, div_heat: 3, port: 4,
+                    cash: 3, market: 3, insider_cluster: 3,
+                    // [1.0.0.11] the user's own two asks: "make
+                    // defauçt size 2 x 3,5" (Simular) and "make
+                    // default size 3 x 2,5" (Indicadores macro) — the
+                    // full server's _ALERT_KEY_HEIGHT mirror, the
+                    // drift the old four-key copy carried retired.
+                    sim: 3.5, macro: 2.5, div_cut: 2, results: 2 };
     // [1.0.0.10] THE TICKER DEFAULT 2,5 (the user's ask: "make
     // default size for widgets 2 col 2.5 row" — the width default
     // stays medium = 2 cols): a NEW 📊 KPIs tickers widget rides 2,5
@@ -1330,11 +1344,37 @@ function initHomeManage(fromPanel) {
       : '<p class="cart-muted">Nenhuma caixa visível — o Painel mostra só ' +
         'os KPIs de tickers.</p>';
     if (hidden.length) {
-      h += '<div class="hm-hidden-row"><span class="hm-hidden-title">Ocultas:</span>' +
-        hidden.map(function(k) {
-          return '<button class="cart-btn hm-enable" data-hm-show="' + esc(k) +
-            '" title="Mostrar no Painel">+ ' + esc(title(k)) + '</button>';
-        }).join('') + '</div>';
+      // [1.0.0.11] THE CATEGORIES (the user's ask: "create categories
+      // for hidden tickers like 📈KPIs macro for Ações, BDRs, ETFs
+      // and FIIs and Indexes"): the hidden ranking cards group by
+      // instrument category — the key's own suffix is the classifier
+      // (…_etf → ETFs · …_fii → FIIs · …_bdr → BDRs · ibov/smll →
+      // Índices · the rest → Ações), one labeled row per group, the
+      // + buttons unchanged.
+      var rankCat = function(k) {
+        if (k === 'ibov' || k === 'smll') return 'Índices';
+        if (/^negocios_|^volumes_|^altas_|^baixas_/.test(k)) {
+          if (/_etf$/.test(k)) return 'ETFs';
+          if (/_fii$/.test(k)) return 'FIIs';
+          if (/_bdr$/.test(k)) return 'BDRs';
+        }
+        return 'Ações';
+      };
+      var catOrder = ['Ações', 'ETFs', 'FIIs', 'BDRs', 'Índices'];
+      var byCat = {};
+      hidden.forEach(function(k) {
+        var c = rankCat(k);
+        (byCat[c] = byCat[c] || []).push(k);
+      });
+      catOrder.forEach(function(c) {
+        if (!byCat[c] || !byCat[c].length) return;
+        h += '<div class="hm-hidden-row"><span class="hm-hidden-title">' +
+          esc(c) + ':</span>' +
+          byCat[c].map(function(k) {
+            return '<button class="cart-btn hm-enable" data-hm-show="' + esc(k) +
+              '" title="Mostrar no Painel">+ ' + esc(title(k)) + '</button>';
+          }).join('') + '</div>';
+      });
     }
     h += '</section>';
 

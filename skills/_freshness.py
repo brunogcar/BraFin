@@ -30,7 +30,8 @@ import sqlite3
 from pathlib import Path
 
 
-def _check_db_freshness(db_path: Path, table: str = "sync_state") -> str:
+def _check_db_freshness(db_path: Path, table: str = "sync_state",
+                        table_name: str | None = None) -> str:
     """Check the last sync timestamp in a database's sync_state table.
 
     Mirrors skills/cvm/_freshness._check_db_freshness: returns ISO
@@ -38,8 +39,18 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state") -> str:
     table / column is missing.
 
     Args:
-        db_path: Path to the SQLite database file.
-        table:   Table name holding the sync metadata. Default "sync_state".
+        db_path:    Path to the SQLite database file.
+        table:      Table name holding the sync metadata. Default "sync_state".
+        table_name: [1.0.0.11] Optional FILTER on the table_name column
+                    (the B3 API family's sync_state carries one row per
+                    table). Two sources can share ONE database file —
+                    lending.db carries BOTH lending_open_positions and
+                    loan_balances — and the old un-filtered read
+                    answered whichever table synced LAST for BOTH
+                    sources (syncing the positions made the balance
+                    source look fresh; the startup auto-sync then
+                    skipped it). The filter keys freshness by
+                    (database, table_name), the registry's own grain.
     """
     if not db_path.exists():
         return ""
@@ -49,15 +60,60 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state") -> str:
         # Try common column names for the timestamp (mirrors cvm heuristic).
         for col in ("synced_at", "last_sync", "sync_at", "dt_sync"):
             try:
-                row = conn.execute(
-                    f"SELECT {col} as ts FROM {table} ORDER BY rowid DESC LIMIT 1"
-                ).fetchone()
+                if table_name:
+                    row = conn.execute(
+                        f"SELECT {col} as ts FROM {table}"
+                        " WHERE table_name = ?"
+                        " ORDER BY rowid DESC LIMIT 1",
+                        (table_name,),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        f"SELECT {col} as ts FROM {table}"
+                        " ORDER BY rowid DESC LIMIT 1"
+                    ).fetchone()
                 if row and row["ts"]:
                     conn.close()
                     return str(row["ts"])
             except sqlite3.OperationalError:
                 continue
         conn.close()
+    except Exception:
+        pass
+    return ""
+
+
+def _check_b3_dividends_freshness() -> str:
+    """[1.0.0.11] THE MARKER-STATUS AWARENESS (the combined review's P1):
+    the dividends bulk run writes the __bulk_run__ marker row — a fully-
+    OK run stamps its moment (fresh), a PARTIAL/ERROR run writes the
+    same row with an EMPTY synced_at (the honest poison: the newest
+    row reads "" so the source reads stale and the next sync retries
+    the roots that did not land). The probe reads the LAST row: when it
+    is the marker, the marker's own status decides — the empty stamp
+    answers "" even though the row exists."""
+    from data_sources.b3.dividends.catalog import db_path as b3_div_path
+    p = b3_div_path()
+    if not p.exists():
+        return ""
+    try:
+        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT ticker, synced_at FROM sync_state"
+                " ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            if row and str(row["ticker"] or "") == "__bulk_run__":
+                # the marker row — its own status is the source's
+                # freshness (ok: the run's moment; failed: empty).
+                return str(row["synced_at"] or "")
+            if row and row["synced_at"]:
+                return str(row["synced_at"])
+        except sqlite3.OperationalError:
+            pass
+        finally:
+            conn.close()
     except Exception:
         pass
     return ""
@@ -119,8 +175,11 @@ def get_freshness() -> dict[str, str]:
 
     # ── B3 databases ───────────────────────────────────────────────────
     try:
-        from data_sources.b3.dividends.catalog import db_path as b3_div_path
-        result["b3_dividends"] = _check_db_freshness(b3_div_path())
+        # [1.0.0.11] the dividends probe is MARKER-STATUS AWARE (the
+        # combined review's P1): a partial/error run's marker row
+        # carries an EMPTY synced_at — the source reads stale so the
+        # next sync retries the roots that did not land.
+        result["b3_dividends"] = _check_b3_dividends_freshness()
     except Exception:
         result["b3_dividends"] = ""
 
@@ -157,6 +216,15 @@ def get_freshness() -> dict[str, str]:
     # families the paged→export ladder syncs.
     try:
         from data_sources.b3.api.catalog import db_path as _b3_api_db
+        # [1.0.0.11] THE (DATABASE, TABLE_NAME) KEY — the combined
+        # review's startup finding: b3-api-lending and
+        # b3-api-lending-balance BOTH live in lending.db, and the old
+        # un-filtered probe answered the file's newest row for BOTH
+        # sources — syncing lending_open_positions made the BALANCE
+        # source look fresh (and vice versa), so the startup auto-sync
+        # could skip a source whose own table was missing. The filter
+        # rides every B3 API family member: instruments.db also
+        # carries three tables (instruments + the two BDI tables).
         for _tbl, _key in (("instruments", "b3-api-instruments"),
                             ("trades", "b3-api-trades"),
                             ("after_hours", "b3-api-after-hours"),
@@ -167,9 +235,11 @@ def get_freshness() -> dict[str, str]:
                             # [1.0.0.9] the lending chapter's second
                             # table (BTBLoanBalance) — the freshness row
                             # for the b3-api-lending-balance source.
-                            ("lending_balance", "b3-api-lending-balance")):
+                            ("lending_balance",
+                             "b3-api-lending-balance")):
             try:
-                result[_key] = _check_db_freshness(_b3_api_db(_tbl))
+                result[_key] = _check_db_freshness(
+                    _b3_api_db(_tbl), table_name=_tbl)
             except Exception:
                 result[_key] = ""
     except Exception:

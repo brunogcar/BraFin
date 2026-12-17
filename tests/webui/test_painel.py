@@ -541,4 +541,6 @@ def test_the_first_run_seed_is_the_minimal_grid(tmp_path, monkeypatch):
     ]
     last = seed[-1]
     assert last["width"] == "large"      # 3 columns
-    assert last["height"] == 3           # 3 row units — the 3×3 default
+    # [1.0.0.11] the user's own resize: "📊 Indicadores macro make
+    # default size 3 x 2,5" — the 3×2,5 default (was 3×3).
+    assert last["height"] == 2.5         # 2,5 row units — the 3×2,5 default

@@ -573,7 +573,7 @@ function syncCompanyTabs() {
     if (active) {
       var label = active.textContent.trim();
       var m = path.match(/^\/webui\/company\/([A-Z0-9]+)/i);
-      if (label && m) document.title = m[1].toUpperCase() + ' — Agent';
+      if (label && m) document.title = m[1].toUpperCase() + ' — BraFin';
     }
   }
 }

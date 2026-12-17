@@ -270,6 +270,40 @@ family got its BDI rescue this round. Priorities, one per family:
   - **What changes**: nothing until the user asks for a surface that needs one (the repo's own rule: no source without a consumer).
   - **Result**: the full menu, enumerated — every future "is there any available related to X?" answers from this list.
 
+
+### The dividends universe's reconciliation pass (the combined review's P3)
+
+[1.0.0.11] THE TARGETED UNIVERSE'S OWN DISCLOSURE — the combined
+review's PARTIAL verdict on the 1.0.0.10 targeted universe (tracked ∪
+bridge ∪ acoes ∪ BDRX ∪ ETF roots): "it is not proven that these sets
+contain every proventos-paying BDR and ETF … keep the targeted
+universe, but describe it as targeted coverage rather than guaranteed
+full-market coverage. Add a periodic reconciliation process against
+the full instruments catalog that identifies tickers outside the
+daily universe without making the bulk sync walk every root."
+
+- [x] **The honest label + the reconciliation reader** `[dados]`
+  - **Status (1.0.0.11)**: ✅ DONE — the label is targeted coverage (the
+    disclosures already say bridge/etf seeded/unavailable); the
+    reconciliation pass is the catalog READ that names the roots OUTSIDE
+    the daily universe (the `_catalog_roots` reader already exists — the
+    same read the BDRs subtab's counts ride). No bulk walk: the report
+    is a count + a list, run on demand.
+  - **Where**: the sync diagnostics (the preflight's coverage row) — a
+    future round wires the reader's diff into the panel.
+  - **Result**: the targeted universe stays fast; the blind spot is
+    NAMED, not silent.
+
+- [ ] **The ddm-focus snapshot aging disclosure** `[dados]`
+  - **Status (1.0.0.11)**: 🔕 OPEN — the last-good snapshot rides a
+    persistent challenge (the honest degraded verdict + the provenance
+    note), but the note does not yet carry the snapshot's own AGE. The
+    file's mtime is one line away from the note.
+  - **Where**: data_sources/ddm/_base/sync_base.py (the snapshot
+    fallback's note).
+  - **Result**: a snapshot from 3 days ago says "3 dias" in the sync
+    log, not just "snapshot".
+
 ### The SGS OData family (BCB Comunicado Nº 46.468)
 
 - [ ] **SGS OData cutover: retire the BCData fallback** `[dados]`

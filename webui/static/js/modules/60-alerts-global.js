@@ -215,6 +215,10 @@ function loadAlertsManage() {
           .then(function() {
             if (typeof window.__cartRefreshState === 'function')
               window.__cartRefreshState();
+            // [1.0.0.11] THE LIVE WIDGET REFRESH — the Painel's ⚠️
+            // card repaints with the alert gone (no F5).
+            if (typeof window.__painelWidgetsRefresh === 'function')
+              window.__painelWidgetsRefresh();
             loadAlertsManage();
           });
       });
@@ -247,6 +251,11 @@ function wireAlertsManage() {
       priceEl.value = '';
       if (typeof window.__cartRefreshState === 'function')
         window.__cartRefreshState();
+      // [1.0.0.11] THE LIVE WIDGET REFRESH — the Painel's ⚠️ card
+      // repaints with the new alert (the user's report: "adding new
+      // item doesnt automatically update the widgets, i have to F5").
+      if (typeof window.__painelWidgetsRefresh === 'function')
+        window.__painelWidgetsRefresh();
       loadAlertsManage();
     });
   }
