@@ -226,10 +226,34 @@ def test_the_challenge_backoff_and_the_snapshot_fallback(tmp_path,
     assert calls["n"] == 4
     # THE BACKOFF — 5s → 15s → 45s (never the old flat 2s × 2)
     assert sleeps == [5.0, 15.0, 45.0]
-    # the snapshot landed: rows + the honest degraded note
-    assert res["status"] == "ok" and res["rows"] == 1
+    # [1.0.0.12] THE NO-WRITE CONTRACT — the snapshot's rows are
+    # ALREADY in the DB (the capturing run wrote them); the degraded
+    # verdict re-writes NOTHING with a fabricated fresh ref_date
+    # (openai's P2: old market expectations must never wear today's
+    # date), answers rows=0 (the count THIS run landed), the honest
+    # degraded note naming the snapshot's age, and the poison
+    # sync_state row (an EMPTY synced_at — the source reads STALE, the
+    # next pass retries the live page).
+    assert res["status"] == "ok" and res["rows"] == 0
     assert res.get("degraded") is True
+    assert res.get("snapshot") is True
+    assert res["snapshot_rows"] == 1          # the snapshot parses
     assert "snapshot" in res["note"]
+    assert "re-gravado" in res["note"]       # the provenance sentence
+    # nothing landed in the observations table
+    import sqlite3 as _sq
+    conn = _sq.connect(str(tmp_path / "focus.db"))
+    n_obs = conn.execute(
+        "SELECT COUNT(*) FROM focus_observations").fetchone()[0]
+    state = conn.execute(
+        "SELECT synced_at, last_date, row_count FROM sync_state"
+        " WHERE slug='focus'").fetchone()
+    conn.close()
+    assert n_obs == 0
+    # the poison row: an EMPTY synced_at + the snapshot's own date
+    assert state is not None
+    assert state[0] == ""
+    assert state[2] == 1
 
 
 def test_a_persistent_challenge_without_a_snapshot_is_the_honest_error(
@@ -272,3 +296,96 @@ def test_a_persistent_challenge_without_a_snapshot_is_the_honest_error(
     assert res["html_title"] == "Attention Required! | Cloudflare"
     assert res["http_version"] == "HTTP/2"
     assert res["fetched_html_len"] == len(CHALLENGE)
+
+
+# ── [1.0.0.12] THE BINARY/UNDECODED BODY — the ddm-focus outage's own
+# verdict (the user's paste: a 200 whose "html" was 63,954 chars of
+# compressed garbage — the header advertised br, the CDN answered br,
+# the process had no brotli decoder) ─────────────────────────────────
+
+
+def test_the_binary_classifier_names_undecoded_bodies():
+    """classify_html answers "binary" for a body of raw compressed
+    bytes (control characters + the U+FFFD replacement dominate),
+    "challenge" for a WAF interstitial, "" for a real page — the
+    three-way verdict the zero-parse error message rides."""
+    from data_sources.ddm._base.sync_base import classify_html
+    # compressed garbage (the outage's shape: latin-1-mojibake of
+    # brotli bytes through resp.text)
+    garbage = "".join(chr((i * 7 + 13) % 256) for i in range(600))
+    assert classify_html(garbage) == "binary"
+    # the real page and the challenge keep their own verdicts
+    assert classify_html(
+        "<!DOCTYPE html><html lang='pt-BR'><head><title>Boletim Focus"
+        " - Dados de Mercado</title></head><body><table class='normal-"
+        "table'>…</table></body></html>") == ""
+    assert classify_html(
+        "<html><head><title>Attention Required! | Cloudflare</title>"
+        "<script>cf-challenge</script></head></html>") == "challenge"
+    # a Portuguese page (accents + em-dashes) is still TEXT
+    assert classify_html(
+        "<!DOCTYPE html><html><body><p>Inflação, juros e câmbio — "
+        "expectativas do mercado</p>" * 40 + "</body></html>") == ""
+
+
+def test_a_binary_body_never_retries_and_names_the_encoding(
+        tmp_path, monkeypatch):
+    """[1.0.0.12] A BINARY body skips BOTH retry ladders (the same
+    headers would earn the same bytes — the challenge backoff and the
+    quick retry are for pages, not for compression) and answers the
+    honest error naming the content-encoding (the ddm-focus outage's
+    own verdict — "layout mudou?" was the wrong question)."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    import time as _time
+    sleeps: list[float] = []
+    monkeypatch.setattr(_time, "sleep", lambda s: sleeps.append(s))
+
+    garbage = "".join(chr((i * 7 + 13) % 256) for i in range(2048))
+    calls = {"n": 0}
+
+    def fetch_fn(force=False):
+        calls["n"] += 1
+        return {"status": "ok", "html": garbage,
+                "http_version": "HTTP/2", "content_encoding": "br"}
+
+    from data_sources.ddm._base.sync_base import BaseDDMSyncEngine
+
+    class _E(BaseDDMSyncEngine):
+        SOURCE_NAME = "focus"
+
+    res = _E.sync_single_page(
+        fetch_fn=fetch_fn, parse_fn=lambda html: [],
+        connect_fn=lambda read_only=False: None,
+        ensure_schema_fn=lambda conn: None,
+        insert_sql="INSERT INTO x VALUES (?)",
+        row_mapper=lambda o, n: (0,), slug="focus")
+    # NO retry of any ladder — one fetch, zero sleeps
+    assert calls["n"] == 1
+    assert sleeps == []
+    # the honest error names the compression
+    assert res["status"] == "error"
+    assert res["body_class"] == "binary"
+    assert res["content_encoding"] == "br"
+    assert "br" in res["error"]
+    assert "decodific" in res["error"]
+
+
+def test_the_header_never_advertises_an_undecodable_codec():
+    """[1.0.0.12] THE ENCODING NEVER LIES — CLOUDFRONT_HEADERS's
+    Accept-Encoding advertises only the codecs THIS process can decode:
+    brotli importable → the full Chrome fingerprint (gzip, deflate,
+    br); absent → gzip + deflate only (the ddm-focus outage's root
+    cause — the CDN's content negotiation can never hand us bytes we
+    would pass through undecoded)."""
+    from data_sources.ddm._base import fetcher_base as fb
+    ae = fb.CLOUDFRONT_HEADERS["Accept-Encoding"]
+    if fb._BROTLI_AVAILABLE:
+        assert ae == "gzip, deflate, br"
+    else:
+        assert ae == "gzip, deflate"
+        assert "br" not in ae
+    # the probe is the header's own truth source
+    assert ("br" in ae) == fb._BROTLI_AVAILABLE

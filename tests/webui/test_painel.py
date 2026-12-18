@@ -368,7 +368,10 @@ def test_prov_upcoming_puts_the_next_data_ex_dates_first(
     monkeypatch.setattr(homemod.HomeService, "_held_tickers",
                         staticmethod(lambda: {"PETR4"}), raising=False)
     card = homemod.HomeService._prov_alert_card()
-    assert "próximas datas ex primeiro" in card["subtitle"]
+    # [1.0.0.12] the user's own subtitle trim — "DPA anunciados ·
+    # próximas datas ex" (the "primeiro" tail is gone; the SORT keeps
+    # the ex-first order the v2.2.2.3 round owns).
+    assert card["subtitle"] == "DPA anunciados · próximas datas ex"
     mine = [t for t in card["tabs"] if t["key"] == "mine"][0]
     items = mine["items"]
     # the two UPCOMING-ex rows first (ASC by data ex: today+2 then
@@ -409,6 +412,10 @@ def test_prov_last_orders_by_data_ex_newest_first(
     assert card["cols"] == ["Ticker", "Tipo", "DPA", "Data ex",
                             "Data pag."]
     assert "por data ex" in card["subtitle"]
+    # [1.0.0.12] the user's own subtitle trim — the "mais recentes
+    # primeiro" tail is gone (the SORT keeps the newest-data-ex-first
+    # order the v2.2.2.4-fix1 round owns).
+    assert "mais recentes primeiro" not in card["subtitle"]
     mine = [t for t in card["tabs"] if t["key"] == "mine"][0]
     items = mine["items"]
     assert [i["ex_br"] for i in items] == ["06/12/2026", "—"]

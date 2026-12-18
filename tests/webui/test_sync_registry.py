@@ -30,9 +30,10 @@ def test_every_registry_entry_dispatches_with_its_own_kwargs():
     function's signature (no engine executes — the bind is the type
     check)."""
     # [1.0.0.9] the EXACT count (deepseek P3-5 — the old >= 20 let an
-    # unrelated entry drop without failing): 30 sources, the
-    # 1.0.0.9 lending_balance included.
-    assert len(_SYNC_REGISTRY) == 30, sorted(_SYNC_REGISTRY)
+    # unrelated entry drop without failing): 30 sources through
+    # 1.0.0.11; [1.0.0.12] the lending chapter's completion adds
+    # b3-api-lending-trades + b3-api-lending-renewals → 32.
+    assert len(_SYNC_REGISTRY) == 32, sorted(_SYNC_REGISTRY)
     for source, entry in sorted(_SYNC_REGISTRY.items()):
         module_path, fn_name, kwargs_fn = entry
         mod = importlib.import_module(module_path)          # imports clean
@@ -61,7 +62,12 @@ def test_the_b3_family_dispatches_the_exact_tables():
                            ("b3-api-instruments-derivatives", "instruments_derivatives"),
                            ("b3-api-instrument-registration", "instrument_registration"),
                            ("b3-api-lending", "lending"),
-                           ("b3-api-lending-balance", "lending_balance")):
+                           ("b3-api-lending-balance", "lending_balance"),
+                           # [1.0.0.12] the lending chapter, complete:
+                           # BTBTrade (the per-contract tape) + Renewals
+                           # (the contract renewals).
+                           ("b3-api-lending-trades", "lending_trades"),
+                           ("b3-api-lending-renewals", "lending_renewals")):
         entry = _SYNC_REGISTRY.get(source)
         assert entry, source
         _, _, kwargs_fn = entry
@@ -203,5 +209,66 @@ def test_the_failed_dividends_marker_reads_stale():
         _cat.db_path = lambda: p
         try:
             assert _check_b3_dividends_freshness() == "2026-12-17T12:00:00"
+        finally:
+            _cat.db_path = old
+
+
+def test_a_per_company_row_after_a_failed_bulk_still_reads_stale():
+    """[1.0.0.12] THE PROBE'S NEWEST-MARKER RULE (deepseek's 1.0.0.12
+    MEDIUM): the old probe read the LAST row whatever it was — a
+    failed bulk run's poison marker followed by ANY per-company sync
+    (a PETR4 row with its own timestamp) made the LAST row read
+    fresh: the source answered FRESH for 24h while most roots never
+    landed. The probe now finds the NEWEST __bulk_run__ row
+    explicitly — the marker's own status decides whenever one exists
+    at all (a marker-less DB keeps the legacy last-row read)."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+
+    from skills._freshness import _check_b3_dividends_freshness
+    import data_sources.b3.dividends.catalog as _cat
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "dividends.db"
+        conn = sqlite3.connect(str(p))
+        conn.execute(
+            "CREATE TABLE sync_state (ticker TEXT PRIMARY KEY,"
+            " synced_at TEXT, cash_count INTEGER, stock_count INTEGER,"
+            " sub_count INTEGER)")
+        # a failed bulk run's poison marker …
+        conn.execute(
+            "INSERT INTO sync_state (ticker, synced_at, cash_count)"
+            " VALUES ('__bulk_run__', '', 0)")
+        # … and a LATER per-company sync — the row the OLD probe read
+        # as the source's freshness (the bug).
+        conn.execute(
+            "INSERT INTO sync_state (ticker, synced_at, cash_count)"
+            " VALUES ('PETR4', '2026-12-17T15:00:00', 2)")
+        conn.commit()
+        conn.close()
+
+        old = _cat.db_path
+        _cat.db_path = lambda: p
+        try:
+            # the marker's empty stamp decides — the per-company row
+            # never masks the failed bulk run.
+            assert _check_b3_dividends_freshness() == ""
+        finally:
+            _cat.db_path = old
+
+        # an OK marker after the per-company row: the run's moment
+        # owns the answer (the newest marker, not the newest row).
+        conn = sqlite3.connect(str(p))
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_state (ticker, synced_at,"
+            " cash_count) VALUES ('__bulk_run__',"
+            " '2026-12-17T16:00:00', 0)")
+        conn.commit()
+        conn.close()
+        _cat.db_path = lambda: p
+        try:
+            assert _check_b3_dividends_freshness() == \
+                "2026-12-17T16:00:00"
         finally:
             _cat.db_path = old

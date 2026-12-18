@@ -1763,8 +1763,11 @@ class TickersService:
                 root = _norm_root(tk)
                 # the PM is computed (the Total row's own AvgPric ships
                 # EMPTY — the company read's lesson): the components'
-                # quantity-weighted preço médio, the company pane's twin.
-                pm = _lending_pm(comps)
+                # quantity-weighted preço médio when the set is complete,
+                # the resolved TOTAL's own ratio when it is not (the
+                # 1.0.0.12 completeness contract — the company pane's
+                # twin, one rule on both surfaces).
+                pm = _lending_pm(comps, trow)[0]
                 if pm is None and d["qty"]:
                     pm = (d["val"] / d["qty"]) if d["qty"] else None
                 rows.append({

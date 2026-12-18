@@ -2,7 +2,15 @@
 {% block title %}{{ t("nav.sync") }} — BraFin{% endblock %}
 {% block content %}
 <div class="page-sync">
-  <h1>{{ t("sync.sources") }}</h1>
+  {# [1.0.0.12] THE SURFACED HEADER (the user's ask: "Fontes de dados -
+     add background as header") — the h1 rides the SAME box chrome
+     every other page's header wears (.macro-header: the app's card
+     surface — bg + border + radius + padding), so the title reads as a
+     surfaced section of the page, not floating text over the
+     background. #}
+  <div class="macro-header sync-header">
+    <h1>{{ t("sync.sources") }}</h1>
+  </div>
 
   {# [1.0.0.11] THE TABBED SHELL — the user's ask: "make like Painel >
      ⚙️ Configurações > 🔄 Sincronização with tabs 📋 Fontes / 🩺
@@ -13,7 +21,11 @@
      (the pre-flight system checks, lazy-loaded on its first
      activation exactly like the sidebar's own twin). The chip markup
      and the switching behavior mirror bootSyncSection's own contract
-     (20-company-charts.js) so the two surfaces read as one. #}
+     (20-company-charts.js) so the two surfaces read as one.
+     [1.0.0.12] THE TABS' OWN AIR (the user's ask: "make a space
+     between 📋 Fontes 🩺 Diagnóstico and the table") — the chip row
+     carries its own bottom margin (#sync-page-subsecs owns it in
+     app.css), so the tabs and the content beneath never touch. #}
   <nav class="sp-subsec-row" id="sync-page-subsecs" aria-label="Visões da sincronização">
     <button type="button" class="sp-subsec is-active" data-sync-view="fontes">📋 Fontes</button>
     <button type="button" class="sp-subsec" data-sync-view="diag">🩺 Diagnóstico</button>

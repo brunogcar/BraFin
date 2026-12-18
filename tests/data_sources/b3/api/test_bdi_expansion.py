@@ -522,18 +522,157 @@ def test_the_trades_csv_failure_falls_to_the_bdi_successor(monkeypatch):
         conn.close()
 
 
-def test_derivatives_has_no_rescue_and_answers_its_own_failure(
+def test_derivatives_owns_the_columns_verified_rescue_and_injects_rptdt(
         monkeypatch):
-    """[1.0.0.9] the honest NON-rescue: derivatives (an OPEN-INTEREST
-    file) has NO content-matched BDI successor yet — the CSV failure
-    answers the caller's own failure verdict (the roadmap owns the
-    successor round; the rescue never invents a mapping)."""
-    monkeypatch.setattr(se, "_get_download_token", lambda *a, **k: None)
-    # no BDI ladder is even consulted: derivatives' B3_TABLES entry
-    # carries no bdi_table — _bdi_fallback_sync abstains
+    """[1.0.0.12] THE DERIVATIVES RESCUE — OpenPositionsEquities is the
+    DerivativesOpenPosition successor, columns-verified live 2026-12-18
+    (the legacy 17-col family: same columns minus RptDt plus
+    LockedQty/UnlockedQty; SgmtNm vocabulary identical). The CSV flow
+    stays primary; its failure falls to the BDI ladder — and the BDI
+    table carries NO RptDt of its own, so the ladder's WINNING date is
+    INJECTED as a prepended column (the per-date delete key + the
+    readers' one-snapshot contract keep working)."""
     from data_sources.b3.api.catalog import B3_TABLES
-    assert not B3_TABLES["derivatives"].get("bdi_table")
+    # the registration: the columns-verified successor + the injection
+    assert B3_TABLES["derivatives"]["bdi_table"] == \
+        "OpenPositionsEquities"
+    assert B3_TABLES["derivatives"]["bdi_inject_rptdt"] is True
+    assert not B3_TABLES["derivatives"].get("bdi_only")   # CSV primary
+
+    # the legacy CSV is dead (no token at all)
+    monkeypatch.setattr(se, "_get_download_token", lambda *a, **k: None)
+    # the BDI successor answers the 18-col family for 2026-12-15 —
+    # NO RptDt column (the portal answers the rows for the REQUESTED
+    # date; the date lives in the request, not the payload)
+    bdi_cols = ["TckrSymb", "ISIN", "Asst", "XprtnCd", "SgmtNm",
+                "OpnIntrst", "VartnOpnIntrst", "DstrbtnId", "CvrdQty",
+                "TtlBlckdPos", "UcvrdQty", "TtlPos", "BrrwrQty",
+                "LndrQty", "CurQty", "LockedQty", "UnlockedQty",
+                "FwdPric"]
+    bdi_rows = [["PETRA104", "BRPETR4A1UV4", "PETR", "", "EQUITY CALL",
+                 "", "", "230", "200", "1300", "9200", "10700", "7",
+                 "8", "", "", "", ""]]
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
+                        lambda *a, **k: ("2026-12-15", bdi_cols,
+                                        [list(r) for r in bdi_rows]))
 
     res = se.sync(table="derivatives", date_str="2026-12-15")
-    assert res["status"] == "no_data"       # the honest failure
-    assert "B3 API returned no data" in res["error"]
+
+    assert res["status"] == "ok"
+    assert res["rows"] == 1
+    from data_sources.b3.api.catalog import db_path
+    conn = sqlite3.connect(str(db_path("derivatives")))
+    conn.row_factory = sqlite3.Row
+    try:
+        cols = [r["name"] for r in conn.execute(
+            "PRAGMA table_info(derivatives)").fetchall()]
+        # the INJECTED column rides the table
+        assert "RptDt" in cols
+        assert "LockedQty" in cols            # the BDI-only extra rides
+        row = conn.execute(
+            "SELECT RptDt, TckrSymb, SgmtNm, TtlPos FROM derivatives"
+        ).fetchone()
+        assert row["RptDt"] == "2026-12-15"   # the ladder's winning date
+        assert row["TckrSymb"] == "PETRA104"
+        assert row["SgmtNm"] == "EQUITY CALL"
+        assert row["TtlPos"] == "10700"
+    finally:
+        conn.close()
+
+    # a second sync of the SAME date replaces per-date (the injected
+    # RptDt is the delete key — no duplicates survive)
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
+                        lambda *a, **k: ("2026-12-15", bdi_cols,
+                                         [list(r) for r in bdi_rows]))
+    res2 = se.sync(table="derivatives", date_str="2026-12-15",
+                   force=True)
+    assert res2["status"] == "ok"
+    conn = sqlite3.connect(str(db_path("derivatives")))
+    try:
+        n = conn.execute(
+            "SELECT COUNT(*) FROM derivatives WHERE TckrSymb='PETRA104'"
+        ).fetchone()[0]
+        assert n == 1
+    finally:
+        conn.close()
+
+
+def test_the_lending_chapter_tables_inject_rptdt_and_land(monkeypatch):
+    """[1.0.0.12] THE LENDING CHAPTER, COMPLETE — BTBTrade (the
+    per-contract tape; 15 cols verified live) and Renewals (the
+    contract renewals; DtRef stays its own column) join lending.db as
+    bdi_only sources; BOTH carry no RptDt of their own (BTBTrade has
+    none at all; Renewals rides DtRef) — the ladder's winning date is
+    injected on both, the per-date convention unified across the
+    chapter's four tables."""
+    from data_sources.b3.api.catalog import B3_TABLES
+    assert B3_TABLES["lending_trades"]["bdi_table"] == "BTBTrade"
+    assert B3_TABLES["lending_trades"]["bdi_only"] is True
+    assert B3_TABLES["lending_trades"]["bdi_inject_rptdt"] is True
+    assert B3_TABLES["lending_trades"]["db_file"] == "lending.db"
+    assert B3_TABLES["lending_trades"]["table"] == "lending_trades"
+    assert B3_TABLES["lending_renewals"]["bdi_table"] == "Renewals"
+    assert B3_TABLES["lending_renewals"]["bdi_only"] is True
+    assert B3_TABLES["lending_renewals"]["bdi_inject_rptdt"] is True
+    assert B3_TABLES["lending_renewals"]["table"] == "lending_renewals"
+
+    # the tape: 15 columns, NO session date (the 1.0.0.10 live
+    # verification's own shape)
+    lt_cols = ["TckrSymb", "Quantity", "Rate", "TradeId", "MarketBTB",
+               "EntryDate", "EntryTime", "EntrySeller", "EntrySellerNm",
+               "EntryBuyer", "EntryBuyerNm", "UpdateAction",
+               "TradeSessionId", "Seller", "Buyer"]
+    lt_rows = [["PETR4", "20", "0.0003", "120185307", "Balcão",
+                "2026-12-15", "10:15:03", "ITAU CV S/A", "ITAU CV S/A",
+                "MORGAN STANLEY CTVM S/A", "MORGAN STANLEY CTVM S/A",
+                "New", "S", "ITAU CV S/A", "MORGAN STANLEY CTVM S/A"]]
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
+                        lambda *a, **k: ("2026-12-15", lt_cols,
+                                         [list(r) for r in lt_rows]))
+    res = se.sync(table="lending_trades", date_str="2026-12-15")
+    assert res["status"] == "ok"
+    assert res["rows"] == 1
+
+    # the renewals: DtRef rides AND the injected RptDt unifies the
+    # per-date convention
+    lr_cols = ["DtRef", "TckrSymb", "AssetObjectISIN",
+               "BTBContractQuantity", "BTBContractFinancialValue",
+               "RemunerationRatePercent", "TradeNumber", "MarketType",
+               "RenewalType", "LenderParticipantCode",
+               "LenderParticipantName", "BorrowerParticipantCode",
+               "BorrowerParticipantName", "Borrower", "Lender"]
+    lr_rows = [["2026-12-15", "PETR4", "BRPETRACNPR6", "1373",
+                "13743.73", "2.93", "120185307", "Balcão",
+                "Automática", "1099", "INTER DTVM", "40",
+                "MORGAN STANLEY CTVM S/A", "", ""]]
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
+                        lambda *a, **k: ("2026-12-15", lr_cols,
+                                         [list(r) for r in lr_rows]))
+    res2 = se.sync(table="lending_renewals", date_str="2026-12-15")
+    assert res2["status"] == "ok"
+    assert res2["rows"] == 1
+
+    from data_sources.b3.api.catalog import db_path
+    conn = sqlite3.connect(str(db_path("lending")))
+    conn.row_factory = sqlite3.Row
+    try:
+        lt = conn.execute(
+            "SELECT RptDt, TckrSymb, Quantity FROM lending_trades"
+        ).fetchall()
+        assert len(lt) == 1
+        assert lt[0]["RptDt"] == "2026-12-15"     # the injected date
+        assert lt[0]["Quantity"] == "20"
+        lr = conn.execute(
+            "SELECT RptDt, DtRef, TckrSymb FROM lending_renewals"
+        ).fetchall()
+        assert len(lr) == 1
+        assert lr[0]["RptDt"] == "2026-12-15"     # the injected date
+        assert lr[0]["DtRef"] == "2026-12-15"     # its own column rides
+        # the per-date state rows: BOTH tables' own keys
+        for tbl in ("lending_trades", "lending_renewals"):
+            st = conn.execute(
+                "SELECT row_count FROM sync_state WHERE table_name=?"
+                " AND date='2026-12-15'", (tbl,)).fetchone()
+            assert st and st["row_count"] == 1
+    finally:
+        conn.close()

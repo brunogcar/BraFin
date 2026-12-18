@@ -1,4 +1,4 @@
-# pyproject.toml — BraFin 1.0.0.11
+# pyproject.toml — BraFin 1.0.0.12
 #
 # The agent repo carried webui/pyproject.toml as an INERT packaging seed
 # (SPINOFF.md §13.2 — "pinned BEFORE the cut, not discovered during it");
@@ -19,7 +19,7 @@ name = "brafin"
 # [1.0.0.7] THE ONE STAMP — kept in sync with core/version.py (the
 # importable source) by tests/webui/test_version_agreement.py; the
 # 1.0.0.5→.6 reviews' drift finding died with that pin.
-version = "1.0.0.11"
+version = "1.0.0.12"
 description = "BraFin — the Brazilian financial data WebUI (the agent repo's WebUI, spun off)"
 requires-python = ">=3.10"
 dependencies = [
@@ -30,6 +30,15 @@ dependencies = [
     "markupsafe",
     "requests",
     "httpx",
+    # [1.0.0.12] THE PACKAGING PARITY (openai's 1.0.0.12 P2 — h2 rode
+    # requirements.txt but not [project].dependencies, so an install
+    # through the package metadata silently ran without the h2
+    # transport): the two DDM transport extras ride BOTH install paths
+    # now — h2 (the http2=True client the CloudFront fetches ride) and
+    # brotli (the br decoder the full Chrome Accept-Encoding
+    # fingerprint needs — the ddm-focus outage's own dependency).
+    "h2",
+    "brotli",
     "pdfplumber",
     "pypdf",
     "openpyxl",

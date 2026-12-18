@@ -49,7 +49,7 @@ def test_health_answers_the_machine_state(client):
     data = res.json()
     assert data["status"] == "ok"
     assert data["app"] == "BraFin"
-    assert data["version"] == "1.0.0.11"    # [1.0.0.11] core/version.py — the one stamp
+    assert data["version"] == "1.0.0.12"    # [1.0.0.12] core/version.py — the one stamp
     assert isinstance(data["data_root"], str) and data["data_root"]
     db = data["database"]
     assert db["status"] in ("ok", "warn", "fail")
@@ -270,3 +270,27 @@ def test_painel_serves_the_digest(client, monkeypatch):
     assert isinstance(data["digest"]["groups"], list)
     assert isinstance(data["kpis"], list)
     assert data["kpis"]                # the row answers its labels/values
+
+
+def test_the_painel_door_is_read_only_by_default(client, monkeypatch):
+    """[1.0.0.12] claude's P2 — the old door stamped painel.last_visit
+    on every read: a poller (or a cross-site <img>) advanced the stamp
+    and the user's next browser visit answered an EMPTY "since last
+    visit" digest. The API read is now an OBSERVATION by default (the
+    stamp never moves); ?mark_visit=1 opts a consumer into the
+    visitor's stamping read (the browser page's own behavior)."""
+    _no_net(monkeypatch)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+    svc.update({"painel.last_visit": "2026-12-01T08:00"})
+
+    res = client.get("/api/v1/painel")
+    assert res.status_code == 200
+    # the observation read: the stamp is UNTOUCHED
+    assert svc.get("painel.last_visit") == "2026-12-01T08:00"
+
+    # the explicit visit read: the stamp advances
+    res2 = client.get("/api/v1/painel?mark_visit=1")
+    assert res2.status_code == 200
+    stamp = svc.get("painel.last_visit")
+    assert stamp and stamp != "2026-12-01T08:00"

@@ -55,6 +55,26 @@ try:
 except ImportError:  # pragma: no cover — the requirements carry h2
     _H2_AVAILABLE = False
 
+# [1.0.0.12] THE brotli PROBE — the ddm-focus outage root cause (the
+# user's own paste: a 200 answer whose "html" was 63,954 chars of
+# BINARY garbage): CLOUDFRONT_HEADERS advertised "gzip, deflate, br",
+# CloudFront answered Content-Encoding: br, and httpx WITHOUT the
+# brotli package has no br decoder — resp.text handed the compressed
+# bytes through undecoded, the parser answered 0 rows and the source
+# failed with a "layout mudou?" error over what was a DECODE miss
+# (live-verified 2026-12-18: the same fetch with "gzip, deflate"
+# answers gzip + 261,939 chars + 48 rows; with br advertised AND
+# brotli importable, br decodes fine). The header now NEVER advertises
+# a codec this process cannot decode: brotli present → the full
+# Chrome fingerprint; absent → gzip + deflate (httpx always decodes
+# those two). requirements.txt carries brotli so a proper install
+# keeps the real-browser shape.
+try:
+    import brotli  # noqa: F401 — the brotli decoder for httpx's br
+    _BROTLI_AVAILABLE = True
+except ImportError:
+    _BROTLI_AVAILABLE = False
+
 
 # [I9] Set up a per-source logger. Each subclass gets its own logger via
 # SOURCE_NAME (e.g. "ddm.focus"). Falls back to "ddm" if SOURCE_NAME is empty.
@@ -75,6 +95,13 @@ if not _logger.handlers:
 # /boletim-focus endpoint rejects bare or identifying bot UAs, so we send
 # the complete set of browser headers (including Accept-Encoding) to look
 # like a real browser.
+# [1.0.0.12] THE ENCODING NEVER LIES — Accept-Encoding advertises only
+# the codecs THIS process can decode (the brotli probe above): "br"
+# rides along only when the brotli package answers (a real Chrome
+# sends "gzip, deflate, br" — and so do we, once the decoder exists);
+# without it the header names gzip + deflate only, so the CDN's
+# content negotiation can never hand us bytes we would pass through
+# undecoded (the ddm-focus outage's exact shape).
 CLOUDFRONT_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -87,7 +114,8 @@ CLOUDFRONT_HEADERS = {
         "application/signed-exchange;v=b3;q=0.7"
     ),
     "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Accept-Encoding": "gzip, deflate, br",
+    "Accept-Encoding": ("gzip, deflate, br" if _BROTLI_AVAILABLE
+                        else "gzip, deflate"),
     "Sec-Fetch-Dest": "document",
     "Sec-Fetch-Mode": "navigate",
     "Sec-Fetch-Site": "none",
@@ -290,14 +318,35 @@ class BaseDDMFetcher:
             result["http_version"] = resp.http_version
         except Exception:
             pass
+        # [1.0.0.12] the response's own compression — the zero-parse
+        # diagnostics name it (a "br" answer on a process without the
+        # brotli decoder is the ddm-focus outage's exact shape; the
+        # header fix above makes it unreachable, this names it if a
+        # new codec ever appears).
+        try:
+            ce = (resp.headers.get("content-encoding") or "").strip()
+            if ce:
+                result["content_encoding"] = ce
+        except Exception:
+            pass
         if slug is not None:
             # Insert slug as the 2nd key to match the pre-extraction shape
             # {"status", "slug", "html", "synced_at"}.
+            # [1.0.0.12] the transport disclosures (http_version +
+            # content_encoding, set above) ride the rebuilt dict too —
+            # the multi-page sources' zero-parse diagnostics deserve
+            # the same transport detail the single-page ones own (the
+            # 1.0.0.11 review's own note: the old rebuild dropped
+            # them).
             result = {
                 "status":    "ok",
                 "slug":      slug,
                 "html":      html,
                 "synced_at": result["synced_at"],
+                **({"http_version": result["http_version"]}
+                   if "http_version" in result else {}),
+                **({"content_encoding": result["content_encoding"]}
+                   if "content_encoding" in result else {}),
             }
 
         with cls._cache_lock:

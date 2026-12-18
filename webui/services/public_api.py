@@ -290,16 +290,23 @@ def mercados_payload() -> dict[str, Any]:
         return {"_error": str(e)}
 
 
-def painel_payload() -> dict[str, Any]:
+def painel_payload(mark_visit: bool = False) -> dict[str, Any]:
     """The Painel's own overview, trimmed to what a machine consumer
     reads: the 🕰️ digest (today's announced/paid/ex proventos, the
     insider clusters, the day's movers) and the KPI row. The catalogs
-    and card registries (presentation) stay behind. NOTE the one
-    documented write-on-read: the digest stamps `painel.last_visit`
-    — the browser page does exactly the same on every load."""
+    and card registries (presentation) stay behind.
+
+    [1.0.0.12] READ-ONLY BY DEFAULT (claude's 1.0.0.12 P2): the old
+    payload stamped `painel.last_visit` on every read — a poller or a
+    cross-site <img src=.../api/v1/painel> advanced the stamp and the
+    user's next browser visit answered an EMPTY "since last visit"
+    digest. The default is the observation read (no stamp — a machine
+    read never pretends to be the user's visit); an explicit
+    `?mark_visit=1` opts a consumer into the visitor's stamping read
+    (the browser page's own behavior)."""
     try:
         from webui.services.home import HomeService
-        over = _svc(HomeService).overview()
+        over = _svc(HomeService).overview(stamp_visit=mark_visit)
         return {
             "status": "ok",
             "digest": over.get("digest"),

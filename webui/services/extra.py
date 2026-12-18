@@ -461,27 +461,90 @@ def _resolve_lending_total(session_rows: list[dict]) -> tuple[dict | None, str]:
         return None, ""
     if len(totals) == 1:
         return totals[0], ""
-    distinct = {(r.get("qty"), r.get("val")) for r in totals}
+    # [1.0.0.12] deepseek #5 — the distinct check normalizes to FLOAT
+    # first: one Total row read as a float and its twin as a numeric
+    # STRING (SQLite affinity) were "conflicting" — a spurious note
+    # over two identical rows (the winner was always deterministic,
+    # only the disclosure lied).
+    def _f(v: Any) -> float:
+        try:
+            return float(v or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+    distinct = {(_f(r.get("qty")), _f(r.get("val"))) for r in totals}
     if len(distinct) == 1:
         return totals[0], ""
-    winner = max(totals, key=lambda r: ((r.get("qty") or 0.0),
-                                        (r.get("val") or 0.0)))
+    winner = max(totals, key=lambda r: (_f(r.get("qty")), _f(r.get("val"))))
     note = (f"{len(totals)} linhas TOTAL conflitantes na mesma sessão "
             "— a maior (qtd, saldo) vence (duplicata da fonte BDI)")
     return winner, note
 
 
-def _lending_pm(components: list[dict]) -> float | None:
-    """[1.0.0.11] THE PREÇO MÉDIO — the user's own rule ("will need to
-    calculate the preço médio from Neg. Eletrônica D+0 - Neg.
+# [1.0.0.12] THE COMPONENT SET — the BDI's own three-market
+# vocabulary the lending chapter publishes per session (verified
+# live 2026-12-18 across all 1.021 tickers with a Total row: every
+# one carries exactly these three + the Total).
+_LENDING_COMPONENT_MARKETS = (
+    "neg. eletrônica d+0", "neg. eletrônica d+1", "registro")
+
+
+def _lending_pm_complete(components: list[dict]) -> bool:
+    """[1.0.0.12] THE COMPLETENESS GUARD — True when the session's
+    component set is the BDI's full three-market family (D+0 · D+1 ·
+    Registro). An incomplete set must not silently produce a plausible
+    partial PM (openai's 1.0.0.12 P2) — the callers fall to the
+    resolved TOTAL row's own saldo ÷ qtd (verified live: the Total IS
+    the sum of the three components for qtd AND saldo, so the ratio is
+    the TRUE weighted price even when a component row is missing)."""
+    present = {(r.get("market") or "").strip().lower()
+               for r in components}
+    return all(m in present for m in _LENDING_COMPONENT_MARKETS)
+
+
+def _lending_pm(components: list[dict],
+                total_row: dict | None = None) -> tuple[float | None, str]:
+    """[1.0.0.11 → 1.0.0.12] THE PREÇO MÉDIO — the user's own rule
+    ("calculate the preço médio from Neg. Eletrônica D+0 - Neg.
     Eletrônica D+1 - Registro from preço médio e qnt (ações) as total
     has -"): the components' quantity-weighted average of their own
     preço médios — Σ(preço médio × qtd) ÷ Σ(qtd). The Total row's own
     AvgPric ships empty (the BDI publishes no price for it); the price
-    is always computed. Falls back to Σ saldo ÷ Σ qtd only when no
-    component carries its own price (the ratio is the same weighted
-    price when Balance = AvgPric × StockBalance, the BDI's own
-    arithmetic)."""
+    is always computed.
+
+    [1.0.0.12] THE COMPLETENESS CONTRACT (openai's P2): a COMPLETE
+    component set keeps the user's weighted rule (verified live: the
+    weighted PM equals the Total's own saldo ÷ qtd within 0.1% on
+    every one of the 1.021 tickers — the two roads agree); an
+    INCOMPLETE set with a resolved Total row reads the TOTAL's own
+    ratio instead — the honest total, never a plausible-but-partial
+    weighted average (the second return says which rule answered,
+    for the tooltips' own disclosure); an incomplete set with no
+    Total keeps the partial weighted average with its sources
+    disclosure (the honest degrade — real data, named).
+
+    Returns (pm_or_None, rule) where rule ∈ {"components",
+    "total-ratio", "partial"}."""
+    complete = _lending_pm_complete(components)
+    if complete:
+        w = wr = 0.0
+        for r in components:
+            q = r.get("qty")
+            a = r.get("avg")
+            if q and a is not None:
+                w += q
+                wr += q * a
+        if w:
+            return wr / w, "components"
+    elif total_row is not None:
+        tq = total_row.get("qty")
+        tv = total_row.get("val")
+        try:
+            if tq and tv is not None and float(tq) > 0:
+                return float(tv) / float(tq), "total-ratio"
+        except (TypeError, ValueError):
+            pass
+    # the honest degrade: the partial weighted average (disclosed by
+    # the callers through _lending_pm_sources).
     w = wr = 0.0
     for r in components:
         q = r.get("qty")
@@ -490,10 +553,10 @@ def _lending_pm(components: list[dict]) -> float | None:
             w += q
             wr += q * a
     if w:
-        return wr / w
+        return wr / w, "partial"
     val = sum((r.get("val") or 0.0) for r in components)
     qty = sum((r.get("qty") or 0.0) for r in components)
-    return (val / qty) if qty else None
+    return ((val / qty) if qty else None), "partial"
 
 
 def _lending_pm_sources(components: list[dict]) -> str:
@@ -3284,7 +3347,12 @@ class ExtraService:
         # [1.0.0.9] the counts disclose BOTH sources up front (the
         # early empty path included — lending_balance: 0 is the honest
         # "not landed", the same disclosure the populated path ships)
-        counts = {"lending": len(rows), "lending_balance": 0}
+        # [1.0.0.12] the counts disclose ALL FOUR chapter sources up
+        # front (the early empty path included — lending_trades: 0 and
+        # lending_renewals: 0 are the honest "not landed", the same
+        # disclosure the populated path ships).
+        counts = {"lending": len(rows), "lending_balance": 0,
+                  "lending_trades": 0, "lending_renewals": 0}
         if not rows:
             return {"ticker": tk, "status": "ok",
                     "sub": sub, "label": label, "rows": [],
@@ -3367,18 +3435,31 @@ class ExtraService:
         else:
             tot_val = sum((r["val"] or 0.0) for r in latest_components)
             tot_qty = sum((r["qty"] or 0.0) for r in latest_components)
-        # [1.0.0.11] THE PM — the user's own rule, verbatim now
+        # [1.0.0.11 → 1.0.0.12] THE PM — the user's own rule, verbatim
         # ("calculate the preço médio from Neg. Eletrônica D+0 - Neg.
         # Eletrônica D+1 - Registro from preço médio e qnt (ações) as
         # total has -"): Σ(preço médio × qtd) ÷ Σ(qtd) over the
-        # component rows (the BDI's Total row ships AvgPric EMPTY —
-        # the price is computed, never read); the tooltip names the
-        # exact components that fed it (the honest partial-set
-        # guard).
-        pm = _lending_pm(latest_components)
+        # component rows when the set is COMPLETE (the BDI's Total row
+        # ships AvgPric EMPTY — the price is computed, never read);
+        # [1.0.0.12] an INCOMPLETE set reads the resolved TOTAL row's
+        # own saldo ÷ qtd (openai's P2: a partial weighted average
+        # must never wear the total's face — verified live, the Total
+        # IS the sum of the three components for qtd and saldo, so
+        # the ratio is the true weighted price); the tooltip names the
+        # exact rule + components that fed it (the honest guard).
+        pm, pm_rule = _lending_pm(latest_components, total_row)
         if pm is None and tot_qty:
             pm = (tot_val / tot_qty) if tot_qty else None
+            pm_rule = "total-ratio"
         pm_src = _lending_pm_sources(latest_components)
+        pm_rule_note = (
+            "a média ponderada de Neg. Eletrônica D+0 · D+1 · Registro "
+            "pelo qtd (ações)"
+            if pm_rule == "components" else
+            ("o TOTAL do BDI ÷ qtd (componentes incompletos no pregão: "
+             + pm_src + ")" if pm_rule == "total-ratio"
+             else "a média parcial das linhas presentes ("
+             + pm_src + ")"))
         # the loan-balance aggregates (latest session, own-ticker)
         lb_latest = [r for r in lb_rows if r["d"] == latest]
         contracts = sum((r["contracts"] or 0.0) for r in lb_latest)
@@ -3409,10 +3490,9 @@ class ExtraService:
             kpi("Preço médio (R$)",
                 _fmt_num(pm, decimals=2) if pm is not None else "—",
                 "O preço médio total da posição emprestada no último "
-                "pregão — a média ponderada do PREÇO MÉDIO das linhas "
-                "componentes pelo qtd (ações): Σ(preço médio × qtd) ÷ "
-                "Σ qtd (a linha Total do BDI traz o AvgPric vazio, o "
-                "preço é calculado). Fontes do PM: " + pm_src + "."),
+                "pregão — " + pm_rule_note + " (a linha Total do BDI "
+                "traz o AvgPric vazio, o preço é calculado). Fontes "
+                "do PM: " + pm_src + "."),
             kpi("Taxa doador (méd.)",
                 _fmt_num(taxa * 100.0, decimals=2) + "%"
                 if taxa is not None else "—",
@@ -3456,7 +3536,7 @@ class ExtraService:
                 mkt_cell = "TOTAL (soma)"
                 qty = sum((r["qty"] or 0.0) for r in comps) or None
                 val = sum((r["val"] or 0.0) for r in comps) or None
-            s_pm = _lending_pm(comps)
+            s_pm, _s_rule = _lending_pm(comps, trow)
             trows.append([
                 _pill(tk, _suffix_color(tk),
                       "A classe com posição de empréstimo em aberto (a "
@@ -3481,8 +3561,11 @@ class ExtraService:
                  "ticker da página (" + tk + ") — apenas as linhas "
                  "TOTAL por pregão; o preço médio é a média ponderada "
                  "das linhas Neg. Eletrônica D+0 · D+1 · Registro pelo "
-                 "qtd (ações) (a linha TOTAL do BDI não publica preço "
-                 "próprio). " + (total_note + " ") + db_note))
+                 "qtd (ações) quando o pregão traz as três (o TOTAL "
+                 "do BDI ÷ qtd quando não traz — verificado ao vivo: o "
+                 "TOTAL é a soma das três); a linha TOTAL do BDI não "
+                 "publica preço próprio. " + (total_note + " ")
+                 + db_note))
 
         # ── [1.0.0.9 → 1.0.0.11] THE CHART — the user's own
         #    emprestimo.png: Cotação + PM on the R$ right axis, Qtd
@@ -3511,7 +3594,7 @@ class ExtraService:
                 qty = sum((r["qty"] or 0.0) for r in comps)
                 val = sum((r["val"] or 0.0) for r in comps)
             pos_by_date[d] = {"qty": qty, "val": val,
-                              "pm": _lending_pm(comps)}
+                              "pm": _lending_pm(comps, trow)[0]}
         lb_by_date: dict[str, dict[str, Any]] = {}
         for r in lb_rows:
             a = lb_by_date.setdefault(r["d"], {"rates": [],
@@ -3531,11 +3614,12 @@ class ExtraService:
                 closes = {}
         labels = list(dates)   # ISO labels — the client renders dd/mm
         cotacao = [closes.get(d) for d in dates]
-        # [1.0.0.11] the PM per pregão is each session's components'
-        # quantity-weighted price (Σ preço médio × qtd ÷ Σ qtd — the
-        # same rule the table's PM cell and the KPI read; a session
-        # without price-bearing components falls back to the resolved
-        # Total's own Balance ÷ StockBalance).
+        # [1.0.0.11 → 1.0.0.12] the PM per pregão is each session's
+        # own rule (the complete components' quantity-weighted price
+        # Σ preço médio × qtd ÷ Σ qtd when the three markets ride; the
+        # resolved Total's own Balance ÷ StockBalance when they do
+        # not — the same completeness contract the table's PM cell and
+        # the KPI read).
         pm_series = []
         for d in dates:
             p = pos_by_date.get(d)
@@ -3625,9 +3709,9 @@ class ExtraService:
                     "A QTD (AÇÕES) emprestadas em aberto (linha verde, "
                     "eixo esquerdo — o StockBalance da linha Total do "
                     "BDI) com o PREÇO MÉDIO da posição (PM — a média "
-                    "ponderada de Neg. Eletrônica D+1 + Registro pelo "
-                    "qtd, eixo R$) e a cotação; a TAXA média ponderada "
-                    "no eixo próprio. " + note_taxa
+                    "ponderada de Neg. Eletrônica D+0 + D+1 + Registro "
+                    "pelo qtd, eixo R$) e a cotação; a TAXA média "
+                    "ponderada no eixo próprio. " + note_taxa
                 ),
             )
             sec["chart_height"] = 375
@@ -3665,6 +3749,141 @@ class ExtraService:
                      "doador/tomador — BTBLoanBalance, o 'Empréstimos "
                      "registrados' do capítulo BDI (fonte "
                      "b3-api-lending-balance)."))
+
+        # ── [1.0.0.12] THE CHAPTER'S TAPE — BTBTrade (the per-CONTRACT
+        #    negócios of the session) and Renewals (the contract
+        #    renewals), the lending chapter's third and fourth tables
+        #    (the roadmap's completion ask). Both read defensively —
+        #    the tables ride only after their sources' first synces
+        #    (b3-api-lending-trades / b3-api-lending-renewals) — and
+        #    both own-ticker fence (the after_hours rule). The LATEST
+        #    session only, capped for the render (the count in the
+        #    note names the whole day).
+        lt_rows: list[dict[str, Any]] = []
+        lr_rows: list[dict[str, Any]] = []
+        try:
+            conn3 = _lend_connect("lending", read_only=True)
+            try:
+                lt_rows = [
+                    {"d": str(r[0] or "")[:10], "tk": str(r[1] or "").strip(),
+                     "qty": _br_float(r[2]), "rate": _br_float(r[3]),
+                     "trade": str(r[4] or "").strip(),
+                     "market": str(r[5] or "").strip(),
+                     "time": str(r[6] or "").strip(),
+                     "seller": str(r[7] or "").strip(),
+                     "buyer": str(r[8] or "").strip(),
+                     "action": str(r[9] or "").strip()}
+                    for r in conn3.execute(
+                        "SELECT RptDt, TckrSymb, Quantity, Rate,"
+                        " TradeId, MarketBTB, EntryTime, Seller,"
+                        " Buyer, UpdateAction"
+                        " FROM lending_trades WHERE TckrSymb = ?"
+                        " ORDER BY RptDt DESC, rowid", (tk,)).fetchall()]
+            finally:
+                conn3.close()
+        except Exception:
+            lt_rows = []
+        try:
+            conn4 = _lend_connect("lending", read_only=True)
+            try:
+                lr_rows = [
+                    {"d": str(r[0] or "")[:10], "tk": str(r[1] or "").strip(),
+                     "qty": _br_float(r[2]), "val": _br_float(r[3]),
+                     "rate": _br_float(r[4]),
+                     "trade": str(r[5] or "").strip(),
+                     "market": str(r[6] or "").strip(),
+                     "kind": str(r[7] or "").strip(),
+                     "lender": str(r[8] or "").strip(),
+                     "borrower": str(r[9] or "").strip()}
+                    for r in conn4.execute(
+                        "SELECT RptDt, TckrSymb, BTBContractQuantity,"
+                        " BTBContractFinancialValue,"
+                        " RemunerationRatePercent, TradeNumber,"
+                        " MarketType, RenewalType, Lender, Borrower"
+                        " FROM lending_renewals WHERE TckrSymb = ?"
+                        " ORDER BY RptDt DESC, rowid", (tk,)).fetchall()]
+            finally:
+                conn4.close()
+        except Exception:
+            lr_rows = []
+        counts["lending_trades"] = len(lt_rows)
+        counts["lending_renewals"] = len(lr_rows)
+        _LT_CAP = 200
+        _LR_CAP = 200
+        # [1.0.0.12] EACH TAPE READS ITS OWN LATEST SESSION — the
+        # chapter's four sources sync INDEPENDENTLY (the positions'
+        # evening walk can answer EMPTY for today while the trades'
+        # export already answered today's partial tape — live-verified:
+        # 60 rows for the next day while the positions carry the prior
+        # one); filtering by the POSITIONS' session would render an
+        # empty table over data that exists. Each table owns max(RptDt)
+        # of its own read.
+        if lt_rows:
+            lt_latest_date = max(r["d"] for r in lt_rows)
+            lt_all_latest = [r for r in lt_rows
+                             if r["d"] == lt_latest_date]
+            lt_latest = lt_all_latest[:_LT_CAP]
+            ltrows: list[list[Any]] = [
+                [{"text": _iso2br(r["d"]),
+                  "tooltip": "O pregão do negócio (RptDt)."},
+                 _fmt_num(r["qty"], decimals=0)
+                 if r["qty"] is not None else "—",
+                 _fmt_num(r["rate"] * 100.0, decimals=2) + "%"
+                 if r["rate"] is not None else "—",
+                 {"text": r["trade"],
+                  "tooltip": "O TradeId do contrato (BTBTrade)."},
+                 r["market"], (r["time"] or "—"),
+                 (r["seller"] or "—"), (r["buyer"] or "—"),
+                 (r["action"] or "—")]
+                for r in lt_latest]
+            cap_note_lt = (
+                "" if len(lt_all_latest) <= _LT_CAP else
+                f" — exibindo os {len(lt_latest)} primeiros dos "
+                f"{len(lt_all_latest)} negócios do pregão")
+            sections.append(table_section(
+                "Negócios de empréstimo do pregão (BTBTrade)",
+                ["Pregão", "Qtd (ações)", "Taxa", "Trade", "Mercado",
+                 "Hora", "Vendedor", "Comprador", "Ação"],
+                ltrows, sortable=True,
+                note="Os negócios de empréstimo por contrato do último "
+                     "pregão da fonte (" + _iso2br(lt_latest_date)
+                     + ") — a fita per-contrato do capítulo BDI "
+                     "(BTBTrade, fonte b3-api-lending-trades"
+                     + cap_note_lt + ")."))
+        if lr_rows:
+            lr_latest_date = max(r["d"] for r in lr_rows)
+            lr_all_latest = [r for r in lr_rows
+                             if r["d"] == lr_latest_date]
+            lr_latest = lr_all_latest[:_LR_CAP]
+            lrrows: list[list[Any]] = [
+                [{"text": _iso2br(r["d"]),
+                  "tooltip": "O pregão da renovação (RptDt)."},
+                 _fmt_num(r["qty"], decimals=0)
+                 if r["qty"] is not None else "—",
+                 _fmt_num(r["val"], decimals=2)
+                 if r["val"] is not None else "—",
+                 _fmt_num(r["rate"], decimals=2) + "%"
+                 if r["rate"] is not None else "—",
+                 {"text": r["trade"],
+                  "tooltip": "O TradeNumber do contrato renovado "
+                             "(Renewals)."},
+                 r["market"], (r["kind"] or "—"),
+                 (r["lender"] or "—"), (r["borrower"] or "—")]
+                for r in lr_latest]
+            cap_note_lr = (
+                "" if len(lr_all_latest) <= _LR_CAP else
+                f" — exibindo os {len(lr_latest)} primeiros das "
+                f"{len(lr_all_latest)} renovações do pregão")
+            sections.append(table_section(
+                "Renovações de empréstimos do pregão (Renewals)",
+                ["Pregão", "Qtd (contratos)", "Valor (R$)", "Taxa",
+                 "Trade", "Mercado", "Tipo", "Cedente", "Tomador"],
+                lrrows, sortable=True,
+                note="As renovações de contratos de empréstimo do "
+                     "último pregão da fonte ("
+                     + _iso2br(lr_latest_date) + ") — o capítulo BDI "
+                     "das renovações (Renewals, fonte "
+                     "b3-api-lending-renewals" + cap_note_lr + ")."))
         return {"ticker": tk, "status": "ok",
                 "sub": sub, "label": label, "rows": rows,
                 "session_br": session_br, "db_missing": False,

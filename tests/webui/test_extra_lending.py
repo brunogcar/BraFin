@@ -129,9 +129,12 @@ def test_the_honest_three_kpis_and_the_flat_half():
     # the src_note + counts contribution (the sub-pill badge)
     assert "lending.db" in out["src_note"]
     assert "BTBLendingOpenPosition" in out["src_note"]
-    # [1.0.0.9] the counts disclose BOTH sources (lending_balance: 0
-    # when the second source has not landed rows — honest, not absent)
-    assert out["counts"] == {"lending": 2, "lending_balance": 0}
+    # [1.0.0.9 → 1.0.0.12] the counts disclose ALL FOUR chapter sources
+    # (lending_trades/lending_renewals: 0 when those sources have not
+    # landed rows — honest, not absent).
+    assert out["counts"] == {"lending": 2, "lending_balance": 0,
+                             "lending_trades": 0,
+                             "lending_renewals": 0}
     # the FLAT half — the table section the generic renderer draws
     assert out["sections"] and out["sections"][0]["type"] == "table"
     sec = out["sections"][0]
@@ -154,7 +157,9 @@ def test_the_db_missing_path_is_the_honest_empty():
     assert out["db_missing"] is True
     assert out["rows"] == []
     assert out["session_br"] is None
-    assert out["counts"] == {"lending": 0, "lending_balance": 0}
+    assert out["counts"] == {"lending": 0, "lending_balance": 0,
+                             "lending_trades": 0,
+                             "lending_renewals": 0}
     assert "lending.db" in out["src_note"]
     # the FLAT half answers the honest empty too
     assert out["kpis"] and out["kpis"][0]["value"] == "—"
@@ -235,7 +240,8 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     assert kpis["Contratos"] == "2.352"
     assert kpis["Taxa doador (méd.)"] == "0,49%"
     assert kpis["Preço médio (R$)"] == "35,50"
-    assert out["counts"] == {"lending": 2, "lending_balance": 3}
+    assert out["counts"] == {"lending": 2, "lending_balance": 3,
+                             "lending_trades": 0, "lending_renewals": 0}
     # the sections: positions table + THE CHART + the contracts table
     kinds = [s["type"] for s in out["sections"]]
     assert kinds.count("chart") == 1
@@ -360,6 +366,175 @@ def test_the_tab_fragment_answers_the_lending_shell(client):
     assert r.status_code == 200
     assert "tab-emprestimos-pane" in r.text
     assert 'data-ticker="PETR4"' in r.text
+
+
+# ── [1.0.0.12] THE COMPLETENESS CONTRACT — the Total owns the PM when
+# a component is missing (verified live 2026-12-18: the BDI's Total IS
+# the sum of the three components for qtd AND saldo on every one of
+# the 1.021 tickers; openai's 1.0.0.12 P2 — a partial weighted average
+# must never wear the total's face) ──────────────────────────────────
+
+
+def test_an_incomplete_component_set_reads_the_total_ratio():
+    """A session MISSING one of the three markets (D+0 absent — the
+    partial-publish shape) with a Total row: the PM is the TOTAL's own
+    saldo ÷ qtd — never a plausible-but-partial weighted average
+    wearing the total's face; the KPI's tooltip NAMES the rule."""
+    _mk_db("lending", LEND_COLS, [
+        # 16/12: D+1 and Registro only (D+0 missing) + the Total row
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         "Neg. Eletrônica D+1", "100000", "34.00", "3400000.00",
+         "BRPETRACNPR6"),
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         "Registro", "20000", "44.00", "880000.00", "BRPETRACNPR6"),
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         "Total", "120000", "", "4400000.00", "BRPETRACNPR6"),
+    ])
+    from webui.services.extra import ExtraService, _lending_pm_complete
+    out = ExtraService().lending("PETR4")
+    comps = [r for r in out["rows"]
+             if (r["market"] or "").strip().lower() != "total"]
+    trow = next(r for r in out["rows"]
+                if (r["market"] or "").strip().lower() == "total")
+    assert _lending_pm_complete(comps) is False
+    # the PM reads the TOTAL's own ratio (4.400.000 ÷ 120.000 =
+    # 36,67) — NOT the partial weighted average
+    # ((34×100000 + 44×20000) ÷ 120000 = 35,67).
+    kpis = {k["label"]: k for k in out["kpis"]}
+    assert kpis["Preço médio (R$)"]["value"] == "36,67"
+    assert "incompletos" in kpis["Preço médio (R$)"]["tooltip"]
+    # the table's own PM cell rides the same rule
+    sec = out["sections"][0]
+    assert sec["rows"][0][6] == "36,67"
+
+
+def test_the_complete_set_keeps_the_users_weighted_rule():
+    """The three markets + the Total: the PM stays the user's own
+    component-weighted rule (verified live to equal the Total's ratio
+    within 0.1% on every ticker — the two roads agree)."""
+    _mk_db("lending", LEND_COLS, TOT_ROWS)
+    from webui.services.extra import ExtraService, _lending_pm_complete
+    out = ExtraService().lending("PETR4")
+    comps = [r for r in out["rows"]
+             if (r["market"] or "").strip().lower() != "total"]
+    trow = next(r for r in out["rows"]
+                if (r["market"] or "").strip().lower() == "total")
+    assert _lending_pm_complete(comps) is True
+    # the weighted rule owns the cell: (39.000 + 3.550.000 +
+    # 252.000) ÷ 108.000 = 35,56
+    kpis = {k["label"]: k for k in out["kpis"]}
+    assert kpis["Preço médio (R$)"]["value"] == "35,56"
+    assert "média ponderada" in kpis["Preço médio (R$)"]["tooltip"]
+
+
+# ── [1.0.0.12] THE CHAPTER'S TAPE — BTBTrade + Renewals ─────────────
+
+LT_COLS = ["RptDt", "TckrSymb", "Quantity", "Rate", "TradeId",
+           "MarketBTB", "EntryTime", "Seller", "Buyer",
+           "UpdateAction"]
+LT_ROWS = [
+    ("2026-12-16", "PETR4", "1000", "0.0003", "120185307",
+     "Balcão", "10:15:03", "ITAU CV S/A", "MORGAN STANLEY CTVM S/A",
+     "New"),
+    ("2026-12-16", "PETR4", "2000", "0.0004", "120185308",
+     "Balcão", "10:16:11", "XP CCTVM S/A", "ITAU CV S/A", "New"),
+    ("2026-12-15", "PETR4", "500", "0.0002", "119000001",
+     "Balcão", "09:31:00", "BTG PACTUAL", "XP CCTVM S/A", "New"),
+    # the sibling's rows — the fence owns the tape too
+    ("2026-12-16", "PETR3", "10", "0.001", "120185400",
+     "Balcão", "10:17:00", "A", "B", "New"),
+]
+
+LR_COLS = ["RptDt", "TckrSymb", "BTBContractQuantity",
+           "BTBContractFinancialValue", "RemunerationRatePercent",
+           "TradeNumber", "MarketType", "RenewalType", "Lender",
+           "Borrower"]
+LR_ROWS = [
+    ("2026-12-16", "PETR4", "1373", "13743.73", "2.93",
+     "120185307", "Balcão", "Automática",
+     "INTER DISTRIBUIDORA DE TITULOS E VALORES MOBILIARIOS LTDA",
+     "MORGAN STANLEY CTVM S/A"),
+    ("2026-12-15", "PETR4", "100", "1000.00", "1.50",
+     "119000001", "Eletrônico D+1", "Automática", "SAFRA DTVM",
+     "SAFRA DTVM"),
+    # the sibling's renewal
+    ("2026-12-16", "PETR3", "5", "50.00", "0.90", "120185400",
+     "Balcão", "Automática", "X", "Y"),
+]
+
+
+def test_the_tape_tables_render_and_the_fence_owns_them():
+    """[1.0.0.12] THE CHAPTER'S TAPE — BTBTrade (the per-contract
+    negócios) and Renewals join the 🤝 Empréstimos payload: the LATEST
+    session's own-ticker rows as their own tables, the counts disclose
+    the whole read, the sibling PETR3's rows never ride (the fence owns
+    both tables)."""
+    _mk_db("lending", LEND_COLS, TOT_ROWS)
+    _mk_db("lending_trades", LT_COLS, LT_ROWS)
+    _mk_db("lending_renewals", LR_COLS, LR_ROWS)
+    from webui.services.extra import ExtraService
+    out = ExtraService().lending("PETR4")
+    # the counts disclose the whole read (both sessions)
+    assert out["counts"]["lending_trades"] == 3
+    assert out["counts"]["lending_renewals"] == 2
+    # the sections carry the tape + the renewals
+    titles = [s.get("title") for s in out["sections"]]
+    assert any("BTBTrade" in (t or "") for t in titles)
+    assert any("Renewals" in (t or "") for t in titles)
+    tape = next(s for s in out["sections"]
+                if "BTBTrade" in (s.get("title") or ""))
+    # the LATEST session only (16/12), own-ticker only
+    assert len(tape["rows"]) == 2
+    assert all("PETR3" not in str(r) for r in tape["rows"])
+    assert tape["rows"][0][1] == "1.000"          # Qtd (ações)
+    assert tape["rows"][0][2] == "0,03%"           # Rate ×100
+    assert "b3-api-lending-trades" in tape["note"]
+    renew = next(s for s in out["sections"]
+                 if "Renewals" in (s.get("title") or ""))
+    assert len(renew["rows"]) == 1                  # the 16/12 row only
+    assert "PETR3" not in str(renew["rows"][0])
+    assert "b3-api-lending-renewals" in renew["note"]
+
+
+def test_the_tape_reads_its_own_latest_session_not_the_positions():
+    """[1.0.0.12] EACH TAPE OWNS ITS OWN LATEST — the chapter's four
+    sources sync INDEPENDENTLY (live-verified: the trades' export
+    answered the NEXT day's partial tape while the positions carried
+    the prior one); filtering by the POSITIONS' session rendered an
+    empty table over data that exists. The tape renders its own
+    newest session."""
+    # positions: 16/12 only (the positions source's latest)
+    _mk_db("lending", LEND_COLS, TOT_ROWS)
+    # the tape: 17/12 only — NEWER than the positions' own session
+    _mk_db("lending_trades", LT_COLS, [
+        ("2026-12-17", "PETR4", "3000", "0.0005", "120185999",
+         "Balcão", "10:00:00", "A", "B", "New"),
+    ])
+    from webui.services.extra import ExtraService
+    out = ExtraService().lending("PETR4")
+    assert out["counts"]["lending_trades"] == 1
+    tape = next(s for s in out["sections"]
+                if "BTBTrade" in (s.get("title") or ""))
+    # the tape's OWN session (17/12) renders — the positions' (16/12)
+    # never empties it
+    assert len(tape["rows"]) == 1
+    assert tape["rows"][0][0] == {"text": "17/12/2026",
+                                  "tooltip": "O pregão do negócio "
+                                             "(RptDt)."}
+
+
+def test_the_tape_without_its_sources_is_the_honest_absent():
+    """The sources haven't synced (no lending_trades/lending_renewals
+    tables): the sections simply don't render — no error, no empty
+    table; the counts disclose the zeros."""
+    _mk_db("lending", LEND_COLS, LEND_ROWS)
+    from webui.services.extra import ExtraService
+    out = ExtraService().lending("PETR4")
+    assert out["counts"]["lending_trades"] == 0
+    assert out["counts"]["lending_renewals"] == 0
+    titles = [s.get("title") for s in out["sections"]]
+    assert not any("BTBTrade" in (t or "") for t in titles)
+    assert not any("Renewals" in (t or "") for t in titles)
 
 
 # ── [1.0.0.11] THE SHARED TOTAL-ROW RESOLUTION — the combined review's P2s ────

@@ -92,5 +92,11 @@ def mercados():
 
 
 @router.get("/painel", summary="The Painel digest + today's KPI row")
-def painel():
-    return JSONResponse(public_api.painel_payload())
+def painel(mark_visit: int = 0):
+    # [1.0.0.12] READ-ONLY BY DEFAULT (claude's 1.0.0.12 P2): the old
+    # read stamped painel.last_visit on every call — a poller advanced
+    # the stamp and the user's next browser visit answered an empty
+    # "since last visit" digest. ?mark_visit=1 opts a consumer into the
+    # visitor's stamping read.
+    return JSONResponse(
+        public_api.painel_payload(mark_visit=bool(mark_visit)))

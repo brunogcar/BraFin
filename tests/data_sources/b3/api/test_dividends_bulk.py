@@ -516,6 +516,43 @@ def test_degraded_answers_never_reset_the_breaker(tmp_path, monkeypatch):
     assert res["breaker"] > 0           # issuers genuinely not attempted
 
 
+def test_the_mixed_outage_trips_on_the_shared_not_ok_counter(
+        tmp_path, monkeypatch):
+    """[1.0.0.12] openai's P2-3 — the 1.0.0.11 breaker kept TWO
+    independent streaks (an error reset the degraded one and vice
+    versa), so a STRICT alternation error→degraded→error→… could run
+    28 consecutive unhealthy answers (14 + 14) without either streak
+    reaching 15 — the blind spot. The SHARED consecutive_not_ok
+    counter increments on BOTH classes and resets only on a healthy
+    ok/skipped/empty: the strict alternation trips at exactly 15
+    unhealthy answers in a row."""
+    issuers = [f"T{i:03d}" for i in range(40)]
+    monkeypatch.setattr(se2, "_tracked_tickers", lambda: issuers)
+    monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_etf_roots", lambda: [])
+    step = {"n": 0}
+
+    def _alt_sync(ticker="", force=False, trace_id=""):
+        time.sleep(0.01)
+        step["n"] += 1
+        # the STRICT alternation — never two of the same class in a
+        # row, so NEITHER per-class streak can ever reach 15 before
+        # 30 answers: only the shared counter can trip.
+        return {"status": ("error" if step["n"] % 2 else "degraded"),
+                "ticker": ticker}
+
+    monkeypatch.setattr(se2, "sync", _alt_sync)
+    res = se2.sync_all(force=True)
+    assert "breaker" in res
+    # the trip: exactly 15 unhealthy answers (≈8 of one class + ≈7 of
+    # the other — never 30), the disclosure carries the shared count.
+    assert res["breaker_completed"] == se2._BREAKER_LIMIT
+    assert res["errors"] + res["degraded"] == se2._BREAKER_LIMIT
+    assert "não-ok" in res["detail"]
+
+
 def test_the_fetch_timeout_is_eight_seconds():
     """[1.0.0.10] the 8s timeout (was 30 — the healthy API answers in
     <1s; a hanging issuer must not burn 30s of the walk)."""

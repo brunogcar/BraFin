@@ -124,6 +124,13 @@ from data_sources.b3.dividends.catalog import (
 # stored row lands under its OWN class ticker: the fetch stays
 # deduplicated, the reads stay exact, the data is visible.
 _ISIN_TICKERS: dict[str, str] | None = None
+# [1.0.0.12] THE ROOT KEY (deepseek #4 — the same class as the
+# v2.2.1.9 _SPLIT_FACTOR_CACHE finding): the map is built from the
+# instruments catalog of ONE data root, so a process that walks two
+# roots (the test suite: one WEBUI_DATA_ROOT per fixture) must never
+# serve root A's map inside root B. The cache carries its OWN root's
+# key; a different key rebuilds from the new root's own catalog.
+_ISIN_TICKERS_ROOT: str = ""
 
 # [1.0.0.10] THE BULK TUNING — the never-ending walk's three knobs:
 # the per-request timeout (8s — a healthy GetListedSupplementCompany
@@ -135,14 +142,27 @@ _BREAKER_LIMIT = 15
 _BULK_MARKER = "__bulk_run__"
 
 
+def _isin_cache_root() -> str:
+    """[1.0.0.12] The root the ISIN map was built from (the same
+    identity webui/services/home.py's _data_root_key rides)."""
+    try:
+        from core.config import cfg
+        return str(getattr(cfg, "database_root", "") or "")
+    except Exception:
+        return ""
+
+
 def _isin_tickers() -> dict[str, str]:
     """ISIN → ticker (share-class) resolution — the instruments
     catalog's own (TckrSymb, ISIN) pairs, with cotahist's (symbol,
     isin) as the fallback when the catalog is not synced yet. Cached
-    per process; an empty map (nothing synced) is an honest degrade —
-    rows keep the issuer-root identity they were fetched under."""
-    global _ISIN_TICKERS
-    if _ISIN_TICKERS is not None:
+    per process AND per data root (the 1.0.0.12 root key — a second
+    root rebuilds from its own catalog, never serves the first root's
+    identity map); an empty map (nothing synced) is an honest degrade
+    — rows keep the issuer-root identity they were fetched under."""
+    global _ISIN_TICKERS, _ISIN_TICKERS_ROOT
+    root = _isin_cache_root()
+    if _ISIN_TICKERS is not None and _ISIN_TICKERS_ROOT == root:
         return _ISIN_TICKERS
     m: dict[str, str] = {}
     try:
@@ -182,6 +202,7 @@ def _isin_tickers() -> dict[str, str]:
         except Exception:
             pass
     _ISIN_TICKERS = m
+    _ISIN_TICKERS_ROOT = root
     return m
 
 
@@ -782,20 +803,24 @@ def sync_all(
             return issuer, {"status": "error",
                             "error": f"{type(e).__name__}: {e}"}
 
-    # [1.0.0.10 → 1.0.0.11] THE CIRCUIT BREAKER, REPAIRED (the combined
-    # review's P2s): (1) 15 consecutive NOT-OK results abort the walk —
-    # and a DEGRADED answer (the empty-string HTTP 200 the module itself
-    # documents as the upstream outage) no longer RESETS the streak
-    # (the user's live outage was errors × degraded mixed: the old
-    # reset made the breaker mathematically untrippable); a healthy
-    # ok/empty still resets. (2) LAZY SUBMISSION — the universe is NOT
-    # submitted upfront: the pool keeps at most `workers` futures in
-    # flight and submits the next issuer only as one completes, so at
-    # trip time "not started" is a REAL number (never a queued future
-    # Future.cancel() cannot reach), and the disclosure carries the
-    # three honest counts: completed · in_flight · not_started.
+    # [1.0.0.10 → 1.0.0.12] THE CIRCUIT BREAKER, REPAIRED (the combined
+    # review's P2s + the 1.0.0.12 reviews' blind-spot finding): (1) 15
+    # consecutive NOT-OK results abort the walk — and the counter is
+    # SHARED now (the 1.0.0.11 shape kept two independent streaks, so
+    # an alternating error→degraded→error… outage — 14 + 14, neither
+    # reaching 15 — could run forever: 28 consecutive unhealthy results
+    # without a trip). `consecutive_not_ok` increments on BOTH error
+    # and degraded and resets ONLY on a healthy ok/skipped/empty (the
+    # two per-class counters stay for the disclosure); a healthy answer
+    # still resets both streaks. (2) LAZY SUBMISSION — the universe is
+    # NOT submitted upfront: the pool keeps at most `workers` futures
+    # in flight and submits the next issuer only as one completes, so
+    # at trip time "not started" is a REAL number (never a queued
+    # future Future.cancel() cannot reach), and the disclosure carries
+    # the three honest counts: completed · in_flight · not_started.
     consecutive_errs = 0
     consecutive_degraded = 0
+    consecutive_not_ok = 0
     breaker_fired = False
     breaker_left = breaker_inflight = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -824,23 +849,28 @@ def sync_all(
                 # landed, no sync_state was written) and not error (the
                 # issuers did not fail — the source answered a known-
                 # degraded payload).
-                # [1.0.0.11] …but a degraded answer is NOT HEALTHY
-                # either (the review's outage finding): it feeds its
-                # own consecutive streak and never resets the error
-                # one — the mixed outage (error, degraded, error…)
-                # trips on EITHER streak reaching the limit.
+                # [1.0.0.11 → 1.0.0.12] …and a degraded answer is NOT
+                # HEALTHY either (the review's outage finding): it
+                # feeds the SHARED not-ok streak — an alternating
+                # error/degraded outage trips at 15 unhealthy answers
+                # in a row (the 1.0.0.11 two-streak shape never would:
+                # 14 + 14 alternating = 28 unhealthy, no trip); an
+                # ok/empty still resets EVERY streak.
                 if st in ("ok", "skipped", "empty"):
                     ok += 1
                     consecutive_errs = 0
                     consecutive_degraded = 0
+                    consecutive_not_ok = 0
                 elif st == "degraded":
                     degraded += 1
                     consecutive_degraded += 1
+                    consecutive_not_ok += 1
                     # degraded NEVER resets the error streak (the known
                     # outage shape); an ok/empty still resets BOTH.
                 else:
                     errors += 1
                     consecutive_errs += 1
+                    consecutive_not_ok += 1
                     consecutive_degraded = 0
                 done += 1
                 if on_progress is not None:
@@ -850,8 +880,7 @@ def sync_all(
                                      "total": len(issuers)})
                     except Exception:
                         pass
-                if (consecutive_errs >= _BREAKER_LIMIT
-                        or consecutive_degraded >= _BREAKER_LIMIT):
+                if consecutive_not_ok >= _BREAKER_LIMIT:
                     breaker_fired = True
                     # the queued-but-unstarted futures die here (the
                     # lazy submission's whole point: everything in
@@ -863,10 +892,11 @@ def sync_all(
                     breaker_inflight = len(pending)
                     _progress(
                         f"[b3_div] sync_all: circuit breaker — "
-                        f"{consecutive_errs} erros / "
-                        f"{consecutive_degraded} degradados "
-                        f"consecutivos, abortando ({breaker_left} "
-                        f"não tentados, {breaker_inflight} em voo)")
+                        f"{consecutive_not_ok} resultados não-ok "
+                        f"consecutivos ({consecutive_errs} erros / "
+                        f"{consecutive_degraded} degradados), abortando "
+                        f"({breaker_left} não tentados, "
+                        f"{breaker_inflight} em voo)")
                     break
             if not breaker_fired:
                 _submit_more()
@@ -896,8 +926,9 @@ def sync_all(
         result["breaker_inflight"] = breaker_inflight
         result["breaker_completed"] = done
         result["detail"] = (
-            f"circuit breaker: {consecutive_errs} erros / "
-            f"{consecutive_degraded} degradados consecutivos — "
+            f"circuit breaker: {consecutive_not_ok} resultados não-ok "
+            f"consecutivos ({consecutive_errs} erros / "
+            f"{consecutive_degraded} degradados) — "
             f"{breaker_left} emissores não tentados, "
             f"{breaker_inflight} em voo, {done} concluídos (a fonte "
             "não está respondendo; rode novamente mais tarde)"

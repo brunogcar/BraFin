@@ -240,23 +240,20 @@ API's own file identifiers — verified live: its `/api/download/?token=`
 step now answers HTTP 401 to a bare client, which is why the trades
 family got its BDI rescue this round. Priorities, one per family:
 
-- [ ] **Derivatives open interest — the DerivativesOpenPosition successor** `[dados]` `[extra]`
-  - **Status (1.0.0.9)**: 🔕 OPEN — the legacy file still serves (the user's own check: "seems ok, for now"); its content (daily OPEN INTEREST) has no BDI content-match yet: the portal's `OpenPositionsEquities` ("Derivativos de bolsa > Posições em aberto") and `AnalyticalFramework2` (the Quadro Analítico) are the candidates — a columns-verified mapping round before any switch (the 1.0.0.9 trades rescue mapped ConsolidatedTradesEquities/RVAfter only after live column verification).
-  - **Where**: data_sources/b3/api/catalog.py (the bdi_table successor) + the Opções tab's reads.
-  - **What changes**: verify the open-position successor's columns against the legacy file's own family, register the rescue, then (if the legacy file dies the way instruments did) the flip.
-  - **Result**: the Opções tab keeps its OI series even after the legacy CSV endpoint retires for good.
-
-- [ ] **The lending chapter's remaining tables** `[dados]` `[extra]`
-  - **Status (1.0.0.10 — LIVE-VERIFIED)**: 🔔 PARTIAL — BTBLendingOpenPosition (positions) and BTBLoanBalance (contracts + taxas) ship; **`BTBTrade` verified live 2026-12-17** (the user's hypothesis — "BTBTrade probably is the new trade.db that we used to get from b3 api" — adjudicated live): the export route answers **90,923 rows for 2026-12-16, 15 columns** (`TckrSymb · Quantity · Rate · TradeId · MarketBTB · EntryDate · EntryTime · EntrySeller/Nm · EntryBuyer/Nm · UpdateAction · TradeSessionId · Seller · Buyer` — sample row: VALE3, 20 shares @ 0,0003 rate, market "Balcão", seller ITAU CV S/A). It is the LENDING chapter's own per-CONTRACT tape — the BTB family (`BTBLendingOpenPosition`/`BTBLoanBalance`/`BTBTrade`) is one chapter (balcão/OTC), so it is NOT the trades.db successor: the TradeInformationConsolidated content successor is `ConsolidatedTradesEquities` (2,705 rows/22 cols the same day — already the 1.0.0.9 BDI rescue). ~18,9 MB per day; the paged route 500s on it (export-only). `Renewals` (contract renewals) is the chapter's other table, unbuilt.
-  - **Where**: lending.db (the same domain) + the 🤝 Empréstimos tab (a per-trade table once BTBTrade lands).
-  - **What changes**: two more BDI-only sources (the same paged→export ladder), the trades/renewals tables, and the tab's own per-trade read.
-  - **Result**: the whole lending chapter local — position, contract, rate, trade, renewal.
+[1.0.0.12] TWO OF THE FIVE GRADUATED — the derivatives open-interest
+rescue (OpenPositionsEquities, columns-verified live; the legacy CSV
+stays primary, the flip waits for the endpoint to actually die — the
+same contract the trades family owns) and the lending chapter's
+completion (BTBTrade + Renewals in lending.db, both columns-verified,
+the 🤝 tab's per-trade and renewal tables). Both now live in the
+[CHANGELOG](CHANGELOG.md); the flip-if-legacy-dies decision follows
+the trades precedent (no roadmap item — the rescue IS the answer).
 
 - [ ] **The B3 indices and macro tables** `[dados]`
-  - **Status (1.0.0.9)**: 🔕 OPEN — the portal carries `INDEXES` (Evolução dos índices), `EconomicIndicators` (Indicadores econômicos), `HistoricalExchange` (taxas de câmbio — Resolução 120), `Previa`/`PreviaQuadrimestral` (carteiras teóricas), `SharesInvesVolum` (participação dos investidores) and `AverageChart` (médias diárias — volume em um ano).
+  - **Status (1.0.0.12 — LIVE-VERIFIED)**: 🔕 OPEN, with the live read recorded — the portal's composition tables are **EMPTY**: `Previa`, `PreviaQuadrimestral` (carteiras teóricas — the natural first pick, no current source) and `INDEXES` (Evolução dos índices) answer HTTP 200 with a VALID dict and ZERO columns/rows on every date probed (the portal serves the definitions but B3 hasn't populated them). The published-but-unclaimed: `EconomicIndicators` (440 rows/day — the RTD indicator vocabulary), `HistoricalExchange` (3 rows/day), `SharesInvesVolum` (5 rows/day — investor participation), `AverageChart` (13 monthly points).
   - **Where**: the families the repo already owns from OTHER sources (índices from cotahist, macro from SGS/Focus) — a consolidation decision, not a gap.
-  - **What changes**: per-table decisions — is the BDI read better than the current source (fresher, wider, one door)? `PreviaQuadrimestral` (índice composition per quadrimester) has NO current source at all — the natural first pick.
-  - **Result**: fewer forked sources where BDI already answers, plus the composition reads nobody serves today.
+  - **What changes**: the composition read (`PreviaQuadrimestral` — índice composition per quadrimester, NO current source at all) waits on B3 to actually publish the table; the others stay per-table decisions under the repo's own rule — no source without a consumer surface (índices read cotahist, macro reads SGS/Focus; `SharesInvesVolum` would need its own surface first).
+  - **Result**: fewer forked sources where BDI already answers, plus the composition reads nobody serves today — once the portal serves them.
 
 - [ ] **The equities/derivatives trades families (tick-by-tick and after)** `[dados]`
   - **Status (1.0.0.9)**: 🔕 OPEN — `ConsolidatedTradesEquities`/`ConsolidatedTradesRVAfter` (rescue-mapped this round) and `ConsolidatedTradesDerivatives`/`ConsolidatedTradesDerivativesAfter` exist; `TickByTickVariableIncome`/`TickByTickDerivatives` (negócio-a-negócio, D-0, 15-minute cadence) are the portal's own high-frequency tier.
@@ -294,15 +291,12 @@ daily universe without making the bulk sync walk every root."
   - **Result**: the targeted universe stays fast; the blind spot is
     NAMED, not silent.
 
-- [ ] **The ddm-focus snapshot aging disclosure** `[dados]`
-  - **Status (1.0.0.11)**: 🔕 OPEN — the last-good snapshot rides a
-    persistent challenge (the honest degraded verdict + the provenance
-    note), but the note does not yet carry the snapshot's own AGE. The
-    file's mtime is one line away from the note.
-  - **Where**: data_sources/ddm/_base/sync_base.py (the snapshot
-    fallback's note).
-  - **Result**: a snapshot from 3 days ago says "3 dias" in the sync
-    log, not just "snapshot".
+[1.0.0.12] THE SNAPSHOT AGING DISCLOSURE SHIPPED — the degraded
+fallback's note now carries the snapshot's own age + ref_date (the
+.meta.json sidecar the capture run writes; "capturado há N dias,
+ref_date dd/mm" — and the fallback re-writes NOTHING from the
+snapshot anymore, the honest poison row instead). The retired item
+left this file for the CHANGELOG.
 
 ### The SGS OData family (BCB Comunicado Nº 46.468)
 

@@ -245,8 +245,12 @@ def handle(msg: dict) -> dict | None:
     if not isinstance(method, str):
         return _err(msg_id, -32600, "Invalid Request")
 
-    # notifications (no id) never answer
-    if msg_id is None and method.startswith("notifications/"):
+    # [1.0.0.7] notifications never answer; [1.0.0.12] a REQUEST with
+    # no id doesn't either (claude's 1.0.0.12 P3 — the old rule only
+    # silenced notifications/*: an id-less request still got answered,
+    # and the spec's response for a message with no id is undefined —
+    # the honest answer for "no id" at every method is silence).
+    if msg_id is None:
         return None
 
     if method == "initialize":
@@ -284,7 +288,12 @@ def handle(msg: dict) -> dict | None:
             # SAME webui.validators rule, answered as the protocol's own
             # invalid-params code (a malformed symbol never reaches an
             # engine or a SQL string through this door either).
-            if _TICKER_RE.match(tk) is None:
+            # [1.0.0.12] FULLMATCH — Python's `$` matches before a
+            # trailing newline, so `"PETR4\n"` passed .match() while
+            # the REST door (pydantic's Rust regex) rejected it (claude's
+            # P3: the two doors disagreed on one symbol). fullmatch is
+            # the exact-boundary rule both doors now share.
+            if _TICKER_RE.fullmatch(tk) is None:
                 return _err(
                     msg_id, -32602,
                     f"Invalid params: ticker {tk!r} is not a B3 symbol "
@@ -344,7 +353,23 @@ def serve() -> None:
     JSON-RPC line (-32603, the spec's internal-error vocabulary)
     instead of killing the process: a strict client never sees a dead
     server mid-session and never sees a stray non-JSON line either.
+
+    [1.0.0.12] THE WINDOWS ENCODING — claude's 1.0.0.12 P1 (reproduced
+    under PYTHONIOENCODING=cp1252): Windows' default stdio encoding
+    for a piped process is the console code page (cp1252), and the
+    tool descriptions carry em-dashes the page cannot encode — a
+    tools/list answered INVALID UTF-8 (0x97), and a payload with
+    emoji would raise UnicodeEncodeError mid-line, killing the loop
+    OUTSIDE the try. The loop now reconfigures BOTH streams to UTF-8
+    before reading a single line (the MCP stdio contract IS UTF-8;
+    a reconfigure-less stream — a non-TextIO replacement — keeps
+    whatever the platform gave it, best-effort).
     """
+    for _stream in (sys.stdin, sys.stdout):
+        try:
+            _stream.reconfigure(encoding="utf-8")   # type: ignore[union-attr]
+        except Exception:
+            pass
     for line in sys.stdin:
         line = line.strip()
         if not line:

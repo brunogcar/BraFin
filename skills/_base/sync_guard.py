@@ -251,6 +251,17 @@ _SYNC_REGISTRY: dict[str, tuple[str, str, KwargsFn]] = {
     # the taxa. Same engine, same kwargs shape, same lending.db.
     "b3-api-lending-balance": ("data_sources.b3.api.sync_engine", "sync",
                      lambda cy, py, co, ti: {"table": "lending_balance", "force": True, "trace_id": ti}),
+    # [1.0.0.12] THE LENDING CHAPTER, COMPLETE — the third and fourth
+    # tables (both columns-verified live): BTBTrade (the chapter's own
+    # per-CONTRACT tape — 90.923 rows for 2026-12-16; the export-only
+    # route, the paged one 500s) and Renewals (the contract renewals —
+    # 35.650 rows for 2026-12-17). Same engine, same kwargs shape, same
+    # lending.db — the 🤝 Empréstimos tab's per-trade and renewal
+    # tables read them.
+    "b3-api-lending-trades": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "lending_trades", "force": True, "trace_id": ti}),
+    "b3-api-lending-renewals": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "lending_renewals", "force": True, "trace_id": ti}),
     # [1.0.0.6] INDEX + ISIN — index.db (the IBOV/SMLL constituents
     # the Painel's Top 10 cards and the BDRX seed read) and isin_index
     # .db (the CNPJ-resolution cache the bridge falls back to) sat in

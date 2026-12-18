@@ -63,10 +63,26 @@ ConsolidatedTradesRVAfter ("…pregão não regular", 8 cols). Both ride
 as a RESCUE: the legacy CSV flow stays the primary (it may work again
 — instruments' file came back once); only a failed token/CSV attempt
 falls to the BDI ladder, through the same _upsert_table (per-date
-append semantics preserved — the rows carry RptDt). derivatives
-(DerivativesOpenPosition — an OPEN-INTEREST file) has no content-match
-BDI successor yet (the portal's OpenPositionsEquities/Analytical-
-Framework2 family needs its own round — see docs/webui/ROADMAP.md).
+append semantics preserved — the rows carry RptDt).
+
+[1.0.0.12] THE DERIVATIVES RESCUE — OpenPositionsEquities ("Derivativos
+de bolsa > Posições em aberto") is the DerivativesOpenPosition
+successor, columns-verified live 2026-12-18 (the legacy 17-col family:
+same columns minus RptDt plus LockedQty/UnlockedQty; SgmtNm vocabulary
+identical — EQUITY CALL/PUT/FORWARD · FINANCIAL · AGRIBUSINESS). The
+same rescue contract as trades: the legacy CSV stays primary; a failed
+token/CSV attempt falls to the BDI ladder. The BDI table carries NO
+RptDt — the ladder's winning date is INJECTED (bdi_inject_rptdt) so
+the per-date append delete and the readers' one-snapshot contract keep
+working. The chapter's OPEN-INTEREST flip (BDI primary) waits for the
+legacy endpoint to actually die, exactly as instruments did.
+
+[1.0.0.12] THE LENDING CHAPTER, COMPLETE — BTBTrade (the per-contract
+tape; 90.923 rows verified live for 2026-12-16) and Renewals (the
+contract renewals; 35.650 rows for 2026-12-17) join lending.db as
+bdi_only sources. Both verified columns live (15 cols each; no
+session-date column of their own — the injected RptDt unifies the
+per-date convention across the chapter's four tables).
 
 Tables:
   InstrumentsConsolidated          → instruments (52 cols, ~169K rows) [RETIRED]
@@ -149,6 +165,24 @@ B3_TABLES = {
     },
     "derivatives": {
         "api_name":   "DerivativesOpenPosition",
+        # [1.0.0.12] THE BDI RESCUE — OpenPositionsEquities is the
+        # columns-verified successor (live 2026-12-18: the legacy file
+        # answers RptDt;TckrSymb;ISIN;Asst;XprtnCd;SgmtNm;OpnIntrst;
+        # VartnOpnIntrst;DstrbtnId;CvrdQty;TtlBlckdPos;UcvrdQty;TtlPos;
+        # BrrwrQty;LndrQty;CurQty;FwdPric — 17 cols; the BDI table
+        # answers the SAME family, 18 cols: RptDt out (the request's
+        # own date — bdi_inject_rptdt owns it), LockedQty/UnlockedQty
+        # in; SgmtNm identical: EQUITY CALL 20.304 · EQUITY PUT 19.573
+        # · EQUITY FORWARD 371 · FINANCIAL 1.025 · AGRIBUSINESS 711
+        # rows on 2026-12-17; 41.984 rows the same day). The legacy CSV
+        # stays PRIMARY (it still serves — the user's own check);
+        # only a failed token/CSV attempt falls to the BDI ladder, the
+        # same rescue trades/after_hours own.
+        "bdi_table":  "OpenPositionsEquities",
+        "bdi_inject_rptdt": True,   # the BDI table carries no RptDt —
+                                    # the ladder's winning date rides
+                                    # the rows (the per-date delete key
+                                    # + the one-snapshot reads need it)
         "db_file":    "derivatives.db",
         "table":      "derivatives",
         "pk":         None,
@@ -199,6 +233,45 @@ B3_TABLES = {
         "table":      "loan_balances",
         "pk":         None,
         "description": "Securities lending registered loans (BDI — Empréstimos de ativos): contracts, values and rates per ticker/day",
+        "indexes":    ["TckrSymb", "RptDt"],
+    },
+    # [1.0.0.12] THE LENDING CHAPTER, COMPLETE — the third and fourth
+    # tables, both columns-verified live 2026-12-18:
+    #   BTBTrade — the chapter's own per-CONTRACT tape (15 cols:
+    #   TckrSymb · Quantity · Rate · TradeId · MarketBTB · EntryDate ·
+    #   EntryTime · EntrySeller · EntrySellerNm · EntryBuyer ·
+    #   EntryBuyerNm · UpdateAction · TradeSessionId · Seller · Buyer —
+    #   the 1.0.0.10 live verification: 90.923 rows for 2026-12-16; the
+    #   paged route 500s on it and the export route answers it — today
+    #   the export 500s too (the portal's own instability; the ladder
+    #   fails honestly and the next sync retries). NO session-date
+    #   column → bdi_inject_rptdt rides the ladder's winning date.
+    #   Renewals — the contract RENEWALS table (15 cols: DtRef ·
+    #   TckrSymb · AssetObjectISIN · BTBContractQuantity ·
+    #   BTBContractFinancialValue · RemunerationRatePercent ·
+    #   TradeNumber · MarketType · RenewalType · LenderParticipantCode/
+    #   Name · BorrowerParticipantCode/Name · Borrower · Lender —
+    #   live-verified 2026-12-18: 35.650 rows for 2026-12-17; DtRef
+    #   stays its own column, the injected RptDt unifies the per-date
+    #   convention across lending.db).
+    "lending_trades": {
+        "bdi_table":  "BTBTrade",
+        "bdi_only":   True,
+        "bdi_inject_rptdt": True,
+        "db_file":    "lending.db",
+        "table":      "lending_trades",
+        "pk":         None,
+        "description": "Securities lending per-trade tape (BDI — Empréstimos de ativos): each contract of the session, rates and counterparties",
+        "indexes":    ["TckrSymb", "RptDt"],
+    },
+    "lending_renewals": {
+        "bdi_table":  "Renewals",
+        "bdi_only":   True,
+        "bdi_inject_rptdt": True,
+        "db_file":    "lending.db",
+        "table":      "lending_renewals",
+        "pk":         None,
+        "description": "Securities lending contract renewals (BDI — Empréstimos de ativos): renewed contracts, quantities, values and counterparties",
         "indexes":    ["TckrSymb", "RptDt"],
     },
 }

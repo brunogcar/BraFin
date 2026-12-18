@@ -84,14 +84,21 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state",
 
 
 def _check_b3_dividends_freshness() -> str:
-    """[1.0.0.11] THE MARKER-STATUS AWARENESS (the combined review's P1):
-    the dividends bulk run writes the __bulk_run__ marker row — a fully-
-    OK run stamps its moment (fresh), a PARTIAL/ERROR run writes the
-    same row with an EMPTY synced_at (the honest poison: the newest
-    row reads "" so the source reads stale and the next sync retries
-    the roots that did not land). The probe reads the LAST row: when it
-    is the marker, the marker's own status decides — the empty stamp
-    answers "" even though the row exists."""
+    """[1.0.0.11 → 1.0.0.12] THE MARKER-STATUS AWARENESS (the combined
+    review's P1 + deepseek's 1.0.0.12 MEDIUM): the dividends bulk run
+    writes the __bulk_run__ marker row — a fully-OK run stamps its
+    moment (fresh), a PARTIAL/ERROR run writes the same row with an
+    EMPTY synced_at (the honest poison: the source reads stale and
+    the next sync retries the roots that did not land).
+    [1.0.0.12] the probe now finds the NEWEST __bulk_run__ row
+    EXPLICITLY — the old read took the LAST row whatever it was, so a
+    per-company sync (PETR4 — a row with a timestamp) AFTER a failed
+    bulk run made the LAST row read fresh: the source read FRESH for
+    24h while most roots never landed (deepseek's exact finding,
+    pinned by a regression). The marker row is the source-level
+    verdict whenever one exists at all; a marker-less DB (the
+    pre-1.0.0.11 legacy shape: only per-company rows) keeps the last
+    row's own stamp — the honest legacy fallback."""
     from data_sources.b3.dividends.catalog import db_path as b3_div_path
     p = b3_div_path()
     if not p.exists():
@@ -100,16 +107,25 @@ def _check_b3_dividends_freshness() -> str:
         conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         try:
+            # the NEWEST marker row decides, whenever one exists at
+            # all (the marker IS the source-level verdict — the bulk
+            # pass's own honesty gate).
             row = conn.execute(
-                "SELECT ticker, synced_at FROM sync_state"
+                "SELECT synced_at FROM sync_state"
+                " WHERE ticker = '__bulk_run__'"
                 " ORDER BY rowid DESC LIMIT 1"
             ).fetchone()
-            if row and str(row["ticker"] or "") == "__bulk_run__":
-                # the marker row — its own status is the source's
-                # freshness (ok: the run's moment; failed: empty).
+            if row is not None:
                 return str(row["synced_at"] or "")
-            if row and row["synced_at"]:
-                return str(row["synced_at"])
+            # no marker yet (the legacy shape) — the newest row's own
+            # stamp answers (a per-company-only DB keeps the old
+            # behavior).
+            row2 = conn.execute(
+                "SELECT synced_at FROM sync_state"
+                " ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            if row2 and row2["synced_at"]:
+                return str(row2["synced_at"])
         except sqlite3.OperationalError:
             pass
         finally:
@@ -236,7 +252,15 @@ def get_freshness() -> dict[str, str]:
                             # table (BTBLoanBalance) — the freshness row
                             # for the b3-api-lending-balance source.
                             ("lending_balance",
-                             "b3-api-lending-balance")):
+                             "b3-api-lending-balance"),
+                            # [1.0.0.12] the lending chapter, complete:
+                            # BTBTrade (the per-trade tape) + Renewals —
+                            # the same lending.db, each its own
+                            # (database, table_name) freshness key.
+                            ("lending_trades",
+                             "b3-api-lending-trades"),
+                            ("lending_renewals",
+                             "b3-api-lending-renewals")):
             try:
                 result[_key] = _check_db_freshness(
                     _b3_api_db(_tbl), table_name=_tbl)
@@ -248,7 +272,9 @@ def get_freshness() -> dict[str, str]:
                      "b3-api-instruments-derivatives",
                      "b3-api-instrument-registration",
                      "b3-api-lending",
-                     "b3-api-lending-balance"):
+                     "b3-api-lending-balance",
+                     "b3-api-lending-trades",
+                     "b3-api-lending-renewals"):
             result.setdefault(_key, "")
 
     # b3-index — the IBOV/SMLL constituents db (the Painel's Top 10

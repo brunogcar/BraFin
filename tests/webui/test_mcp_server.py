@@ -147,9 +147,14 @@ def test_a_malformed_ticker_answers_32602_at_the_boundary():
     """[1.0.0.7] THE BOUNDARY TWIN — the REST door answers 422 for a
     malformed symbol before any engine sees it; the MCP door answers
     the protocol's own invalid-params for the same input (openai's P2:
-    the two doors share the builders AND the input contract now)."""
+    the two doors share the builders AND the input contract now).
+    [1.0.0.12] FULLMATCH — Python's `$` matches before a trailing
+    newline, so "PETR4\\n" passed the old .match() while the REST
+    door (pydantic's Rust regex) rejected it (claude's P3: the two
+    doors disagreed on one symbol); fullmatch is the exact-boundary
+    rule both doors share."""
     for bad in ("XXXX", "petr", "PETR4;", "A very long ticker string",
-                "PETR11T?"):
+                "PETR11T?", "PETR4\n", "PETR4 "):
         resp = mcps.handle({"jsonrpc": "2.0", "id": 11, "method": "tools/call",
                             "params": {"name": "quote",
                                        "arguments": {"ticker": bad}}})
@@ -161,6 +166,52 @@ def test_a_malformed_ticker_answers_32602_at_the_boundary():
                             "params": {"name": tool,
                                        "arguments": {"ticker": "garbage"}}})
         assert resp["error"]["code"] == -32602, tool
+
+
+def test_a_request_without_an_id_is_silenced_like_a_notification():
+    """[1.0.0.12] claude's P3 — the old rule only silenced
+    notifications/*: an id-less REQUEST still got answered, and the
+    spec's response for a message with no id is undefined. The honest
+    answer for "no id" at every method is silence."""
+    assert mcps.handle({"jsonrpc": "2.0",
+                        "method": "initialize"}) is None
+    assert mcps.handle({"jsonrpc": "2.0",
+                        "method": "tools/list"}) is None
+    assert mcps.handle({"jsonrpc": "2.0", "method": "ping"}) is None
+
+
+def test_the_stdio_loop_reconfigures_both_streams_to_utf8(monkeypatch):
+    """[1.0.0.12] claude's P1 (reproduced under PYTHONIOENCODING=cp1252):
+    Windows' default stdio encoding for a piped process is the console
+    code page, and the tool descriptions carry em-dashes the page
+    cannot encode — tools/list answered INVALID UTF-8 (0x97) and a
+    payload with emoji would raise UnicodeEncodeError mid-line, OUTSIDE
+    the try. serve() reconfigures BOTH streams to UTF-8 before the
+    first line; a stream that cannot reconfigure (a non-TextIO
+    replacement) keeps whatever the platform gave it, best-effort."""
+    import io
+
+    calls: list[tuple[str, str]] = []
+
+    class _FakeStream(io.TextIOBase):
+        def reconfigure(self, **kw):
+            calls.append((self._name, str(kw.get("encoding"))))
+
+        def readline(self, *_a):
+            return ""
+
+        def write(self, *_a):
+            return 0
+
+        def flush(self):
+            pass
+
+    _in = _FakeStream(); _in._name = "stdin"
+    _out = _FakeStream(); _out._name = "stdout"
+    monkeypatch.setattr(mcps.sys, "stdin", _in, raising=False)
+    monkeypatch.setattr(mcps.sys, "stdout", _out, raising=False)
+    mcps.serve()
+    assert calls == [("stdin", "utf-8"), ("stdout", "utf-8")]
 
 
 def test_an_unknown_tool_answers_32602():

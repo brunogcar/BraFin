@@ -3017,7 +3017,7 @@ class HomeService:
             # user's ask: "DPA anunciados · por data com → change to
             # data ex"): the ex-date column + the ex-first sort; the
             # due column keeps the ACTIONABLE date (com/paga)
-            "subtitle": "DPA anunciados · próximas datas ex primeiro",
+            "subtitle": "DPA anunciados · próximas datas ex",
             "href": "/webui/carteira",
             # [v2.2.2.4-fix1] the user's asks: "DATA" renames to
             # "DATA PAG." and the cell reads the DATE ALONE (never
@@ -3396,8 +3396,7 @@ class HomeService:
         """
         card: dict[str, Any] = {
             "key": "prov_last", "title": "💰 Últimos proventos",
-            "subtitle": "Pagos nos últimos 30 dias · por data ex · "
-                        "mais recentes primeiro",
+            "subtitle": "Pagos nos últimos 30 dias · por data ex",
             "href": "/webui/carteira",
             # [v2.2.2.3] U5 — the DATA EX column (the user's ask: the
             # recent credits read WHEN the paper went ex alongside the
@@ -5248,7 +5247,16 @@ class HomeService:
     #    after each read — the next build diffs against it).
 
     @staticmethod
-    def _digest(snap: dict | None) -> dict[str, Any]:
+    def _digest(snap: dict | None,
+                stamp_visit: bool = True) -> dict[str, Any]:
+        """[1.0.0.12] THE READ-ONLY DIGEST OPTION (claude's 1.0.0.12 P2:
+        GET /api/v1/painel used to STAMP painel.last_visit on every
+        read — a poller or a cross-site <img> advanced the stamp and
+        the user's next browser visit answered an empty "since last
+        visit" digest). The browser page keeps the stamping read
+        (stamp_visit=True — the "what changed since MY last look"
+        contract); the PUBLIC API reads with stamp_visit=False (a
+        machine read is an observation, never a visit)."""
         from webui.services.settings import settings_service
 
         # [1.0.0.3] THE STAMP RIDES BRASÍLIA TOO (the review's P2): the
@@ -5632,17 +5640,26 @@ class HomeService:
             out["degraded_book"] = True
         if first:
             out["first"] = True
-        try:
-            settings_service().update(
-                {"painel.last_visit": now_iso})
-        except Exception:
-            pass
+        # [1.0.0.12] THE VISIT STAMP — only a VISITOR'S read advances
+        # it (the browser page); the public API's read-only digest
+        # (stamp_visit=False) leaves the stamp alone so the user's own
+        # next visit still sees what changed since THEIR last look.
+        if stamp_visit:
+            try:
+                settings_service().update(
+                    {"painel.last_visit": now_iso})
+            except Exception:
+                pass
         return out
 
-    def overview(self) -> dict[str, Any]:
+    def overview(self, stamp_visit: bool = True) -> dict[str, Any]:
         """One call, one screen: THE GRID — every widget on one flat
         layout (macro KPIs + ticker cards + ranking cards + alert
         cards), placed by ``painel.layout``.
+
+        [1.0.0.12] stamp_visit=False reads the digest WITHOUT the
+        painel.last_visit write (the public API's read-only ask — a
+        machine read never pretends to be the user's visit).
 
         [v1.19 fix 1] Memoized for home.cache_seconds (the v1.20 setting;
         60s default) under a lock (single-flight): concurrent loads
@@ -5675,7 +5692,8 @@ class HomeService:
                 # the miss path)
                 try:
                     fresh = dict(self._cache)
-                    fresh["digest"] = self._digest(_market_snapshot())
+                    fresh["digest"] = self._digest(
+                        _market_snapshot(), stamp_visit=stamp_visit)
                     return fresh
                 except Exception:
                     return self._cache
@@ -5685,11 +5703,13 @@ class HomeService:
             self._cache_settings = current
             # [v2.1.13] the what-changed digest is computed OUTSIDE the
             # memo: fresh per REQUEST (the "since" is the previous
-            # visit's stamp — THIS request's read rewrites it, so the
-            # next diff is vs now); the rest of the payload stays cached.
+            # visit's stamp — a VISITING request's read rewrites it, so
+            # the next diff is vs now; the public API's read-only ask
+            # leaves it); the rest of the payload stays cached.
             try:
                 fresh = dict(payload)
-                fresh["digest"] = self._digest(_market_snapshot())
+                fresh["digest"] = self._digest(
+                    _market_snapshot(), stamp_visit=stamp_visit)
                 return fresh
             except Exception:
                 return payload

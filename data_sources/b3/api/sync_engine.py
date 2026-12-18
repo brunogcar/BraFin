@@ -389,6 +389,31 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
     }
 
 
+def _bdi_inject_rptdt(table: str, columns: list[str],
+                      rows: list[list[str]],
+                      actual: str) -> tuple[list[str], list[list[str]]]:
+    """[1.0.0.12] THE RptDt INJECTION — the BDI tables whose legacy
+    family keyed by RptDt (derivatives → OpenPositionsEquities; the
+    lending chapter's BTBTrade/Renewals) carry NO session-date column
+    of their own: the portal answers the rows for a REQUESTED date and
+    the date lives in the request, not the payload. The per-date
+    append delete (``DELETE … WHERE RptDt LIKE ?``) and the readers'
+    one-snapshot contract (``max(RptDt)`` + the equality filter) both
+    need the column — the ladder's WINNING date (the day whose payload
+    actually landed) rides every row as a prepended RptDt column.
+    Tables whose BDI answers already carry RptDt (trades family) or
+    whose own date column serves the reads pass through untouched."""
+    entry = B3_TABLES.get(table) or {}
+    if (not entry.get("bdi_inject_rptdt")
+            or "RptDt" in columns):
+        return columns, rows
+    _progress(f"[b3_sync] BDI {entry.get('bdi_table') or table}: "
+              f"coluna RptDt injetada (data de {actual} — a tabela "
+              f"BDI não carrega a sessão própria)")
+    return (["RptDt"] + list(columns),
+            [[actual] + list(r) for r in rows])
+
+
 def _instruments_rescue(conn: sqlite3.Connection, date_str: str,
                          user_specified: bool = False) -> dict | None:
     """[1.0.0.7] THE INSTRUMENTS' OWN EXITS — the legacy
@@ -486,6 +511,9 @@ def _bdi_only_sync(conn: sqlite3.Connection, table: str, date_str: str,
                 "error": ("O portal BDI não respondeu linhas para "
                           f"{date_str} (paged nem export).")}
     actual, columns, rows = got
+    # [1.0.0.12] the no-own-date BDI tables (BTBTrade/Renewals) ride
+    # the injected RptDt — the ladder's winning date.
+    columns, rows = _bdi_inject_rptdt(table, columns, rows, actual)
     _progress(f"[b3_sync] BDI {bdi_name}: {len(rows):,} rows, "
               f"{len(columns)} columns (data de {actual})")
     return _upsert_table(conn, table, columns, rows, actual)
@@ -493,20 +521,21 @@ def _bdi_only_sync(conn: sqlite3.Connection, table: str, date_str: str,
 
 def _bdi_fallback_sync(conn: sqlite3.Connection, table: str,
                        date_str: str, user_specified: bool) -> dict | None:
-    """[1.0.0.9] THE CSV TABLES' BDI RESCUE — when the legacy 2-step
-    CSV flow fails for a table that HAS a bdi_table successor in
-    B3_TABLES (trades → ConsolidatedTradesEquities, after_hours →
-    ConsolidatedTradesRVAfter — live-verified 2026-12-17: the token
-    still issues but the download answers 401 for a bare client), the
-    same paged→export ladder the BDI-only tables ride serves the day's
-    rows, landed through the SAME _upsert_table (the per-date append
-    and its RptDt-keyed delete preserved — the BDI rows carry RptDt).
+    """[1.0.0.9 → 1.0.0.12] THE CSV TABLES' BDI RESCUE — when the legacy
+    2-step CSV flow fails for a table that HAS a bdi_table successor
+    in B3_TABLES (trades → ConsolidatedTradesEquities, after_hours →
+    ConsolidatedTradesRVAfter, derivatives → OpenPositionsEquities — the
+    401 refusal verified live; derivatives' successor columns-verified
+    live 2026-12-18, the same rescue contract the trades family owns),
+    the same paged→export ladder the BDI-only tables ride serves the
+    day's rows, landed through the SAME _upsert_table (the per-date
+    append and its RptDt-keyed delete preserved — the BDI rows carry
+    RptDt or, for the no-own-date tables, the ladder's injected one).
 
     The CSV flow stays PRIMARY (it may come back — instruments' file
     did once); this only fires on a failed token/CSV attempt. Returns
-    None when the table has no bdi successor (derivatives — the open-
-    interest file has no content match yet) or the ladder found nothing
-    (the caller's own failure answer rides).
+    None when the table has no bdi successor or the ladder found
+    nothing (the caller's own failure answer rides).
     """
     entry = B3_TABLES.get(table) or {}
     bdi_name = entry.get("bdi_table")
@@ -525,6 +554,10 @@ def _bdi_fallback_sync(conn: sqlite3.Connection, table: str,
     if got is None:
         return None
     actual, columns, rows = got
+    # [1.0.0.12] the no-own-date BDI tables (derivatives →
+    # OpenPositionsEquities) ride the injected RptDt — the per-date
+    # delete and the one-snapshot reads keep their contract.
+    columns, rows = _bdi_inject_rptdt(table, columns, rows, actual)
     _progress(f"[b3_sync] BDI {bdi_name} (resgate do CSV): {len(rows):,} "
               f"rows, {len(columns)} columns (data de {actual})")
     return _upsert_table(conn, table, columns, rows, actual)

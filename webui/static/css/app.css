@@ -2522,7 +2522,16 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 }
 
 /* ── Sync page ── */
-.page-sync h1 { font-size: 24px; margin-bottom: var(--space-5); }
+/* [1.0.0.12] THE SURFACED HEADER — the h1 rides the .macro-header box
+ * chrome (the user's ask: "Fontes de dados - add background as
+ * header"); the page-sync rule below keeps only the font sizing. */
+.page-sync .sync-header { margin-bottom: var(--space-4); }
+.page-sync .sync-header h1 { font-size: 24px; margin-bottom: 0; }
+/* [1.0.0.12] THE TABS' OWN AIR (the user's ask: "make a space between
+ * 📋 Fontes 🩺 Diagnóstico and the table") — the chip row carries its
+ * own bottom margin so the tabs and the content beneath never touch
+ * (the same rule #home-manage-subsecs owns in the settings panel). */
+#sync-page-subsecs { margin-bottom: var(--space-4); }
 .sync-log-section { margin-top: var(--space-5); }
 .sync-log-section h3 { font-size: 14px; margin-bottom: var(--space-2); }
 .sync-log {

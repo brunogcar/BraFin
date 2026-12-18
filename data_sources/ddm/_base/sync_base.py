@@ -42,6 +42,7 @@ with _now().
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -88,18 +89,39 @@ _CHALLENGE_MARKERS = (
 
 
 def classify_html(html: str) -> str:
-    """[1.0.0.11] Classify a fetched page: "challenge" when the HTML
-    carries WAF/CDN interstitial markers, "" otherwise (a real page —
-    layout-change or healthy alike; the caller's own zero-parse decides
-    what that means). Case-insensitive scan of the first ~8KB (the
-    interstitials are small pages; the real 260KB focus page never
-    matches the markers)."""
+    """[1.0.0.11 → 1.0.0.12] Classify a fetched page:
+    "challenge" — the HTML carries WAF/CDN interstitial markers;
+    "binary"    — the body is NOT text at all (undecoded compression:
+                  a 200 answer whose "html" is raw compressed bytes —
+                  the ddm-focus outage's exact shape: Accept-Encoding
+                  advertised a codec the process couldn't decode, the
+                  CDN answered with it, httpx passed the bytes through
+                  undecoded and the parser answered 0 rows);
+    ""          — a real page (layout-change or healthy alike; the
+                  caller's own zero-parse decides what that means).
+
+    Case-insensitive marker scan of the first ~8KB (the interstitials
+    are small pages; the real 260KB focus page never matches the
+    markers). The binary verdict reads the first 512 chars: HTML from
+    any of our sources is ASCII-leaning text — when control characters
+    (outside tab/CR/LF and the U+FFFD replacement) dominate, the body
+    is compressed/binary garbage, never a layout change."""
     if not html:
         return ""
     head = html[:8192].lower()
     for m in _CHALLENGE_MARKERS:
         if m in head:
             return "challenge"
+    # [1.0.0.12] the binary/undecoded fingerprint — checked after the
+    # challenge markers (a compressed challenge body still answers
+    # "challenge"; the binary verdict owns what the markers miss).
+    probe = html[:512]
+    if probe:
+        bad = sum(1 for ch in probe
+                  if (ord(ch) < 32 and ch not in "\t\n\r")
+                  or ch == "\ufffd")
+        if bad / len(probe) > 0.10:
+            return "binary"
     return ""
 
 
@@ -125,9 +147,23 @@ def _snapshot_path(slug: str) -> Path:
     return _snapshot_dir() / f"{slug}.html"
 
 
-def _save_snapshot(slug: str, html: str) -> None:
-    """[1.0.0.11] Persist the last-good HTML for a source (atomic —
-    best-effort: a failure never breaks the sync that owns it)."""
+def _snapshot_meta_path(slug: str) -> Path:
+    """[1.0.0.12] The snapshot's own sidecar — <slug>.meta.json beside
+    the HTML, carrying the ref_date the CAPTURING sync computed (focus:
+    the bulletin's capture day; fluxo: the page's own date) and the
+    capture moment. The degraded fallback reads it so the honest note
+    can name the snapshot's own age and date (the roadmap's aging
+    disclosure) instead of re-stamping old data as today's."""
+    return _snapshot_dir() / f"{slug}.meta.json"
+
+
+def _save_snapshot(slug: str, html: str, ref_date: str = "") -> None:
+    """[1.0.0.11 → 1.0.0.12] Persist the last-good HTML for a source
+    (atomic — best-effort: a failure never breaks the sync that owns
+    it). [1.0.0.12] the meta sidecar rides along: {"ref_date": the
+    capturing sync's own last_date, "captured_at": now} — the degraded
+    fallback's honest provenance (a snapshot from N days ago is named
+    as such; the old data never wears today's date)."""
     try:
         from core.atomic_write import atomic_write
         atomic_write(_snapshot_path(slug), html)
@@ -136,13 +172,55 @@ def _save_snapshot(slug: str, html: str) -> None:
             _snapshot_path(slug).write_text(html, encoding="utf-8")
         except Exception:
             pass
+    try:
+        meta = {"ref_date": str(ref_date or ""),
+                "captured_at": datetime.now(timezone.utc).isoformat()}
+        _snapshot_meta_path(slug).write_text(
+            json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
 
 
-def _load_snapshot(slug: str) -> str:
+def _load_snapshot(slug: str) -> tuple[str, dict]:
+    """[1.0.0.12] The snapshot pair — (html, meta). The meta is {}
+    for a snapshot that predates the sidecar (the 1.0.0.11 shape: only
+    the HTML exists); callers treat "" ref_dates honestly."""
     try:
         p = _snapshot_path(slug)
-        return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+        html = (p.read_text(encoding="utf-8", errors="replace")
+                if p.exists() else "")
     except Exception:
+        html = ""
+    meta: dict = {}
+    if html:
+        try:
+            mp = _snapshot_meta_path(slug)
+            if mp.exists():
+                loaded = json.loads(mp.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    meta = loaded
+        except Exception:
+            meta = {}
+    return html, meta
+
+
+def _snapshot_age_note(meta: dict) -> str:
+    """[1.0.0.12] The snapshot's own age, in days — the honest note's
+    own line (the roadmap's "ddm-focus snapshot aging disclosure": a
+    3-day-old snapshot says '3 dias', not just 'snapshot')."""
+    cap = str(meta.get("captured_at") or "")
+    if not cap:
+        return ""
+    try:
+        then = datetime.fromisoformat(cap.replace("Z", "+00:00"))
+        days = int((datetime.now(timezone.utc) - then).total_seconds()
+                   // 86400)
+        if days <= 0:
+            return "capturado hoje"
+        if days == 1:
+            return "capturado há 1 dia"
+        return f"capturado há {days} dias"
+    except (ValueError, TypeError):
         return ""
 
 
@@ -349,9 +427,8 @@ class BaseDDMSyncEngine:
 
         html = page.get("html", "")
         observations = parse_fn(html)
-        page_degraded_note = ""
 
-        # [1.0.0.10 → 1.0.0.11] THE ZERO-OBSERVATION LADDER — the user's
+        # [1.0.0.10 → 1.0.0.12] THE ZERO-OBSERVATION LADDER — the user's
         # fresh-install report (THREE fetches inside ~6s, all answering
         # the WAF challenge page) exposed both halves of the old retry:
         # (a) the flat 2s double-retry was ONE episode from the WAF's
@@ -361,26 +438,46 @@ class BaseDDMSyncEngine:
         # PARTIAL verdict — "do not make zero parsed observations the
         # sole challenge detector"). The ladder now:
         #   1. CLASSIFY the HTML — challenge markers (cloudfront,
-        #      captcha, "Attention Required"…) vs a real page;
+        #      captcha, "Attention Required"…) vs a real page vs
+        #      BINARY (undecoded compression — the ddm-focus outage's
+        #      shape: a 200 whose body is raw compressed bytes);
         #   2. a CHALLENGE retries with a bounded BACKOFF that spans
         #      the WAF's own clearance window — 5s → 15s → 45s, max 3
         #      attempts (the user's paste: 20s later the same machine
         #      got the real page);
         #   3. a real-page zero-parse keeps the QUICK retry (2s × 2 —
         #      a transient empty or a cache pin, not a challenge);
-        #   4. still zero + a LAST-GOOD SNAPSHOT → sync FROM the
-        #      snapshot with the honest "degraded (challenge — dados
-        #      do último snapshot bom)" verdict (never a hard failure
-        #      over a WAF episode; the user's old install keeps its
-        #      data precisely because its db was seeded when the WAF
-        #      was quiet);
-        #   5. still zero with NO snapshot → the honest error, now with
+        #   4. [1.0.0.12] a BINARY body does NOT retry — the same
+        #      headers would earn the same bytes; it skips to the
+        #      honest error naming the compression (the fetch's own
+        #      content-encoding disclosure rides the message);
+        #   5. still zero + a LAST-GOOD SNAPSHOT → the honest DEGRADED
+        #      verdict: NOTHING is re-written from the snapshot (the
+        #      data landed when the snapshot was CAPTURED — re-writing
+        #      it now would fabricate today's ref_date for old data,
+        #      the 1.0.0.12 review's exact finding), the sync_state
+        #      row carries an EMPTY synced_at (the dividends marker
+        #      pattern — the source reads STALE and the next pass
+        #      retries the live page), and the note names the
+        #      snapshot's own age (the roadmap's aging disclosure);
+        #   6. still zero with NO snapshot → the honest error, now with
         #      the page's own TITLE + first 200 chars + the negotiated
-        #      HTTP version logged, so the next failure on the user's
-        #      machine says exactly WHAT came back.
+        #      HTTP version + the content-encoding logged, so the next
+        #      failure on the user's machine says exactly WHAT came
+        #      back.
         if not observations:
             kind = classify_html(html)
-            if kind == "challenge":
+            if kind == "binary":
+                # [1.0.0.12] the undecoded-compression fast exit — no
+                # retry ladder (the same request shape earns the same
+                # bytes); the honest error below names it.
+                cls._progress(
+                    "[ddm] corpo binário/comprimido não decodificável "
+                    f"({len(html or '')} chars, encoding="
+                    f"{page.get('content_encoding', '?')}) — sem "
+                    "retry (o mesmo pedido responderia os mesmos "
+                    "bytes)")
+            elif kind == "challenge":
                 for attempt, backoff in enumerate((5.0, 15.0, 45.0), 1):
                     try:
                         import time as _t
@@ -397,6 +494,8 @@ class BaseDDMSyncEngine:
                     observations = parse_fn(html)
                     if observations:
                         break
+                    if classify_html(html) == "binary":
+                        break                # the compression exit owns it
             else:
                 for attempt in (1, 2):
                     try:
@@ -414,28 +513,75 @@ class BaseDDMSyncEngine:
                     observations = parse_fn(html)
                     if observations:
                         break
-            # [1.0.0.11] THE SNAPSHOT FALLBACK — a still-zero challenge
-            # with a LAST-GOOD HTML on disk syncs from it (the honest
-            # degraded verdict; the fresh-install empty db has no
-            # snapshot — the honest error stands there, as it must).
+
+            # [1.0.0.11 → 1.0.0.12] THE SNAPSHOT FALLBACK — a
+            # still-zero CHALLENGE with a LAST-GOOD HTML on disk
+            # answers the honest DEGRADED verdict. The 1.0.0.11 shape
+            # re-parsed the snapshot and WROTE its rows with the
+            # CURRENT moment's ref_date — old market expectations
+            # wearing today's date (the 1.0.0.12 review's P2: "the
+            # application can represent old market expectations as
+            # today's observations and consider the source freshly
+            # synchronized" — both halves were true: the fabricated
+            # ref_date AND the fresh sync_state). The new contract:
+            #   - the observations ALREADY sit in the DB (the capture
+            #     run wrote them — the snapshot is that run's own
+            #     HTML); nothing is re-written;
+            #   - the sync_state row carries an EMPTY synced_at (the
+            #     source reads STALE — the next pass retries the live
+            #     page; a poller can never pin the source on a WAF
+            #     episode);
+            #   - the result carries the honest degraded note WITH the
+            #     snapshot's own age + ref_date, and rows=0 (the count
+            #     THIS run landed — the truth).
             if (not observations and slug
                     and classify_html(html) == "challenge"):
-                snap = _load_snapshot(slug)
+                snap, snap_meta = _load_snapshot(slug)
                 if snap:
                     snap_obs = parse_fn(snap)
                     if snap_obs:
-                        observations = snap_obs
-                        html = snap
-                        page_degraded_note = (
-                            "desafio WAF persistente — dados do "
-                            "último snapshot bom (a página viva "
-                            "respondeu o challenge em todas as "
-                            "tentativas; o snapshot é a última "
-                            "resposta real parseada)")
+                        age_note = _snapshot_age_note(snap_meta)
+                        age_disp = age_note or "idade indisponível"
+                        snap_ref = str(snap_meta.get("ref_date") or "")
+                        note = ("desafio WAF persistente — nada "
+                                "re-gravado: os dados em tela são os do "
+                                "último snapshot bom ("
+                                + (age_note or "idade indisponível")
+                                + (f", ref_date {snap_ref}" if snap_ref
+                                   else "")
+                                + "; a fonte segue desatualizada até a "
+                                "página viva responder)")
                         cls._progress(
-                            f"[ddm] desafio WAF persistente — "
-                            f"sincronizando do snapshot "
-                            f"({len(snap_obs)} observações)")
+                            f"[ddm] desafio WAF persistente — o "
+                            f"snapshot responde ({len(snap_obs)} "
+                            f"observações, {age_disp}); NADA "
+                            f"re-gravado, o sync_state carimba vazio "
+                            f"(fonte segue desatualizada)")
+                        # the honest poison row: the source reads stale
+                        # (an EMPTY synced_at — the dividends marker
+                        # pattern) until the live page answers again.
+                        try:
+                            conn = connect_fn(read_only=False)
+                            try:
+                                ensure_schema_fn(conn)
+                                cls._record_sync_state(
+                                    conn, slug, snap_ref,
+                                    len(snap_obs), "")
+                                conn.commit()
+                            finally:
+                                conn.close()
+                        except Exception:
+                            pass
+                        return {
+                            "status": "ok",
+                            "rows": 0,
+                            "synced_at": "",
+                            "note": note,
+                            "degraded": True,
+                            "snapshot": True,
+                            "snapshot_ref_date": snap_ref,
+                            "snapshot_rows": len(snap_obs),
+                        }
 
         # [1.0.0.8] THE ZERO-OBSERVATION HONESTY — the user's fresh-
         # install report ("focus.db … tabela principal vazia"): a page
@@ -448,13 +594,36 @@ class BaseDDMSyncEngine:
         # [1.0.0.11] the error now carries the DIAGNOSTICS (title +
         # first 200 chars + the HTTP version — the next failure on the
         # user's machine tells us exactly what the WAF answered).
+        # [1.0.0.12] a BINARY body names the compression (the ddm-focus
+        # outage's verdict — "layout mudou?" was the wrong question).
         if not observations:
             title = _html_title(html)
+            kind = classify_html(html)
             snippet = re.sub(r"\s+", " ", (html or "")[:200]).strip()
             cls._progress(
                 f"[ddm] zero-parse — {len(html or '')} chars, título "
                 f"{title or '(sem título)'!r}, http="
-                f"{page.get('http_version', '?')}, trecho: {snippet!r}")
+                f"{page.get('http_version', '?')}, encoding="
+                f"{page.get('content_encoding', '—')!r}, classe="
+                f"{kind or 'página real'}, trecho: {snippet!r}")
+            if kind == "binary":
+                return {
+                    "status": "error",
+                    "error": (
+                        "A página foi baixada porém o corpo veio "
+                        "comprimido/binário (" +
+                        str(page.get("content_encoding") or "?") +
+                        ") — não decodificável (o Accept-Encoding "
+                        "anuncia só o que o processo decodifica; "
+                        "instale a dependência que decodifica o "
+                        "encoding acima). Nada gravado, o sync_state "
+                        "não foi escrito."),
+                    "fetched_html_len": len(html or ""),
+                    "html_title": title,
+                    "http_version": page.get("http_version", ""),
+                    "content_encoding": page.get("content_encoding", ""),
+                    "body_class": "binary",
+                }
             return {
                 "status": "error",
                 "error": ("A página foi baixada porém o parser respondeu "
@@ -463,6 +632,8 @@ class BaseDDMSyncEngine:
                 "fetched_html_len": len(html or ""),
                 "html_title": title,
                 "http_version": page.get("http_version", ""),
+                "content_encoding": page.get("content_encoding", ""),
+                "body_class": kind,
             }
 
         now = cls._now()
@@ -510,12 +681,16 @@ class BaseDDMSyncEngine:
         finally:
             conn.close()
 
-        # [1.0.0.11] THE SNAPSHOT SAVE — the successful parse's own HTML
-        # rides the last-good cache (the NEXT WAF episode syncs from it
-        # instead of hard-failing). Only a LIVE page's html saves (the
-        # snapshot path never re-saves itself).
-        if slug and not page_degraded_note:
-            _save_snapshot(slug, html)
+        # [1.0.0.11 → 1.0.0.12] THE SNAPSHOT SAVE — the successful
+        # LIVE parse's own HTML + last_date ride the last-good cache
+        # (the NEXT WAF episode answers the honest degraded verdict
+        # instead of hard-failing; the meta sidecar carries the
+        # ref_date THIS run computed — the aging disclosure's source).
+        # The degraded path above RETURNS EARLY now (nothing re-writes
+        # from a snapshot), so every reach of this line is a live
+        # page's own success.
+        if slug:
+            _save_snapshot(slug, html, last_date)
 
         label = f"[ddm.{cls.SOURCE_NAME}]"
         cls._progress(
@@ -528,11 +703,6 @@ class BaseDDMSyncEngine:
             "rows": len(rows),
             "synced_at": now,
         }
-        if page_degraded_note:
-            # the honest provenance: rows landed, but they are the
-            # last-good snapshot's, not the live page's.
-            result["note"] = page_degraded_note
-            result["degraded"] = True
         if result_extras:
             result.update(result_extras(observations, last_date, now))
         return result

@@ -163,11 +163,13 @@ def _db_inventory() -> list[dict[str, Any]]:
              label="B3 API — empréstimos de ativos",
              tables=["lending_open_positions", "sync_state"],
              rows_table="lending_open_positions",
-             # [1.0.0.9] the chapter's second table (BTBLoanBalance —
-             # contracts + taxas, the fonte b3-api-lending-balance):
-             # OPTIONAL — it exists only after that source's first sync,
-             # so its absence is a WARN-level hint, never a FAIL.
-             optional_tables=["loan_balances"],
+             # [1.0.0.9 → 1.0.0.12] the chapter's OPTIONAL tables
+             # (loan_balances — BTBLoanBalance; lending_trades —
+             # BTBTrade; lending_renewals — Renewals): each exists only
+             # after its own source's first sync, so an absence is a
+             # WARN-level hint, never a FAIL.
+             optional_tables=["loan_balances", "lending_trades",
+                              "lending_renewals"],
              date_table="lending_open_positions", date_col="RptDt",
              state_key="lending"),
         dict(domain="b3", file="index.db", source="b3-index",
@@ -421,15 +423,29 @@ class PreflightService:
                      f"sincronize a fonte '{spec['source']}' para "
                      "atualizar (mercados de pregão publicam no dia "
                      "seguinte)")
-        # [1.0.0.9] THE OPTIONAL-TABLE HINT — lending.db's second table
-        # (loan_balances) rides only after its source's first sync.
+        # [1.0.0.9 → 1.0.0.12] THE OPTIONAL-TABLE HINT — lending.db's
+        # optional tables (loan_balances · lending_trades ·
+        # lending_renewals) ride only after their own sources' first
+        # syncs.
         if missing_optional:
+            _src_hints = {
+                "loan_balances":
+                    "b3-api-lending-balance (BTBLoanBalance — os "
+                    "contratos e as taxas do gráfico de Empréstimos)",
+                "lending_trades":
+                    "b3-api-lending-trades (BTBTrade — os negócios "
+                    "por contrato do pregão)",
+                "lending_renewals":
+                    "b3-api-lending-renewals (Renewals — as "
+                    "renovações de contratos)",
+            }
+            hint_bits = [v for k, v in _src_hints.items()
+                         if k in missing_optional]
             return self._check(
                 cid, label, _WARN,
                 " · ".join(parts) + f" · sem {', '.join(missing_optional)}",
                 hint="a tabela existe após a primeira sincronização da "
-                     "fonte 'b3-api-lending-balance' (BTBLoanBalance — os "
-                     "contratos e as taxas do gráfico de Empréstimos)")
+                     "fonte " + " · ".join(hint_bits))
         if wal and wal != "wal":
             return self._check(
                 cid, label, _WARN, " · ".join(parts),
