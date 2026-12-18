@@ -172,6 +172,9 @@ function initCarteiraPage() {
     // [v2.1.15.7] the Curva/Atribuição subtabs join the URL contract:
     // evolucao-atribuicao arms attr; evolucao-curva is an explicit
     // alias of the Curva default (the bare evolucao).
+    // [1.0.0.17] THE DEFAULT FLIPPED (the user's ask: LIVE becomes
+    // the FIRST tab) — the bare evolucao arms the LIVE default now,
+    // and evolucao-curva stays the explicit Curva deep link.
     if (v === 'evolucao-curva') {
       root.setAttribute('data-perfsub', 'curva');
     } else if (v === 'evolucao-taxas') {
@@ -261,8 +264,11 @@ function initCarteiraPage() {
     // Atribuição reach the URL too) and ONE PARSE feeds both the state
     // arms and the SAME-LEVEL repaint decision below: wantPerf/wantLive
     // are what the popped URL says the perf family should be showing.
+    // [1.0.0.17] the bare evolucao = the LIVE default (the first-tab
+    // flip); evolucao-curva stays the explicit Curva alias.
     var wantPerf = null, wantLive = null;
-    if (vseg === 'evolucao' || vseg === 'evolucao-curva') wantPerf = 'curva';
+    if (vseg === 'evolucao') { wantPerf = 'live'; wantLive = 'diario'; }
+    if (vseg === 'evolucao-curva') wantPerf = 'curva';
     if (vseg === 'evolucao-atribuicao') wantPerf = 'attr';
     if (vseg === 'evolucao-taxas') wantPerf = 'taxas';
     if (vseg === 'evolucao-diario') { wantPerf = 'live'; wantLive = 'diario'; }
@@ -280,8 +286,8 @@ function initCarteiraPage() {
     if (vseg === 'proventos-sustentabilidade') wantProv = 'sust';
     // the ON-SCREEN selection before the state arms — the repaint
     // decision below compares what the DOM shows vs what the popped
-    // URL asks for.
-    var prevPerf = st.perfTab || 'curva';
+    // URL asks for. [1.0.0.17] LIVE is the default now.
+    var prevPerf = st.perfTab || 'live';
     var prevLive = st.liveTab || 'diario';
     if (wantPerf) st.perfTab = wantPerf;
     if (wantLive) st.liveTab = wantLive;
@@ -4893,7 +4899,12 @@ function initCarteiraPage() {
     // in-memory state) migrates to 'live' — the pane keeps its own
     // inner id (cart-perf-diario) so the Diário loader/render pair
     // survive the rename untouched below.
-    var tab = st.perfTab || 'curva';
+    // [1.0.0.17] LIVE BECOMES THE FIRST TAB (the user's ask: the live
+    // pregão read is the Evolução's own front door now) — the pill
+    // bar OPENS with LIVE, the default selection arms 'live', and the
+    // bare evolucao URL = the LIVE family (Curva becomes the explicit
+    // evolucao-curva deep link).
+    var tab = st.perfTab || 'live';
     if (tab === 'diario') tab = 'live';
     st.perfTab = tab;
     // [v2.1.15.5] the LIVE pill's own dot state rides the perf payload
@@ -4911,54 +4922,55 @@ function initCarteiraPage() {
     };
     box.innerHTML =
       '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Evolução">' +
+      // [1.0.0.17] LIVE OPENS THE BAR (the user's ask — the live
+      // pregão read is the front door; the [v2.1.15.5] dot — green
+      // while the B3 pregão runs, red while closed — keeps its pulse).
+      pill('live', liveTabDotHtml() + ' LIVE',
+        'O patrimônio NO PREGÃO e no ano — sub-abas Diário (ao vivo, ganho do dia × o mesmo dinheiro em IBOV e S&P 500), Mensal (o acumulado do mês) e Anual (o ganho final de cada pregão)') +
       pill('curva', '📈 Curva',
         'O patrimônio × CDI × IBOV × S&P 500 ao longo do tempo') +
       pill('attr', '🧮 Atribuição',
         'O retorno total aberto por ativo — preço (não realizado), realizado e proventos') +
-      // [v2.1.15.5] THE DOT — green while the B3 pregão runs, red
-      // while closed (the user's ask); the 🔴 emote retires for it.
-      pill('live', liveTabDotHtml() + ' LIVE',
-        'O patrimônio NO PREGÃO e no ano — sub-abas Anual (o ganho final de cada pregão), Mensal (o acumulado do mês) e Diário (ao vivo, ganho do dia × o mesmo dinheiro em IBOV e S&P 500)') +
       // [v2.2.0] 💸 TAXAS — the fee-drag analyzer's own subtab (the
       // /fees backend shipped at v2.1.15.9; this is the surface the
       // roadmap item was missing).
       pill('taxas', '💸 Taxas',
         'O que suas corretoras custam — taxas por conta e por mês, o custo médio em bps sobre o volume e o impacto no resultado realizado') +
       '</div></div>' +
+      '<div id="cart-perf-live" class="cart-view"' +
+        (tab === 'live' ? '' : ' hidden') + '></div>' +
       '<div id="cart-perf-curva" class="cart-view"' +
         (tab === 'curva' ? '' : ' hidden') + '></div>' +
       '<div id="cart-perf-attr" class="cart-view"' +
         (tab === 'attr' ? '' : ' hidden') + '></div>' +
-      '<div id="cart-perf-live" class="cart-view"' +
-        (tab === 'live' ? '' : ' hidden') + '></div>' +
       '<div id="cart-perf-taxas" class="cart-view"' +
         (tab === 'taxas' ? '' : ' hidden') + '></div>';
     box.querySelectorAll('[data-perftab]').forEach(function(b) {
       b.addEventListener('click', function() {
         var pt = b.getAttribute('data-perftab');
-        if (pt === (st.perfTab || 'curva')) return;
+        if (pt === (st.perfTab || 'live')) return;
         st.perfTab = pt;
         // [v2.1.15.7] THE SUBTAB REACHES THE URL (the user's ask:
         // "make subtabs 📈 Curva, 🧮 Atribuição — URLs as well"): the
-        // view-pill pattern — curva pushes the CANONICAL bare evolucao
-        // (the default carries no segment, the same convention the
-        // main pill bar uses), atribuição pushes its own segment, LIVE
-        // hands off to the LIVE family's own slugs.
+        // view-pill pattern — [1.0.0.17] LIVE pushes the CANONICAL bare
+        // evolucao (the default carries no segment, the same convention
+        // the main pill bar uses — LIVE is the default tab now), curva
+        // pushes its OWN explicit segment (the bare evolucao is LIVE's
+        // now), atribuição/taxas keep their own segments.
         // [v2.1.15.8] mistral F3 — THE LIVE HANDOFF KEEPS THE SUBTAB:
         // the bare 'evolucao-live' push was LOSSY — clicking LIVE while
         // Anual/Mensal was on screen re-mounted the retained subtab,
         // but the URL said Diário, so a reload (or a Forward through
         // that entry) silently discarded the Anual/Mensal selection
-        // the user was looking at. The handoff now pushes the LIVE
-        // family's CURRENT slug.
+        // the user was looking at. The handoff still pushes the LIVE
+        // family's CURRENT slug (Diário = the bare evolucao itself).
         if (st.level && st.level.kind === 'account') {
-          var slug = pt === 'attr' ? 'evolucao-atribuicao'
+          var slug = pt === 'curva' ? 'evolucao-curva'
+            : (pt === 'attr' ? 'evolucao-atribuicao'
             : (pt === 'taxas' ? 'evolucao-taxas'
-            : (pt === 'live'
-               ? (st.liveTab === 'anual' ? 'evolucao-live-anual'
-                  : (st.liveTab === 'mensal' ? 'evolucao-live-mensal'
-                     : 'evolucao-live'))
-               : 'evolucao'));
+            : (st.liveTab === 'anual' ? 'evolucao-live-anual'
+               : (st.liveTab === 'mensal' ? 'evolucao-live-mensal'
+                  : 'evolucao'))));
           try {
             history.pushState({ webuiNav: 'self' }, '',
               levelUrl(st.level) + '/' + slug + location.search);
@@ -5322,22 +5334,25 @@ function initCarteiraPage() {
     };
     box.innerHTML =
       '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="LIVE">' +
-      pill('anual', '🗓️ Anual',
-        'O ganho FINAL de cada pregão do ano — um ponto por pregão, verde/vermelho pelo sinal do dia (fechamentos EOD — fins de semana e feriados não têm ponto)') +
-      pill('mensal', '📅 Mensal',
-        'O ACUMULADO do mês corrente — a leitura cumulativa do Diário (Carteira, IBOV e S&P 500) para os pregões do mês') +
+      // [1.0.0.17] THE GRANULARITY BAR FLIPS (the user's ask: Diário -
+      // Mensal - Anual, the live read first) — the daily pregão IS
+      // the LIVE tab's own headline; the year read closes the bar.
       // [v2.1.15.5] the emote the user asked to improve ("emote on
       // title can be better") — ⚡ reads the intraday energy the 🔴
       // could not (the LIVE parent keeps the pulse dot).
       pill('diario', '⚡ Diário',
         'O pregão de HOJE ao vivo — ganho do dia em degraus de 15 minutos × o mesmo dinheiro aplicado em IBOV e S&P 500') +
+      pill('mensal', '📅 Mensal',
+        'O ACUMULADO do mês corrente — a leitura cumulativa do Diário (Carteira, IBOV e S&P 500) para os pregões do mês') +
+      pill('anual', '🗓️ Anual',
+        'O ganho FINAL de cada pregão do ano — um ponto por pregão, verde/vermelho pelo sinal do dia (fechamentos EOD — fins de semana e feriados não têm ponto)') +
       '</div></div>' +
-      '<div id="cart-live-anual" class="cart-view"' +
-        (sub === 'anual' ? '' : ' hidden') + '></div>' +
+      '<div id="cart-perf-diario" class="cart-view"' +
+        (sub === 'diario' ? '' : ' hidden') + '></div>' +
       '<div id="cart-live-mensal" class="cart-view"' +
         (sub === 'mensal' ? '' : ' hidden') + '></div>' +
-      '<div id="cart-perf-diario" class="cart-view"' +
-        (sub === 'diario' ? '' : ' hidden') + '></div>';
+      '<div id="cart-live-anual" class="cart-view"' +
+        (sub === 'anual' ? '' : ' hidden') + '></div>';
     box.querySelectorAll('[data-livetab]').forEach(function(b) {
       b.addEventListener('click', function() {
         var key = b.getAttribute('data-livetab');

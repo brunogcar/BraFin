@@ -14,6 +14,22 @@
 > history the CHANGELOG already owns) left this file; what remains is
 > the pickable OPEN work, unchanged.
 >
+> **[1.0.0.17] THE VERIFIED PRUNE** (the user's methodology question:
+> "when you removed the shipped items, was it roadmap-claim or
+> code-check?" — the honest answer for 1.0.0.16 was roadmap-claim +
+> CHANGELOG cross-read, no per-item code verification): this round
+> VERIFIED all 47 remaining open items against the code (grep + read,
+> every verdict cited). 45 held exactly. Two were STALE — the
+> before/after completeness split (shipped at v2.2.1.2 —
+> portfolio_views.py's own "THE COMPLETENESS SPLIT" block; the item
+> left this file) and the keyboard-shortcuts ask (its own first
+> example — `/` focusing the search + Alt+1..9 switching tabs —
+> shipped at [WebUI 2.0]; the item was re-scoped to the open `g d`
+> sequence half). One was a CONTRADICTION — the agent chat tab
+> described its own retirement as open work; it moved to Deferred.
+> The prune now runs verified: an item only leaves or stays on code
+> evidence.
+>
 > **[v2.2.1.8] THE REDO** (the user's asks: "there still lots of items
 > without Where, What changes and Result, also make new line between
 > each item, to make easier to read, provide better explanation to all
@@ -214,13 +230,6 @@ Every entry answers the same three questions, always in this order:
   - **What changes**: the single-timer arbitration shipped in v2.2.1.5 (one timer per store slot, both surfaces subscribe); the visible staleness state on a FAILED tick (the prices stopped refreshing — say so) is the remaining nicety.
   - **Result**: the what-if says when it couldn't — a failed price refresh never reads as current.
 
-- [ ] **Separate before/after completeness** (REVIEW-6's simulator item) `[sim]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
-
-  - **Where**: 🧪 Simular's results.
-  - **What changes**: a sold-out ticker's after-value computes even when the before book missed its price.
-  - **Result**: the what-if answers everything it can, and says when it couldn't.
-
 ## [export] — files out
 
 - [ ] **IRPF export** (qwen's v2.1.13 review) `[export]`
@@ -404,12 +413,12 @@ lending chapter (BTBTrade + Renewals) already graduated to the
   - **What changes**: solarized, midnight, high-contrast theme JSONs (the theme system already loads any JSON dropped in webui/themes/ — it lists itself).
   - **Result**: the look you like, switchable.
 
-- [ ] **Keyboard shortcuts** `[ux]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
+- [ ] **Keyboard shortcut SEQUENCES** `[ux]`
+  - **Status (1.0.0.17)**: 🔔 PARTIAL — the shipped half is old ([WebUI 2.0]): `/` focuses the search box and Alt+1..9 switch the top tabs (00-bootstrap.js's own keydown handler); the [1.0.0.17] verification re-read it against the code.
 
   - **Where**: the whole app.
-  - **What changes**: `/` to focus search, `g d` to go to dashboard.
-  - **Result**: the app answers the keyboard the way a daily tool should.
+  - **What changes**: the remaining half is the two-key `g d`-style sequences (go-to-dashboard, go-to-carteira and the family) — a sequence registry the single-key handler does not carry today.
+  - **Result**: the app answers the keyboard the way a daily tool should — including the two-key jumps.
 
 - [ ] **i18n honesty pass** `[ux]`
 
@@ -428,13 +437,6 @@ lending chapter (BTBTrade + Renewals) already graduated to the
 
 ### Agent integration (the long-term ideas)
 
-- [ ] **Agent chat tab** `[ux]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
-
-  - **Where**: the WebUI's own tab bar (a ninth tab).
-  - **What changes**: (RETIRED at the cut — the `/chat` + `/ws` endpoints do not exist in BraFin; the WebUI is the standalone product).
-  - **Result**: talk to the agent without leaving the app.
-
 - [ ] **Task history** `[ux]`
   - **Status (v2.2.1.15)**: 🔕 OPEN.
 
@@ -446,6 +448,7 @@ lending chapter (BTBTrade + Renewals) already graduated to the
 
 ## 🚫 Deferred / Out of Scope
 
+- **Agent chat tab** — retired at the 1.0.0.0 cut: the agent gateway mount (/chat, /ws) does not exist in BraFin; the WebUI is the standalone product and the MCP server is the agent door. (The [1.0.0.17] verification moved it here from the open list — an item describing its own retirement as open work.)
 - **User authentication / multi-user** — the WebUI is a local single-user tool; loopback-only binding is the guard.
 - **Real-time price streaming** — daily COTAHIST + the LIVE chain on load; no websocket feed.
 - **Custom chart builder / plugin system** — Chart.js with predefined configs is enough.

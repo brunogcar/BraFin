@@ -213,11 +213,15 @@ def lending_payload(ticker: str) -> dict[str, Any]:
     BDI 'Empréstimos de ativos' chapter) trimmed to the machine
     consumer's read: the KPIs (Σ saldo, Σ quantidade, preço médio,
     taxa média, contratos), the per-session table rows and the
-    evolution chart config (Cotação × PM × Contratos × Taxa). The
+    evolution chart config (Cotação × PM × Taxa). The
     chart rides as the payload's own Chart.js config (the sections
     vocabulary the browser renders); an agent can read the KPIs and
     rows without ever mounting it. Local data only, offline by design
-    (the honest "not_synced" states ride through untouched)."""
+    (the honest "not_synced" states ride through untouched).
+    [1.0.0.17] the Contratos × Ratio twin (the Σ contracts bars × the
+    ações ÷ contratos line — the termo chart's own ratio now) rides
+    in the sections after the first chart config; the MCP consumer
+    reads it from the sections the browser mounts anyway."""
     tk = ticker.upper()
     try:
         from webui.services.extra import ExtraService

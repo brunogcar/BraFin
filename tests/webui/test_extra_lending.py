@@ -231,11 +231,12 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     colors and legend from termo chart"): the title drops the ticker,
     the legend labels are the termo chart A's own ("Ações (qtd)" ·
     "Cotação (R$)" · "PM (R$)"), the gray/blue/dark-red trio rides,
-    and the Taxa % line keeps its yellow-dashed self on the SAME
+    and the [1.0.0.16] green-dashed Taxa % line shares the SAME
     right axis the prices own ("having 3 axis is confusing" — the
-    y2 is gone). Plus THE TWIN: "Contratos × Taxa" — the termo
-    Contratos × Ratio chart's own shape (yellow bars + the solid
-    green taxa line), side by side with the existing chart in the
+    y2 is gone). Plus THE TWIN: [1.0.0.17] "Contratos × Ratio" —
+    the taxa line made room for the QNT RATIO (ações ÷ contratos,
+    the termo chart's own ratio — yellow bars + the solid green
+    qnt line), side by side with the existing chart in the
     consecutive-charts grid."""
     _mk_db("lending", LEND_COLS, LEND_ROWS)
     _mk_db("lending_balance", LB_COLS, LB_ROWS)
@@ -285,25 +286,30 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     assert ds["Taxa %"] == [0.31, 0.49]
     # PM: Σ Balance ÷ Σ StockBalance per day (34.00 | 35.50)
     assert ds["PM (R$)"] == [34.0, 35.5]
-    # [1.0.0.14] THE TWIN — "Contratos × Taxa" (no ticker): the yellow
-    # bars (the session's Σ contracts — the SAME sum the table's
-    # Contratos reads) against the solid green taxa line with its own
-    # right axis, the termo Contratos × Ratio chart's own draw order
-    # (line order 0 paints on top of the bars order 2).
+    # [1.0.0.17] THE TWIN BECOMES THE TERM'S OWN RATIO — "Contratos ×
+    # Ratio" (the user's ask: the taxa line makes room for the QNT
+    # RATIO — ações ÷ contratos): the yellow bars (the session's Σ
+    # contracts — the SAME sum the table's Contratos reads) against
+    # the solid green qnt line with its own right axis (the resolved
+    # Total's ações ÷ the same Σ contracts), the termo Contratos ×
+    # Ratio chart's own draw order (line order 0 paints on top of the
+    # bars order 2).
     twin = charts[1]
-    assert twin["title"] == "Contratos × Taxa"
+    assert twin["title"] == "Contratos × Ratio"
     tcd = twin["chart_data"]
     tds = {d["label"]: d for d in tcd["data"]["datasets"]}
-    assert set(tds) == {"Contratos (dia)", "Taxa doador (méd.)"}
+    assert set(tds) == {"Contratos (dia)", "Qnt (ações ÷ contratos)"}
     assert tds["Contratos (dia)"]["type"] == "bar"
     assert tds["Contratos (dia)"]["data"] == [1700.0, 2352.0]
     assert tds["Contratos (dia)"]["borderColor"] == "#e8c33a"
     assert tds["Contratos (dia)"]["backgroundColor"] == "#e8c33acc"
     assert tds["Contratos (dia)"]["order"] == 2
-    assert tds["Taxa doador (méd.)"]["data"] == [0.31, 0.49]
-    assert tds["Taxa doador (méd.)"]["borderColor"] == "#16a34a"
-    assert tds["Taxa doador (méd.)"]["backgroundColor"] == "#16a34a"
-    assert tds["Taxa doador (méd.)"]["order"] == 0
+    # the qnt ratio: the open lent shares ÷ the day's Σ contracts
+    # (100.000 ÷ 1.700 = 58,82 · 108.000 ÷ 2.352 = 45,92)
+    assert tds["Qnt (ações ÷ contratos)"]["data"] == [58.82, 45.92]
+    assert tds["Qnt (ações ÷ contratos)"]["borderColor"] == "#16a34a"
+    assert tds["Qnt (ações ÷ contratos)"]["backgroundColor"] == "#16a34a"
+    assert tds["Qnt (ações ÷ contratos)"]["order"] == 0
     assert {d["yAxisID"] for d in tcd["data"]["datasets"]} == {"y", "y1"}
     # [1.0.0.13] THE SUMMARIZED REGISTRATIONS TABLE — the user's ask
     # ("no need to have 3 lines for Registro + D+0 + D+1: summarize
@@ -345,7 +351,7 @@ def test_the_users_own_three_market_session_the_2716_fixture():
     Eletrônica D+0 3 / 33.500 · Neg. Eletrônica D+1 1.594 / 6.739.707 —
     and the summarized table answers ONE line: 2.716 contratos
     (1.119 + 3 + 1.594) and 23.729.089 (16.955.882 + 33.500 +
-    6.739.707), the same sums the Contratos × Taxa chart's bars read."""
+    6.739.707), the same sums the Contratos × Ratio chart's bars read."""
     # the session rides 16/12 — the same session the positions seed
     # owns (the KPI's own anchor is the positions' latest pregão)
     rows = [
@@ -373,7 +379,7 @@ def test_the_users_own_three_market_session_the_2716_fixture():
     # every date on the chart's labels — 15/16 carry no loan_balance
     # rows in this seed, so the honest None gaps ride)
     twin = [s for s in out["sections"] if s["type"] == "chart"
-            and s["title"] == "Contratos × Taxa"]
+            and s["title"] == "Contratos × Ratio"]
     assert twin
     bars = twin[0]["chart_data"]["data"]["datasets"][0]
     assert bars["data"] == [None, 2716.0]

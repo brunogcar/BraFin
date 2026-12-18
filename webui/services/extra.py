@@ -2997,20 +2997,26 @@ class ExtraService:
                                    "data": {"labels": dates,
                                             "datasets": _ds}},
                 })
-            # CHART B — Contratos (área) × Ratio (PM ÷ Cotação)
-            # [v2.2.1.11] openai 3 — the Ratio rides STRICTLY POSITIVE
-            # sides only (PM > 0 AND Cotação > 0 — two negative prices
-            # used to answer a positive Ratio, a lying point); any
-            # non-positive session answers None (a gap in the line).
-            ratio: list[float | None] = []
-            for r, d in zip(hist, dates):
-                c = spot.get(d)
-                per = r.get("per")
-                ratio.append((round(per / c * 10000.0, 1)
-                              if (per is not None and per > 0
-                                  and c is not None and c > 0)
-                              else None))
-            if any(v is not None for v in ratio):
+            # CHART B — Contratos (barras) × Qnt (ações ÷ contratos)
+            # [1.0.0.17] THE RATIO BECOMES THE QNT (the user's ask: the
+            # price-ratio line — PM ÷ Cotação × 10 mil, v2.2.1.11's own
+            # strictly-positive guard — makes room for the QNT RATIO:
+            # how many shares each open contract carries, CurQty ÷
+            # OpnIntrst per session). The Paridade (10.000) reference
+            # line retired with it (10.000 only meant parity of the
+            # price-ratio — it says nothing about a quantity). The PM
+            # ÷ Cotação KPI keeps the premium's own home above.
+            # Strictly positive sides only, the family's guard: a
+            # missing or non-positive OI or qty answers None (a gap).
+            qnt_ratio: list[float | None] = []
+            for r in hist:
+                oi = r.get("oi")
+                qty = r.get("qty")
+                qnt_ratio.append((round(qty / oi, 2)
+                                  if (qty is not None and qty > 0
+                                      and oi is not None and oi > 0)
+                                  else None))
+            if any(v is not None for v in qnt_ratio):
                 sections.append({
                     "type": "chart",
                     # [1.0.0.14] same rename — the class symbol rides
@@ -3020,11 +3026,13 @@ class ExtraService:
                     "description": (
                         f"Os contratos a termo em aberto da classe {sym} "
                         "(OpnIntrst — "
-                        "barras amarelas, eixo esq.) contra o Ratio do "
-                        "termo — PM ÷ Cotação × 10.000 (10.000 = "
-                        "paridade: o termo custa o mesmo que a vista; "
-                        "acima, o prêmio de carregamento; abaixo, "
-                        "desconto), no eixo dir."),
+                        "barras amarelas, eixo esq.) contra a QNT POR "
+                        "CONTRATO — ações ÷ contratos (linha verde, "
+                        "eixo dir. — a quantidade de ações (CurQty) ÷ os "
+                        "contratos em aberto (OpnIntrst) de cada pregão: "
+                        "quantas ações cada contrato a termo carrega). "
+                        "A razão PM ÷ Cotação segue no KPI acima."
+                    ),
                     "chart_data": {"type": "line",
                         "data": {"labels": dates, "datasets": [
                             # [1.0.0.13] THE DRAW ORDER FLIPPED (the
@@ -3033,8 +3041,7 @@ class ExtraService:
                             # draws the LOWEST `order` LAST (on top) — with
                             # no order pins the bars (dataset 0) painted
                             # OVER the line, washing it out. The Ratio
-                            # (order 0) and the Paridade (order 1) paint
-                            # above the bars (order 2).
+                            # (order 0) paints above the bars (order 2).
                             # [1.0.0.14] THE SECOND PASS ON THE SAME
                             # REPORT ("make opacacity 100%" — the draw
                             # order alone did not read as enough contrast
@@ -3053,21 +3060,14 @@ class ExtraService:
                              "borderColor": "#e8c33a", "borderWidth": 1,
                              "backgroundColor": "#e8c33acc",
                              "yAxisID": "y", "order": 2},
-                            {"label": "Ratio (PM ÷ Cotação × 10 mil)",
-                             "data": ratio,
+                            {"label": "Qnt (ações ÷ contratos)",
+                             "data": qnt_ratio,
                              "borderColor": "#16a34a",
                              "backgroundColor": "#16a34a",
                              "borderWidth": 3, "pointRadius": 2,
                              "pointStyle": "triangle", "tension": 0.25,
                              "fill": False, "yAxisID": "y1",
                              "order": 0},
-                            {"label": "Paridade (10.000)",
-                             "data": [10000.0] * len(dates),
-                             "borderColor": "#94a3b8", "borderWidth": 1,
-                             "borderDash": [6, 4], "pointRadius": 0,
-                             "fill": False, "yAxisID": "y1",
-                             "order": 1,
-                             "hideLegend": True},
                         ]}},
                 })
         # the Histórico table AFTER the charts (the user's own order)
@@ -3737,7 +3737,9 @@ class ExtraService:
             # The TAXA % line stays the way it was (yellow, dashed) but
             # rides the SAME right axis the prices own — "having 3 axis
             # is confusing": two axes, like the termo chart. Its honest
-            # scale lives in the Contratos × Taxa chart right beside it.
+            # scale lives in the taxa KPIs + the registrations table
+            # ([1.0.0.17] the Contratos × Ratio twin no longer owns a
+            # taxa axis — the ratio line took its place).
             sec = chart_section(
                 "Empréstimos × Cotação",
                 {
@@ -3765,12 +3767,14 @@ class ExtraService:
                          "borderWidth": 2, "tension": 0.25,
                          "spanGaps": True, "yAxisID": "y1", "order": 0},
                         # Taxa % a.a. — [1.0.0.16] the GREEN of its
-                        # Contratos × Taxa twin (the user's ask: the
-                        # taxa line wears the same green in both
-                        # charts), dashed as ever — it rides the SAME
-                        # right axis as the prices (a % on the R$
+                        # then-twin (the user's ask: the taxa line
+                        # wearing the same green in both charts — the
+                        # color stays), dashed as ever — it rides the
+                        # SAME right axis as the prices (a % on the R$
                         # scale; the dash is the honest marker, the
-                        # real scale lives in the twin chart)
+                        # real scale lives in the KPI and the table —
+                        # [1.0.0.17] the twin's taxa line retired for
+                        # the qnt ratio)
                         {"label": "Taxa %", "type": "line",
                          "data": taxa_series,
                          "borderColor": "#16a34a",
@@ -3790,10 +3794,10 @@ class ExtraService:
                     "a cotação (azul), ambas no eixo R$ à direita — o "
                     "mesmo par de eixos e cores do gráfico Ações × "
                     "Cotação × PM da aba Termo; a TAXA doador (méd.) "
-                    "(verde, tracejada — o mesmo verde da linha do "
-                    "gêmeo Contratos × Taxa) divide o MESMO eixo R$ "
+                    "(verde, tracejada) divide o MESMO eixo R$ "
                     "(% a.a. é escala pequena — a leitura honesta dela "
-                    "está no gráfico Contratos × Taxa ao lado). "
+                    "está no KPI Taxa doador (méd.) e na tabela "
+                    "Empréstimos registrados abaixo). "
                     "O PM de cada pregão segue a regra de completude "
                     "(a média ponderada de Neg. Eletrônica D+0 · D+1 · "
                     "Registro pelo qtd quando o pregão traz os três "
@@ -3804,15 +3808,20 @@ class ExtraService:
             )
             sec["chart_height"] = 375
             sections.append(sec)
-            # [1.0.0.14] THE TWIN — "make for emprestimo similar chart
-            # like from … PETR4T — Contratos × Ratio … side by side with
-            # the existing one": the lending market's own Contratos ×
-            # Taxa — the session's total contracts (the SAME sum the
-            # summarized table's Contratos reads — Σ across the three
-            # markets) as the yellow BARS (the termo twin's own shape),
-            # against the taxa doador (méd.) as the GREEN line with its
-            # own right axis (the termo ratio line's own styling — the
-            # solid #16a34a family). Consecutive chart sections share
+            # [1.0.0.14 → 1.0.0.17] THE TWIN — born "Contratos × Taxa"
+            # ("make for emprestimo similar chart like from … PETR4T —
+            # Contratos × Ratio … side by side with the existing one"),
+            # the twin now wears the TERM'S OWN RATIO (the user's ask:
+            # the taxa line makes room for the QNT RATIO — ações ÷
+            # contratos, the same line the termo twin reads): the
+            # session's total contracts (the SAME sum the summarized
+            # table's Contratos reads — Σ across the three markets) as
+            # the yellow BARS, against the shares-per-contract ratio
+            # (the page's own Ações series — the session's resolved
+            # Total StockBalance — ÷ the same Σ contracts) as the GREEN
+            # line with its own right axis. The taxa doador keeps its
+            # homes: the dashed Taxa % line above, the KPI and the
+            # registrations table. Consecutive chart sections share
             # the fin-charts-grid: side by side on desktop, stacked on
             # the narrow phone.
             contracts_series = [
@@ -3820,9 +3829,21 @@ class ExtraService:
                  if lb_by_date.get(d, {}).get("contracts") else None)
                 for d in dates
             ]
+            # [1.0.0.17] THE QNT RATIO — ações ÷ contratos per pregão:
+            # the session's resolved TOTAL lent quantity (the sibling
+            # chart's own gray line) over the Σ registered contracts
+            # (the bars themselves). A missing side (or a zero-
+            # contracts day) answers None — a gap in the line, never a
+            # lying point.
+            qnt_ratio_series = [
+                (round(q / c, 2)
+                 if (q is not None and c is not None and c > 0 and q > 0)
+                 else None)
+                for q, c in zip(qtd_series, contracts_series)
+            ]
             if any(v is not None for v in contracts_series):
                 sec_b = chart_section(
-                    "Contratos × Taxa",
+                    "Contratos × Ratio",
                     {
                         "type": "line",
                         "data": {"labels": labels, "datasets": [
@@ -3835,10 +3856,11 @@ class ExtraService:
                              "borderColor": "#e8c33a", "borderWidth": 1,
                              "backgroundColor": "#e8c33acc",
                              "yAxisID": "y", "order": 2},
-                            # Taxa doador (méd.) — the solid green line,
-                            # right axis, order 0 (on top of the bars)
-                            {"label": "Taxa doador (méd.)",
-                             "data": taxa_series,
+                            # Qnt (ações ÷ contratos) — the solid green
+                            # line, right axis, order 0 (on top of the
+                            # bars) — the termo twin's own styling
+                            {"label": "Qnt (ações ÷ contratos)",
+                             "data": qnt_ratio_series,
                              "borderColor": "#16a34a",
                              "backgroundColor": "#16a34a",
                              "borderWidth": 3, "pointRadius": 2,
@@ -3851,12 +3873,15 @@ class ExtraService:
                         "(barras amarelas, eixo esq. — a soma dos três "
                         "mercados: Registro + Neg. Eletrônica D+0 + D+1, "
                         "o mesmo número da coluna Contratos da tabela "
-                        "abaixo) contra a TAXA doador (méd.) % a.a. "
-                        "(linha verde, eixo dir. — a média simples das "
-                        "DnrAvrgRate do dia, o mesmo número do KPI) — o "
-                        "gêmeo de empréstimo do gráfico Contratos × Ratio "
-                        "da aba Termo: o volume da day-trade de "
-                        "empréstimo contra o preço dela."
+                        "abaixo) contra a QNT POR CONTRATO — ações ÷ "
+                        "contratos (linha verde, eixo dir. — o saldo de "
+                        "ações emprestadas em aberto do pregão (a linha "
+                        "cinza do gráfico ao lado) ÷ os contratos "
+                        "registrados no dia) — o gêmeo de empréstimo do "
+                        "gráfico Contratos × Ratio da aba Termo: quantas "
+                        "ações cada contrato do pregão carrega, em "
+                        "média. A taxa doador segue nos KPIs e na "
+                        "tabela abaixo (o KPI Taxa doador (méd.))."
                     ),
                 )
                 sec_b["chart_height"] = 375

@@ -1552,8 +1552,10 @@ class TestTheV22110Round(unittest.TestCase):
     def test_the_termo_charts_per_the_uploaded_images(self):
         """The user's two uploaded images: one PAIR of charts per class
         symbol — (A) Ações (eixo esq.) × Cotação + PM (eixo dir.), both
-        lines the images' own colors; (B) Contratos (área amarela) ×
-        Ratio (PM ÷ Cotação × 10 mil, com a linha de paridade)."""
+        lines the images' own colors; (B) Contratos (barras amarelas) ×
+        Qnt (ações ÷ contratos — [1.0.0.17] the price-ratio line made
+        room for the user's own qnt ratio; the Paridade reference
+        retired with the ratio it named)."""
         import os
         import tempfile
         from pathlib import Path
@@ -1594,12 +1596,16 @@ class TestTheV22110Round(unittest.TestCase):
                 self.assertEqual(ds["Cotação (R$)"]["data"],
                                  [25.0, 24.6, 27.0])
                 # CHART B — the uploaded termo 2.png: Contratos yellow
-                # AREA + Ratio green with the parity line
+                # BARS + the [1.0.0.17] QNT RATIO green line (ações ÷
+                # contratos — the user's ask: the price-ratio line
+                # retired; the Paridade (10.000) reference retired with
+                # it — 10.000 only meant parity of the price-ratio)
                 b = charts[1]["chart_data"]
                 lb = [d["label"] for d in b["data"]["datasets"]]
                 self.assertIn("Contratos (OI)", lb)
-                self.assertIn("Ratio (PM ÷ Cotação × 10 mil)", lb)
-                self.assertIn("Paridade (10.000)", lb)
+                self.assertIn("Qnt (ações ÷ contratos)", lb)
+                self.assertNotIn("Paridade (10.000)", lb)
+                self.assertNotIn("Ratio (PM ÷ Cotação × 10 mil)", lb)
                 db_ = {d["label"]: d for d in b["data"]["datasets"]}
                 self.assertEqual(db_["Contratos (OI)"]["borderColor"],
                                  "#e8c33a")
@@ -1615,8 +1621,8 @@ class TestTheV22110Round(unittest.TestCase):
                 # "Ratio line is too light in the contrast with yellow
                 # bars — make opacity 100%"): Chart.js draws the LOWEST
                 # order LAST (on top) — unpinned, the bars (dataset 0)
-                # painted OVER the line; the Ratio (0) and the Paridade
-                # (1) now paint ABOVE the bars (2).
+                # painted OVER the line; the Qnt line (0) now paints
+                # ABOVE the bars (2).
                 # [1.0.0.14] THE SECOND PASS ON THE SAME REPORT (the
                 # draw order alone still read "too light"): the line is
                 # UNMISTAKABLY solid now — the brighter green #16a34a,
@@ -1625,28 +1631,26 @@ class TestTheV22110Round(unittest.TestCase):
                 # alpha anywhere on the line.
                 self.assertEqual(db_["Contratos (OI)"]["order"], 2)
                 self.assertEqual(
-                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["order"], 0)
-                self.assertEqual(db_["Paridade (10.000)"]["order"], 1)
+                    db_["Qnt (ações ÷ contratos)"]["order"], 0)
                 self.assertEqual(
-                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["borderColor"],
+                    db_["Qnt (ações ÷ contratos)"]["borderColor"],
                     "#16a34a")
                 self.assertEqual(
-                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["backgroundColor"],
+                    db_["Qnt (ações ÷ contratos)"]["backgroundColor"],
                     "#16a34a")
                 self.assertEqual(
-                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["borderWidth"],
+                    db_["Qnt (ações ÷ contratos)"]["borderWidth"],
                     3)
                 self.assertEqual(
-                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["pointRadius"],
+                    db_["Qnt (ações ÷ contratos)"]["pointRadius"],
                     2)
-                # the ratio math: per ÷ close × 10.000
-                # (260000÷10000=26.0 → 26.0/25.0*10000 = 10400.0)
+                # the qnt math: CurQty ÷ OpnIntrst per session
+                # (10000÷10 = 1000.0 · 12500÷12 = 1041.67 ·
+                # 14000÷15 = 933.33 — how many shares each open
+                # contract carries)
                 self.assertEqual(
-                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["data"][0],
-                    10400.0)
-                self.assertEqual(db_["Paridade (10.000)"]["data"],
-                                 [10000.0, 10000.0, 10000.0])
-                self.assertTrue(db_["Paridade (10.000)"]["hideLegend"])
+                    db_["Qnt (ações ÷ contratos)"]["data"],
+                    [1000.0, 1041.67, 933.33])
                 # the non-T imposter never rode anything (one symbol
                 # only — the snapshot table says so)
                 snap = out["sections"][0]
@@ -1920,10 +1924,14 @@ class TestTheV22111Round(unittest.TestCase):
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 
     # ── 3. the ratio guards — no lying point out of bad prices ───────
-    def test_the_termo_ratio_guards_non_positive_prices(self):
-        """openai 3 — the Ratio (KPI and chart) rides STRICTLY POSITIVE
-        sides only: a zero/negative close or PM used to answer a
-        positive premium out of two negative prices."""
+    def test_the_termo_ratio_guards_non_positive_sides(self):
+        """openai 3 — the Ratio rides STRICTLY POSITIVE sides only, never
+        a lying point: [v2.2.1.11] a zero/negative close or PM used to
+        answer a positive premium out of two negative prices. [1.0.0.17]
+        the CHART's ratio became the QNT (ações ÷ contratos) — its own
+        guard reads the OI and the qty (a zero-contracts session answers
+        None, a gap), while the PM ÷ Cotação KPI keeps the price guard
+        (a zero latest close answers the honest '—')."""
         import os
         import tempfile
         from pathlib import Path
@@ -1932,16 +1940,19 @@ class TestTheV22111Round(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
+            # the middle session carries a ZERO OI (a zero-contracts
+            # day — the qnt ratio answers a gap, never a division by
+            # zero); the latest close is 0.0 (the KPI's own guard)
             self._derivatives(b3, [
                 ("AXIA3T", "AXIA", "2026-11-26", 10.0, 10000.0,
                  260000.0, "EQUITY FORWARD"),
-                ("AXIA3T", "AXIA", "2026-11-27", 12.0, 12500.0,
+                ("AXIA3T", "AXIA", "2026-11-27", 0.0, 12500.0,
                  312500.0, "EQUITY FORWARD"),
                 ("AXIA3T", "AXIA", "2026-11-28", 15.0, 14000.0,
                  385000.0, "EQUITY FORWARD"),
             ])
             # a NEGATIVE middle close and a ZERO latest close — neither
-            # may feed the Ratio
+            # may feed the PM ÷ Cotação KPI
             self._cotahist(b3, [
                 ("AXIA3", "2026-11-26", 25.0),
                 ("AXIA3", "2026-11-27", -24.6),
@@ -1957,22 +1968,25 @@ class TestTheV22111Round(unittest.TestCase):
                           if s.get("type") == "chart"]
                 b = charts[1]["chart_data"]
                 db_ = {d["label"]: d for d in b["data"]["datasets"]}
-                ratio = db_["Ratio (PM ÷ Cotação × 10 mil)"]["data"]
-                # the positive session computed; the negative and the
-                # zero answered None (a gap, never a lying point)
-                self.assertEqual(ratio[0], 10400.0)
-                self.assertIsNone(ratio[1])
-                self.assertIsNone(ratio[2])
+                qnt = db_["Qnt (ações ÷ contratos)"]["data"]
+                # the sessions with a positive OI computed; the
+                # zero-contracts day answered None (a gap, never a
+                # lying point)
+                self.assertEqual(qnt[0], 1000.0)
+                self.assertIsNone(qnt[1])
+                self.assertEqual(qnt[2], 933.33)
                 # the Cotação LINE still paints the raw values (the
                 # honest data — only the derived Ratio is guarded)
                 da = {d["label"]: d for d in
                       charts[0]["chart_data"]["data"]["datasets"]}
                 self.assertEqual(da["Cotação (R$)"]["data"],
                                  [25.0, -24.6, 0.0])
-                # the code pins — strictly positive guards
-                self.assertIn("main[\"per\"] > 0:", self.EXTRA)
-                self.assertIn("and c is not None and c > 0)", self.EXTRA)
+                # the code pins — strictly positive guards (the KPI's
+                # price sides + the chart's own OI/qty sides)
+                self.assertIn('main["per"] > 0:', self.EXTRA)
                 self.assertIn("if _c is not None and _c > 0:", self.EXTRA)
+                self.assertIn("oi is not None and oi > 0", self.EXTRA)
+                self.assertIn("qty is not None and qty > 0", self.EXTRA)
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 

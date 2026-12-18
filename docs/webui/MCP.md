@@ -76,8 +76,8 @@ Termo tab's own payload; the same builder the REST twin
 | `financeiro` | `ticker` (required) | The Financeiro tab's own overview: TTM tables, latest DRE periods, margins |
 | `valuation` | `ticker` (required) | The full ratios snapshot: P/L, P/VPA, EV/EBITDA, dividend yield, ROE/ROA/ROIC, all 37 registry metrics, freshness |
 | `proventos` | `ticker` (required) | The canonical proventos agenda: data-com/data-ex/pagamento, split-adjusted rates, JCP basis |
-| `emprestimos` | `ticker` (required) | [1.0.0.9] The securities-lending positions (BDI): Σ saldo, Σ quantidade, preço médio (PM), taxa média a.a., contratos, the per-session rows and the evolution chart config |
-| `termo` | `ticker` (required) | [1.0.0.14] The equity-forward (termo) book: OI, quantity, financial value, PM, the PM-vs-spot ratio, the per-session history and both chart configs (Ações × Cotação × PM · Contratos × Ratio) |
+| `emprestimos` | `ticker` (required) | [1.0.0.9 → 1.0.0.17] The securities-lending positions (BDI): Σ saldo, Σ quantidade, preço médio (PM), taxa média a.a., contratos, the per-session rows and the chart configs (Empréstimos × Cotação with the dashed Taxa % line · the Contratos × Ratio twin — the Σ contracts bars × the ações ÷ contratos qnt line) |
+| `termo` | `ticker` (required) | [1.0.0.14 → 1.0.0.17] The equity-forward (termo) book: OI, quantity, financial value, PM, the PM-vs-spot ratio KPI, the per-session history and both chart configs (Ações × Cotação × PM · Contratos × Ratio — the qnt ações ÷ contratos line) |
 | `macro` | — | The macro digest: SGS/Focus-backed KPIs (CDI, Selic, IPCA, câmbio) with their series |
 | `mercados` | — | The market overview: synced B3 indices side by side, the cross-index presence walk |
 

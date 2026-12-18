@@ -148,6 +148,40 @@ walk, and the filtered count rides the result (`filtered_roots`).
 the SAME request every walk fetch builds: the endpoint answers per
 ISSUING ROOT (PETR serves PETR3/PETR4/PETR11 at once), so the probe
 was never wrong — but the log line now says the ticker it means.
+
+[1.0.0.17] THE PERMANENT-DEGRADED ROUND (the user's report: the 14:51
+walk — 2 ok / 73 degraded / 0 errors, 4 probe revivals — still left
+the source reading "desatualizado": "with that, b3_dividends will
+always be like that, always there will be a warning". The machine's
+no-proventos issuers answer the '""' payload PERMANENTLY, so 1.0.0.16's
+healthy-MAJORITY gate could never pass). Five moves, three from the
+1.0.0.16 reviews (deepseek + openai + z.ai) and the marker from the
+user's own log:
+(1) THE MAJORITY REQUIREMENT RETIRED — the marker stamps when the
+walk COMPLETED (breaker never fired) with at least ONE healthy
+answer: the healthy answer is the canary that proves the source
+itself is alive. An all-'""'-everyone outage answers ok == 0 (no
+canary) and keeps the poison row; a breaker abort keeps it too.
+(2) THE NON-DESTRUCTIVE STAMP (deepseek P2) — a transient 400/404 on
+a root that HAS data never zeroes its counts (the old INSERT OR
+REPLACE could stamp "fresh, 0 rows" over tables that still carry the
+events); a real row keeps its counts and only synced_at advances.
+(3) THE ALL-404 PURGE (openai P1) — the http-empty stamps of an
+aborted all-404 run never outlive the abort (the endpoint-changed
+signature invalidates them; without the purge the failure was
+cumulative — batch after batch fresh-for-24h until a no-op run
+stamped the source fresh over a dead endpoint). An UNEXPECTED
+non-list JSON body (null · {} · an error object) answers "error" now
+— never a 24h-fresh stamp over an unreadable answer (openai P2.1).
+(4) THE NO-OP ARM, GUARDED (openai P2.2) — the all-skipped run stamps
+only when at least one root was genuinely verified fresh (<24h); an
+all-junk universe answers the honest zero (no stamp, filtered_roots
+disclosed).
+(5) THE HONEST ABORT ACCOUNTING (z.ai P2 — the 1/300 flake) — a
+future cancelled BEFORE its worker started joins breaker_left (it
+never ran); the abort batch DRAINS into the verdict counts (the old
+`break` discarded already-completed fetches). "15 + em voo" now
+means exactly what it says.
 """
 
 from __future__ import annotations
@@ -360,16 +394,26 @@ _WRITE_LOCK = threading.Lock()
 
 
 def _stamp_empty_answer(conn, ticker: str, now: str) -> None:
-    """[1.0.0.16] THE EMPTY ROOT'S OWN ROW — a REAL no-data answer
-    (HTTP 400/404 — the endpoint itself does not know the issuer; a
-    valid [] list) writes its own sync_state row (0/0/0), so the
-    incremental skip treats the root like any answered issuer: fresh
-    for 24h, re-fetched by the next daily cycle instead of on EVERY
+    """[1.0.0.16 → 1.0.0.17] THE EMPTY ROOT'S OWN ROW — a REAL no-data
+    answer (HTTP 400/404 — the endpoint itself does not know the
+    issuer; a valid [] list) writes its own sync_state row (0/0/0), so
+    the incremental skip treats the root like any answered issuer:
+    fresh for 24h, re-fetched by the next daily cycle instead of on EVERY
     walk. The user's logs: the junk-root wall (numeric roots the
     endpoint HANGS on — one 8s ReadTimeout each, every run) kept
     re-walking because "empty" wrote nothing. A DEGRADED answer still
     writes nothing (the source's own outage payload is never a
     per-issuer verdict — the next pass retries those, by design).
+
+    [1.0.0.17] THE NON-DESTRUCTIVE STAMP (deepseek's P2 — a transient
+    400/404 on a root that HAS data must never zero its counts): the
+    old INSERT OR REPLACE overwrote a real row (PETR with 26 cash /
+    6 stock) with 0/0/0 + a fresh timestamp — the state surface then
+    read "fresh, 0 rows" over tables that still carry the events.
+    NOW: a root with any non-zero count KEEPS its counts (only the
+    synced_at advances — the consultation happened; the data tables
+    are unchanged); a row-less root (or a prior 0/0/0 row) gets the
+    empty stamp as before.
 
     The row rides the FETCH identity: the bulk flow's 4-character
     issuing root (PETR — the row the incremental skip reads) or the
@@ -378,13 +422,58 @@ def _stamp_empty_answer(conn, ticker: str, now: str) -> None:
     Never raises — a stamping failure must not turn an honest empty
     answer into an error."""
     try:
-        conn.execute(
-            "INSERT OR REPLACE INTO sync_state "
-            "(ticker, synced_at, cash_count, stock_count, sub_count) "
-            "VALUES (?, ?, 0, 0, 0)",
-            (ticker, now),
-        )
+        existing = conn.execute(
+            "SELECT cash_count, stock_count, sub_count"
+            " FROM sync_state WHERE ticker=?",
+            (ticker,),
+        ).fetchone()
+        if existing is not None and any(
+                (existing[i] or 0) > 0 for i in range(3)):
+            # a real row keeps its counts — only the consultation's
+            # own moment advances (deepseek's P2: never "fresh, 0
+            # rows" over a table that still carries the events)
+            conn.execute(
+                "UPDATE sync_state SET synced_at=? WHERE ticker=?",
+                (now, ticker))
+        else:
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_state "
+                "(ticker, synced_at, cash_count, stock_count, sub_count) "
+                "VALUES (?, ?, 0, 0, 0)",
+                (ticker, now),
+            )
         conn.commit()
+    except Exception:
+        pass
+
+
+def _purge_run_empty_stamps(roots: set[str]) -> None:
+    """[1.0.0.17] THE ALL-404 PURGE (openai's P1 + deepseek's P2 — the
+    per-root empty stamps must not outlive the abort that invalidated
+    them): when the HTTP-empty streak trips and the probe answers
+    DEAD, the endpoint answered 400/404 for EVERYONE it was asked —
+    the stamps this run wrote are the endpoint's junk, not per-issuer
+    no-data verdicts. Without the purge the failure is cumulative
+    (openai's scenario): each aborted run marks another group of
+    roots fresh-for-24h, a later all-skipped no-op run then stamps
+    the SOURCE fresh, and a dead endpoint reads recovered. The purge
+    deletes ONLY this run's 0/0/0 root rows (a row with real counts
+    is never touched — the non-destructive stamp's own contract);
+    the next pass re-walks exactly the purged roots, so a changed
+    endpoint re-aborts honestly and a recovered one re-stamps."""
+    if not roots:
+        return
+    try:
+        conn = connect(read_only=False)
+        try:
+            for r in sorted(roots):
+                conn.execute(
+                    "DELETE FROM sync_state WHERE ticker=? AND "
+                    "cash_count=0 AND stock_count=0 AND sub_count=0",
+                    (r,))
+            conn.commit()
+        finally:
+            conn.close()
     except Exception:
         pass
 
@@ -539,13 +628,16 @@ def sync(
             return {"status": "empty", "ticker": ticker,
                     "error": "API answered an empty list (no dividend data)"}
 
-        if not isinstance(data, list) or not data:
-            # [1.0.0.16] the non-list/no-data body — a no-data answer
-            # rides the same stamp (fresh for 24h, never re-walked)
-            with _WRITE_LOCK:
-                _stamp_empty_answer(conn, ticker,
-                                    datetime.now().isoformat())
-            return {"status": "empty", "ticker": ticker, "error": "No dividend data for this ticker"}
+        if not isinstance(data, list):
+            # [1.0.0.17] openai's P2.1 — an UNEXPECTED non-list JSON
+            # body (null · {} · {"error": …} · 0) is NOT a no-data
+            # answer: it is a shape the endpoint never served for a
+            # real issuer, and 1.0.0.16's stamp made the old
+            # permissiveness consequential (24h of false freshness
+            # over an unreadable answer). A shape change now answers
+            # "error" — no stamp, the next pass retries.
+            return {"status": "error", "ticker": ticker,
+                    "error": "Unexpected response shape (not a list)"}
 
         item = data[0]
         now = datetime.now().isoformat()
@@ -789,10 +881,15 @@ def _root_last_sync() -> dict[str, str]:
                 "SELECT ticker, synced_at FROM sync_state"
             ).fetchall():
                 tk = str(r["ticker"] or "").strip().upper()
-                if tk == _BULK_MARKER or len(tk) != 4:
+                if (tk == _BULK_MARKER or len(tk) != 4
+                        or not _is_issuer_root(tk)):
                     # the marker is the run's own stamp; a 5+ char row
                     # is a CLASS row the per-company flow wrote — never
-                    # a completed issuer-root fetch.
+                    # a completed issuer-root fetch; [1.0.0.17] a
+                    # non-issuer-shaped 4-char row (openai's P3 — a
+                    # legacy "0000"/"8011" row) never rides the map
+                    # either (the walk's own gate would never fetch it,
+                    # so the map must not claim it fresh).
                     continue
                 root = tk[:4]
                 ts = str(r["synced_at"] or "")
@@ -967,7 +1064,7 @@ def sync_all(
     # alphanumeric characters with at least one letter (B3SA rides, a
     # digit may be the stem); everything else never joins the walk,
     # and the filtered count rides the result.
-    raw_roots = {t[:4] for t in tracked if len(t) >= 4}
+    raw_roots = {(t[:4] or "").upper() for t in tracked if len(t) >= 4}
     junk_roots = sorted(r for r in raw_roots
                         if not _is_issuer_root(r))
     issuers = sorted(r for r in raw_roots if _is_issuer_root(r))
@@ -997,26 +1094,49 @@ def sync_all(
             issuers = [i for i in issuers if i not in fresh_roots]
 
     if not issuers:
-        # a pure no-op run — the marker stamps the source fresh so the
-        # freshness walk (and every "Sincronizar tudo") reads the run,
-        # never a stale table the run just declined to re-fetch.
-        try:
-            conn = connect(read_only=False)
+        # [1.0.0.10 → 1.0.0.17] THE NO-OP ARM, GUARDED (openai's P2.2 —
+        # the arm used to stamp the source fresh UNCONDITIONALLY, so an
+        # all-junk universe or a poisoned-skip set could read as a
+        # verified walk): the marker stamps ONLY when at least one root
+        # was genuinely verified fresh (<24h — the skip's own evidence);
+        # an all-junk universe answers the honest zero — no stamp, the
+        # filtered count rides the result, and the source keeps its
+        # previous state (a fresh walk needs at least one verified
+        # root).
+        stamped = False
+        if skipped > 0:
             try:
-                ensure_schema(conn)
-                _write_bulk_marker(conn, datetime.now().isoformat())
-            finally:
-                conn.close()
-        except Exception:
-            pass
-        _progress(f"[b3_div] sync_all: {skipped} emissores já "
-                  "frescos (<24h) — nada a re-buscar")
-        return {
+                conn = connect(read_only=False)
+                try:
+                    ensure_schema(conn)
+                    _write_bulk_marker(conn, datetime.now().isoformat())
+                    stamped = True
+                finally:
+                    conn.close()
+            except Exception:
+                pass
+        if stamped:
+            _progress(f"[b3_div] sync_all: {skipped} emissores já "
+                      "frescos (<24h) — nada a re-buscar")
+            detail = (f"{skipped} emissores já frescos (<24h) — "
+                      "nada a re-buscar (forçar: o botão da fonte)")
+        else:
+            _progress("[b3_div] sync_all: nenhum emissor válido a "
+                      "buscar — a fonte não leu atualizada")
+            detail = ("nenhum emissor válido a buscar "
+                      "(raízes fora de formato filtradas — nada "
+                      "verificado, a fonte não leu atualizada)")
+        result = {
             "status": "ok", "total": 0, "ok": 0, "errors": 0,
             "skipped": skipped, "seeded": seeded,
-            "detail": f"{skipped} emissores já frescos (<24h) — "
-                      "nada a re-buscar (forçar: o botão da fonte)",
+            "detail": detail,
         }
+        if junk_roots:
+            # [1.0.0.17] the disclosure the early return used to drop
+            # (openai's P2.2: the filtered count is the honest answer
+            # when the whole universe was junk)
+            result["filtered_roots"] = len(junk_roots)
+        return result
 
     ok = errors = degraded = done = 0
     from concurrent.futures import (
@@ -1076,6 +1196,12 @@ def sync_all(
     breaker_note = ""
     breaker_reason = ""
     probes = 0
+    # [1.0.0.17] THE ALL-404 PURGE'S OWN LEDGER — the roots that got
+    # an http-marked empty (400/404) THIS run: if the http-empty streak
+    # trips with a dead probe, these are the endpoint-changed stamps
+    # the abort must invalidate (openai's P1 — they never outlive the
+    # run that wrote them)
+    http_empty_roots: set[str] = set()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         pending: set = set()
         submitted = 0
@@ -1087,18 +1213,39 @@ def sync_all(
                 submitted += 1
 
         def _abort(why: str) -> None:
-            # the queued-but-unstarted futures die here (the lazy
-            # submission's whole point: everything in `pending` is
-            # genuinely RUNNING); the never-submitted tail is the
-            # honest not_started.
+            # the queued-but-unstarted futures die here; the
+            # never-submitted tail is the honest not_started.
+            # [1.0.0.17] THE HONEST SPLIT (z.ai's P2 — the 1/300 flake:
+            # a future cancelled BEFORE its worker started it still
+            # counted as "in flight", so the disclosure's own identity
+            # n == completed + in_flight broke): cancel() returns True
+            # only for a future that never ran — those join
+            # breaker_left (not attempted, the honest bucket); the
+            # ones that cannot cancel are genuinely running. THE
+            # DRAIN'S OWN HALF: the abort fires MID-BATCH now (the
+            # batch drains into the counts below), so `pending` still
+            # carries futures that are ALREADY DONE — their cancel()
+            # answers False and the old split read them as "in flight"
+            # while the drain was about to count them as completed
+            # (the same identity, double-booked). done() answers first:
+            # a finished future joins NEITHER bucket here — the drain
+            # owns it below.
             nonlocal breaker_fired, breaker_left, breaker_inflight
             nonlocal breaker_reason
             breaker_fired = True
             breaker_reason = why
+            cancelled = 0
+            running = 0
             for f2 in pending:
-                f2.cancel()
-            breaker_left = len(issuers) - submitted
-            breaker_inflight = len(pending)
+                if f2.done():
+                    continue          # finished — the drain below
+                                     # counts it into `done`
+                if f2.cancel():
+                    cancelled += 1     # never started — not attempted
+                else:
+                    running += 1       # genuinely running
+            breaker_left = len(issuers) - submitted + cancelled
+            breaker_inflight = running
             _progress(
                 f"[b3_div] sync_all: circuit breaker — {why}, "
                 f"abortando ({breaker_left} não tentados, "
@@ -1140,6 +1287,9 @@ def sync_all(
                     consecutive_not_ok = 0
                     if st == "empty" and r.get("http_status") in (400, 404):
                         consecutive_http_empty += 1
+                        # [1.0.0.17] the purge's own ledger — this root's
+                        # stamp is provisional until the run's verdict
+                        http_empty_roots.add(issuer)
                     else:
                         consecutive_http_empty = 0
                 elif st == "degraded":
@@ -1163,7 +1313,14 @@ def sync_all(
                                      "total": len(issuers)})
                     except Exception:
                         pass
-                if consecutive_not_ok >= _BREAKER_LIMIT:
+                # [1.0.0.17] THE BREAKER CHECKS RUN AFTER THE BATCH (z.ai's
+                # P2, shape two — the abort `break` used to discard the
+                # rest of the done batch: their fetches ran, their results
+                # fell out of the verdict counts): every completed future
+                # drains into the counts FIRST, then the streaks decide.
+                # The `while pending and not breaker_fired` owns the exit.
+                if (consecutive_not_ok >= _BREAKER_LIMIT
+                        and not breaker_fired):
                     alive, note = _probe_source_alive()
                     if alive:
                         probes += 1
@@ -1185,8 +1342,8 @@ def sync_all(
                             f"consecutivos ({consecutive_errs} erros / "
                             f"{consecutive_degraded} degradados); "
                             f"{note}")
-                        break
-                elif consecutive_http_empty >= _BREAKER_LIMIT:
+                elif (consecutive_http_empty >= _BREAKER_LIMIT
+                        and not breaker_fired):
                     alive, note = _probe_source_alive()
                     if alive:
                         probes += 1
@@ -1203,7 +1360,13 @@ def sync_all(
                             f"{consecutive_http_empty} vazios-HTTP "
                             f"consecutivos; {note} — o endpoint pode ter "
                             "mudado (400/404 para todos)")
-                        break
+                        # [1.0.0.17] THE ALL-404 PURGE — the endpoint-
+                        # changed signature invalidates THIS run's
+                        # http-empty stamps (openai's P1): the roots
+                        # answer no fresh row, the next pass re-walks
+                        # them, and no cumulative false-fresh survives
+                        # the abort
+                        _purge_run_empty_stamps(http_empty_roots)
             if not breaker_fired:
                 _submit_more()
 
@@ -1281,25 +1444,35 @@ def sync_all(
     # fresh-install report: "Fontes jamais sincronizadas:
     # b3_dividends" over a dividends.db with 8.1k rows, every
     # restart re-walking): a walk that COMPLETED (breaker never
-    # fired) with a HEALTHY MAJORITY (ok ≥ degraded + errors) stamps
-    # fresh too — the walk did its job, and the unhealthy roots keep
-    # no row of their own, so the incremental skip retries exactly
-    # them on the next pass (a same-day manual sync re-walks them;
-    # the startup auto-sync waits the 24h window). An all-degraded
-    # walk (the source's own outage payload — nothing landed) and a
-    # breaker abort (the source is dead) keep the 1.0.0.11 poison
-    # row exactly as designed. The incremental no-op arm above keeps
-    # its own ok stamp (every root it skipped was genuinely verified
-    # fresh <24h).
-    stamp_fresh = (not breaker_fired and ok > 0
-                   and ok >= degraded + errors)
+    # fired) with at least one healthy answer stamps fresh — the
+    # walk did its job, and the unhealthy roots keep no row of their
+    # own, so the incremental skip retries exactly them on the next
+    # pass (a same-day manual sync re-walks them; the startup
+    # auto-sync waits the 24h window).
+    # [1.0.0.17] THE MAJORITY REQUIREMENT RETIRED (the user's report:
+    # "with that, b3_dividends — desatualizado — will always be like
+    # that, always there will be a warning" — the 14:51 walk, 2 ok /
+    # 73 degraded / 0 errors, 4 probe revivals: the machine's ~73
+    # no-proventos issuers answer the '""' payload PERMANENTLY, so a
+    # majority gate could never pass and the warning would never
+    # clear): a COMPLETED walk with ONE healthy answer stamps. The
+    # healthy answer is the canary — PETR4's family answering real
+    # data proves the source itself is alive (the same question the
+    # probe asks, answered by the walk's own evidence); an
+    # all-'""'-everyone outage has ok == 0 (no canary answers) and
+    # keeps the poison row; a breaker abort (dead source) keeps it
+    # too. The 1.0.0.11 poison-row contract owns the honest halves.
+    # The incremental no-op arm above keeps its own guarded stamp
+    # (every root it skipped was genuinely verified fresh <24h).
+    stamp_fresh = (not breaker_fired and ok > 0)
     try:
         conn = connect(read_only=False)
         try:
             ensure_schema(conn)
-            # the gate: a fully-OK run OR a completed healthy-majority
-            # walk stamps the source fresh; anything else writes the
-            # failed marker (empty ts) — the honest poison row.
+            # the gate: a fully-OK run OR a completed walk with at
+            # least one healthy answer stamps the source fresh;
+            # anything else writes the failed marker (empty ts) — the
+            # honest poison row.
             _write_bulk_marker(conn, datetime.now().isoformat(),
                                ok=stamp_fresh)
         finally:

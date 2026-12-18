@@ -314,29 +314,21 @@ def test_the_incremental_skip_and_the_marker(tmp_path, monkeypatch):
 
 
 def test_a_partial_run_writes_the_failed_marker(tmp_path, monkeypatch):
-    """[1.0.0.11] THE MARKER'S FRESHNESS POLICY (the combined review's
-    P1 — "a partial or failed dividends run writes a marker that makes
-    the source look fresh … startup auto-sync and the global stale-only
-    sync can skip the source for the next 24 hours, even though the
-    last bulk run failed or was incomplete"): a PARTIAL run (errors or
-    degraded landed) writes the __bulk_run__ marker with an EMPTY
-    synced_at — the newest row reads "" and the source reads STALE; a
-    fully-OK run stamps the marker with the run's own moment. The
-    OK'd issuers keep their own per-root rows either way (the retry
-    walks only what failed)."""
+    """[1.0.0.11 → 1.0.0.17] THE POISON ROW'S OWN CONTRACT: a partial
+    run with NO healthy answer (the all-degraded outage — the source's
+    own payload; every fetch answered, nothing landed) writes the
+    __bulk_run__ marker with an EMPTY synced_at — the newest row reads
+    "" and the source reads STALE. [1.0.0.16 → 1.0.0.17] the policy's
+    honest domain NARROWED: a partial run that CARRIED a canary (at
+    least one ok — the source itself proved alive) stamps fresh
+    instead, and the fully-OK run always did."""
     _hermetic(monkeypatch, ["PETR4", "VALE3", "ITUB4"])
-    called = {"n": 0}
-
-    def _flaky(**k):
-        called["n"] += 1
-        # the first issuer ok, the rest degrade — the run is partial
-        return ({"status": "ok", "ticker": k.get("ticker")}
-                if called["n"] == 1 else
-                {"status": "degraded", "ticker": k.get("ticker")})
-
-    monkeypatch.setattr(se2, "sync", _flaky)
+    # the all-degraded partial — no canary answered, nothing landed
+    monkeypatch.setattr(se2, "sync",
+                        lambda **k: {"status": "degraded",
+                                     "ticker": k.get("ticker")})
     res = se2.sync_all(force=True)
-    assert res["status"] == "partial" and res["degraded"] == 2
+    assert res["status"] == "partial" and res["degraded"] == 3
     conn = se2.connect(read_only=True)
     try:
         row = conn.execute(
@@ -344,8 +336,33 @@ def test_a_partial_run_writes_the_failed_marker(tmp_path, monkeypatch):
             " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
             (se2._BULK_MARKER,)).fetchone()
         assert row is not None
-        # THE POISON ROW: the failed run's marker carries NO timestamp
+        # THE POISON ROW: the no-canary run's marker carries NO ts
         assert (row["synced_at"] or "") == ""
+    finally:
+        conn.close()
+
+    # [1.0.0.17] the canary partial — one healthy answer amid the
+    # degraded tail: the walk completed, the source proved alive, the
+    # stamp reads fresh (the degraded roots retry on the next pass)
+    n = {"i": 0}
+
+    def _flaky(**k):
+        n["i"] += 1
+        return ({"status": "ok", "ticker": k.get("ticker")}
+                if n["i"] == 1 else
+                {"status": "degraded", "ticker": k.get("ticker")})
+
+    monkeypatch.setattr(se2, "sync", _flaky)
+    res2 = se2.sync_all(force=True)
+    assert res2["status"] == "partial" and res2["degraded"] == 2
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None
+        assert (row["synced_at"] or "") != ""    # the canary stamp
     finally:
         conn.close()
 
@@ -353,12 +370,12 @@ def test_a_partial_run_writes_the_failed_marker(tmp_path, monkeypatch):
     monkeypatch.setattr(se2, "sync",
                         lambda **k: {"status": "empty",
                                      "ticker": k.get("ticker")})
-    res2 = se2.sync_all(force=True)
-    assert res2["status"] == "ok"
+    res3 = se2.sync_all(force=True)
+    assert res3["status"] == "ok"
     conn = se2.connect(read_only=True)
     try:
         row = conn.execute(
-            "SELECT ticker, synced_at FROM sync_state"
+            "SELECT synced_at FROM sync_state"
             " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
             (se2._BULK_MARKER,)).fetchone()
         assert row is not None
@@ -454,22 +471,28 @@ def test_the_circuit_breaker_aborts_the_dead_source(tmp_path, monkeypatch):
 
     monkeypatch.setattr(se2, "sync", _fake_sync)
     res = se2.sync_all(force=True)
-    assert res["errors"] == se2._BREAKER_LIMIT       # exactly 15, aborted
-    # [1.0.0.11] THE HONEST IDENTITY: completed (15) + in_flight +
-    # not_started == 40 — and each count is what it says (lazy
-    # submission keeps everything in `pending` genuinely RUNNING, so
-    # the fetch count n == completed + in_flight exactly).
-    assert res["breaker_completed"] == se2._BREAKER_LIMIT
+    # [1.0.0.17] THE BATCH DRAIN (z.ai's P2, shape two): the abort
+    # no longer discards the rest of the done batch — their fetches
+    # ran, their results land in the counts. The trip needs 15
+    # consecutive not-oks; the drain may add the batch-mates that
+    # completed alongside (>= 15, never <).
+    assert res["errors"] >= se2._BREAKER_LIMIT
+    # the all-error walk: every completed future is an error
+    assert res["errors"] == res["breaker_completed"]
+    # [1.0.0.11] THE HONEST IDENTITY: completed + in_flight +
+    # not_started == 40 — and each count is what it says (a future
+    # already DONE at abort time joins the DRAIN's completed, never
+    # in_flight — the done() exclusion keeps the identity whole).
     assert res["breaker_inflight"] >= 0
-    assert res["breaker"] == 40 - 15 - res["breaker_inflight"]
-    assert 15 + res["breaker_inflight"] + res["breaker"] == 40
+    assert (res["breaker_completed"] + res["breaker_inflight"]
+            + res["breaker"]) == 40
     assert res["status"] == "partial"
     assert "circuit breaker" in res["detail"]
-    # the fetch count: the 15 counted + ONLY the in-flight ones when
-    # the breaker fired (the lazy submission means no queued future
-    # ever started) — never the whole 40.
-    assert se2._BREAKER_LIMIT <= n["i"] < 40
-    assert n["i"] == 15 + res["breaker_inflight"]
+    # the fetch count: every future that genuinely RAN (processed,
+    # drained, or running at the abort) — the cancelled-before-start
+    # and the never-submitted never fetched; never the whole 40.
+    assert 15 <= n["i"] < 40
+    assert n["i"] == res["breaker_completed"] + res["breaker_inflight"]
 
     # a live answer resets the streak: 40 issuers alternating error/ok
     # never trip the breaker
@@ -555,10 +578,15 @@ def test_the_mixed_outage_trips_on_the_shared_not_ok_counter(
     monkeypatch.setattr(se2, "sync", _alt_sync)
     res = se2.sync_all(force=True)
     assert "breaker" in res
-    # the trip: exactly 15 unhealthy answers (≈8 of one class + ≈7 of
-    # the other — never 30), the disclosure carries the shared count.
-    assert res["breaker_completed"] == se2._BREAKER_LIMIT
-    assert res["errors"] + res["degraded"] == se2._BREAKER_LIMIT
+    # the trip: 15 consecutive unhealthy answers on the SHARED counter
+    # (≈8 of one class + ≈7 of the other — never 30), the disclosure
+    # carries the shared count. [1.0.0.17] the batch drain may land the
+    # batch-mate that completed alongside the trip — >= 15, and the
+    # identity stays whole.
+    assert res["breaker_completed"] >= se2._BREAKER_LIMIT
+    assert res["errors"] + res["degraded"] == res["breaker_completed"]
+    assert (res["breaker_completed"] + res["breaker_inflight"]
+            + res["breaker"]) == 40
     assert "não-ok" in res["detail"]
 
 
@@ -707,7 +735,11 @@ def test_the_all_404_episode_still_aborts_via_the_probe(tmp_path,
     assert "breaker" in res                 # the abort stays the abort
     assert res["status"] == "partial"
     assert "endpoint pode ter mudado" in res["detail"]
-    assert res["breaker_completed"] == se2._BREAKER_LIMIT
+    # [1.0.0.17] the trip needs 15 consecutive http-empties; the batch
+    # drain may land more — the identity stays whole either way
+    assert res["breaker_completed"] >= se2._BREAKER_LIMIT
+    assert (res["breaker_completed"] + res["breaker_inflight"]
+            + res["breaker"]) == 40
 
     # …but a MIXED wall (a 404, a real [], a 404…) never trips it: the
     # []-empty resets the http-empty streak — only the pure wall (15 in
@@ -765,16 +797,21 @@ def test_the_root_shape_gate_keeps_the_junk_out_of_the_walk(
         assert not se2._is_issuer_root(junk), junk
 
 
-def test_a_completed_healthy_majority_walk_stamps_the_source(
+def test_a_completed_walk_stamps_the_source_the_canary_way(
         tmp_path, monkeypatch):
-    """[1.0.0.16] THE COMPLETED-WALK MARKER — the user's fresh-install
-    report: a walk of 1641 ok / 0 degraded / 11 errors left the source
-    reading "Fontes jamais sincronizadas" (the marker demanded a
-    PERFECT run, and the permanent error tail made it unreachable), so
-    every restart re-walked. NOW a walk that COMPLETED (breaker never
-    fired) with a healthy majority (ok ≥ degraded + errors) stamps the
-    source fresh — the unhealthy roots keep no row of their own, so the
-    incremental skip retries exactly them on the next pass."""
+    """[1.0.0.16 → 1.0.0.17] THE COMPLETED-WALK MARKER — the user's
+    fresh-install report: a walk of 1641 ok / 0 degraded / 11 errors left
+    the source reading "Fontes jamais sincronizadas" (the marker
+    demanded a PERFECT run, and the permanent error tail made it
+    unreachable), so every restart re-walked. [1.0.0.16] a walk that
+    COMPLETED (breaker never fired) with a healthy majority stamped.
+    [1.0.0.17] THE MAJORITY REQUIREMENT RETIRED (the user's 14:51
+    report: 2 ok / 73 degraded / 0 errors still read "desatualizado" —
+    the machine's no-proventos issuers answer the '""' payload
+    PERMANENTLY, so a majority gate could never pass): a COMPLETED
+    walk with at least ONE healthy answer stamps — the canary proves
+    the source itself is alive. The unhealthy roots keep no row of
+    their own, so the incremental skip retries exactly them."""
     _hermetic(monkeypatch, ["PETR4", "VALE3", "ITUB4", "BBAS3",
                             "BBDC4"])
     n = {"i": 0}
@@ -808,7 +845,8 @@ def test_a_completed_healthy_majority_walk_stamps_the_source(
         conn.close()
 
     # …but an all-degraded walk (the source's own outage payload)
-    # keeps the 1.0.0.11 poison row — the source is sick, retry later
+    # keeps the 1.0.0.11 poison row — no canary answered, the source
+    # is sick, retry later
     monkeypatch.setattr(se2, "sync",
                         lambda **k: {"status": "degraded",
                                     "ticker": k.get("ticker")})
@@ -824,22 +862,32 @@ def test_a_completed_healthy_majority_walk_stamps_the_source(
     finally:
         conn.close()
 
-    # …and a minority-healthy tail run (10 ok vs 99 degraded — the
-    # retry tail) never stamps either
-    def _tail(**k):
+    # [1.0.0.17] …and THE MINORITY-CANARY WALK (the user's own 14:51
+    # shape: 2 ok / 73 degraded — the healthy minority proves the
+    # source alive; the permanent-'""' roots retry on the next pass)
+    # STAMPS NOW: the majority gate was the unreachable demand
+    m = {"i": 0}
+
+    def _two_ok_rest_degraded(**k):
+        m["i"] += 1
         return ({"status": "ok", "ticker": k.get("ticker")}
-                if k.get("ticker") == "PETR" else
+                if m["i"] <= 2 else
                 {"status": "degraded", "ticker": k.get("ticker")})
-    monkeypatch.setattr(se2, "sync", _tail)
+
+    monkeypatch.setattr(se2, "sync", _two_ok_rest_degraded)
     res3 = se2.sync_all(force=True)
-    assert res3["ok"] < res3["degraded"]
+    assert res3["ok"] == 2 and res3["degraded"] == 3
+    assert res3["ok"] < res3["degraded"]      # the minority shape
+    # the partial verdict discloses the stamp
+    assert "fonte leu atualizada" in res3.get("detail", "")
     conn = se2.connect(read_only=True)
     try:
         row = conn.execute(
             "SELECT synced_at FROM sync_state"
             " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
             (se2._BULK_MARKER,)).fetchone()
-        assert (row["synced_at"] or "") == ""
+        # THE CANARY STAMPS — the 2/73 walk reads fresh
+        assert (row["synced_at"] or "") != ""
     finally:
         conn.close()
 
@@ -930,6 +978,221 @@ def test_the_probe_asks_with_the_liquid_ticker(monkeypatch):
     b64 = asked["url"].rsplit("/", 1)[-1]
     params = _json.loads(_b64.b64decode(b64))
     assert params["issuingCompany"] == "PETR"
+
+
+# ── [1.0.0.17] THE PERMANENT-DEGRADED ROUND — the marker's canary, the
+# non-destructive stamp, the all-404 purge, the non-list body and the
+# guarded no-op arm (the user's report: "with that, b3_dividends will
+# always be like that, always there will be a warning").
+# ────────────────────────────────────────────────────────────────────────────
+
+def test_a_transient_404_never_zeroes_a_roots_own_counts(monkeypatch):
+    """[1.0.0.17] THE NON-DESTRUCTIVE STAMP (deepseek's P2 — the
+    1.0.0.16 stamp could answer "fresh, 0 rows" over a root that still
+    carries its events): a transient 400/404 on a root that HAS data
+    keeps its counts — only the consultation's own synced_at advances;
+    a row-less root (or a prior 0/0/0 row) gets the empty stamp as
+    before."""
+    from datetime import datetime as _dt
+    from datetime import timedelta as _td
+    old_ts = (_dt.now() - _td(hours=2)).isoformat()
+    conn = se2.connect(read_only=False)
+    try:
+        se2.ensure_schema(conn)
+        conn.execute(
+            "INSERT INTO sync_state (ticker, synced_at, cash_count,"
+            " stock_count, sub_count) VALUES (?, ?, 26, 6, 0)",
+            ("PETR", old_ts))
+        conn.commit()
+    finally:
+        conn.close()
+
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(status_code=404,
+                                                  raises=True))
+    res = se2.sync(ticker="PETR", force=True)
+    assert res["status"] == "empty" and res["http_status"] == 404
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at, cash_count, stock_count, sub_count"
+            " FROM sync_state WHERE ticker = 'PETR'").fetchone()
+        # THE DATA STAYS — never "fresh, 0 rows" over real events
+        assert (row["cash_count"], row["stock_count"],
+                row["sub_count"]) == (26, 6, 0)
+        # the consultation's own moment advanced (2h-old ts is gone)
+        assert (row["synced_at"] or "") != old_ts
+    finally:
+        conn.close()
+
+    # the row-less root still gets the plain empty stamp (0/0/0)
+    res2 = se2.sync(ticker="ZZZZ", force=True)
+    assert res2["status"] == "empty"
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT cash_count, stock_count, sub_count, synced_at"
+            " FROM sync_state WHERE ticker = 'ZZZZ'").fetchone()
+        assert row is not None
+        assert (row["cash_count"], row["stock_count"],
+                row["sub_count"]) == (0, 0, 0)
+        assert (row["synced_at"] or "") != ""
+    finally:
+        conn.close()
+
+
+def test_the_aborted_all_404_run_purges_its_empty_stamps(
+        tmp_path, monkeypatch):
+    """[1.0.0.17] THE ALL-404 PURGE (openai's P1 — the per-root empty
+    stamps of an aborted endpoint-changed run never outlive the abort):
+    15 http-marked empties trip their own streak, the dead probe keeps
+    the abort, and THIS run's 0/0/0 root rows are DELETED (the endpoint
+    answered 400/404 for everyone it was asked — those stamps are the
+    endpoint's junk, not per-issuer verdicts). Without the purge the
+    failure is cumulative: batch after batch fresh-for-24h until a
+    no-op run stamps the source fresh over a dead endpoint.
+    The universe is EXACTLY 15 roots — the trip fires on the last
+    future of the walk, so every stamp the run wrote is covered."""
+    _hermetic(monkeypatch, [f"T{i:03d}" for i in range(15)])
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(status_code=404,
+                                                  raises=True))
+    monkeypatch.setattr(se2, "_probe_source_alive",
+                        lambda: (False, "sonda PETR4: HTTP 404"))
+    res = se2.sync_all(force=True)
+    assert "breaker" in res
+    assert "endpoint pode ter mudado" in res["detail"]
+    conn = se2.connect(read_only=True)
+    try:
+        # the marker is the honest poison row (no canary, aborted)
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None and (row["synced_at"] or "") == ""
+        # THE PURGE — every root's 0/0/0 stamp is GONE (the abort
+        # invalidated them; the next pass re-walks exactly these)
+        roots = conn.execute(
+            "SELECT ticker FROM sync_state"
+            " WHERE ticker != ?", (se2._BULK_MARKER,)).fetchall()
+        assert roots == []
+    finally:
+        conn.close()
+
+    # …and the RECOVERED source re-stamps on the next pass: the same
+    # 15 roots answer 200 [] now (a real no-proventos verdict — with
+    # its own row, fresh for 24h) and the walk completes
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text="[]",
+                                                  json_value=[]))
+    res2 = se2.sync_all(force=True)
+    assert res2["status"] == "ok" and res2["ok"] == 15
+    conn = se2.connect(read_only=True)
+    try:
+        stamped = conn.execute(
+            "SELECT COUNT(*) AS n FROM sync_state"
+            " WHERE ticker != ?", (se2._BULK_MARKER,)).fetchone()
+        assert stamped["n"] == 15        # every root owns its row again
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert (row["synced_at"] or "") != ""   # the healthy stamp
+    finally:
+        conn.close()
+
+
+def test_an_unexpected_non_list_body_answers_error_no_stamp(monkeypatch):
+    """[1.0.0.17] openai's P2.1 — an UNEXPECTED non-list JSON body
+    (null · {} · an error object · 0) is NOT a no-data answer: it is a
+    shape the endpoint never served for a real issuer, and 1.0.0.16's
+    stamp made the old permissiveness consequential (24h of false
+    freshness over an unreadable answer). A shape change now answers
+    "error" — no row, the next pass retries. The []-list stays the
+    real empty (its own row, fresh for 24h)."""
+    # null — valid JSON, but not a list
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text="null",
+                                                  json_value=None))
+    res = se2.sync(ticker="AAAA", force=True)
+    assert res["status"] == "error"
+    assert "shape" in res["error"].lower()
+
+    # {} — an error object, still not a list
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text="{}",
+                                                  json_value={}))
+    res2 = se2.sync(ticker="BBBB", force=True)
+    assert res2["status"] == "error"
+    assert "shape" in res2["error"].lower()
+
+    conn = se2.connect(read_only=True)
+    try:
+        for tk in ("AAAA", "BBBB"):
+            row = conn.execute(
+                "SELECT synced_at FROM sync_state WHERE ticker = ?",
+                (tk,)).fetchone()
+            assert row is None, tk       # NO stamp over an unreadable
+                                         # answer — the next pass
+                                         # retries it
+    finally:
+        conn.close()
+
+    # the []-list stays the REAL empty — its own row, fresh 24h
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text="[]",
+                                                  json_value=[]))
+    res3 = se2.sync(ticker="CCCC", force=True)
+    assert res3["status"] == "empty"
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state WHERE ticker = 'CCCC'"
+        ).fetchone()
+        assert row is not None and (row["synced_at"] or "") != ""
+    finally:
+        conn.close()
+
+
+def test_the_all_junk_universe_answers_the_honest_zero(tmp_path,
+                                                       monkeypatch):
+    """[1.0.0.17] THE NO-OP ARM, GUARDED (openai's P2.2 — the arm used
+    to stamp the source fresh UNCONDITIONALLY, so an all-junk universe
+    or a poisoned-skip set could read as a verified walk): a universe
+    where every root falls to the shape gate answers the honest zero —
+    NO marker stamp, the filtered count disclosed, and the source keeps
+    its previous state (a fresh walk needs at least one verified
+    root). The genuinely-fresh no-op (skipped > 0) keeps its own stamp
+    (the incremental-skip pin above)."""
+    _hermetic(monkeypatch, ["8011", "0000", "2ª N", "468-X"])
+    called: list[str] = []
+    monkeypatch.setattr(se2, "sync",
+                        lambda **k: called.append(k.get("ticker")) or
+                        {"status": "empty", "ticker": k.get("ticker")})
+    res = se2.sync_all(force=False)
+    assert called == []                    # nobody walked — all junk
+    assert res["total"] == 0 and res["skipped"] == 0
+    assert res["status"] == "ok"
+    assert res["filtered_roots"] == 4      # the honest disclosure
+    assert "nada verificado" in res.get("detail", "")
+    # NO marker row — the source keeps its previous state. On a fresh
+    # machine the walk never even OPENS the db (the no-op arm with
+    # nothing verified stamps nothing — the dividends.db a real walk
+    # would create stays absent)
+    from pathlib import Path as _P
+    db_file = _P(tmp_path) / "b3" / "dividends.db"
+    if db_file.exists():
+        conn = se2.connect(read_only=True)
+        try:
+            rows = conn.execute(
+                "SELECT COUNT(*) AS n FROM sync_state").fetchone()
+            assert rows["n"] == 0
+        finally:
+            conn.close()
+    else:
+        # the honest zero on a fresh machine: the db itself stays
+        # absent (nothing was verified, nothing was stamped)
+        assert not db_file.exists()
 
 
 # ── sync()'s own parse: the empty-payload answer ─────────────────────────────

@@ -43,34 +43,38 @@ def test_css_and_asset_versions():
     appendSyncLog's sync.partial label + its seat at the table-refresh
     condition). [1.0.0.14] the JS family v=202 → v=203 (40-sim-widgets:
     the PAINEL LIVE CADENCE + the Simular rename; 80-settings-boot:
-    the blurb) — app.css stays 194 (the round touched no CSS rule —
-    the ALWAYS bump-what-changed discipline)."""
-    assert "00-bootstrap.js?v=203" in _BASE
+    the blurb). [1.0.0.17] the JS family v=203 → v=204 (70-carteira-
+    page.js: the LIVE-FIRST Evolução + the Diário - Mensal - Anual
+    granularity bar) — app.css stays 194 (the round touched no CSS
+    rule — the ALWAYS bump-what-changed discipline)."""
+    assert "00-bootstrap.js?v=204" in _BASE
     assert "app.css?v=194" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot"):
-        assert f"{name}.js?v=203" in _BASE
+        assert f"{name}.js?v=204" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=194" in base
-    assert "00-bootstrap.js?v=203" in base
+    assert "00-bootstrap.js?v=204" in base
     # the stale versions never ride a live tag
     assert "app.css?v=193\"" not in base
     assert "00-bootstrap.js?v=202\"" not in base
+    assert "00-bootstrap.js?v=203\"" not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
     """[1.0.0.14] the openai 1.0.0.13 review's action item — "add an
     explicit 20-company-charts.js?v=202 static-asset assertion … the
     module whose behavior changed": the module that CHANGED carries
-    its own named pin (this round: 40-sim-widgets.js — the live
-    cadence; the whole family rides the same bump, the changed one
-    is what the regression must catch first)."""
-    assert "40-sim-widgets.js?v=203" in _BASE
-    assert "40-sim-widgets.js?v=202\"" not in _BASE
+    its own named pin (this round: 70-carteira-page.js — the LIVE-FIRST
+    Evolução + the flipped granularity bar; the whole family rides the
+    same bump, the changed one is what the regression must catch
+    first)."""
+    assert "70-carteira-page.js?v=204" in _BASE
+    assert "70-carteira-page.js?v=203\"" not in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -430,3 +434,84 @@ class TestTheLendingAndFirstLoadFrontend:
         css = _CSS
         assert ".first-load-banner {" in css
         assert "border-left: 3px solid var(--color-warning);" in css
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [1.0.0.17] THE LIVE-FIRST EVOLUÇÃO — the user's ask (LIVE becomes the
+# FIRST tab of 💼 Carteira > 📈 Evolução, and the LIVE granularity bar
+# flips to Diário - Mensal - Anual): the pill bar's order, the default
+# selection, and the URL contract's two ends — pinned on the shipped
+# source so a regression fails HERE first.
+# ═════════════════════════════════════════════════════════════════════════════
+
+class TestTheLiveFirstEvolucao:
+    """LIVE opens the Evolução pill bar (the default selection arms
+    'live', the bare evolucao URL = the LIVE family), the granularity
+    bar reads Diário - Mensal - Anual, and curva owns its own explicit
+    deep link (evolucao-curva) — LIVE's canonical slug is the bare
+    evolucao."""
+
+    @staticmethod
+    def _js70() -> str:
+        return (REPO / "webui" / "static" / "js" / "modules"
+                / "70-carteira-page.js").read_text(encoding="utf-8")
+
+    def test_live_is_the_default_and_the_first_pill(self):
+        """The default selection arms 'live' (the bare evolucao deep
+        link lands on the LIVE family), and the pill bar OPENS with
+        LIVE — the dot + LIVE string rides before the Curva/atribuição/
+        taxas pills."""
+        js = self._js70()
+        assert "var tab = st.perfTab || 'live';" in js
+        assert "var tab = st.perfTab || 'curva';" not in js
+        # the pill order — LIVE first, then Curva, Atribuição, Taxas
+        i_live = js.index("liveTabDotHtml() + ' LIVE'")
+        i_curva = js.index("pill('curva', '📈 Curva'")
+        i_attr = js.index("pill('attr', '🧮 Atribuição'")
+        i_taxas = js.index("pill('taxas', '💸 Taxas'")
+        assert i_live < i_curva < i_attr < i_taxas
+        # the pane order follows the pill order (LIVE's pane mounts
+        # first)
+        i_pane_live = js.index('id="cart-perf-live"')
+        i_pane_curva = js.index('id="cart-perf-curva"')
+        assert i_pane_live < i_pane_curva
+        # the LIVE tooltip names the sub-abas in the NEW order
+        assert ("sub-abas Diário (ao vivo, ganho do dia × o mesmo "
+                "dinheiro em IBOV e S&P 500), Mensal (o acumulado do "
+                "mês) e Anual (o ganho final de cada pregão)") in js
+
+    def test_the_granularity_bar_reads_diario_mensal_anual(self):
+        """The LIVE sub-subtab bar flips: Diário (the live pregão — the
+        tab's own headline) opens, Mensal rides the middle, Anual
+        closes the bar."""
+        js = self._js70()
+        i_d = js.index("pill('diario', '⚡ Diário'")
+        i_m = js.index("pill('mensal', '📅 Mensal'")
+        i_a = js.index("pill('anual', '🗓️ Anual'")
+        assert i_d < i_m < i_a
+        # the panes follow the same order (the Diário pane first)
+        i_pd = js.index('id="cart-perf-diario"')
+        i_pm = js.index('id="cart-live-mensal"')
+        i_pa = js.index('id="cart-live-anual"')
+        assert i_pd < i_pm < i_pa
+        # the default sub stays Diário (the live read is the front door)
+        assert "var sub = st.liveTab || 'diario';" in js
+
+    def test_the_url_contract_live_is_the_bare_slug(self):
+        """The bare evolucao = the LIVE default (the popstate parse
+        arms live + diario), and the pill click pushes LIVE's family
+        slug as the CANONICAL bare evolucao while curva — no longer
+        the default — pushes its OWN explicit evolucao-curva segment."""
+        js = self._js70()
+        assert ("if (vseg === 'evolucao') { wantPerf = 'live';"
+                " wantLive = 'diario'; }") in js
+        # curva's click pushes the explicit segment
+        assert "var slug = pt === 'curva' ? 'evolucao-curva'" in js
+        # LIVE's click pushes the bare evolucao for Diário (the
+        # family's other subs keep their own slugs)
+        assert (": (st.liveTab === 'anual' ? 'evolucao-live-anual'\n"
+                "               : (st.liveTab === 'mensal' ?"
+                " 'evolucao-live-mensal'\n"
+                "                  : 'evolucao'))));") in js
+        # the on-screen default the repaint decision reads
+        assert "var prevPerf = st.perfTab || 'live';" in js

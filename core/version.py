@@ -1,4 +1,39 @@
-"""core/version.py — [1.0.0.16] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.17] THE ONE VERSION STAMP.
+
+[1.0.0.17] THE PERMANENT-DEGRADED ROUND + THE CHARTS' OWN QNT (the
+user's own two reports): the 14:51 dividends walk — 2 ok / 73
+degraded / 0 errors, 4 probe revivals — still left the source reading
+"desatualizado" ("with that, b3_dividends will always be like that,
+always there will be a warning" — the machine's no-proventos issuers
+answer the '""' payload PERMANENTLY, so 1.0.0.16's healthy-MAJORITY
+gate could never pass and the diagnostic's 1 warning would never
+clear): the marker now stamps when the walk COMPLETED (breaker never
+fired) with at least ONE healthy answer — the canary that proves the
+source itself is alive — alongside the three 1.0.0.16 review rounds'
+own findings (deepseek's non-destructive stamp — a transient 400/404
+on a root that HAS data never zeroes its counts; openai's all-404
+purge — the http-empty stamps of an aborted endpoint-changed run
+never outlive the abort — plus the non-list body answering error and
+the no-op arm's guarded stamp; z.ai's honest abort accounting — the
+cancelled-before-start futures join breaker_left and the abort batch
+DRAINS into the counts, with the drain's own half: a future already
+done at abort time joins the drain's completed, never in_flight). The
+two chart asks ride the same round: the 🤝 Empréstimos twin "Contratos
+× Ratio" trades its taxa line for the QNT RATIO — ações ÷ contratos
+(the open lent shares ÷ the day's registered contracts; the taxa
+doador keeps its homes: the dashed Taxa % line, the KPI and the
+registrations table) — and the 🧮 Termo "Contratos × Ratio" line
+becomes the SAME qnt (CurQty ÷ OpnIntrst, how many shares each open
+contract carries; the Paridade (10.000) reference retired with the
+price-ratio it named, and the PM ÷ Cotação KPI keeps the premium's
+own home). The 💼 Carteira > 📈 Evolução reads LIVE-FIRST (the pulse
+dot opens the pill bar, the bare evolucao URL arms the LIVE family,
+and the granularity bar flips to Diário - Mensal - Anual). The
+ROADMAP's open 47 verified against the code this round (the
+methodology the user asked about): the before/after completeness
+split and the "/" search shortcut were already shipped (the two
+stale items closed), and the agent chat tab — a retirement describing
+itself as open — moved to Deferred.
 
 [1.0.0.16] the fresh-install walk round — the dividends source stops
 reading "jamais sincronizada" over a full database: the marker stamps
@@ -145,4 +180,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.16"
+__version__ = "1.0.0.17"
