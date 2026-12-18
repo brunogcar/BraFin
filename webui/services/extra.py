@@ -3764,13 +3764,16 @@ class ExtraService:
                          "borderColor": "#4472c4", "pointRadius": 0,
                          "borderWidth": 2, "tension": 0.25,
                          "spanGaps": True, "yAxisID": "y1", "order": 0},
-                        # Taxa % a.a. — yellow, dotted, as ever — now on
-                        # the SAME right axis as the prices (the user's
-                        # ask; a small number on the R$ scale, honest
-                        # disclosure below, real scale in the twin chart)
+                        # Taxa % a.a. — [1.0.0.16] the GREEN of its
+                        # Contratos × Taxa twin (the user's ask: the
+                        # taxa line wears the same green in both
+                        # charts), dashed as ever — it rides the SAME
+                        # right axis as the prices (a % on the R$
+                        # scale; the dash is the honest marker, the
+                        # real scale lives in the twin chart)
                         {"label": "Taxa %", "type": "line",
                          "data": taxa_series,
-                         "borderColor": "#F1C232",
+                         "borderColor": "#16a34a",
                          "borderDash": [4, 3],
                          "pointRadius": 0, "borderWidth": 1.5,
                          "tension": 0.25, "spanGaps": True,
@@ -3787,7 +3790,8 @@ class ExtraService:
                     "a cotação (azul), ambas no eixo R$ à direita — o "
                     "mesmo par de eixos e cores do gráfico Ações × "
                     "Cotação × PM da aba Termo; a TAXA doador (méd.) "
-                    "(amarela, tracejada) divide o MESMO eixo R$ "
+                    "(verde, tracejada — o mesmo verde da linha do "
+                    "gêmeo Contratos × Taxa) divide o MESMO eixo R$ "
                     "(% a.a. é escala pequena — a leitura honesta dela "
                     "está no gráfico Contratos × Taxa ao lado). "
                     "O PM de cada pregão segue a regra de completude "

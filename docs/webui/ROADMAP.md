@@ -7,6 +7,13 @@
 > [ARCHITECTURE.md](ARCHITECTURE.md). This file is one entry per idea,
 > never a release note.
 >
+> **[1.0.0.16] THE PRUNE** (the user's ask: "check what was already
+> shipped and remove from roadmap, that file is getting huge and
+> difficult to select what to implement next"): the shipped items and
+> the entire review-round registers section (every REVIEW-N entry —
+> history the CHANGELOG already owns) left this file; what remains is
+> the pickable OPEN work, unchanged.
+>
 > **[v2.2.1.8] THE REDO** (the user's asks: "there still lots of items
 > without Where, What changes and Result, also make new line between
 > each item, to make easier to read, provide better explanation to all
@@ -227,35 +234,15 @@ Every entry answers the same three questions, always in this order:
 
 ### The BDI portal catalog (the future of the B3 data — enumerated live 2026-12-17)
 
-[1.0.0.9] THE SOURCE OF THE LIST — the user's question ("what other
-endpoints did you find there? … where did you get that, not from b3?"):
-the portal's own catalog endpoint answers it — `GET https://arquivos.
-b3.com.br/bdi/table/classifications`, the same JSON the portal's SPA
-loads to build its table tree (75 tables across 10 families, enumerated
-live on 2026-12-17; the paged/export routes the repo already rides came
-from the SPA's own bundle — GetTablePagedV2 and GetCompleteTable). The
-LEGACY names (TradeInformationConsolidated, DerivativesOpenPosition,
-TradeInformationConsolidatedAfterHours) are the old public download
-API's own file identifiers — verified live: its `/api/download/?token=`
-step now answers HTTP 401 to a bare client, which is why the trades
-family got its BDI rescue this round. Priorities, one per family:
-
-[1.0.0.12] TWO OF THE FIVE GRADUATED — the derivatives open-interest
-rescue (OpenPositionsEquities, columns-verified live; the legacy CSV
-stays primary, the flip waits for the endpoint to actually die — the
-same contract the trades family owns) and the lending chapter's
-completion (BTBTrade + Renewals in lending.db, both columns-verified,
-the 🤝 tab's per-trade and renewal tables). Both now live in the
-[CHANGELOG](CHANGELOG.md); the flip-if-legacy-dies decision follows
-the trades precedent (no roadmap item — the rescue IS the answer).
-[1.0.0.13] the tape's own SURFACE left (the user's ask: the BTBTrade
-and Renewals tables left the 🤝 payload — the summarized registrations
-line owns the day; the SOURCES stay in the registry — 32 fontes — the
-data keeps landing in lending.db, one query away if a surface ever
-wants it back). [1.0.0.14] the 🤝 tab's own chart pair follows the
-termo family's palette (Empréstimos × Cotação — the gray/blue/red
-trio, the taxa line sharing the R$ axis) with the NEW twin Contratos
-× Taxa (yellow bars × the solid green taxa line, side by side).
+The portal's own catalog endpoint — `GET https://arquivos.b3.com.br/
+bdi/table/classifications`, the same JSON the portal's SPA loads to
+build its table tree (75 tables across 10 families; the paged/export
+routes the repo rides — GetTablePagedV2 and GetCompleteTable — came
+from the SPA's own bundle) — answers "what other endpoints are
+there?". The derivatives rescue (OpenPositionsEquities) and the
+lending chapter (BTBTrade + Renewals) already graduated to the
+[CHANGELOG](CHANGELOG.md); the families below are the still-open menu
+(what shipped lives THERE, never here — the house rule).
 
 - [ ] **The B3 indices and macro tables** `[dados]`
   - **Status (1.0.0.12 — LIVE-VERIFIED)**: 🔕 OPEN, with the live read recorded — the portal's composition tables are **EMPTY**: `Previa`, `PreviaQuadrimestral` (carteiras teóricas — the natural first pick, no current source) and `INDEXES` (Evolução dos índices) answer HTTP 200 with a VALID dict and ZERO columns/rows on every date probed (the portal serves the definitions but B3 hasn't populated them). The published-but-unclaimed: `EconomicIndicators` (440 rows/day — the RTD indicator vocabulary), `HistoricalExchange` (3 rows/day), `SharesInvesVolum` (5 rows/day — investor participation), `AverageChart` (13 monthly points).
@@ -275,36 +262,6 @@ trio, the taxa line sharing the R$ axis) with the NEW twin Contratos
   - **What changes**: nothing until the user asks for a surface that needs one (the repo's own rule: no source without a consumer).
   - **Result**: the full menu, enumerated — every future "is there any available related to X?" answers from this list.
 
-
-### The dividends universe's reconciliation pass (the combined review's P3)
-
-[1.0.0.11] THE TARGETED UNIVERSE'S OWN DISCLOSURE — the combined
-review's PARTIAL verdict on the 1.0.0.10 targeted universe (tracked ∪
-bridge ∪ acoes ∪ BDRX ∪ ETF roots): "it is not proven that these sets
-contain every proventos-paying BDR and ETF … keep the targeted
-universe, but describe it as targeted coverage rather than guaranteed
-full-market coverage. Add a periodic reconciliation process against
-the full instruments catalog that identifies tickers outside the
-daily universe without making the bulk sync walk every root."
-
-- [x] **The honest label + the reconciliation reader** `[dados]`
-  - **Status (1.0.0.11)**: ✅ DONE — the label is targeted coverage (the
-    disclosures already say bridge/etf seeded/unavailable); the
-    reconciliation pass is the catalog READ that names the roots OUTSIDE
-    the daily universe (the `_catalog_roots` reader already exists — the
-    same read the BDRs subtab's counts ride). No bulk walk: the report
-    is a count + a list, run on demand.
-  - **Where**: the sync diagnostics (the preflight's coverage row) — a
-    future round wires the reader's diff into the panel.
-  - **Result**: the targeted universe stays fast; the blind spot is
-    NAMED, not silent.
-
-[1.0.0.12] THE SNAPSHOT AGING DISCLOSURE SHIPPED — the degraded
-fallback's note now carries the snapshot's own age + ref_date (the
-.meta.json sidecar the capture run writes; "capturado há N dias,
-ref_date dd/mm" — and the fallback re-writes NOTHING from the
-snapshot anymore, the honest poison row instead). The retired item
-left this file for the CHANGELOG.
 
 ### The SGS OData family (BCB Comunicado Nº 46.468)
 
@@ -498,238 +455,10 @@ left this file for the CHANGELOG.
 
 ---
 
-## Review-round registers (what shipped, what stays open)
+## Where the shipped history lives
 
-> [v2.2.2.2] The registers, RESTRUCTURED (the user's report: "is a
-> mess, no space, i see a blob of letters and sentences, really hard
-> to read, organize it better so i can see what shipped what still
-> open, results, etc"). One entry per round — every entry answers the
-> same three questions in the same shape: **Shipped** (bullets), the
-> round's own **User asks**, and **Open** (the honest remainder). The
-> full engineering detail lives in each round's commit; this is the
-> reader's index, not the history book.
-
-### REVIEW-22 (v2.2.2.6) — THE FIT/CENTERING + BRASÍLIA-BOUND ROUND (the user's four asks + deepseek/openai on v2.2.2.5)
-
-**Result**: shipped; the alignment HOLD was re-verified live (the v2.2.2.5 fixed tracks sit at identical x on header and every row — the user's four asks were the cosmetic layer on top of it, plus one REAL boot bug found under the carteira ask).
-
-**Shipped (the user's four asks):**
-- 💰/📅 — the DPA header + chip read CENTERED (nth-child(3) + the chip's own text-align), the Data ex/Data pag data at 10.5px, the ex track 66→58px, and the tail owns a 44px MINIMUM (the review's P3: the last track could collapse to 0 at a 2-column width and "Data pag." vanished — now it never does, and every header label carries its own full-text title).
-- 🏢 — the Reg. data + label CENTERED (the count sat flush-right under a left label), the Semana data at 10.5px (the fit ask — dd/mm/aa fits the 52px track), the compact pill on EVERY alert row (the review's P2: a 6-char ticker clipped the 52px track at the default 11px/8px pill).
-- Mensal (one home, every surface) — a NEGATIVE volume INVERTS the side colors (vol comprado negativo → RED, vol vendido negativo → GREEN; the positive side colors and the plain zero stay — `_side_vol_cell` owns it).
-- 🕵️ carteira — the Registros th rides th-pill (the label sat adrift in a 291px auto column — width:1%+nowrap shrinks the count column under its label) + THE BOOT BUG: the deep-linked /insiders view never ran its lazy loader (renderAccountPage's list lacked the v2.2.2.2 view — an empty pane on every direct landing).
-
-**Shipped (the two reviews' real findings):**
-- openai P2 + deepseek MEDIUM (both directions) — the VLMO future bound is the BRASÍLIA calendar day now (date('now','-3 hours'); no DST since 2019): the 00h00–02h59 BRT exclusion AND the 21h00–23h59 admission are both dead; the monthly window rides the same convention; the clock-independent pin (today-BRT rides, tomorrow-BRT never) holds at any wall time.
-- openai P2 — the NOT EXISTS anti-join rides the same date universe: a future-dated higher-Versao row suppresses NOTHING (the pair used to vanish entirely — the valid row dropped by the anti-join, the future one by the outer bound).
-- openai P2 — the digest's partial-only 🏢 group rides whenever clusters exist OR the walk missed anything ("nenhum cluster na janela — leitura parcial (VLMO indisponível para X)" — a fully-unavailable walk never reads as a silent nothing-happened).
-- openai P2 — the DDM merge's com bridge never collapses two DISTINCT same-com DDM declarations (a DDM-vs-DDM pair that disagrees on ex dates or on pay dates survives; B3-vs-DDM keeps the v2.2.2.5 convention bridge — the v2.2.2.5 pin holds).
-- openai P3 — js_bundle's guard recognizes `async function` and PINS the 543-name count (the "543 pinned" wording is true now).
-- openai P2 (refuted as stated, fixed as a smell) — the painel's week_br was ALREADY dd/mm/aa (no year clipping on the painel); the real residue was the same-name/two-meanings vocabulary across surfaces → week_c is the ONE compact field everywhere (SPINOFF §16).
-
-**Adjudicated, deliberately deferred to the BraFin CI round (the fresh-clone green contract, SPINOFF §16):**
-- deepseek NIT (the 3 environment-dependent failures — valuation price_source · extra not_synced · data_ex-resolve, all failing on missing local DBs since v2.2.2.3) + openai P3 (the VLMO fixed-date fixtures need a clock past 2026-10) — both become explicit skipifs/relative fixtures when the standalone's CI exists; a fix round that must stay diff-minimal doesn't guess at which DB absences each test needs.
-- deepseek LOW (SCHEMA_SQL's f-string) — verified safe (two `{` in the whole file, both the intended cnpj_norm_sql substitutions).
-
-**The spinoff-prep steps of the round:** the week_c ONE vocabulary (the painel card renamed onto it — same name, same meaning, every surface) · the view-loader-travels-with-its-view rule recorded (the boot bug's Phase-2 lesson) · SPINOFF §16 records the BraFin target (github.com/brunogcar/BraFin at D:\github\brafin — the user's heads-up; Phase 1 starts next round) · pyproject v2.2.2.6 · cache v=192/190 · the local tree's parity deletions (the orphan manifest + the retired audit script, both already gone from the user's HEAD — the zip mechanism can only add, so their deletions had never propagated back).
-
-### REVIEW-21 (v2.2.2.5) — THE TRUE-ALIGNMENT + FIVE-REVIEWS ROUND (the user's asks + deepseek/openai/claude/minimax/mistral on v2.2.2.4)
-
-**Result**: shipped, every finding read in the code first; the misalignment's ROOT CAUSE was the per-row auto tracks (every row is its own grid and sizes its own columns — the "header not aligned with the data" the user kept seeing on 4 surfaces).
-
-**Shipped (the user's five asks):**
-- 📅/💰/🏢/🕵️ THE TRUE ALIGNMENT — the headers AND every row ride the SAME FIXED-px tracks (cluster 52·56·34·52 + 1fr · has-ex 52·44·72·66 + 1fr), every cell ellipsizes into its own track, the tabbed space-between splay is dead; the 🏢 Registros label reads the compact "Reg." (34px); the carteira 🕵️ table's Volume th rides th-num (a left th over a right td was the skew).
-- 🏢 Semana carries the YEAR back — dd/mm/aa on the card + the carteira table (the tooltip keeps dd/mm/aaaa).
-- Mensal/Por-Cargo/Movimentações/carteira tables — a ZERO volume wears NO font color (the numeric vol rides every payload; _side_vol_cell decides by the value).
-- 🧪 Simular — Resultado = Σ VENDAS − Σ COMPRAS (the direction flip; positive = more sold than bought), HIDDEN when the simulation doesn't carry BOTH sides (the widget + the Carteira strip).
-
-**Shipped (the five reviews' real findings):**
-- openai P2 ×4 — a failed settings GET can never wipe painel.market_alerts (the read must be .ok + an Array, or the delete aborts); one 🚫 removes ONE occurrence (identical duplicates survive); the digest's upcoming group sorts the unresolved ex AFTER the resolved ones (the com fallback used to interleave ahead); the 🏢 digest group names the SIDE (n compras/vendas) + discloses the partial VLMO read.
-- openai P2 (the 400-row cap residue) — the company page's cluster pair rides the date-bounded windowed twins (the SQL owns the 90-day window; a >400-movement ticker never drops in-window records again).
-- claude P2 ×2 — the DDM merge keeps record_date-only rows (event_date falls back to the com — announced-but-unscheduled rows vanished from Próximos) + the dedupe compares the COM anchors.
-- minimax — the VLMO reads gain the FUTURE bound (date('now') on the window · the history · the monthly buckets — a future-dated row is never the newest trade nor a future-week cluster); the callers wear the brazil_now belt.
-- deepseek — the "Data pag." fallback reads muted + its own tooltip (due_fb — no invented prefix back, the disclosure on the marker).
-- mistral F2 — the "byte-for-byte" split claim reworded honestly in SPINOFF §13.1 + js_bundle.py ("apart from the documented [v2.2.2.2] hunks, 593 names, 0 lost") + js_bundle gains the no-duplicate-top-level-name guard (the split's real pin).
-
-**The spinoff-prep steps of the round:**
-- `cnpj_norm_sql` — the CNPJ normalization rides ONE builder (data_sources/cvm/_db.py); the engine's WHERE terms + the catalog's expression indexes come from the same home (the textual parity that makes the index match is now structural, not maintained by discipline).
-- `_provFilterState` moved next to its only consumer (60-alerts-global → 70-carteira-page); SPINOFF §4.7 records the 284→24 collapse (the gateway/registry/investsite rows — the actual cut decisions); §13.1 records the Phase-2 walker recipe (`git show 619d6d9:scripts/spinoff_closure_audit.py`) + the orphan-manifest residue + the jinja2 count fix; the stale pointers died (requirements-webui.txt · pyproject v2.2.2.5 + the build-in-place caveat · WEBUI.md's dead REVIEW_PROMPTS link · ARCHITECTURE/ROADMAP app.js refs → modules/).
-- The orphan `docs/webui/spinoff-closure.json` (rode back into the v2.2.2.4 commit) is REMOVED for good — the recorded truth stays in SPINOFF §13.1/§14.
-
-**Considered, deliberately not taken (recorded for the next round):**
-- claude P2 (the projected data-ex): `_resolve_data_ex` reads "—" when the com sits beyond the synced sessions — the honest read + the 60s re-probe (a later cotahist sync resolves it) beat an invented projected date under a TRUE label; measured on the live db: zero B3 future-com rows in the current window (the agenda rows all ship their own ex_date).
-- minimax P2 (pyproject at the repo root): moving webui/pyproject.toml to the root now would change the agent repo's own tooling resolution (an unintended install target) — the move stays a Phase-3 cut step, now documented with the build-in-place caveat in the file itself.
-
-### REVIEW-20 (v2.2.2.4) — THE DATE-SEMANTICS + ALIGNMENT + USER-UI WAVE ROUND (the review of v2.2.2.3 + the user's fix1 asks)
-
-**Result**: shipped, each finding pinned by a regression test (painel date-semantics · vlmo overflow · governanca company-cluster honesty · the static alignment pins); the closure audit RETIRED with the round's own user ask (the script · the manifest · the per-suite gate deleted — test-only artifacts; the surviving boundary tests read the source tree directly).
-
-**Shipped (the review of v2.2.2.3, F1–F8):**
-- F1 (P1) — the 📅/💰 "Data ex" column reads the TRUE data-ex (the model's data_ex — B3 session-resolved through the engine's ONE _resolve_data_ex · the DDM's own ex_date · "—" when unresolved), never the com anchor the ex_date alias carried; the 📅 ordering rides the data-ex (com as the unresolved fallback). The painel agenda twins were the last surfaces reading the alias.
-- F2 (P2) — the DDM record_date substitute is gone on every path (the cards' inline agenda twins + the engine's _merge_ddm): record_date IS the data-com (the com anchor — the "com dd/mm" read + the future window), never a data-ex; a row without ex_date reads the honest "—"; the dedupe window rides the com anchors on both sides.
-- F3 (P2) — the closure gate had pinned the EDGE quartet (internal_edges · agent_only_edges joined the module counts); the round's own user ask then RETIRED the whole apparatus ("i dont want those files if they are worthless, just part of tests"): the audit script · the unversioned manifest · the per-suite gate are DELETED — the numbers stay recorded in SPINOFF §13.1/§14 and Phase 2 re-walks the closure then.
-- F4 (P2) — the company page's cluster pair is the last honest-contract surface: the windowed 400-row read is the ONLY feed the sections count from — the old preview fallback (the capped 20-row read rebuilding clusters on the windowed read's error path) is gone; a failed read hides the sections (never understated, never a false cluster).
-- F5 (P2) — the reverse=True sorts flipped the whole tuple (the same-week cluster rows read Z→A); the two-pass stable sort owns the ordering (tie-breakers asc, the week desc on top) on the carteira tab + the Painel 🏢 card.
-- F6 (P2) — the VLMO ladder's exponent is CLAMPED (2**min(n-1, 7)): the unbounded pow overflowed the float conversion at ~1025 busy attempts — the OverflowError escaped the "never raises" contract into the read path; any rung ≥ 2⁷ already sits on the 1h ceiling, so no reachable delay changed.
-- F7 (P3) — the column headers wear the rows' OWN tracks: per-shape modifier classes (cols-cluster · cols-ex) whose templates mirror the rows' track-for-track + the same column-gap/padding (the old generic template matched neither shape — the labels drifted off the cells).
-- F8 (P3) — the renderer PICKS the header's shape from the rows it labels (cluster rows → the cluster tracks · ex-carrying rows → the has-ex ones).
-
-**The user's round (U1–U4):**
-- U1 — ONE column vocabulary on the two cluster surfaces (the carteira 🕵️ table rides the 🏢 card's Ticker · Lado · Registros · Semana · Volume).
-- U2/U3 — the proventos-mix 🍩 pair rides ONE doughnut builder + ONE color vocabulary (the palette was born twice in the same file, one round apart).
-- U4 — the fired ⚠️ alert rows click into the ticker's OWN company page (PETR4 crossed → see PETR4 — the carteira fallback the rows inherited is gone).
-
-**The user's fix1 wave (the same v2.2.2.4 commit):**
-- The 🕰️ O que mudou digest + THREE groups: 🏢 Registro de cluster (new clusters on the carteiras' companies) · 💰 Últimos proventos (dia pagamento — the payments group renamed) · 📅 Próximos proventos (dia data ex).
-- 🏢 cluster widget: FITS a 2-column placement (Volume Total → Volume · compact dd/mm week · 11px volume · tighter tracks) and the volume reads GREEN on compra / RED on venda.
-- 💰/📅: DATA → DATA PAG. with the DATE ALONE (no pago/com/paga words); 💰 orders by DATA EX, newest first (the old sort rode the credit date).
-- ⚠️/🌐: the widget's HEADER opens ⚙️ Configurações on the matching section, and every entry carries a 🚫 delete (the price alert's DELETE by id · the market rule filtered out of painel.market_alerts by identity).
-- Insiders: the Volume Mensal chart's sold bars ride NEGATIVE + the line is the CUMULATIVE running net (title/legend/description renamed — "acumulado"); the Movimentações/Mensal/Por-Cargo tables' volume columns wear the same green/red fonts; the carteira 🕵️ table matches.
-
-### REVIEW-19 (v2.2.2.3) — THE CLOSURE-COMPLETENESS + HONEST-CLUSTER ROUND (openai on v2.2.2.2)
-
-**Result**: shipped, each finding pinned by a regression test (vlmo 20 · painel-carteira-governanca insiders · the re-frozen closure gate); the audit's own numbers moved — the manifest re-froze at 864 closure modules (580 moving · 284 agent-root transitive) with the §4.7 direct table at 90 edges / 20 distinct modules.
-
-**Shipped (the openai review of v2.2.2.2, F1–F8):**
-- F1 (P1) — the closure audit walks the RECURSIVE closure now: relative imports resolve against the importing module's package, `from X import y` enqueues y when it is a submodule, and every discovered agent-root module gets its own imports walked (core.config's config_backend.* tree was invisible to the one-level walk). The seven BOM'd agent-root files parse (utf-8-sig).
-- F2 (P2) — dynamic imports are detected at the CALL SITE: `__import__`/`importlib.import_module` (and every alias/assignment form) recognized; a literal argument resolves as a real edge, a COMPUTED argument (21 call sites — the plugin loaders) lands in computed_dynamic_imports and is never trusted; the prefix-string scan survives as advisory only.
-- F3 (P2) — the VLMO index retry's cooldown ladder: busy/locked retries 60s·2ⁿ capped at 1h (never a permanent latch — the old 3-strike gave up after exactly three busy reads); readonly filesystem and half-synced schema pay one attempt per 12h; a missing db defers to the sync lifecycle (ensure_schema indexes it on the sync).
-- F4 (P2) — the cluster surfaces' honest status contract: not_synced owns the sync-hint card (the carteira renderer's empty early-return reordered so the disclosures render first; the Painel card carries vlmo_not_synced), not_found is the engine's honest no-data, every other status joins the failed list.
-- F5 (P2) — `_side_clusters` reads the Brasília clock (the same webui.ports seam the portfolio twin and the Painel card own).
-- F6 (P2) — js_bundle.py PINS the nine modules (names, order, presence, one shared cache version — asserted at import).
-- F7 (P3) — the identity card's empty name still reserves its line (min-height 24px).
-- F8 (P3) — `--standalone --sync` is the explicit override (the smoke boot defaults to no-sync; the flag the v2.2.2.2 comment implied now exists).
-
-**Shipped (the user's round):**
-- U1/U2/U3 — every insider cluster surface reads NEWEST-FIRST (company twins · carteira 🕵️ · Painel 🏢 — week desc).
-- U3b — the 🏢 Registro de cluster rows read FIVE columns (Ticker · Lado · Registros · Semana · Volume Total) with a header row.
-- U4/U5 — the 📅/💰 proventos cards carry the DATA EX column (the 📅 card ordered por data ex, subtitle updated).
-- The Macro "_DAYS is an observation cap" honesty (openai 1 — the v2.2.0.11 review, the documented route).
-
-**Open:**
-- The wheel-build-and-inspect-from-a-clean-environment step the packaging seed still owes (SPINOFF §14).
-
-### REVIEW-18 (v2.2.1.18) — UNION-ISOLATION + FINANCIAL-PARSE + BRASILIA-BOUND + CACHE-DEDUPE + MACRO-EXTENSION
-
-**Result**: shipped, each finding pinned by a regression test; 577 touched-suite tests green in one TZ run.
-
-**Shipped (the openai+deepseek review of v2.2.1.17):**
-- The split-chain cache's poison path — a read exception never caches for the process (deepseek HIGH 2).
-- The split bound's Brasília date — `_brazil_today_iso()` owns the default path's "today" (deepseek LOW 6 / openai LOW 4).
-- The directory batch's per-account union isolation — one account's failure never erases the healthy accounts' baseline (openai MED 1).
-- The radar's per-ticker metric parse — `float("nan")` and "N/A" are the ticker's own miss (openai MED 2).
-- The batch cache writers' deduped invalidation — one pop per resolved (engine, CNPJ) (openai LOW 3).
-- deepseek HIGH 1 (the DDM data_ex "loss") pinned FALSE POSITIVE with its regression test.
-
-**Shipped (the user's UI round):**
-- 📈 KPIs macro gained TWELVE live keys (the FX majors, Cardano + Solana, the five commodities) + the ⚙️ manage families + the default's virtual migration.
-- The 💼 resumo's scope select is ⭐-ONLY (no user scopes, no unstarred accounts).
-- The stock-future's three market tables (rolagem · volume e OI · basis) ride side-by-side.
-- The block-trading table + capability count filter to the CURRENT ticker's own lots.
-- The identity card carries the icones-b3 company icon.
-
-**Open:**
-- The B3 units source (the company_info-derived composition stays — SPINOFF's own item).
-
-### REVIEW-17 (v2.2.1.17) — THE SURGICAL REVIEW ROUND
-
-**Result**: shipped — the openai+deepseek v2.2.1.16 review's six findings, each at its named location with its regression test.
-
-**Shipped (the review):**
-- The split-adjusted rate's FUTURE bound — an announced desdobramento never pre-adjusts `rate_adj` (openai 1, HIGH).
-- The DPA-cut's eligibility rule — an announced event with a future data-com never fires a premature cut (openai 2).
-- The radar's three honest states — None = legit miss · error = source failed · ok (openai 3).
-- The unit composition's finite gate — NaN/±Infinity die at `_num_or_none` (openai 4).
-- The batch cache writers' CNPJ-keyed memo invalidation (openai 5).
-- The directory's ONE-WALK batch — `resumo_batch` shares the snapshot/quote/calendar/closes across scopes (openai 6 + the user's ~5s report).
-
-**Shipped (the user's UI round):**
-- The usuario/carteira cards' 3-column layout; the scope selects offer every user/account with the ⭐ badge and persist the pick.
-- The ✕ hide's lost-update race fixed (one debounced refetch per burst).
-- The macro widget's subtitle retired; the NEW BraFin logo; the FII/Busca fields wearing the main search's chrome.
-
-**Open:**
-- Every item ABOVE that reads 🔕/🔔.
-
-### REVIEW-16 (v2.2.1.16) — THE WHOLE-ROUND REGISTER
-
-**Result**: shipped — every fix at its named location, each with its regression test.
-
-**Shipped (the openai+deepseek review of v2.2.1.15):**
-- The baseline read's BDI universe + the deterministic same-day tie-break (openai 1, HIGH).
-- `recent_sessions'` quote-universe scope + the guarded close (deepseek 2 + openai 8).
-- The performance window's settled-only dates (openai 2).
-- The caixa ledger's settled-only audit trail + first_date (deepseek 1).
-- The KPI grid writeback's initiating-grid + live-width commit (openai 3).
-- The pre-load mutations' writeback + save (openai 4).
-- ONE `cleanPainelLayout()` owning every layout PUT (openai 6).
-- The Extra badge's injective composite key (openai 7).
-- openai 5 (the composite fit marker) retired WITH the composite itself — the user's revert.
-
-**Shipped (the user's UI round):**
-- The 📈 KPIs macro composite RETIRED (the individual cards restored); the 💼 resumo's flat six-cell grid restored.
-- The ⚠️ Avisos family gained the 📊 Indicadores macro widget (the curated twelve).
-- The /webui/carteira cards gained the five result/caixa reads.
-- The caixa subtab dropped the ⭐ observados box.
-
-**Shipped (the sixteen roadmap items, each with tests):** the DPA-cut ⚠️ card · the 📡 Radar de resultados · the Diário walk's dividend credit · the canonical valuation snapshot · THE P1 — the Proventos × DPA unification (the canonical event model) · the ratios paths unified · the stock-future roll calendar + rankings + basis · the rights TERP/V_right + prazo · the receipts/warrants ratio-gated reads · the batched engine-cache writes · the per-source fingerprint memo · the one-pass statements · the statements/red_flags single-flight + SWR · the DFP moeda guard.
-
-**Open:**
-- 1.660 webui tests green under both TZ — the number recorded; the standing open items live ABOVE.
-
-### REVIEW-15 (v2.2.1.15)
-
-**Result**: shipped — the openai+deepseek v2.2.1.14 review's seven confident findings, each with its regression test.
-
-**Shipped (the review):**
-- The resumo's stale-quote gates + the no-cutoff baseline read + the Brasília year gate.
-- The caixa ledger's settled/future seam with the TWR chain's today-stop.
-- The digest's degraded_book note; `recent_sessions'` own error contract; the counts' ONE-SCAN form; the n<1 empty calendar.
-
-**Shipped (the user's UI round):**
-- The 2× BraFin logo; the Trajetória do Saldo retirement; the resumo's three metric groups; the KPIs macro composite card; THE KPI GRID POSITION WRITEBACK; the macro/mercado KPI labels' unified (mês)/(ano)/(12m) style; the hidden KPIs by category; the 💼 manage subtab merged into ⭐ Carteiras.
-
-**Shipped (the roadmap):** the item-by-item Status sweep.
-
-**Open:** every item ABOVE that reads 🔕/🔔.
-
-### The v2.2.1.9 round
-
-**Shipped:**
-- The COLD-MISS KICK — a first-ever financeiro visit answers `building:true` + the client polls.
-- The T/F global ticker rules + the Extra-family colors (the futures' month-shade ramp, the family hues, after-hours' regular scheme).
-- The per-sub Extra column sets; the triggered-only alerts card + the compact two-line rows.
-- The market-rules SAVE CHAIN; the settings PUT's cookie overlay; the drawer's every-path focus restore.
-- The SWR post-build fingerprint re-check + the negative-age guard; the pipeline A6 default.
-
-**Open:** the cold-build PROGRESSIVE ANSWER (per-section streaming — the `[dados]` block above) · the batched engine-cache writes · the per-source fingerprint memo · the one-pass statements · the statements/red-flags single-flight.
-
-### The v2.2.1.8 pipeline review
-
-**Shipped:** the SWR payload cache · the ends-only TTM walk · the statements-only fingerprints · the ROIC manifest fix · the fingerprint re-resolution under the SWR lock · the engine-cache synchronous=OFF · the alias-index reuse · the year-ago pairing guard.
-
-**Open:** the batched engine-cache writes · the per-source fingerprint memo · the one-pass statements · the statements/red-flags single-flight · the full-view default — plus the spinoff-organization proposals in [SPINOFF.md](SPINOFF.md).
-
-### REVIEW-10 (v2.2.1.5)
-
-**Shipped:** the WACC date-axis selection · the Termo T-shape fence + per-symbol dedup · the own-quote predicate · the single-suffix strip · the stable secondary tie-break · the ISIN issuer-identity fence · the bounded build-lock registry · the shared map builders · the chart empty states · the Termo composition disclosure · the Financeiro subtab split with scoped payloads.
-
-**Open:** the canonical valuation snapshot · the Proventos × DPA unification · the currency guard + issuer policies · the recorded CI run · the sim cadence failure marker · the class-price provenance stamp (all ABOVE — several since shipped by REVIEW-16's items).
-
-### REVIEW-8 (v2.2.1.2–1.5)
-
-**Shipped:** the December Z month code · the futures fence's exact-root remainder · the atomic full-snapshot replace · the scan-memo freshness · the composite GROUP key · the trades read in SQL + the block-lot via fallback · the subscriptions issuer-root fence + the ISIN fallback · the sim-store integrity set · the D/E strip · the same-day tie-breaks · the own-quote predicate · the ISIN issuer-identity fence · the class-aware market cap · the B3 shares fallback · the WACC candidate-union date axis · the Termo T-shape fence + (symbol × session) dedup · the shared name/mains map builders · the bounded build-lock registry · the evolution-chart honest empty states.
-
-**Open:** the REVIEW-6 calculation unifications (several since shipped by REVIEW-16's items).
-
-### REVIEW-7 (v2.2.1.1)
-
-**Shipped:** the instruments full-snapshot sync · the read-side dedup · the root-boundary fence · the fail-open Extra capability · the per-account sim store · the read-only Painel widget · the Op. icon + Preço palette · the subscriptions Classe column.
-
-**Open:** the Extra surfaces' next layer (ABOVE).
-
-### REVIEW-6 (v2.2.1.0) — the calculation-integrity backlog
-
-**Shipped:** the option strikes read the FILE's own column (B6-F1) · the SGS empty+malformed-nextLink partial precedence · the sector seen-CNPJ isolation + the real 2× oversampling · the F1/F2 sim-cadence re-arms · (v2.2.1.4) the class-aware market cap + the B3 share fallback.
-
-**Open:** the big calculation unifications — the canonical snapshot, the DCF model, the Proventos × DPA unification, the ratios unification, the issuer policies, the currency guard (several since shipped by REVIEW-16's items).
+Every round's shipped work — the review verdicts, the user asks,
+the fixes and their pins — lives in [CHANGELOG.md](CHANGELOG.md)
+and in each round's commit (`git log`); SPINOFF.md carries the
+multi-round plan's own history. This file stays OPEN WORK ONLY:
+what still can be picked up, one entry per idea.

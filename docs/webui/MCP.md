@@ -103,7 +103,7 @@ cwd, the server puts the repo on `sys.path` itself).
 ## Probing it works
 
 ```bash
-python mcp_server.py --list-tools     # the 7 tools on stdout, exit 0
+python mcp_server.py --list-tools     # the 8 tools on stdout, exit 0
 python mcp_server.py --help           # the usage
 ```
 

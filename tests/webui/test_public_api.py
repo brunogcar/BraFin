@@ -49,7 +49,7 @@ def test_health_answers_the_machine_state(client):
     data = res.json()
     assert data["status"] == "ok"
     assert data["app"] == "BraFin"
-    assert data["version"] == "1.0.0.14"    # [1.0.0.14] core/version.py — the one stamp
+    assert data["version"] == "1.0.0.16"    # core/version.py — the one stamp (bumped per round)
     assert isinstance(data["data_root"], str) and data["data_root"]
     db = data["database"]
     assert db["status"] in ("ok", "warn", "fail")

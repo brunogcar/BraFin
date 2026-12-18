@@ -269,6 +269,11 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     assert lend_ds["Ações (qtd)"]["borderColor"] == "#a6a6a6"
     assert lend_ds["Cotação (R$)"]["borderColor"] == "#4472c4"
     assert lend_ds["PM (R$)"]["borderColor"] == "#c00000"
+    # [1.0.0.16] the taxa line wears the GREEN of its Contratos ×
+    # Taxa twin (the user's ask), dashed as ever (a % riding the R$
+    # axis — the honest marker; its real scale lives in the twin)
+    assert lend_ds["Taxa %"]["borderColor"] == "#16a34a"
+    assert lend_ds["Taxa %"]["borderDash"] == [4, 3]
     # TWO axes only — the taxa rides the prices' own right axis now
     assert {d["label"]: d["yAxisID"] for d in cd["data"]["datasets"]} == {
         "Ações (qtd)": "y", "Cotação (R$)": "y1", "PM (R$)": "y1",

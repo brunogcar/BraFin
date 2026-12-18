@@ -1,13 +1,13 @@
-<- Back to the [WebUI Overview](../WEBUI.md) · Up to the [README](../../README.md)
+<- Back to the [WebUI Overview](webui/WEBUI.md) · Up to the [README](../README.md)
 
-# 📖 DETAILS.md — the README's own long form
+# 📖 DETAILS.md — operational and development reference
 
-> Everything the short [README](../../README.md) summarizes, told in
-> full: the network story, the data root, the configuration table, the
-> test discipline, the contributing map, the AI-friendly design notes,
-> the lineage and the layout. Last touched at 1.0.0.14 (the README
-> slim-down round: "its too long with more info than its needed, too
-> long, most people wont read it — aditional info can be in docs/").
+> What the short [README](../README.md) deliberately leaves out, kept
+> here in full: the network story, the data root, the configuration
+> table, the test discipline, the contributing map, the AI-friendly
+> design notes and the lineage. The file map and the app diagram live
+> in [ARCHITECTURE.md](webui/ARCHITECTURE.md); the version history in
+> [CHANGELOG.md](webui/CHANGELOG.md).
 
 ## The network, named
 
@@ -18,25 +18,17 @@ exist, and they are exactly these:
 1. **Sync engines — official endpoints, on demand.** When YOU run a
    sync, the engines download from the official public sources (CVM,
    B3, Banco Central) into local SQLite. Nothing syncs on its own
-   beyond the startup freshness walk over your local files.
-   [1.0.0.7] The B3 instruments catalog's own story: the legacy
-   `InstrumentsConsolidated` file was **retired by B3** (the download
-   endpoint answers 400 for it since ~2026-11-14 while the trades
-   family still works); the sync now tries the **BDI portal**
-   (arquivos.b3.com.br/bdi — the successor). [1.0.0.8] The portal's
-   paged DRP query serves metadata with **zero rows** while its export
-   route (POST /bdi/table/export — the download button's own flow)
-   serves the **complete table**: the paged→export ladder lands the
-   full instruments catalog (70,900 rows verified live) for fresh and
-   existing installs alike — the stale-since-14/11 source ends. The
-   ladder now also serves the derivatives registrations, the
-   fixed-income registry and the securities-lending chapter (positions
-   + contracts/taxas), and — when the legacy CSV download refuses
-   (HTTP 401, verified live) — the trades/after-hours tables through
-   their BDI successors.
-   On a fresh install with both routes down, the catalog is still
-   composed locally from the synced cotahist (the rows are named
-   `cotahist-compose` in the data — a degraded-but-working day one).
+   beyond the startup freshness walk over your local files. The B3
+   instruments catalog rides the **BDI portal**
+   (arquivos.b3.com.br/bdi): the legacy `InstrumentsConsolidated`
+   download was retired by B3, so the sync walks the portal's paged
+   DRP query for metadata and its export route (the download button's
+   own flow) for the **complete table** — the same ladder the
+   derivatives registrations, the fixed-income registry and the
+   securities-lending chapter ride, and the trades/after-hours tables
+   when the legacy CSV download refuses. When both routes are down,
+   the catalog is still composed locally from the synced cotahist
+   (rows named `cotahist-compose` — a degraded-but-working day one).
 2. **Live quote lookups — public market-data providers.** While the
    Painel/Carteira are open, the live overlay fetches intraday prices:
    **Yahoo Finance** first (`.SA` symbols; a cookie session bootstrapped
@@ -120,8 +112,8 @@ ruff check .                 # the lint truth gate — CI's exact verdict
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (**1358 passed / 3 skipped** — `python -m pytest -q` from
-the repo root on the 1.0.0.14 tree; the 3 skips are the
+fresh clone (**1362 passed / 3 skipped** — `python -m pytest -q` from
+the repo root on the 1.0.0.16 tree; the 3 skips are the
 environment-dependent §16 pins — DB-gated reads that need real synced
 DBs). The suite is also **portable**: the path pins answer each
 platform's own truth (the Windows run is as green as the POSIX one),
@@ -219,24 +211,12 @@ default.
 
 ## Layout
 
-```
-run.py            the launcher (the old webui.py at the cut)
-mcp_server.py     [1.0.0.5 → 1.0.0.14] the casca's MCP door (stdio, 8 tools)
-webui/            the app — routes/ services/ adapters/ templates/ static/
-data_sources/     the query + sync engines + catalogs (moved wholesale)
-skills/           the calculation engines + color schemes (moved wholesale;
-                  skills/_base/formats.py — the report formatters, the ONE
-                  part of the agent's tools/ tree BraFin kept)
-core/             the shared root package (atomic_write, slim config,
-                  br_validator, null tracer, db_wal)
-database/         the data root (gitignored state)
-tests/            the compact suite + the VLMO/B3 engine families
-                  (tests/conftest.py — the import-time env purge + the
-                  .env neutralization + the guard)
-docs/webui/       SPINOFF.md (the plan that produced this repo), API,
-                  MCP, ARCHITECTURE, INSTRUCTIONS, CHANGELOG
-                  (1.0.0.0 = the cut), ROADMAP, DETAILS (this file)
-                  — and screenshots/ (the real captures the README embeds)
-ruff.toml         the lint gate's curated rules (the CI twin of the suite)
-.github/          workflows/lint.yml — ruff on every push/PR (the badge)
-```
+The file map and the app diagram live in
+[ARCHITECTURE.md](webui/ARCHITECTURE.md) — the one home for both (it
+mirrors the repo tree module by module). The short orientation: the
+launcher is `run.py`, the app is `webui/` (routes · services ·
+adapters · templates · static), the engines are `data_sources/`
+(sync + query per source) and `skills/` (calculations), the shared
+root is `core/`, the data root is the gitignored `database/`, the
+suite is `tests/`, and the docs are `docs/` (this file) and
+`docs/webui/` (the WebUI contracts + screenshots).

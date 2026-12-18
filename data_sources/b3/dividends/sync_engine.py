@@ -104,8 +104,8 @@ breaker's own purpose (a DEAD source must still abort fast):
 know is a real NO-DATA answer (the [] list's own semantics), never an
 error; it counts as ok in the bulk verdict AND resets every streak.
 (2) THE HALF-OPEN PROBE — when a streak DOES reach 15, one raw GET on
-a known-liquid issuer (PETR) asks the only question that matters: IS
-THE SOURCE STILL ANSWERING? A probe that returns HTTP 200 with real
+a known-liquid issuer asks the only question that matters: IS THE
+SOURCE STILL ANSWERING? A probe that returns HTTP 200 with real
 JSON means the source is alive and the streak was issuer-specific
 (junk roots, not an outage) — the walk RESETS the streaks and
 CONTINUES (the db finishes, every issuer attempted); a probe that
@@ -116,6 +116,38 @@ same probe guards a SECOND streak — 15 consecutive HTTP-empties (the
 serve) — so an all-404 episode still aborts honestly while a junk
 wall flows through. The result carries `probes` (how many
 probe-revivals kept the walk alive).
+
+[1.0.0.16] THE FRESH-INSTALL WALK (the user's report — three logs and
+a diagnostic: a fresh dividends.db walks 790 ok / 102 degraded / 5
+errors and the source still reads "Fontes jamais sincronizadas:
+b3_dividends" over 8.1k rows, so EVERY restart re-walks it; the
+13:35 walk then met a 15-error wall of roots like "0000", "2ª N",
+"NÃO", "468-" — the seed tables' legacy junk; and "shouldnt it be
+PETR3 and PETR4 and not PETR" on the probe's log line). Four moves:
+(1) THE COMPLETED-WALK MARKER — the source-level stamp no longer
+demands a PERFECT run: a walk that COMPLETED (breaker never fired)
+with a healthy majority (ok ≥ degraded + errors) stamps fresh — the
+walk did its job, and the unhealthy roots keep no row of their own,
+so the incremental skip retries exactly them on the next pass. An
+all-degraded walk (the source's own outage payload) or a breaker
+abort (dead source) keeps the 1.0.0.11 poison row exactly as
+designed.
+(2) THE EMPTY ROOT'S OWN ROW — an HTTP 400/404 or [] answer (a REAL
+no-data verdict) now writes its per-root sync_state row (0/0/0), so
+the incremental skip treats it like any answered root: fresh for 24h
+instead of re-fetched on EVERY walk (the junk wall burned one 8s
+timeout per numeric root per run — the endpoint hangs on malformed
+issuer codes).
+(3) THE ROOT-SHAPE GATE — an issuing root is FOUR alphanumeric
+characters with at least one letter (PETR, B3SA — a digit may ride
+the stem); anything else the seed tables carry ("8011", "0000",
+"2ª N", "NÃO", "468-" — legacy acoes/bridge rows) never joins the
+walk, and the filtered count rides the result (`filtered_roots`).
+(4) THE PROBE WEARS THE LIQUID TICKER — the probe asks with PETR4
+(the name the user reads), whose issuing root PETR4[:4] = PETR builds
+the SAME request every walk fetch builds: the endpoint answers per
+ISSUING ROOT (PETR serves PETR3/PETR4/PETR11 at once), so the probe
+was never wrong — but the log line now says the ticker it means.
 """
 
 from __future__ import annotations
@@ -165,26 +197,56 @@ _FETCH_TIMEOUT = 8.0
 _BREAKER_LIMIT = 15
 _BULK_MARKER = "__bulk_run__"
 # [1.0.0.14] the half-open probe's own knobs: a KNOWN-LIQUID issuer
-# (PETR — the one root the endpoint surely knows) and a SHORT timeout
-# (4s — half the walk's own; a source that cannot answer PETR in 4s
-# is not healthy enough to keep walking).
-_PROBE_ISSUER = "PETR"
+# and a SHORT timeout (4s — half the walk's own; a source that cannot
+# answer PETR in 4s is not healthy enough to keep walking).
+# [1.0.0.16] the probe wears the FULL LIQUID TICKER (PETR4 — the
+# user's own read: "shouldnt it be PETR3 and PETR4 and not PETR"):
+# the endpoint answers per ISSUING ROOT (issuingCompany=PETR serves
+# PETR3/PETR4/PETR11's supplement at once), and PETR4[:4] = PETR —
+# the request is byte-identical to the walk's own PETR root fetch;
+# the log line now names the ticker the user knows.
+_PROBE_ISSUER = "PETR4"
 _PROBE_TIMEOUT = 4.0
+# [1.0.0.16] THE ROOT-SHAPE GATE — an issuing root is FOUR
+# alphanumeric characters with at least one letter (PETR, B3SA — a
+# digit may ride the stem, "003H" is a share class too); the seed
+# tables' legacy junk ("8011", "0000", "2ª N", "NÃO", "468-") never
+# matches, never joins the walk.
+_ROOT_SHAPE = re.compile(r"^[A-Z0-9]{4}$")
+
+
+def _is_issuer_root(root: str) -> bool:
+    """[1.0.0.16] The root-shape gate the universe build reads — four
+    alphanumeric characters with at least one letter. The user's
+    logs walked "0000", "2ª N", "NÃO", "468-", "8011" — legacy rows the
+    acoes/bridge seed tables carry on an old data root; each cost a
+    full fetch (the endpoint HANGS on malformed issuer codes — the 8s
+    ReadTimeout wall the 13:35 walk died on), and none is an issuer
+    B3 lists. The gate keeps B3SA (the digit stem) and 003H (the
+    digit-headed class root) exactly as the catalog's own regex does."""
+    r = (root or "").strip().upper()
+    return bool(_ROOT_SHAPE.match(r)) and any(c.isalpha() for c in r)
 
 
 def _probe_source_alive() -> tuple[bool, str]:
-    """[1.0.0.14] THE HALF-OPEN PROBE — the breaker's own question,
-    asked of the SOURCE (not the issuer that tripped it): one raw GET
-    on a known-liquid issuer. Alive means HTTP 200 AND a body that
-    parses as JSON AND is not the known-degraded empty-string payload
-    ('""' — the documented outage signature, which IS a 200 answer
-    but never a healthy one). Everything else — a timeout, a
-    connection error, a 5xx, an HTML WAF page that fails the JSON
-    parse — answers dead: the abort stays the abort.
+    """[1.0.0.14 → 1.0.0.16] THE HALF-OPEN PROBE — the breaker's own
+    question, asked of the SOURCE (not the issuer that tripped it):
+    one raw GET on a known-liquid issuer. Alive means HTTP 200 AND a
+    body that parses as JSON AND is not the known-degraded
+    empty-string payload ('""' — the documented outage signature,
+    which IS a 200 answer but never a healthy one). Everything else —
+    a timeout, a connection error, a 5xx, an HTML WAF page that fails
+    the JSON parse — answers dead: the abort stays the abort.
+
+    [1.0.0.16] the ask rides the FULL liquid ticker (PETR4) whose
+    issuing root (PETR4[:4] = PETR) builds the same request every
+    walk fetch builds — the endpoint answers per ISSUING ROOT, so the
+    probe question ("is the source answering?") rides the exact
+    request shape the walk itself sends.
 
     Returns (alive, note) — the note rides the progress log so the
     user reads WHY the walk continued (or died)."""
-    params = {"issuingCompany": _PROBE_ISSUER, "language": "pt-br"}
+    params = {"issuingCompany": _PROBE_ISSUER[:4], "language": "pt-br"}
     b64 = base64.b64encode(
         json.dumps(params, separators=(",", ":")).encode()).decode()
     url = f"{API_BASE}/{b64}"
@@ -297,6 +359,36 @@ def _isin_tickers() -> dict[str, str]:
 _WRITE_LOCK = threading.Lock()
 
 
+def _stamp_empty_answer(conn, ticker: str, now: str) -> None:
+    """[1.0.0.16] THE EMPTY ROOT'S OWN ROW — a REAL no-data answer
+    (HTTP 400/404 — the endpoint itself does not know the issuer; a
+    valid [] list) writes its own sync_state row (0/0/0), so the
+    incremental skip treats the root like any answered issuer: fresh
+    for 24h, re-fetched by the next daily cycle instead of on EVERY
+    walk. The user's logs: the junk-root wall (numeric roots the
+    endpoint HANGS on — one 8s ReadTimeout each, every run) kept
+    re-walking because "empty" wrote nothing. A DEGRADED answer still
+    writes nothing (the source's own outage payload is never a
+    per-issuer verdict — the next pass retries those, by design).
+
+    The row rides the FETCH identity: the bulk flow's 4-character
+    issuing root (PETR — the row the incremental skip reads) or the
+    per-company flow's full ticker (PETR4 — a 5+ char class row that
+    never marks its root fresh, per the 1.0.0.11 root-identity rule).
+    Never raises — a stamping failure must not turn an honest empty
+    answer into an error."""
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_state "
+            "(ticker, synced_at, cash_count, stock_count, sub_count) "
+            "VALUES (?, ?, 0, 0, 0)",
+            (ticker, now),
+        )
+        conn.commit()
+    except Exception:
+        pass
+
+
 def _progress(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
@@ -388,6 +480,14 @@ def sync(
             code = int(getattr(getattr(e, "response", None),
                                "status_code", 0) or 0)
             if code in (400, 404):
+                # [1.0.0.16] the empty answer's own row — the root is
+                # fresh for 24h (the re-walked junk wall died with it).
+                # The stamp rides the module lock (the bulk pass runs 6
+                # workers; the ok path's writes serialize through the
+                # same gate).
+                with _WRITE_LOCK:
+                    _stamp_empty_answer(conn, ticker,
+                                        datetime.now().isoformat())
                 return {"status": "empty", "ticker": ticker,
                         "http_status": code,
                         "error": f"API answered HTTP {code} — no "
@@ -431,10 +531,20 @@ def sync(
         except Exception:
             return {"status": "error", "ticker": ticker, "error": "Invalid JSON response"}
         if data == []:
+            # [1.0.0.16] the empty answer's own row (a REAL no-data
+            # answer — the same 24h freshness any answered root owns)
+            with _WRITE_LOCK:
+                _stamp_empty_answer(conn, ticker,
+                                    datetime.now().isoformat())
             return {"status": "empty", "ticker": ticker,
                     "error": "API answered an empty list (no dividend data)"}
 
         if not isinstance(data, list) or not data:
+            # [1.0.0.16] the non-list/no-data body — a no-data answer
+            # rides the same stamp (fresh for 24h, never re-walked)
+            with _WRITE_LOCK:
+                _stamp_empty_answer(conn, ticker,
+                                    datetime.now().isoformat())
             return {"status": "empty", "ticker": ticker, "error": "No dividend data for this ticker"}
 
         item = data[0]
@@ -717,6 +827,13 @@ def _write_bulk_marker(conn: sqlite3.Connection, now: str,
     status) answers STALE, so the next startup/auto-sync/stale-only
     pass retries the source. The OK'd issuers keep their own fresh
     per-root rows, so the retry walks only what did not land.
+
+    [1.0.0.16] THE CALLER'S GATE — "ok" is the caller's own verdict
+    now: a COMPLETED healthy-majority walk (ok ≥ degraded + errors,
+    breaker never fired) also passes True (the fresh-install report:
+    a permanent degraded tail made "fully OK" unreachable and the
+    source read never-synced over 8.1k rows). See sync_all's marker
+    block for the full contract.
     """
     try:
         conn.execute(
@@ -842,7 +959,21 @@ def sync_all(
     # mix full tickers (PETR4, tracked/BDRX) and issuer roots (PETR,
     # the ETF arm) whose fetches are the SAME company data — normalize
     # to the issuing root so PETR4 never doubles PETR's one call.
-    issuers = sorted({t[:4] for t in tracked if len(t) >= 4})
+    # [1.0.0.16] THE ROOT-SHAPE GATE — the seed tables can carry legacy
+    # junk identities (the user's logs: "8011", "0000", "2ª N", "NÃO",
+    # "468-" — old acoes/bridge rows; the endpoint HANGS on malformed
+    # issuer codes, so each junk root burned one 8s ReadTimeout per
+    # walk and fed the 13:35 error wall). An issuing root is FOUR
+    # alphanumeric characters with at least one letter (B3SA rides, a
+    # digit may be the stem); everything else never joins the walk,
+    # and the filtered count rides the result.
+    raw_roots = {t[:4] for t in tracked if len(t) >= 4}
+    junk_roots = sorted(r for r in raw_roots
+                        if not _is_issuer_root(r))
+    issuers = sorted(r for r in raw_roots if _is_issuer_root(r))
+    if junk_roots:
+        _progress(f"[b3_div] sync_all: {len(junk_roots)} raízes fora "
+                  "do formato de emissor filtradas")
 
     # [1.0.0.10] THE INCREMENTAL SKIP — force=False walks only the
     # issuers whose root is MISSING or older than 24h (the same-day
@@ -1142,27 +1273,50 @@ def sync_all(
     else:
         result["etf_unavailable"] = True
 
-    # [1.0.0.10 → 1.0.0.11] THE MARKER — ONLY a fully-OK run stamps
-    # the source fresh (the combined review's P1: the marker used to
-    # ride unconditionally, so a partial/error run made the source look
-    # fresh for 24h while most issuers never landed); a partial/error
-    # run writes the marker with an EMPTY synced_at — the freshness
-    # probe reads the failed row and answers stale, so the next sync
-    # retries exactly the roots that did not land. The incremental
-    # no-op arm above keeps its own ok stamp (every root it skipped
-    # was genuinely verified fresh <24h).
+    # [1.0.0.10 → 1.0.0.11 → 1.0.0.16] THE MARKER — the source's own
+    # freshness stamp. [1.0.0.11] a partial/error run must never
+    # make the source look fresh for 24h while most issuers never
+    # landed (the combined review's P1 — the poison row with an EMPTY
+    # synced_at). [1.0.0.16] THE COMPLETED-WALK GATE (the user's
+    # fresh-install report: "Fontes jamais sincronizadas:
+    # b3_dividends" over a dividends.db with 8.1k rows, every
+    # restart re-walking): a walk that COMPLETED (breaker never
+    # fired) with a HEALTHY MAJORITY (ok ≥ degraded + errors) stamps
+    # fresh too — the walk did its job, and the unhealthy roots keep
+    # no row of their own, so the incremental skip retries exactly
+    # them on the next pass (a same-day manual sync re-walks them;
+    # the startup auto-sync waits the 24h window). An all-degraded
+    # walk (the source's own outage payload — nothing landed) and a
+    # breaker abort (the source is dead) keep the 1.0.0.11 poison
+    # row exactly as designed. The incremental no-op arm above keeps
+    # its own ok stamp (every root it skipped was genuinely verified
+    # fresh <24h).
+    stamp_fresh = (not breaker_fired and ok > 0
+                   and ok >= degraded + errors)
     try:
         conn = connect(read_only=False)
         try:
             ensure_schema(conn)
-            # the gate: ONLY a fully-OK run stamps the source fresh; a
-            # partial/error run writes the failed marker (empty ts).
+            # the gate: a fully-OK run OR a completed healthy-majority
+            # walk stamps the source fresh; anything else writes the
+            # failed marker (empty ts) — the honest poison row.
             _write_bulk_marker(conn, datetime.now().isoformat(),
-                               ok=(overall == "ok"))
+                               ok=stamp_fresh)
         finally:
             conn.close()
     except Exception:
         pass
+    if junk_roots:
+        result["filtered_roots"] = len(junk_roots)
+    if stamp_fresh and overall == "partial":
+        # the partial walk that CARRIED itself — the box's line says
+        # the source is fresh and the unhealthy roots will retry
+        result["detail"] = (
+            (result.get("detail") or "")
+            + (" — " if result.get("detail") else "")
+            + "o passeio terminou e a fonte leu atualizada "
+            "(as raízes não-saudáveis re-tentam no próximo sync)"
+        ).strip(" —")
     return result
 
 

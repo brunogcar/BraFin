@@ -1,4 +1,29 @@
-"""core/version.py — [1.0.0.14] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.16] THE ONE VERSION STAMP.
+
+[1.0.0.16] the fresh-install walk round — the dividends source stops
+reading "jamais sincronizada" over a full database: the marker stamps
+COMPLETED healthy-majority walks (ok ≥ degraded + errors, breaker
+never fired — the unhealthy roots keep no row and retry on the next
+pass), an HTTP 400/404 or [] answer writes its OWN per-root row (the
+no-proventos issuer is fresh for 24h instead of re-walked forever),
+the walk's universe passes a ROOT-SHAPE GATE (four alphanumeric
+characters with at least one letter — the legacy junk roots
+"8011"/"0000"/"2ª N"/"468-" never burn their 8s timeouts again), and
+the half-open probe wears the LIQUID TICKER (PETR4 — whose issuing
+root PETR builds the same request every walk fetch builds; the log now
+names the ticker the user reads). The 🤝 Empréstimos × Cotação
+chart's Taxa line wears the GREEN of its Contratos × Taxa twin (the
+user's consistency ask), DETAILS.md moves to docs/ (the README links
+follow), the ROADMAP drops its shipped registers (open work only —
+the CHANGELOG owns history), and the README's review round lands:
+the cross-platform Quick start (both activations, cotahist named as
+the first sync, the section moved up between the screenshots and the
+casca), the honest network wording (the ticker-symbols exception in
+the hero itself), 30→32 fontes, the Apache-2.0 badge, the
+fundamental-analysis wording, the proventos gloss, the dated test
+count, the MCP.md "7 tools" typo, and pyproject agrees with the badge
+(requires-python >= 3.11).
+
 
 [1.0.0.14] the no-proventos round — the OLD-db walk finishes (the
 user's report: "with that, that bd will never finish, lots of tickers
@@ -120,4 +145,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.14"
+__version__ = "1.0.0.16"

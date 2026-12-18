@@ -8,14 +8,16 @@
 
 <p align="center">
 A local-first FastAPI/SQLite web app over Brazil's official open data —
-CVM fundamentals, B3 market history, proventos, BCB macro — with a real
-portfolio money engine behind a polished PT-BR dashboard.
+CVM fundamentals, B3 market history, proventos (dividends and
+distributions), BCB macro — with a portfolio money engine behind a
+PT-BR dashboard.
 </p>
 
 <p align="center">
-  <em>No cloud. No account. No telemetry. Your balances, quantities and
-  transactions never leave the machine — the
-  <a href="docs/webui/DETAILS.md#the-network-named">one exception is named</a>.</em>
+  <em>No account. No telemetry. Your balances, quantities and
+  transactions never leave the machine — only the ticker symbols ride
+  the optional live-quote lookups (the
+  <a href="docs/DETAILS.md#the-network-named">one exception, named</a>).</em>
 </p>
 
 <p align="center">
@@ -25,17 +27,10 @@ portfolio money engine behind a polished PT-BR dashboard.
   <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/storage-SQLite%20local-orange" alt="SQLite, local">
   <img src="https://img.shields.io/badge/interface-PT--BR-brightgreen" alt="PT-BR UI">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="Apache-2.0 license">
 </p>
 
 ---
-
-BraFin syncs the official public sources (CVM, B3, Banco Central) into
-local SQLite databases and serves a full web UI over them — a portfolio
-with a serious money engine (preço médio, caixa ledger, TWR/XIRR),
-company pages with fundamentalist depth, a proventos model that knows
-what a data-com/data-ex/pagamento is, and macro dashboards. Everything
-runs on `127.0.0.1` and everything degrades honestly when a database is
-empty — you always know what you're looking at.
 
 ## Why BraFin
 
@@ -44,7 +39,7 @@ empty — you always know what you're looking at.
 - **Official sources for the data that matters** — CVM
   DFP/ITR/FRE/FCA, B3 cotahist/proventos/índices/opções, the BDI
   portal's instruments + securities-lending chapters, BCB SGS/Focus:
-  30 fontes on one Sincronização page, with a preflight panel that
+  32 fontes on one Sincronização page, with a preflight panel that
   says exactly what's fresh, stale or missing.
 - **A money engine, not a spreadsheet** — deterministic replay of
   your transaction book: preço médio with fee splits and long/short
@@ -54,13 +49,13 @@ empty — you always know what you're looking at.
   data-ex and pagamento as separate fields, split-adjusted rates, JCP
   gross/net named, B3 + DDM agendas merged with a deterministic rule.
 - **The tools the workbench ships with** — options analytics, the
-  fundamentalist screener and company comparison, an 8-strategy
+  fundamental-analysis screener and company comparison, an 8-strategy
   backtest, multi-set watchlists with price alerts, nota-de-corretagem
   PDF import, and the 🧪 Simular what-if simulator.
 - **One read-only machine surface, two doors** — `/api/v1/*` over
   HTTP and `python mcp_server.py` as an MCP server (8 tools) for
   Claude, LM Studio or any agent. See
-  [The casca](#the-casca-api--mcp).
+  [The casca](#the-casca-the-shell-api--mcp).
 
 ## The WebUI tour
 
@@ -84,7 +79,29 @@ empty — you always know what you're looking at.
 |---|---|
 | ![PETR4's proventos page — the identity card, the agenda with data-com/data-ex/pagamento, JCP basis, yield charts](docs/webui/screenshots/proventos.png) | ![The Gerenciar Painel modal — the height select tops at 10 lines](docs/webui/screenshots/gerenciar.png) |
 
-## The casca: API + MCP
+## Quick start
+
+```bash
+# 1) clone + a virtual env with the measured dependency set
+git clone https://github.com/brunogcar/BraFin.git
+cd BraFin
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # Linux / macOS
+pip install -r requirements.txt
+
+# 2) boot — the data root defaults to <repo>/database
+python run.py                  # → http://127.0.0.1:8000/webui
+```
+
+A fresh clone boots immediately against an empty data root — every
+surface degrades honestly and tells you what to sync. On the
+**Sincronização** page, sync **cotahist** first: the ticker quotes
+and the Carteira pages answer from it. CVM fundamentals carry the
+multi-year history the Empresa pages read. To reuse an existing
+data tree, point `WEBUI_DATA_ROOT` at it.
+
+## The casca (the shell): API + MCP
 
 The same engines the browser reads, behind a **read-only, versioned
 machine surface** — one builder set, two doors:
@@ -112,37 +129,18 @@ machine surface** — one builder set, two doors:
 The full contracts: [docs/webui/API.md](docs/webui/API.md) ·
 [docs/webui/MCP.md](docs/webui/MCP.md).
 
-## Quick start
-
-```bash
-# 1) clone + a virtual env with the measured dependency set
-git clone https://github.com/brunogcar/BraFin.git
-cd BraFin
-python -m venv .venv
-.venv\Scripts\activate          # Windows
-pip install -r requirements.txt
-
-# 2) boot — the data root defaults to <repo>\database
-python run.py                  # → http://127.0.0.1:8000/webui
-```
-
-A fresh clone boots immediately against an empty data root (every
-surface degrades honestly and tells you what to sync). Open the
-**Sincronização** page and fill the databases you care about, or point
-`WEBUI_DATA_ROOT` at an existing data tree.
-
 ## Data, configuration, tests
 
 - **Data root** — `database/` by default; `WEBUI_DATA_ROOT` /
   `DATABASE_ROOT` override it. The resolver order, the agent-repo
   migration warning and the whole story:
-  [DETAILS — the data root](docs/webui/DETAILS.md#the-data-root-database).
+  [DETAILS — the data root](docs/DETAILS.md#the-data-root-database).
 - **`.env`** — optional, machine-local, no secrets; every knob in
-  [DETAILS — configuration](docs/webui/DETAILS.md#configuration-env).
-- **Tests + lint** — `python -m pytest -q` (1358 passed / 3 skipped on
-  a fresh clone) and `ruff check .` (the CI twin). The portability and
-  isolation discipline:
-  [DETAILS — tests](docs/webui/DETAILS.md#tests--the-discipline-in-full).
+  [DETAILS — configuration](docs/DETAILS.md#configuration-env).
+- **Tests + lint** — `python -m pytest -q` (1362 passed / 3 skipped on
+  a fresh clone, at 1.0.0.16) and `ruff check .` (the CI twin). The
+  portability and isolation discipline:
+  [DETAILS — tests](docs/DETAILS.md#tests--the-discipline-in-full).
 
 ## The docs map
 
@@ -152,7 +150,7 @@ surface degrades honestly and tells you what to sync). Open the
 | [docs/webui/ARCHITECTURE.md](docs/webui/ARCHITECTURE.md) | The file map + the app diagram |
 | [docs/webui/API.md](docs/webui/API.md) | The `/api/v1` JSON surface |
 | [docs/webui/MCP.md](docs/webui/MCP.md) | The MCP door (8 tools) |
-| [docs/webui/DETAILS.md](docs/webui/DETAILS.md) | The network story, data root, config, tests, contributing, lineage |
+| [docs/DETAILS.md](docs/DETAILS.md) | The network story, data root, config, tests, contributing, lineage |
 | [docs/webui/ROADMAP.md](docs/webui/ROADMAP.md) | What's next |
 | [docs/webui/CHANGELOG.md](docs/webui/CHANGELOG.md) | The version lineage |
 | [docs/webui/SPINOFF.md](docs/webui/SPINOFF.md) | The multi-round plan that produced this repo |
@@ -161,5 +159,5 @@ surface degrades honestly and tells you what to sync). Open the
 
 Spun off from [brunogcar/agent](https://github.com/brunogcar/agent)'s
 WebUI (cut at its v2.2.2.6). The full history:
-[DETAILS — lineage](docs/webui/DETAILS.md#lineage) and
+[DETAILS — lineage](docs/DETAILS.md#lineage) and
 [docs/webui/CHANGELOG.md](docs/webui/CHANGELOG.md).

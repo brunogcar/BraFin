@@ -728,6 +728,210 @@ def test_the_all_404_episode_still_aborts_via_the_probe(tmp_path,
     assert res2["ok"] == 40
 
 
+# ── [1.0.0.16] THE FRESH-INSTALL WALK — the completed-walk marker,
+# the empty root's own row, the root-shape gate and the liquid probe
+# (the user's report: "Fontes jamais sincronizadas: b3_dividends"
+# over 8.1k rows + a junk-root error wall + "shouldnt it be PETR3 and
+# PETR4 and not PETR").
+# ────────────────────────────────────────────────────────────────────────────
+
+def test_the_root_shape_gate_keeps_the_junk_out_of_the_walk(
+        tmp_path, monkeypatch):
+    """[1.0.0.16] THE ROOT-SHAPE GATE — an issuing root is FOUR
+    alphanumeric characters with at least one letter: the user's
+    walked junk ("8011", "0000", "2ª N", "NÃO", "468-" — legacy
+    acoes/bridge rows the endpoint HANGS on, one 8s timeout each)
+    never joins the walk, while the real stems ride (PETR, B3SA — a
+    digit may be the stem; AAPL34 → AAPL). The filtered count rides
+    the result."""
+    _hermetic(monkeypatch, ["PETR4", "B3SA3", "AAPL34",
+                            "8011", "0000", "2ª N", "NÃO", "468-X"])
+    called: list[str] = []
+    monkeypatch.setattr(se2, "sync",
+                        lambda **k: called.append(k.get("ticker")) or
+                        {"status": "empty", "ticker": k.get("ticker")})
+    res = se2.sync_all(force=True)
+    # the liquid roots ride, the junk never does
+    assert sorted(called) == ["AAPL", "B3SA", "PETR"]
+    assert res["total"] == 3
+    # 8011 · 0000 · 2ª N · 468- filtered ("NÃO" is len<4 — never a
+    # root candidate at all)
+    assert res["filtered_roots"] == 4
+    # and the gate itself, named
+    assert se2._is_issuer_root("PETR")
+    assert se2._is_issuer_root("B3SA")        # the digit stem rides
+    for junk in ("8011", "0000", "2ª N", "NÃO", "468-", "",
+                 "PETR4", "PET", "PET R", "pétr"):
+        assert not se2._is_issuer_root(junk), junk
+
+
+def test_a_completed_healthy_majority_walk_stamps_the_source(
+        tmp_path, monkeypatch):
+    """[1.0.0.16] THE COMPLETED-WALK MARKER — the user's fresh-install
+    report: a walk of 1641 ok / 0 degraded / 11 errors left the source
+    reading "Fontes jamais sincronizadas" (the marker demanded a
+    PERFECT run, and the permanent error tail made it unreachable), so
+    every restart re-walked. NOW a walk that COMPLETED (breaker never
+    fired) with a healthy majority (ok ≥ degraded + errors) stamps the
+    source fresh — the unhealthy roots keep no row of their own, so the
+    incremental skip retries exactly them on the next pass."""
+    _hermetic(monkeypatch, ["PETR4", "VALE3", "ITUB4", "BBAS3",
+                            "BBDC4"])
+    n = {"i": 0}
+
+    def _mostly_ok(**k):
+        n["i"] += 1
+        # 3 healthy, 1 degraded, 1 error — the user's shape, miniature
+        if n["i"] <= 3:
+            return {"status": "ok", "ticker": k.get("ticker")}
+        if n["i"] == 4:
+            return {"status": "degraded", "ticker": k.get("ticker")}
+        return {"status": "error", "ticker": k.get("ticker"),
+                "error": "simulated timeout"}
+
+    monkeypatch.setattr(se2, "sync", _mostly_ok)
+    res = se2.sync_all(force=True)
+    assert res["status"] == "partial" and res["ok"] == 3
+    assert res["degraded"] == 1 and res["errors"] == 1
+    # the partial verdict discloses the stamp (the box's own line)
+    assert "fonte leu atualizada" in res.get("detail", "")
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None
+        # THE COMPLETED HEALTH WALK STAMPS — never "jamais sincronizadas"
+        assert (row["synced_at"] or "") != ""
+    finally:
+        conn.close()
+
+    # …but an all-degraded walk (the source's own outage payload)
+    # keeps the 1.0.0.11 poison row — the source is sick, retry later
+    monkeypatch.setattr(se2, "sync",
+                        lambda **k: {"status": "degraded",
+                                    "ticker": k.get("ticker")})
+    res2 = se2.sync_all(force=True)
+    assert res2["status"] == "partial"
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert (row["synced_at"] or "") == ""
+    finally:
+        conn.close()
+
+    # …and a minority-healthy tail run (10 ok vs 99 degraded — the
+    # retry tail) never stamps either
+    def _tail(**k):
+        return ({"status": "ok", "ticker": k.get("ticker")}
+                if k.get("ticker") == "PETR" else
+                {"status": "degraded", "ticker": k.get("ticker")})
+    monkeypatch.setattr(se2, "sync", _tail)
+    res3 = se2.sync_all(force=True)
+    assert res3["ok"] < res3["degraded"]
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert (row["synced_at"] or "") == ""
+    finally:
+        conn.close()
+
+
+def test_an_empty_answer_writes_its_own_root_row(monkeypatch):
+    """[1.0.0.16] THE EMPTY ROOT'S OWN ROW — an HTTP 400/404 (the
+    endpoint itself does not know the issuer) or a valid [] answer is
+    a REAL no-data verdict, and the row it now writes (0/0/0) makes
+    the root fresh for 24h: the incremental skip treats it like any
+    answered root instead of re-fetching it on EVERY walk (the
+    junk-wall burns: one fetch per root per run, forever). A second
+    force=False pass SKIPS it; the degraded payload still writes
+    nothing (the next pass retries those, by design)."""
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(status_code=404,
+                                                  raises=True))
+    res = se2.sync(ticker="ZZZZ", force=True)
+    assert res["status"] == "empty" and res["http_status"] == 404
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT ticker, synced_at, cash_count FROM sync_state"
+            " WHERE ticker = 'ZZZZ'").fetchone()
+        assert row is not None                  # the empty root's row
+        assert (row["synced_at"] or "") != ""
+        assert row["cash_count"] == 0
+    finally:
+        conn.close()
+    # the incremental skip reads it — the root is fresh, and the REAL
+    # sync answers "skipped" on the row it now owns
+    assert "ZZZZ" in se2._root_last_sync()
+    res2 = se2.sync(ticker="ZZZZ", force=False)
+    assert res2["status"] == "skipped"
+
+    # the []-list answer rides the same stamp
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text="[]",
+                                                  json_value=[]))
+    res3 = se2.sync(ticker="YYYY", force=True)
+    assert res3["status"] == "empty"
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = 'YYYY'").fetchone()
+        assert row is not None and (row["synced_at"] or "") != ""
+    finally:
+        conn.close()
+
+    # the degraded payload STILL writes nothing — the outage signature
+    # is never a per-issuer verdict; the next pass retries it
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text='""',
+                                                  json_value=""))
+    res4 = se2.sync(ticker="XXXX", force=True)
+    assert res4["status"] == "degraded"
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = 'XXXX'").fetchone()
+        assert row is None
+    finally:
+        conn.close()
+
+
+def test_the_probe_asks_with_the_liquid_ticker(monkeypatch):
+    """[1.0.0.16] THE PROBE WEARS THE LIQUID TICKER — the user's read
+    ("shouldnt it be PETR3 and PETR4 and not PETR"): the endpoint
+    answers per ISSUING ROOT (issuingCompany=PETR serves PETR3/PETR4/
+    PETR11 at once), and PETR4[:4] = PETR — so the probe's REQUEST is
+    byte-identical to the walk's own PETR root fetch, while the note
+    now names the ticker the user reads. Pinned: the built params
+    carry issuingCompany=PETR (the root), and the note says PETR4."""
+    import base64 as _b64
+    import json as _json
+    asked: dict = {}
+
+    def _fake_get(url, timeout=None, headers=None):
+        asked["url"] = url
+        return _FakeResp(text='[{"a": 1}]', json_value=[{"a": 1}])
+
+    monkeypatch.setattr(se2.httpx, "get", _fake_get)
+    assert se2._PROBE_ISSUER == "PETR4"
+    alive, note = se2._probe_source_alive()
+    assert alive is True and "PETR4" in note
+    # the request itself carries the ROOT — the same bytes the walk sends
+    b64 = asked["url"].rsplit("/", 1)[-1]
+    params = _json.loads(_b64.b64decode(b64))
+    assert params["issuingCompany"] == "PETR"
+
+
 # ── sync()'s own parse: the empty-payload answer ─────────────────────────────
 
 class _FakeResp:
