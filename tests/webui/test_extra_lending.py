@@ -129,12 +129,10 @@ def test_the_honest_three_kpis_and_the_flat_half():
     # the src_note + counts contribution (the sub-pill badge)
     assert "lending.db" in out["src_note"]
     assert "BTBLendingOpenPosition" in out["src_note"]
-    # [1.0.0.9 → 1.0.0.12] the counts disclose ALL FOUR chapter sources
-    # (lending_trades/lending_renewals: 0 when those sources have not
-    # landed rows — honest, not absent).
-    assert out["counts"] == {"lending": 2, "lending_balance": 0,
-                             "lending_trades": 0,
-                             "lending_renewals": 0}
+    # [1.0.0.9 → 1.0.0.13] the counts disclose the TWO sources the
+    # payload carries (the 1.0.0.12 tape counts left with the tape
+    # tables — the user's 1.0.0.13 ask).
+    assert out["counts"] == {"lending": 2, "lending_balance": 0}
     # the FLAT half — the table section the generic renderer draws
     assert out["sections"] and out["sections"][0]["type"] == "table"
     sec = out["sections"][0]
@@ -157,9 +155,7 @@ def test_the_db_missing_path_is_the_honest_empty():
     assert out["db_missing"] is True
     assert out["rows"] == []
     assert out["session_br"] is None
-    assert out["counts"] == {"lending": 0, "lending_balance": 0,
-                             "lending_trades": 0,
-                             "lending_renewals": 0}
+    assert out["counts"] == {"lending": 0, "lending_balance": 0}
     assert "lending.db" in out["src_note"]
     # the FLAT half answers the honest empty too
     assert out["kpis"] and out["kpis"][0]["value"] == "—"
@@ -240,8 +236,7 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     assert kpis["Contratos"] == "2.352"
     assert kpis["Taxa doador (méd.)"] == "0,49%"
     assert kpis["Preço médio (R$)"] == "35,50"
-    assert out["counts"] == {"lending": 2, "lending_balance": 3,
-                             "lending_trades": 0, "lending_renewals": 0}
+    assert out["counts"] == {"lending": 2, "lending_balance": 3}
     # the sections: positions table + THE CHART + the contracts table
     kinds = [s["type"] for s in out["sections"]]
     assert kinds.count("chart") == 1
@@ -273,11 +268,35 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     assert sc["y"]["position"] == "left"
     assert sc["y1"]["title"]["text"] == "R$"
     assert sc["y2"]["title"]["text"] == "% a.a."
-    # the contracts/taxas table — PETR3's row never rides
+    # [1.0.0.13] THE SUMMARIZED REGISTRATIONS TABLE — the user's ask
+    # ("no need to have 3 lines for Registro + D+0 + D+1: summarize
+    # with 1 line and sum contratos and qnt/valor"): ONE row per
+    # pregão — 16/12 sums the two markets (1894 + 458 = 2.352
+    # contratos; 14.017.820 + 4.625.036 = 18.642.856), the rates are
+    # the session's aggregates (doador méd. = the same simple mean
+    # the KPI reads: 0,49%; máx. = the greatest DnrMaxRate; tomador
+    # méd. = the TkrAvrgRate simple mean), and PETR3's rows never ride.
     lb = out["sections"][-1]
-    assert lb["rows"] and len(lb["rows"]) == 3
-    assert all("PETR3" not in str(r) for r in lb["rows"][:1])
+    assert lb["rows"] and len(lb["rows"]) == 2      # one per pregão
+    assert lb["columns"] == ["Pregão", "Empresa", "Contratos",
+                             "Qtd/valor (contratos)",
+                             "Taxa doador (méd.)",
+                             "Taxa doador (máx.)",
+                             "Taxa tomador (méd.)"]
+    assert all("PETR3" not in str(r) for r in lb["rows"])
+    r16 = lb["rows"][0]                                # newest first
+    assert r16[0] == {"text": "16/12/2026",
+                      "tooltip": "O pregão do registro (RptDt)."}
+    assert r16[2] == "2.352"
+    assert r16[3] == "18.642.856"
+    assert r16[4] == "0,49%"                           # == the KPI
+    assert r16[5] == "1,00%"                           # max(0.01)
+    assert r16[6] == "0,49%"
+    r15 = lb["rows"][1]
+    assert r15[2] == "1.700"
+    assert r15[4] == "0,31%"
     assert "b3-api-lending-balance" in lb["note"]
+    assert "UMA linha por pregão" in lb["note"]
 
 
 # ── [1.0.0.10] THE TOTAL-ROW SEMANTICS — the user's own rule ──────────────────
@@ -403,9 +422,17 @@ def test_an_incomplete_component_set_reads_the_total_ratio():
     kpis = {k["label"]: k for k in out["kpis"]}
     assert kpis["Preço médio (R$)"]["value"] == "36,67"
     assert "incompletos" in kpis["Preço médio (R$)"]["tooltip"]
-    # the table's own PM cell rides the same rule
+    # the table's own PM cell rides the same rule — [1.0.0.13] the
+    # cell is a {text, tooltip} carrying the SESSION's own rule
+    # (openai's 1.0.0.12 P3: a table mixing complete and incomplete
+    # sessions must disclose each line's own verdict)
     sec = out["sections"][0]
-    assert sec["rows"][0][6] == "36,67"
+    assert sec["rows"][0][6] == {
+        "text": "36,67",
+        "tooltip": ("O preço médio do pregão — o TOTAL do BDI ÷ qtd "
+                    "(componentes incompletos no pregão). A linha "
+                    "Total do BDI traz o AvgPric vazio, o preço é "
+                    "calculado.")}
 
 
 def test_the_complete_set_keeps_the_users_weighted_rule():
@@ -427,115 +454,70 @@ def test_the_complete_set_keeps_the_users_weighted_rule():
     assert "média ponderada" in kpis["Preço médio (R$)"]["tooltip"]
 
 
-# ── [1.0.0.12] THE CHAPTER'S TAPE — BTBTrade + Renewals ─────────────
-
-LT_COLS = ["RptDt", "TckrSymb", "Quantity", "Rate", "TradeId",
-           "MarketBTB", "EntryTime", "Seller", "Buyer",
-           "UpdateAction"]
-LT_ROWS = [
-    ("2026-12-16", "PETR4", "1000", "0.0003", "120185307",
-     "Balcão", "10:15:03", "ITAU CV S/A", "MORGAN STANLEY CTVM S/A",
-     "New"),
-    ("2026-12-16", "PETR4", "2000", "0.0004", "120185308",
-     "Balcão", "10:16:11", "XP CCTVM S/A", "ITAU CV S/A", "New"),
-    ("2026-12-15", "PETR4", "500", "0.0002", "119000001",
-     "Balcão", "09:31:00", "BTG PACTUAL", "XP CCTVM S/A", "New"),
-    # the sibling's rows — the fence owns the tape too
-    ("2026-12-16", "PETR3", "10", "0.001", "120185400",
-     "Balcão", "10:17:00", "A", "B", "New"),
-]
-
-LR_COLS = ["RptDt", "TckrSymb", "BTBContractQuantity",
-           "BTBContractFinancialValue", "RemunerationRatePercent",
-           "TradeNumber", "MarketType", "RenewalType", "Lender",
-           "Borrower"]
-LR_ROWS = [
-    ("2026-12-16", "PETR4", "1373", "13743.73", "2.93",
-     "120185307", "Balcão", "Automática",
-     "INTER DISTRIBUIDORA DE TITULOS E VALORES MOBILIARIOS LTDA",
-     "MORGAN STANLEY CTVM S/A"),
-    ("2026-12-15", "PETR4", "100", "1000.00", "1.50",
-     "119000001", "Eletrônico D+1", "Automática", "SAFRA DTVM",
-     "SAFRA DTVM"),
-    # the sibling's renewal
-    ("2026-12-16", "PETR3", "5", "50.00", "0.90", "120185400",
-     "Balcão", "Automática", "X", "Y"),
-]
-
-
-def test_the_tape_tables_render_and_the_fence_owns_them():
-    """[1.0.0.12] THE CHAPTER'S TAPE — BTBTrade (the per-contract
-    negócios) and Renewals join the 🤝 Empréstimos payload: the LATEST
-    session's own-ticker rows as their own tables, the counts disclose
-    the whole read, the sibling PETR3's rows never ride (the fence owns
-    both tables)."""
-    _mk_db("lending", LEND_COLS, TOT_ROWS)
-    _mk_db("lending_trades", LT_COLS, LT_ROWS)
-    _mk_db("lending_renewals", LR_COLS, LR_ROWS)
-    from webui.services.extra import ExtraService
-    out = ExtraService().lending("PETR4")
-    # the counts disclose the whole read (both sessions)
-    assert out["counts"]["lending_trades"] == 3
-    assert out["counts"]["lending_renewals"] == 2
-    # the sections carry the tape + the renewals
-    titles = [s.get("title") for s in out["sections"]]
-    assert any("BTBTrade" in (t or "") for t in titles)
-    assert any("Renewals" in (t or "") for t in titles)
-    tape = next(s for s in out["sections"]
-                if "BTBTrade" in (s.get("title") or ""))
-    # the LATEST session only (16/12), own-ticker only
-    assert len(tape["rows"]) == 2
-    assert all("PETR3" not in str(r) for r in tape["rows"])
-    assert tape["rows"][0][1] == "1.000"          # Qtd (ações)
-    assert tape["rows"][0][2] == "0,03%"           # Rate ×100
-    assert "b3-api-lending-trades" in tape["note"]
-    renew = next(s for s in out["sections"]
-                 if "Renewals" in (s.get("title") or ""))
-    assert len(renew["rows"]) == 1                  # the 16/12 row only
-    assert "PETR3" not in str(renew["rows"][0])
-    assert "b3-api-lending-renewals" in renew["note"]
-
-
-def test_the_tape_reads_its_own_latest_session_not_the_positions():
-    """[1.0.0.12] EACH TAPE OWNS ITS OWN LATEST — the chapter's four
-    sources sync INDEPENDENTLY (live-verified: the trades' export
-    answered the NEXT day's partial tape while the positions carried
-    the prior one); filtering by the POSITIONS' session rendered an
-    empty table over data that exists. The tape renders its own
-    newest session."""
-    # positions: 16/12 only (the positions source's latest)
-    _mk_db("lending", LEND_COLS, TOT_ROWS)
-    # the tape: 17/12 only — NEWER than the positions' own session
-    _mk_db("lending_trades", LT_COLS, [
-        ("2026-12-17", "PETR4", "3000", "0.0005", "120185999",
-         "Balcão", "10:00:00", "A", "B", "New"),
+def test_a_complete_set_with_an_unpriced_component_reads_the_total_ratio():
+    """[1.0.0.13] claude's 1.0.0.12 P2-4 — "complete" means PRESENT
+    *and* PRICED: the three markets ride but one component's AvgPric
+    ships EMPTY — the old guard answered a TWO-market weighted average
+    wearing the "components" label. The set is NOT complete; the PM
+    falls to the TOTAL's own ratio."""
+    _mk_db("lending", LEND_COLS, [
+        # 16/12: the three markets, D+0 UNPRICED + the Total row
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         "Neg. Eletrônica D+0", "1000", "", "39000.00",
+         "BRPETRACNPR6"),
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         "Neg. Eletrônica D+1", "100000", "35.00", "3500000.00",
+         "BRPETRACNPR6"),
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         "Registro", "7000", "36.00", "252000.00", "BRPETRACNPR6"),
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         "Total", "108000", "", "3788000.00", "BRPETRACNPR6"),
     ])
-    from webui.services.extra import ExtraService
+    from webui.services.extra import ExtraService, _lending_pm_complete
     out = ExtraService().lending("PETR4")
-    assert out["counts"]["lending_trades"] == 1
-    tape = next(s for s in out["sections"]
-                if "BTBTrade" in (s.get("title") or ""))
-    # the tape's OWN session (17/12) renders — the positions' (16/12)
-    # never empties it
-    assert len(tape["rows"]) == 1
-    assert tape["rows"][0][0] == {"text": "17/12/2026",
-                                  "tooltip": "O pregão do negócio "
-                                             "(RptDt)."}
+    comps = [r for r in out["rows"]
+             if (r["market"] or "").strip().lower() != "total"]
+    assert len(comps) == 3                       # all three PRESENT…
+    assert _lending_pm_complete(comps) is False  # …but one is unpriced
+    # the PM reads the TOTAL's own ratio (3.788.000 ÷ 108.000 =
+    # 35,07) — never the two-market weighted average 35,54
+    kpis = {k["label"]: k for k in out["kpis"]}
+    assert kpis["Preço médio (R$)"]["value"] == "35,07"
+    assert "incompletos" in kpis["Preço médio (R$)"]["tooltip"]
 
 
-def test_the_tape_without_its_sources_is_the_honest_absent():
-    """The sources haven't synced (no lending_trades/lending_renewals
-    tables): the sections simply don't render — no error, no empty
-    table; the counts disclose the zeros."""
-    _mk_db("lending", LEND_COLS, LEND_ROWS)
-    from webui.services.extra import ExtraService
+def test_market_name_variants_still_count_nfc_and_spacing():
+    """[1.0.0.13] claude's 1.0.0.12 P3 — the vocabulary comparison
+    normalizes: a DECOMPOSED accent (NFD "Eletrônica" — o + the
+    combining circumflex) or an inner double space must not fragment
+    the component set into the total-ratio fallback."""
+    nfd = "Neg. Eletrônica D+0".replace("ô", "o\u0302")
+    assert nfd != "Neg. Eletrônica D+0"           # NFD, not NFC
+    _mk_db("lending", LEND_COLS, [
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         nfd, "1000", "39.00", "39000.00", "BRPETRACNPR6"),
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         "Neg.  Eletrônica D+1", "100000", "35.50", "3550000.00",
+         "BRPETRACNPR6"),
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         "Registro", "7000", "36.00", "252000.00", "BRPETRACNPR6"),
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
+         "Total", "108000", "", "3839000.00", "BRPETRACNPR6"),
+    ])
+    from webui.services.extra import ExtraService, _lending_pm_complete
     out = ExtraService().lending("PETR4")
-    assert out["counts"]["lending_trades"] == 0
-    assert out["counts"]["lending_renewals"] == 0
-    titles = [s.get("title") for s in out["sections"]]
-    assert not any("BTBTrade" in (t or "") for t in titles)
-    assert not any("Renewals" in (t or "") for t in titles)
+    comps = [r for r in out["rows"]
+             if (r["market"] or "").strip().lower() != "total"]
+    assert _lending_pm_complete(comps) is True    # the variants all count
+    kpis = {k["label"]: k for k in out["kpis"]}
+    assert kpis["Preço médio (R$)"]["value"] == "35,56"  # the weighted rule
+    assert "média ponderada" in kpis["Preço médio (R$)"]["tooltip"]
 
+
+# ── [1.0.0.13] THE TAPE LEFT (the user's ask: the BTBTrade + Renewals
+#    tables left the payload; the 1.0.0.12 pins left with them — the
+#    sources b3-api-lending-trades / b3-api-lending-renewals stay in
+#    the registry, the payload no longer reads them) ──────────────
 
 # ── [1.0.0.11] THE SHARED TOTAL-ROW RESOLUTION — the combined review's P2s ────
 
@@ -597,7 +579,15 @@ def test_the_table_shows_only_the_total_rows_with_the_computed_pm():
     r = sec["rows"][0]
     assert r[4] == "TOTAL"                       # Mercado cell
     assert r[5] == "108.000"                      # Qtd (ações)
-    assert r[6] == "35,56"                        # the computed PM
+    # [1.0.0.13] the PM cell is a {text, tooltip} naming the session's
+    # own rule (openai's 1.0.0.12 P3 — the mixed table discloses per
+    # line)
+    assert r[6] == {"text": "35,56",
+                    "tooltip": ("O preço médio do pregão — a média "
+                                "ponderada de Neg. Eletrônica D+0 · D+1 · "
+                                "Registro pelo qtd (ações). A linha Total "
+                                "do BDI traz o AvgPric vazio, o preço é "
+                                "calculado.")}
     assert r[7] == "3.839.000,00"                 # Saldo (R$)
     # a separate ticker's no-Total session (the seed db APPENDS — a
     # second scenario rides its own rows): VALE3's 16/12 components
@@ -615,7 +605,13 @@ def test_the_table_shows_only_the_total_rows_with_the_computed_pm():
     r2 = sec2["rows"][0]
     assert r2[4] == "TOTAL (soma)"                 # the fallback marker
     assert r2[5] == "1.500"                        # 1000 + 500
-    assert r2[6] == "60,67"                        # PM: (60000+31000)/1500
+    # [1.0.0.13] the PM cell — a {text, tooltip} naming the partial
+    # rule (the no-Total session's own honest degrade)
+    assert r2[6] == {"text": "60,67",
+                     "tooltip": ("O preço médio do pregão — a média parcial "
+                                 "das linhas presentes. A linha Total do BDI "
+                                 "traz o AvgPric vazio, o preço é "
+                                 "calculado.")}
     assert r2[7] == "91.000,00"                    # 60000 + 31000
 
 
@@ -639,3 +635,30 @@ def test_the_market_pane_reads_the_same_resolved_total():
     assert r["val"] == 3839000.0
     # the PM is the components' weighted price — the company pane's twin
     assert abs(r["pm"] - 35.56481481481482) < 1e-6
+
+
+def test_identical_duplicate_total_rows_across_types_collapse():
+    """[1.0.0.13] z.ai's 1.0.0.12 P2-4d — the duplicate-Total distinct
+    check had NO PIN for the real-world shape: one Total row read as a
+    FLOAT (SQLite affinity) and its twin as a numeric STRING. The
+    1.0.0.12 code normalizes both to float before comparing (they
+    collapse, no spurious conflict note); this is the regression pin
+    — the twins stay twins, never a conflict."""
+    t = list(TOT_ROWS[3])
+    t2 = list(TOT_ROWS[3])
+    # one twin as the raw strings, the other with the SAME numbers —
+    # the affinity shape: floats on one read, numeric strings on the
+    # other (both parse to (108000.0, 3839000.0))
+    t[5], t[7] = float(t[5]), float(t[7])
+    rows_ = [r for r in TOT_ROWS if r[4] != "Total"] + [
+        tuple(t), tuple(t2)]
+    _mk_db("lending", LEND_COLS, rows_)
+    from webui.services.extra import ExtraService, _resolve_lending_total
+    sess = [r for r in ExtraService().lending("PETR4")["rows"]]
+    trow, note = _resolve_lending_total(sess)
+    assert trow is not None
+    assert note == ""                        # identical twins — no conflict
+    kpis = {k["label"]: k["value"] for k in
+            ExtraService().lending("PETR4")["kpis"]}
+    assert kpis["Quantidade (ações)"] == "108.000"   # collapsed
+    assert kpis["Saldo (R$)"] == "3.839.000,00"      # never doubled

@@ -251,6 +251,19 @@ class SyncService:
         domain_map left 13 sources broken and still listed brapi).
         Per-ticker sources (bridge, b3_dividends) go through their bulk
         sync_all() entry points instead (see _BULK_SYNC).
+
+        [1.0.0.13] THE THREE-WAY VERDICT — the user's report (the
+        b3_dividends breaker logs: "sync_all done: 2 ok, 16 degraded,
+        0 errors" → "sincronização FALHOU"; "making it abort after 15
+        will always result in failure"): the dividends bulk answers
+        "partial" when some issuers land and the source answers its
+        known-degraded payload for the rest — a partial run is NOT a
+        failure (data landed; the marker logic already keeps the
+        source honestly stale so the next pass retries). The box now
+        says PARCIAL with the counts; a DDM degraded-snapshot answer
+        (the inner result's degraded flag) gets its own DEGRADADA
+        verdict with the snapshot's note; only a real error says
+        FALHOU.
         """
         try:
             self._publish({"event": "sync.started", "job_id": job_id, "source": source})
@@ -260,18 +273,62 @@ class SyncService:
             else:
                 result = _trigger_sync(source)
             status = result.get("status", "unknown")
-            if status == "ok":
+            inner = (result.get("result")
+                     if isinstance(result.get("result"), dict) else {})
+            # the DDM degraded-snapshot shape: top-level ok, the inner
+            # result carrying degraded=True + the honest note (nothing
+            # re-written, the snapshot's age in the note)
+            degraded_snapshot = bool(inner.get("degraded"))
+            if status == "ok" and degraded_snapshot:
+                note = str(inner.get("note") or
+                           "snapshot servido — nada regravado")
+                self._finish_job(job_id, source, "partial",
+                                 f"Sync {source}: degradado — {note}")
+                syslog.log("warning", "sync", f"{source}: sincronização "
+                           f"DEGRADADA — {note}")
+                self._publish({"event": "sync.partial", "job_id": job_id,
+                               "source": source, "status": "partial",
+                               "message": f"degradado — {note}"})
+            elif status == "ok":
                 self._finish_job(job_id, source, "completed", f"Sync {source}: concluído")
                 syslog.log("info", "sync", f"{source}: sincronização concluída")
+                self._publish({
+                    "event": "sync.completed",
+                    "job_id": job_id,
+                    "source": source,
+                    "status": "completed",
+                })
+            elif status == "partial":
+                # the dividends bulk's own honest verdict — the counts,
+                # never the old all-or-nothing FALHOU
+                ok_n = inner.get("ok", 0)
+                dg_n = inner.get("degraded", 0)
+                er_n = inner.get("errors", 0)
+                tot_n = inner.get("total", 0)
+                msg = (f"Sync {source}: parcial — {ok_n} ok · "
+                       f"{dg_n} degradados · {er_n} erros "
+                       f"(de {tot_n} emissores)")
+                extra = inner.get("detail") or ""
+                line = (f"{source}: sincronização PARCIAL ({ok_n} ok, "
+                        f"{dg_n} degradados, {er_n} erros)"
+                        + (f" — {extra}" if extra else ""))
+                self._finish_job(job_id, source, "partial", msg)
+                syslog.log("warning", "sync", line)
+                self._publish({"event": "sync.partial", "job_id": job_id,
+                               "source": source, "status": "partial",
+                               "message": f"parcial — {ok_n} ok · "
+                                          f"{dg_n} degradados · "
+                                          f"{er_n} erros"
+                               + (f" ({extra})" if extra else "")})
             else:
                 self._finish_job(job_id, source, "failed", f"Sync {source}: falhou")
                 syslog.log("error", "sync", f"{source}: sincronização FALHOU")
-            self._publish({
-                "event": "sync.completed" if status == "ok" else "sync.failed",
-                "job_id": job_id,
-                "source": source,
-                "status": "completed" if status == "ok" else "failed",
-            })
+                self._publish({
+                    "event": "sync.failed",
+                    "job_id": job_id,
+                    "source": source,
+                    "status": "failed",
+                })
         except Exception as e:
             # Log the real traceback server-side; UI gets a short PT-BR line.
             print(f"[webui-sync] job {job_id} ({source}) FAILED: {e}\n"

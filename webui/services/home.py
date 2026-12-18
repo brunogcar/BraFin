@@ -2863,7 +2863,12 @@ class HomeService:
         ("be able to load one by one to identify which one is the
         problem"): every card build is timed; anything over 1s prints
         ``[webui] slow card …`` to the server log, so a future stall
-        names its own offender in the first line of the report."""
+        names its own offender in the first line of the report.
+        [1.0.0.13] THE OFFENDER IS NAMED (the user's report: "slow
+        card: alert:port took 2.0s — needs to state the card name to
+        be able to identify") — the log line carries the card's own
+        TITLE (💼 Carteira (resumo)) beside the key, straight from the
+        catalog pair the dispatch loop already walks."""
         import time as _time
         builders: dict[str, Any] = {
             "prov": HomeService._prov_alert_card,
@@ -2915,10 +2920,8 @@ class HomeService:
                 # the offender): the card renders its honest error row.
                 print(f"[webui] card error: alert:{k}: "
                       f"{type(_e).__name__}: {_e}", file=sys.stderr)
-                title = next((t for _k, t in _all_alert_keys()
-                              if _k == k), k)
                 cards.append({
-                    "key": k, "title": title,
+                    "key": k, "title": _t,
                     "subtitle": "Este card falhou ao carregar",
                     "href": "/webui/settings",
                     "empty": (f"Erro ao montar este card "
@@ -2932,7 +2935,10 @@ class HomeService:
             finally:
                 _dt = _time.monotonic() - _t0
                 if _dt > 1.0:
-                    print(f"[webui] slow card: alert:{k} "
+                    # [1.0.0.13] the TITLE rides the line — the user
+                    # names the offender from the report alone (the
+                    # key stays for the ⚙️ box's own vocabulary).
+                    print(f"[webui] slow card: {_t} (alert:{k}) "
                           f"took {_dt:.1f}s", file=sys.stderr)
         return cards
 

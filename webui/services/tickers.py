@@ -1700,7 +1700,12 @@ class TickersService:
                            "Position, o capítulo 'Empréstimos de ativos' "
                            "do portal BDI) — a mesma fonte da aba 🤝 "
                            "Empréstimos da página da empresa; um "
-                           "registro por ticker, o pregão mais recente.")
+                           "registro por ticker, o pregão mais recente. "
+                           "O preço médio de cada ticker segue a regra "
+                           "de completude da aba 🤝 (a média ponderada "
+                           "dos três componentes quando o pregão os "
+                           "traz com preço; a razão saldo ÷ qtd da "
+                           "linha TOTAL do BDI quando não).")
         conn = self._src_connect("lending")
         if conn is None:
             out["db_missing"] = True
@@ -1725,7 +1730,7 @@ class TickersService:
             # and the PM is the components' quantity-weighted price (the
             # user's own rule, the company pane's exact twin).
             from webui.services.extra import (
-                _lending_pm, _resolve_lending_total,
+                _lending_pm, _norm_market, _resolve_lending_total,
             )
             per_tk: dict[str, dict[str, Any]] = {}
             for r in conn.execute(
@@ -1749,8 +1754,10 @@ class TickersService:
                 d["rows"].append(row)
             rows: list[dict[str, Any]] = []
             for tk, d in per_tk.items():
+                # [1.0.0.13] the shared normalizer (a padded/NFD
+                # "Total" never leaks into the components here either)
                 comps = [r for r in d["rows"]
-                         if (r["market"] or "").strip().lower() != "total"]
+                         if _norm_market(r["market"]) != "total"]
                 d["comps"] = comps
                 trow, _note = _resolve_lending_total(d["rows"])
                 if trow is not None:

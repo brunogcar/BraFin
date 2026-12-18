@@ -3629,14 +3629,27 @@ def test_v2216_statements_swr_stale_serve(tmp_path, monkeypatch):
     """[v2.2.1.16] ITEM 4 — statements() rides the SWR: a fingerprint
     change serves the STALE row immediately (no cache_note on fresh
     statements rows — the stale row gets the stale note) and the rebuild
-    lands in the BACKGROUND (the next call reads the fresh row)."""
+    lands in the BACKGROUND (the next call reads the fresh row).
+    [1.0.0.13] THE RACE IS DEAD (claude's 1.0.0.12 P2-1 — the flake
+    that failed the fresh-clone full run 1-in-6): fake_build was
+    INSTANTANEOUS, so the background rebuild could increment calls["n"]
+    before this thread reached its own `assert calls["n"] == 1` — the
+    assert raced a daemon. The rebuild now waits on a threading.Event
+    the test sets AFTER the assert: the parked thread cannot
+    increment until the gate opens, so both reads are deterministic."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from webui.services.financials import FinancialsService
+    import threading as _th
 
     calls = {"n": 0}
+    gate = _th.Event()
 
     def fake_build(self, tk, period, n):
+        # every build AFTER the first parks on the gate — the
+        # background rebuild cannot land before the test's asserts
+        if calls["n"] >= 1:
+            assert gate.wait(timeout=5.0), "test never opened the gate"
         calls["n"] += 1
         return {"ticker": tk, "status": "ok", "period_type": period,
                 "labels": ["2023"], "dates": ["2023-12-31"],
@@ -3654,6 +3667,7 @@ def test_v2216_statements_swr_stale_serve(tmp_path, monkeypatch):
     r = svc.statements("PETR4", period="annual", periods=5)
     assert calls["n"] == 1                   # served STALE — no sync rebuild
     assert r["labels"] == ["2023"]           # the previous answer, now
+    gate.set()                               # the rebuild may land now
     _swr_wait_idle(FinancialsService)
     assert calls["n"] == 2                    # the bg rebuild ran
     r2 = svc.statements("PETR4", period="annual", periods=5)
@@ -3703,14 +3717,21 @@ def test_v2216_red_flags_view_single_flight(tmp_path, monkeypatch):
 def test_v2216_red_flags_view_swr_stale_serve(tmp_path, monkeypatch):
     """[v2.2.1.16] ITEM 4 — red_flags_view() rides the SWR too: the
     stale row serves NOW with the stale note; the bg rebuild lands the
-    fresh row; the next call is a hit."""
+    fresh row; the next call is a hit. [1.0.0.13] THE RACE IS DEAD
+    (the statements twin's own fix — claude's 1.0.0.12 P2-1): the
+    rebuild parks on a gate until the test's asserts have read
+    calls["n"]."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from webui.services.financials import FinancialsService
+    import threading as _th
 
     calls = {"n": 0}
+    gate = _th.Event()
 
     def fake_build(self, tk):
+        if calls["n"] >= 1:
+            assert gate.wait(timeout=5.0), "test never opened the gate"
         calls["n"] += 1
         return {"status": "ok", "kpis": [{"label": "Verificações",
                                           "value": "0"}], "sections": []}
@@ -3728,6 +3749,7 @@ def test_v2216_red_flags_view_swr_stale_serve(tmp_path, monkeypatch):
     r = svc.red_flags_view("PETR4")
     assert calls["n"] == 1                   # stale served — no sync rebuild
     assert "segundo plano" in str(r.get("cache_note") or "")
+    gate.set()                               # the rebuild may land now
     _swr_wait_idle(FinancialsService)
     assert calls["n"] == 2
     r2 = svc.red_flags_view("PETR4")

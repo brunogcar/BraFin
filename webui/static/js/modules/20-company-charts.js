@@ -4138,6 +4138,7 @@ function appendSyncLog(log, d) {
   var ev = d.event || 'sync';
   var msgs = { 'sync.started': 'sincronização iniciada',
                'sync.completed': 'sincronização concluída',
+               'sync.partial': 'sincronização parcial',
                'sync.failed': 'sincronização FALHOU' };
   var line = document.createElement('div');
   line.className = 'sync-line sync-ev-' + ev.replace('.', '-');
@@ -4153,7 +4154,11 @@ function appendSyncLog(log, d) {
   log.appendChild(line);
   log.scrollTop = log.scrollHeight;
   // Refresh the freshness table right after a job finishes.
-  if ((ev === 'sync.completed' || ev === 'sync.failed') && typeof htmx !== 'undefined') {
+  // [1.0.0.13] sync.partial joins the finishing events — a partial
+  // run (some issuers degraded / the DDM snapshot verdict) changes
+  // the table's badges exactly like a completed one.
+  if ((ev === 'sync.completed' || ev === 'sync.failed' ||
+       ev === 'sync.partial') && typeof htmx !== 'undefined') {
     var st = document.getElementById('sync-status');
     if (st) htmx.ajax('GET', '/api/webui/sync/status', '#sync-status');
   }

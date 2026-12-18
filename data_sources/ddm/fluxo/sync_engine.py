@@ -16,12 +16,17 @@ latest_ref_date in the DB. This avoids re-inserting ~750 existing rows on
 every sync. When force=True, falls back to full-refresh (DELETE + re-INSERT
 all rows) to handle corrections (DDM may revise historical data).
 
-[Phase 3, Commit 1] Refactored to delegate to `data_sources/ddm/_base/`
-(BaseDDMSyncEngine.sync_single_page). The fetch + parse + DELETE + INSERT
-+ sync_state pattern now lives in _base/sync_base.py; this module keeps
-only the per-source config (fetcher fn, parser fn, INSERT SQL, row
-mapper, B4 full-refresh flag, last_date computation, result extras) +
-the sync_index() alias.
+[Phase 3, Commit 1] Fluxo runs its OWN incremental flow (the I12
+fetch + filter-to-new-rows + INSERT below) — it does NOT ride
+BaseDDMSyncEngine.sync_single_page (the module's old header claimed
+the delegation; the code never did). What it DOES share from _base/:
+the fetcher (CLOUDFRONT_HEADERS + the h2 client), the parser, and the
+logging cadence. [1.0.0.13] this header now tells the truth (z.ai's
+1.0.0.12 P3-1: the false "Refactored to delegate" docstring fed the
+"the snapshot ladder covers the 7 DDM sources" claim — fluxo and the
+multi-page family (inflation/juros/poupanca) never had the snapshot/
+classify/retry ladder; that contract is the single-page family's own:
+acoes · dividends · focus).
 """
 
 from __future__ import annotations

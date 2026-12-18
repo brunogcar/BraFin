@@ -1,4 +1,39 @@
-"""core/version.py — [1.0.0.12] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.13] THE ONE VERSION STAMP.
+
+[1.0.0.13] the hardening round — the four reviews' own P2s answered
+(the SWR flake's race is dead: the background rebuild parks on a gate
+the test opens after its asserts), the sync box's THREE-WAY VERDICT
+(the user's breaker report: "2 ok, 16 degraded, 0 errors" answered
+FALHOU — partial runs now answer PARCIAL with the counts, the DDM
+degraded-snapshot answers DEGRADADA with its note, only a real error
+is FALHOU), the lending registrations table SUMMARIZED (one line per
+pregão — contratos and qtd/valor are the sums of Registro + D+0 + D+1,
+the same simple-mean taxa family the KPI reads), the BTBTrade/Renewals
+tape tables LEFT the 🤝 payload (the user's ask; the sources stay in
+the registry), the lending PM contract's "complete" now means PRESENT
+and PRICED (a three-market set with an unpriced component reads the
+Total's own ratio — claude's P2) with the per-session rule named in
+the table cell, the chart description and the market pane's src_note,
+the market vocabulary normalizes NFC + whitespace (a decomposed
+accent never fragments the set), the binary classifier counts C1
+controls (a latin-1-decoded gzip body can no longer leak as "text"),
+the degraded-snapshot poison row carries the TABLE's own COUNT(*)
+(never the snapshot's parse count over a deleted DB — focus joins the
+count via table_name), the MCP stdin reconfigures with errors=replace
++ stdout with newline="\n" (an invalid byte answers Parse error
+instead of killing the loop; no CRLF on Windows), the brotli probe
+also accepts brotlicffi, the _ISIN_TICKERS cache keys by the RESOLVER
+chain (WEBUI_DATA_ROOT first — two roots in one process never share a
+map), the slow-card log NAMES the card (the title beside the key),
+the termo Contratos × Ratio chart paints the line ABOVE the yellow
+bars (the "too light" line was UNDER the 80%-alpha bars — Chart.js
+draws the lowest order last), the sync page's tabs' own air finally
+REACHES the browsers (app.css ?v=194 — the 1.0.0.12 round changed the
+CSS without the bump, so every visitor kept the cached file; the
+JS family rides ?v=202), and tests/data_sources/ddm joins the
+canonical pytest collection (the 1.0.0.11/.12 headline pins never ran
+under `python -m pytest -q` — one command, one number now).
+
 
 [1.0.0.12] the focus-decode round — the ddm-focus outage root-caused
 (the header advertised br without a brotli decoder; it now never
@@ -60,4 +95,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.12"
+__version__ = "1.0.0.13"

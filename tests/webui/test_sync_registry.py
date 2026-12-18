@@ -272,3 +272,94 @@ def test_a_per_company_row_after_a_failed_bulk_still_reads_stale():
                 "2026-12-17T16:00:00"
         finally:
             _cat.db_path = old
+
+
+# ── [1.0.0.13] THE THREE-WAY VERDICT — partial is not FALHOU ──────────────────
+
+
+def test_the_partial_and_degraded_verdicts_are_their_own_states():
+    """[1.0.0.13] the user's report (the b3_dividends breaker logs:
+    "sync_all done: 2 ok, 16 degraded, 0 errors" → "sincronização
+    FALHOU"; "making it abort after 15 will always result in
+    failure"): the sync box's verdict mapper used to branch on
+    status=="ok" alone — everything else was FALHOU, so a PARTIAL run
+    (data landed; the source answered its known-degraded payload for
+    the rest) and a DDM degraded-snapshot answer both wore the failed
+    face. The mapper now owns the three-way verdict; this pin walks
+    the mapper's own branch table through a stub _run_bulk_sync /
+    _trigger_sync (no engine, no network)."""
+    import threading
+    from webui.services import sync as sync_mod
+    from webui.services.sync import SyncService
+
+    verdicts: list[tuple[str, str, str]] = []   # (event, level, line)
+
+    class _Svc(SyncService):
+        """The service's own lifecycle with the engine stubbed — the
+        verdict branch table is the contract under pin."""
+        def _run_bulk_sync(self, job_id, source):
+            return self._stub_result
+
+        def _publish(self, msg):
+            if msg.get("event", "").startswith("sync.") and \
+                    msg["event"] != "sync.started":
+                verdicts.append((msg["event"], "", ""))
+
+        def _finish_job(self, job_id, source, status, message):
+            verdicts.append(("job:" + status, "", message))
+
+    def _run(stub):
+        svc = _Svc.__new__(_Svc)
+        svc._stub_result = stub
+        # the syslog capture (the PARCIAL/DEGRADADA lines' own level)
+        import webui.services.syslog as _sl
+        logged = []
+        real_log = _sl.SystemLog.log
+        _sl.SystemLog.log = staticmethod(
+            lambda level, src, msg: logged.append((level, msg)))
+        try:
+            svc._run_sync("j1", "b3_dividends")
+        finally:
+            _sl.SystemLog.log = real_log
+        return logged
+
+    # (a) PARTIAL — the dividends bulk's shape: some ok, the breaker
+    # aborted the rest; the verdict is PARCIAL with the counts, never
+    # FALHOU, never "concluída"
+    logged = _run({"status": "partial", "source": "b3_dividends",
+                   "result": {"status": "partial", "ok": 2,
+                              "degraded": 16, "errors": 0, "total": 1334,
+                              "detail": "circuit breaker: 15…"}})
+    evs = [v[0] for v in verdicts]
+    assert "sync.partial" in evs and "sync.failed" not in evs
+    assert "job:partial" in evs and "job:failed" not in evs
+    assert "job:completed" not in evs
+    assert any(level == "warning" and "PARCIAL" in msg
+               and "2 ok" in msg and "16 degradados" in msg
+               for level, msg in logged), logged
+
+    verdicts.clear()
+
+    # (b) DDM DEGRADED — top-level ok, the inner result's degraded
+    # flag (the snapshot verdict): DEGRADADA with the note
+    logged = _run({"status": "ok", "source": "ddm-focus",
+                   "result": {"status": "ok", "rows": 0, "degraded": True,
+                              "note": "desafio WAF persistente — nada "
+                                      "re-gravado"}})
+    evs = [v[0] for v in verdicts]
+    assert "sync.partial" in evs and "sync.failed" not in evs
+    assert "job:partial" in evs
+    assert any(level == "warning" and "DEGRADADA" in msg
+               and "nada re-gravado" in msg
+               for level, msg in logged), logged
+
+    verdicts.clear()
+
+    # (c) a REAL error keeps FALHOU — the honest error verdict stays
+    logged = _run({"status": "error", "source": "ddm-focus",
+                   "result": {"status": "error", "error": "x"}})
+    evs = [v[0] for v in verdicts]
+    assert "sync.failed" in evs and "sync.partial" not in evs
+    assert "job:failed" in evs
+    assert any(level == "error" and "FALHOU" in msg
+               for level, msg in logged), logged

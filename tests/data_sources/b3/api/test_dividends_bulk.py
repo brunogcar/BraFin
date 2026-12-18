@@ -782,3 +782,59 @@ def test_an_all_degraded_run_can_never_report_complete_success(
         assert rows == [se2._BULK_MARKER]
     finally:
         conn.close()
+
+
+# ── [1.0.0.13] THE ISIN CACHE'S OWN ROOT KEY — the resolver chain ─────────────
+
+
+def test_the_isin_cache_keys_by_the_resolved_root(tmp_path,
+                                                 monkeypatch):
+    """[1.0.0.13] z.ai's 1.0.0.12 P2-4c + claude's P3-10 — the
+    _ISIN_TICKERS cache is root-keyed, but the key used to read
+    cfg.database_root ALONE: the resolver chain puts WEBUI_DATA_ROOT
+    FIRST (it beats DATABASE_ROOT), so one process walking two env
+    roots keyed them as the SAME string and could serve root A's
+    identity map inside root B. The key now reads resolve_data_root()
+    — two roots in one process, two keys, a rebuild per root."""
+    import data_sources.b3.dividends.sync_engine as se
+    from data_sources._base.catalog import resolve_data_root
+
+    root_a = tmp_path / "rootA"
+    root_b = tmp_path / "rootB"
+    root_a.mkdir()
+    root_b.mkdir()
+
+    def _mk_isin_catalog(root: Path, tk: str, isin: str) -> None:
+        """A synthetic instruments catalog at the GIVEN root through
+        the real catalog machinery (the resolved root's own file)."""
+        from data_sources.b3.api.catalog import connect, ensure_schema
+        monkeypatch.setattr("core.config.cfg.database_root", str(root),
+                            raising=False)
+        conn = connect("instruments", read_only=False)
+        try:
+            ensure_schema(conn, "instruments", ["TckrSymb", "ISIN"])
+            conn.execute("DELETE FROM instruments")
+            conn.execute("INSERT INTO instruments (TckrSymb, ISIN)"
+                         " VALUES (?, ?)", (tk, isin))
+            conn.commit()
+        finally:
+            conn.close()
+
+    # root A: PETR4's catalog (cfg.database_root — the DATABASE_ROOT
+    # arm of the chain)
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    _mk_isin_catalog(root_a, "PETR4", "BRPETRACNPR6")
+    se._ISIN_TICKERS = None                # cold cache
+    m_a = se._isin_tickers()
+    assert m_a == {"BRPETRACNPR6": "PETR4"}
+    assert se._ISIN_TICKERS_ROOT == str(resolve_data_root()[0])
+
+    # root B rides the ENV root (the precedence the OLD key missed —
+    # same cfg.database_root, DIFFERENT resolved root): the cache must
+    # REBUILD from root B's own catalog, never serve root A's map
+    _mk_isin_catalog(root_b, "VALE3", "BRVALEACNPR3")
+    monkeypatch.setenv("WEBUI_DATA_ROOT", str(root_b))
+    m_b = se._isin_tickers()
+    assert str(root_b) == str(resolve_data_root()[0])
+    assert se._ISIN_TICKERS_ROOT == str(root_b)
+    assert m_b == {"BRVALEACNPR3": "VALE3"}

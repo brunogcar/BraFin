@@ -2530,8 +2530,14 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 /* [1.0.0.12] THE TABS' OWN AIR (the user's ask: "make a space between
  * 📋 Fontes 🩺 Diagnóstico and the table") — the chip row carries its
  * own bottom margin so the tabs and the content beneath never touch
- * (the same rule #home-manage-subsecs owns in the settings panel). */
-#sync-page-subsecs { margin-bottom: var(--space-4); }
+ * (the same rule #home-manage-subsecs owns in the settings panel).
+ * [1.0.0.13] THE AIR GREW (the user's second ask — the 1.0.0.12 rule
+ * never reached the browser: app.css changed but the ?v= pin stayed
+ * 193, so every visitor kept the cached CSS; the pin is bumped NOW
+ * and the margin reads space-5, the page's own section rhythm) —
+ * the same air owns BOTH tabs: the Sincronizar tudo/Forçar buttons
+ * on 📋 Fontes and the Diagnóstico do Sistema panel on 🩺 Diagnóstico. */
+#sync-page-subsecs { margin-bottom: var(--space-5); }
 .sync-log-section { margin-top: var(--space-5); }
 .sync-log-section h3 { font-size: 14px; margin-bottom: var(--space-2); }
 .sync-log {
@@ -2581,6 +2587,10 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .sync-line { padding: 2px 0; color: var(--color-text-sec); }
 .sync-line.sync-ev-sync-completed { color: #22c55e; }
 .sync-line.sync-ev-sync-failed { color: #ef4444; }
+/* [1.0.0.13] THE PARTIAL VERDICT'S OWN COLOR — amber, between the
+ * green completed and the red failed (a partial run landed data;
+ * the DDM degraded-snapshot verdict wears it too). */
+.sync-line.sync-ev-sync-partial { color: var(--color-warning, #d97706); }
 .sync-line.sync-ev-sync-progress { color: var(--color-text-sec); opacity: 0.85; }
 
 /* ══════════════════════════════════════════════════════════════════════════

@@ -191,6 +191,11 @@ def sync_all(force: bool = False) -> dict:
         slug="focus",
         # focus accumulates history by ref_date -- no B4 cleanup.
         full_refresh=False,
+        # [1.0.0.13] the table's own name rides ONLY for the degraded
+        # snapshot fallback's honest COUNT(*) (full_refresh stays False
+        # — nothing ever DELETEs; the poison row's row_count reads the
+        # accumulated table, never the snapshot's parse count).
+        table_name="focus_observations",
         compute_last_date=_compute_last_date,
         result_extras=_result_extras,
         force=force,

@@ -248,6 +248,11 @@ completion (BTBTrade + Renewals in lending.db, both columns-verified,
 the 🤝 tab's per-trade and renewal tables). Both now live in the
 [CHANGELOG](CHANGELOG.md); the flip-if-legacy-dies decision follows
 the trades precedent (no roadmap item — the rescue IS the answer).
+[1.0.0.13] the tape's own SURFACE left (the user's ask: the BTBTrade
+and Renewals tables left the 🤝 payload — the summarized registrations
+line owns the day; the SOURCES stay in the registry — 32 fontes — the
+data keeps landing in lending.db, one query away if a surface ever
+wants it back).
 
 - [ ] **The B3 indices and macro tables** `[dados]`
   - **Status (1.0.0.12 — LIVE-VERIFIED)**: 🔕 OPEN, with the live read recorded — the portal's composition tables are **EMPTY**: `Previa`, `PreviaQuadrimestral` (carteiras teóricas — the natural first pick, no current source) and `INDEXES` (Evolução dos índices) answer HTTP 200 with a VALID dict and ZERO columns/rows on every date probed (the portal serves the definitions but B3 hasn't populated them). The published-but-unclaimed: `EconomicIndicators` (440 rows/day — the RTD indicator vocabulary), `HistoricalExchange` (3 rows/day), `SharesInvesVolum` (5 rows/day — investor participation), `AverageChart` (13 monthly points).

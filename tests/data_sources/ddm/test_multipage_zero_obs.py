@@ -389,3 +389,121 @@ def test_the_header_never_advertises_an_undecodable_codec():
         assert "br" not in ae
     # the probe is the header's own truth source
     assert ("br" in ae) == fb._BROTLI_AVAILABLE
+
+
+# ── [1.0.0.13] THE CLASSIFIER'S C1 HALF + THE POISON ROW'S OWN COUNT ──────────
+
+
+def test_c1_controls_classify_as_binary_too():
+    """[1.0.0.13] claude's 1.0.0.12 P3-6 — the binary classifier used
+    to count only C0 controls + U+FFFD; under a cp1252/latin-1 decode
+    a real compressed body maps 0x80-0x9F to C1 control characters
+    (latin-1) or printable cp1252 glyphs, so ~1 in 5 real gzip bodies
+    leaked past the probe as "text" (and then failed with the generic
+    zero-parse error instead of the binary verdict that names the
+    encoding). C1 (U+0080-U+009F) now joins the bad set."""
+    from data_sources.ddm._base.sync_base import classify_html
+    # a latin-1-decoded gzip body: C1 controls dominate the head
+    c1_garbage = "".join(
+        chr(0x80 + (i * 13) % 0x20) for i in range(512))
+    assert classify_html(c1_garbage) == "binary"
+    # accents (U+00C3+), emoji (U+1F300+) and the U+2014 em-dash are
+    # NOT C1 — a real PT-BR page stays text
+    assert classify_html(
+        "<!DOCTYPE html><body><p>Inflação, juros e câmbio — "
+        "expectativas 📈</p>" * 40) == ""
+
+
+def test_the_poison_row_count_is_the_tables_own(monkeypatch, tmp_path):
+    """[1.0.0.13] claude's 1.0.0.12 P2-5 — the degraded-snapshot
+    fallback used to stamp the SNAPSHOT's parse count as the
+    sync_state row_count: with the observations table DELETED or
+    empty, the poison row claimed N rows that were not there (and
+    focus.py's "Observações" KPI + preflight's MAX(row_count) read
+    it). With table_name named, the poison row now carries the
+    table's REAL COUNT(*) — 0 over an empty table, the accumulated
+    count over a populated one."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    import time as _time
+    monkeypatch.setattr(_time, "sleep", lambda s: None)
+    import sqlite3 as _sq
+
+    from data_sources.ddm._base.sync_base import (
+        BaseDDMSyncEngine, _save_snapshot,
+    )
+    CHALLENGE = ("<html><head><title>Attention Required! | Cloudflare"
+                 "</title></head></html>")
+    REAL = ("<html><head><title>Boletim Focus - Dados de Mercado"
+            "</title></head><body><table class='normal-table'>"
+            "</table></body></html>")
+    _save_snapshot("focus", REAL)
+
+    def connect_fn(read_only=False):
+        conn = _sq.connect(str(tmp_path / "focus.db"))
+        conn.execute("CREATE TABLE IF NOT EXISTS focus_observations ("
+                     "year INTEGER, indicator TEXT, today REAL,"
+                     " respondents INTEGER, ref_date TEXT,"
+                     " synced_at TEXT)")
+        return conn
+
+    def ensure_schema_fn(conn):
+        conn.execute("CREATE TABLE IF NOT EXISTS sync_state ("
+                     "slug TEXT PRIMARY KEY, last_date TEXT,"
+                     " synced_at TEXT, row_count INTEGER)")
+
+    class _E(BaseDDMSyncEngine):
+        SOURCE_NAME = "focus"
+
+    # (a) EMPTY table + a snapshot that parses to 1 row: the poison
+    # row's row_count is the TABLE's own 0 (never the parse's 1)
+    res = _E.sync_single_page(
+        fetch_fn=lambda force=False: {"status": "ok", "html": CHALLENGE},
+        parse_fn=lambda html: ([{"year": 2026, "indicator": "IPCA",
+                                 "today": 5.2, "respondents": 145}]
+                               if "normal-table" in html else []),
+        connect_fn=connect_fn, ensure_schema_fn=ensure_schema_fn,
+        insert_sql="INSERT INTO focus_observations (year, indicator,"
+                   " today, respondents, ref_date, synced_at)"
+                   " VALUES (?, ?, ?, ?, ?, ?)",
+        row_mapper=lambda o, n: (o["year"], o["indicator"], o["today"],
+                                 o["respondents"], "", n),
+        slug="focus", table_name="focus_observations")
+    assert res["status"] == "ok" and res["degraded"] is True
+    assert res["snapshot_rows"] == 1            # the snapshot parses
+    conn = _sq.connect(str(tmp_path / "focus.db"))
+    row = conn.execute("SELECT synced_at, row_count FROM sync_state"
+                        " WHERE slug='focus'").fetchone()
+    conn.close()
+    assert row == ("", 0)                       # the TABLE's own count
+
+    # (b) a POPULATED table (the capturing run's rows landed): the
+    # poison row carries the accumulated count, not the parse's
+    conn = _sq.connect(str(tmp_path / "focus.db"))
+    conn.execute("INSERT INTO focus_observations VALUES"
+                 " (2026, 'IPCA', 5.2, 145, '2026-12-01', 'x')")
+    conn.commit()
+    conn.close()
+    res = _E.sync_single_page(
+        fetch_fn=lambda force=False: {"status": "ok", "html": CHALLENGE},
+        parse_fn=lambda html: ([{"year": 2026, "indicator": "IPCA",
+                                 "today": 5.2, "respondents": 145}]
+                               if "normal-table" in html else []),
+        connect_fn=connect_fn, ensure_schema_fn=ensure_schema_fn,
+        insert_sql="INSERT INTO focus_observations (year, indicator,"
+                   " today, respondents, ref_date, synced_at)"
+                   " VALUES (?, ?, ?, ?, ?, ?)",
+        row_mapper=lambda o, n: (o["year"], o["indicator"], o["today"],
+                                 o["respondents"], "", n),
+        slug="focus", table_name="focus_observations")
+    assert res["degraded"] is True
+    conn = _sq.connect(str(tmp_path / "focus.db"))
+    row = conn.execute("SELECT synced_at, row_count FROM sync_state"
+                        " WHERE slug='focus'").fetchone()
+    n_obs = conn.execute("SELECT COUNT(*) FROM"
+                         " focus_observations").fetchone()[0]
+    conn.close()
+    assert n_obs == 1                           # nothing re-written
+    assert row == ("", 1)                        # the table's own count

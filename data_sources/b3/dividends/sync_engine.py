@@ -143,13 +143,24 @@ _BULK_MARKER = "__bulk_run__"
 
 
 def _isin_cache_root() -> str:
-    """[1.0.0.12] The root the ISIN map was built from (the same
-    identity webui/services/home.py's _data_root_key rides)."""
+    """[1.0.0.12 → 1.0.0.13] The root the ISIN map was built from (the
+    same identity webui/services/home.py's _data_root_key rides).
+    [1.0.0.13] the root now reads the RESOLVER chain (claude's
+    1.0.0.12 P3-10): the old body read cfg.database_root alone, so a
+    process walking two WEBUI_DATA_ROOTs (the test suite — one env
+    root per fixture) keyed BOTH roots as the same string and could
+    serve root A's identity map inside root B; resolve_data_root()[0]
+    owns the precedence (WEBUI_DATA_ROOT beats DATABASE_ROOT), so the
+    key is the root the catalog ACTUALLY reads."""
     try:
-        from core.config import cfg
-        return str(getattr(cfg, "database_root", "") or "")
+        from data_sources._base.catalog import resolve_data_root
+        return str(resolve_data_root()[0])
     except Exception:
-        return ""
+        try:
+            from core.config import cfg
+            return str(getattr(cfg, "database_root", "") or "")
+        except Exception:
+            return ""
 
 
 def _isin_tickers() -> dict[str, str]:

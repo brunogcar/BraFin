@@ -105,7 +105,14 @@ def classify_html(html: str) -> str:
     markers). The binary verdict reads the first 512 chars: HTML from
     any of our sources is ASCII-leaning text — when control characters
     (outside tab/CR/LF and the U+FFFD replacement) dominate, the body
-    is compressed/binary garbage, never a layout change."""
+    is compressed/binary garbage, never a layout change.
+    [1.0.0.13] C1 CONTROLS JOIN THE BAD SET (claude's 1.0.0.12 P3:
+    the probe decoded 2,000 random 4KB compressed bodies per codec —
+    under a cp1252/latin-1 declaration ~1 in 5 real gzip bodies
+    leaked past the C0-only rule, because cp1252 maps 0x80-0x9F to
+    printable glyphs and latin-1 keeps them as C1); U+0080-U+009F now
+    count as bad too — no real HTML rides C1 controls in its first
+    512 chars."""
     if not html:
         return ""
     head = html[:8192].lower()
@@ -118,8 +125,9 @@ def classify_html(html: str) -> str:
     probe = html[:512]
     if probe:
         bad = sum(1 for ch in probe
-                  if (ord(ch) < 32 and ch not in "\t\n\r")
-                  or ch == "\ufffd")
+                  if ((ord(ch) < 32 and ch not in "\t\n\r")
+                      or (0x80 <= ord(ch) <= 0x9F)
+                      or ch == "\ufffd"))
         if bad / len(probe) > 0.10:
             return "binary"
     return ""
@@ -397,9 +405,14 @@ class BaseDDMSyncEngine:
             table_name:        the table to DELETE FROM when full_refresh=True
                                (e.g. "stocks", "dividends", "fluxo_observations").
             full_refresh:      if True, run `DELETE FROM <table_name>` before INSERT.
-                               Used by acoes, dividends (Phase 2 B4 cleanup), and
-                               fluxo (Phase 3 B4 cleanup -- new in this commit).
-                               NOT used by focus (accumulates history by ref_date).
+                               Used by acoes, dividends (Phase 2 B4 cleanup).
+                               NOT used by focus (accumulates history by
+                               ref_date). [1.0.0.13] the degraded-snapshot
+                               fallback also reads table_name — the poison
+                               row's row_count is the table's REAL COUNT(*)
+                               (never the snapshot's parse count over an
+                               empty/deleted DB); focus passes the name for
+                               the count alone.
             compute_last_date: callable(observations) -> str. If None, last_date="".
             result_extras:     callable(observations, last_date, now) -> dict of
                                extra keys to merge into the result dict
@@ -560,13 +573,28 @@ class BaseDDMSyncEngine:
                         # the honest poison row: the source reads stale
                         # (an EMPTY synced_at — the dividends marker
                         # pattern) until the live page answers again.
+                        # [1.0.0.13] THE ROW_COUNT IS THE TABLE'S OWN
+                        # (claude's 1.0.0.12 P2-5: with the DB deleted
+                        # or empty, the old write stamped the SNAPSHOT's
+                        # parse count over an empty table — the row
+                        # claimed N rows that were not there; the KPIs
+                        # and preflight read sync_state.row_count). The
+                        # poison row now carries the REAL COUNT(*) when
+                        # the table is named (the snapshot's own parse
+                        # count rides result.snapshot_rows instead).
+                        poison_rows = len(snap_obs)
                         try:
                             conn = connect_fn(read_only=False)
                             try:
                                 ensure_schema_fn(conn)
+                                if table_name:
+                                    cnt = conn.execute(
+                                        f"SELECT COUNT(*) FROM"
+                                        f" {table_name}").fetchone()
+                                    poison_rows = int(cnt[0]) if cnt else 0
                                 cls._record_sync_state(
                                     conn, slug, snap_ref,
-                                    len(snap_obs), "")
+                                    poison_rows, "")
                                 conn.commit()
                             finally:
                                 conn.close()

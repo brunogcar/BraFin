@@ -1612,6 +1612,20 @@ class TestTheV22110Round(unittest.TestCase):
                 self.assertNotIn("fill", db_["Contratos (OI)"])
                 self.assertEqual(db_["Ratio (PM ÷ Cotação × 10 mil)"]
                                  ["borderColor"], "#15803d")
+                # [1.0.0.13] THE DRAW-ORDER PINS (the user's report:
+                # "Ratio line is too light in the contrast with yellow
+                # bars — make opacity 100%"): Chart.js draws the LOWEST
+                # order LAST (on top) — unpinned, the bars (dataset 0)
+                # painted OVER the line at 80% alpha; the Ratio (0) and
+                # the Paridade (1) now paint ABOVE the bars (2) at full
+                # opacity, and the line itself reads 2.5.
+                self.assertEqual(db_["Contratos (OI)"]["order"], 2)
+                self.assertEqual(
+                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["order"], 0)
+                self.assertEqual(db_["Paridade (10.000)"]["order"], 1)
+                self.assertEqual(
+                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["borderWidth"],
+                    2.5)
                 # the ratio math: per ÷ close × 10.000
                 # (260000÷10000=26.0 → 26.0/25.0*10000 = 10400.0)
                 self.assertEqual(

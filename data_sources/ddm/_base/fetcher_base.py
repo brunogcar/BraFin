@@ -73,7 +73,16 @@ try:
     import brotli  # noqa: F401 — the brotli decoder for httpx's br
     _BROTLI_AVAILABLE = True
 except ImportError:
-    _BROTLI_AVAILABLE = False
+    # [1.0.0.13] z.ai's 1.0.0.12 P3-5 — httpx also accepts brotlicffi
+    # as its br decoder (httpx._decoders tries brotli, then
+    # brotlicffi); an environment with ONLY brotlicffi decodes br
+    # fine, but the old probe refused to advertise it (gzip+deflate —
+    # a conservative miss, never a break; the half-line fix).
+    try:
+        import brotlicffi as brotli  # noqa: F401
+        _BROTLI_AVAILABLE = True
+    except ImportError:
+        _BROTLI_AVAILABLE = False
 
 
 # [I9] Set up a per-source logger. Each subclass gets its own logger via

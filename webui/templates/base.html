@@ -1,5 +1,22 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[1.0.0.13] THE CACHE-BUST REPAIR — app.css ?v=193 → 194 and the JS
+family ?v=201 → 202. THE HONEST DISCLOSURE (z.ai's 1.0.0.12 P2-2):
+the 1.0.0.12 round changed app.css (the sync page's .sync-header box
++ the #sync-page-subsecs air) but never bumped the pin — every
+visitor's browser kept serving the cached v193 and the round's
+spacing never rendered (the user's own second ask for the same space
+was the symptom; the ALWAYS rule exists because of the v2.1.11
+incident). This round's pins:
+  - ?v=194 (app.css): the missed 1.0.0.12 rules finally refetch —
+    the sync tabs' own air (space-5, both tabs: the Sincronizar
+    tudo/Forçar buttons and the Diagnóstico do Sistema panel) + the
+    sync-ev-sync-partial amber (the partial verdict's own color);
+  - ?v=202 (the JS family, 20-company-charts.js): appendSyncLog's
+    sync.partial label + its seat at the table-refresh condition
+    (a partial run refreshes the freshness table like a completed
+    one).
+
 [1.0.0.10] the JS family bump ?v=201: 00-bootstrap.js + 20-company-
 charts.js (the 🤝 Empréstimos payload's new Total-row chart shape) +
 30-ticker-tools.js (the 🎛️ Opções + 🤝 Empréstimos panes on
@@ -1016,7 +1033,10 @@ options opening tabs" round):
      so the original class rule never matched and the footers never
      stuck). #}
   <!-- [v2.2.1.10] the load clock's own rules. -->
-  <link rel="stylesheet" href="/static/css/app.css?v=193">
+  <!-- [1.0.0.13] THE CACHE-BUST REPAIR — the 1.0.0.12 round changed
+       app.css without the bump (the tabs' air never reached the
+       browsers); 194 refetches it + the partial-verdict amber. -->
+  <link rel="stylesheet" href="/static/css/app.css?v=194">
 </head>
 <body>
   <div class="app-shell">
@@ -1866,14 +1886,14 @@ options opening tabs" round):
      loads it — base.html's script order). The next installments split
      the two remaining giants (20-company-charts 6.7k · 70-carteira-page
      9.4k — initCarteiraPage is the single biggest construct). ── #}
-  <script src="/static/js/modules/00-bootstrap.js?v=201"></script>
-  <script src="/static/js/modules/10-flight-charts.js?v=201"></script>
-  <script src="/static/js/modules/20-company-charts.js?v=201"></script>
-  <script src="/static/js/modules/30-ticker-tools.js?v=201"></script>
-  <script src="/static/js/modules/40-sim-widgets.js?v=201"></script>
-  <script src="/static/js/modules/50-grid-system.js?v=201"></script>
-  <script src="/static/js/modules/60-alerts-global.js?v=201"></script>
-  <script src="/static/js/modules/70-carteira-page.js?v=201"></script>
-  <script src="/static/js/modules/80-settings-boot.js?v=201"></script>
+  <script src="/static/js/modules/00-bootstrap.js?v=202"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=202"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=202"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=202"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=202"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=202"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=202"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=202"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=202"></script>
 </body>
 </html>

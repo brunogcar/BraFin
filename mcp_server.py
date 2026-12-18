@@ -364,10 +364,25 @@ def serve() -> None:
     before reading a single line (the MCP stdio contract IS UTF-8;
     a reconfigure-less stream — a non-TextIO replacement — keeps
     whatever the platform gave it, best-effort).
+
+    [1.0.0.13] THE TWO TRANSPORT EDGES (claude's 1.0.0.12 P3-7):
+    (a) stdin now reconfigures with errors="replace" — an INVALID
+    byte sequence in a client's line (a stray \\xff\\xfe) used to raise
+    UnicodeDecodeError inside the for-loop's own read, OUTSIDE every
+    try, killing the server; now it answers -32700 Parse error like
+    any other malformed line. (b) stdout reconfigures with
+    newline="\\n" — Windows text mode translates "\\n" to CRLF, and a
+    strict JSON-RPC stdio client reading line-delimited frames sees
+    "\\r\\n" as part of the payload; the answers now end in a bare LF.
     """
     for _stream in (sys.stdin, sys.stdout):
         try:
-            _stream.reconfigure(encoding="utf-8")   # type: ignore[union-attr]
+            if _stream is sys.stdin:
+                _stream.reconfigure(          # type: ignore[union-attr]
+                    encoding="utf-8", errors="replace")
+            else:
+                _stream.reconfigure(          # type: ignore[union-attr]
+                    encoding="utf-8", newline="\n")
         except Exception:
             pass
     for line in sys.stdin:

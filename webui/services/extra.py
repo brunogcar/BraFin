@@ -456,7 +456,7 @@ def _resolve_lending_total(session_rows: list[dict]) -> tuple[dict | None, str]:
         disclosing the conflict (never a silent double-sum).
     """
     totals = [r for r in session_rows
-              if (r.get("market") or "").strip().lower() == "total"]
+              if _norm_market(r.get("market")) == "total"]
     if not totals:
         return None, ""
     if len(totals) == 1:
@@ -488,17 +488,39 @@ _LENDING_COMPONENT_MARKETS = (
     "neg. eletrônica d+0", "neg. eletrônica d+1", "registro")
 
 
+def _norm_market(m: Any) -> str:
+    """[1.0.0.13] The market-name normalizer the lending comparisons
+    ride — NFC (a decomposed accent must not fragment the vocabulary)
+    + whitespace collapse (an inner double space must not either) +
+    casefold, in one place (claude's 1.0.0.12 P3: the literal
+    ``.strip().lower()`` comparison degraded a "Neg. Eletrônica D + 0"
+    to the total-ratio path — benign numbers, misleading note)."""
+    import unicodedata
+    return unicodedata.normalize(
+        "NFC", " ".join(str(m or "").strip().split())).lower()
+
+
 def _lending_pm_complete(components: list[dict]) -> bool:
-    """[1.0.0.12] THE COMPLETENESS GUARD — True when the session's
-    component set is the BDI's full three-market family (D+0 · D+1 ·
-    Registro). An incomplete set must not silently produce a plausible
-    partial PM (openai's 1.0.0.12 P2) — the callers fall to the
-    resolved TOTAL row's own saldo ÷ qtd (verified live: the Total IS
-    the sum of the three components for qtd AND saldo, so the ratio is
-    the TRUE weighted price even when a component row is missing)."""
-    present = {(r.get("market") or "").strip().lower()
-               for r in components}
-    return all(m in present for m in _LENDING_COMPONENT_MARKETS)
+    """[1.0.0.12 → 1.0.0.13] THE COMPLETENESS GUARD — True when the
+    session's component set is the BDI's full three-market family
+    (D+0 · D+1 · Registro) AND every component that carries a quantity
+    also carries its own preço médio (claude's 1.0.0.12 P2-4:
+    "complete" meant PRESENT, not PRICED — a three-market set with one
+    AvgPric empty answered a two-market weighted average wearing the
+    "components" label). An unpriced component makes the set
+    incomplete → the callers fall to the resolved TOTAL row's own
+    saldo ÷ qtd (verified live: the Total IS the sum of the three
+    components for qtd AND saldo, so the ratio is the TRUE weighted
+    price even then)."""
+    present = {_norm_market(r.get("market")) for r in components}
+    if not all(m in present for m in _LENDING_COMPONENT_MARKETS):
+        return False
+    # every priced-eligible component (a qty > 0) must own an avg —
+    # a missing AvgPric on any of the three is NOT a complete set.
+    for r in components:
+        if (r.get("qty") or 0.0) > 0 and r.get("avg") is None:
+            return False
+    return True
 
 
 def _lending_pm(components: list[dict],
@@ -2991,23 +3013,37 @@ class ExtraService:
                             # bar type rides the same mixed-chart
                             # contract the MACD histogram owns; the
                             # yellow stays.
+                            # [1.0.0.13] THE DRAW ORDER FLIPPED (the
+                            # user's report: "Ratio line is too light
+                            # in the contrast with yellow bars — make
+                            # opacity 100%"): Chart.js draws the
+                            # LOWEST `order` LAST (on top) — with no
+                            # order pins the bars (dataset 0) painted
+                            # OVER the line at 80% alpha, washing it
+                            # out; the line was never translucent, it
+                            # was UNDER the bars. The Ratio (order 0)
+                            # and the Paridade (order 1) now paint
+                            # above the bars (order 2) at full
+                            # opacity.
                             {"type": "bar",
                              "label": "Contratos (OI)",
                              "data": [r.get("oi") for r in hist],
                              "borderColor": "#e8c33a", "borderWidth": 1,
                              "backgroundColor": "#e8c33acc",
-                             "yAxisID": "y"},
+                             "yAxisID": "y", "order": 2},
                             {"label": "Ratio (PM ÷ Cotação × 10 mil)",
                              "data": ratio,
-                             "borderColor": "#15803d", "borderWidth": 2,
+                             "borderColor": "#15803d", "borderWidth": 2.5,
                              "pointRadius": 1.5,
                              "pointStyle": "triangle", "tension": 0.25,
-                             "fill": False, "yAxisID": "y1"},
+                             "fill": False, "yAxisID": "y1",
+                             "order": 0},
                             {"label": "Paridade (10.000)",
                              "data": [10000.0] * len(dates),
                              "borderColor": "#94a3b8", "borderWidth": 1,
                              "borderDash": [6, 4], "pointRadius": 0,
                              "fill": False, "yAxisID": "y1",
+                             "order": 1,
                              "hideLegend": True},
                         ]}},
                 })
@@ -3347,12 +3383,10 @@ class ExtraService:
         # [1.0.0.9] the counts disclose BOTH sources up front (the
         # early empty path included — lending_balance: 0 is the honest
         # "not landed", the same disclosure the populated path ships)
-        # [1.0.0.12] the counts disclose ALL FOUR chapter sources up
-        # front (the early empty path included — lending_trades: 0 and
-        # lending_renewals: 0 are the honest "not landed", the same
-        # disclosure the populated path ships).
-        counts = {"lending": len(rows), "lending_balance": 0,
-                  "lending_trades": 0, "lending_renewals": 0}
+        # [1.0.0.13] the tape counts left with the tape tables (the
+        # user's ask: the BTBTrade/Renewals tables are gone; the counts
+        # name what the payload carries, and it carries two sources).
+        counts = {"lending": len(rows), "lending_balance": 0}
         if not rows:
             return {"ticker": tk, "status": "ok",
                     "sub": sub, "label": label, "rows": [],
@@ -3426,8 +3460,7 @@ class ExtraService:
         # one — the two surfaces could disagree); the conflict note
         # rides the table's own footer.
         latest_components = [r for r in latest_rows
-                             if (r["market"] or "").strip().lower()
-                             != "total"]
+                             if _norm_market(r["market"]) != "total"]
         total_row, total_note = _resolve_lending_total(latest_rows)
         if total_row is not None:
             tot_val = total_row["val"] or 0.0
@@ -3527,7 +3560,7 @@ class ExtraService:
         for d in sorted(by_date, reverse=True):
             sess = by_date[d]
             comps = [r for r in sess
-                     if (r["market"] or "").strip().lower() != "total"]
+                     if _norm_market(r["market"]) != "total"]
             trow, _note = _resolve_lending_total(sess)
             if trow is not None:
                 mkt_cell = "TOTAL"
@@ -3536,7 +3569,20 @@ class ExtraService:
                 mkt_cell = "TOTAL (soma)"
                 qty = sum((r["qty"] or 0.0) for r in comps) or None
                 val = sum((r["val"] or 0.0) for r in comps) or None
-            s_pm, _s_rule = _lending_pm(comps, trow)
+            s_pm, s_rule = _lending_pm(comps, trow)
+            # [1.0.0.13] THE PM CELL NAMES ITS OWN RULE (openai's
+            # 1.0.0.12 P3: the historical table discarded _s_rule — a
+            # table that can MIX complete and incomplete sessions
+            # disclosed only the generic family, never the line's own
+            # verdict; the KPI owned the disclosure alone). The same
+            # phrasing the KPI's pm_rule_note rides, per session.
+            s_rule_note = (
+                "a média ponderada de Neg. Eletrônica D+0 · D+1 · "
+                "Registro pelo qtd (ações)"
+                if s_rule == "components" else
+                ("o TOTAL do BDI ÷ qtd (componentes incompletos no "
+                 "pregão)" if s_rule == "total-ratio"
+                 else "a média parcial das linhas presentes"))
             trows.append([
                 _pill(tk, _suffix_color(tk),
                       "A classe com posição de empréstimo em aberto (a "
@@ -3549,7 +3595,11 @@ class ExtraService:
                  (trow["type"] if trow else "—")),
                 mkt_cell,
                 _fmt_num(qty, decimals=0) if qty is not None else "—",
-                _fmt_num(s_pm, decimals=2) if s_pm is not None else "—",
+                {"text": (_fmt_num(s_pm, decimals=2)
+                          if s_pm is not None else "—"),
+                 "tooltip": ("O preço médio do pregão — " + s_rule_note
+                             + ". A linha Total do BDI traz o AvgPric "
+                             "vazio, o preço é calculado.")},
                 _fmt_num(val, decimals=2) if val is not None else "—",
             ])
         sections.append(table_section(
@@ -3585,7 +3635,7 @@ class ExtraService:
         pos_by_date: dict[str, dict[str, Any]] = {}
         for d, sess in by_date.items():
             comps = [r for r in sess
-                     if (r["market"] or "").strip().lower() != "total"]
+                     if _norm_market(r["market"]) != "total"]
             trow, _note = _resolve_lending_total(sess)
             if trow is not None:
                 qty = trow["qty"] or 0.0
@@ -3708,182 +3758,90 @@ class ExtraService:
                 description=(
                     "A QTD (AÇÕES) emprestadas em aberto (linha verde, "
                     "eixo esquerdo — o StockBalance da linha Total do "
-                    "BDI) com o PREÇO MÉDIO da posição (PM — a média "
-                    "ponderada de Neg. Eletrônica D+0 + D+1 + Registro "
-                    "pelo qtd, eixo R$) e a cotação; a TAXA média "
-                    "ponderada no eixo próprio. " + note_taxa
+                    "BDI) com o PREÇO MÉDIO da posição (PM, eixo R$) e "
+                    "a cotação; a TAXA doador (méd.) no eixo próprio. "
+                    "O PM de cada pregão segue a regra de completude "
+                    "(a média ponderada de Neg. Eletrônica D+0 · D+1 · "
+                    "Registro pelo qtd quando o pregão traz os três "
+                    "componentes com preço; a razão saldo ÷ qtd da linha "
+                    "TOTAL do BDI quando não — a mesma regra da tabela "
+                    "acima, pregão a pregão). " + note_taxa
                 ),
             )
             sec["chart_height"] = 375
             sections.append(sec)
 
-        # ── [1.0.0.9] THE CONTRACTS/TAXA TABLE — the loan_balances rows
-        #    (the user's old LoanBalance view: contratos, valor e taxas
-        #    por pregão/mercado)
+        # ── [1.0.0.9 → 1.0.0.13] THE CONTRACTS/TAXA TABLE — ONE LINE
+        #    PER PREGÃO (the user's ask: "no need to have 3 lines for
+        #    Eletrônica D+0 + Neg. Eletrônica D+1 + Registro —
+        #    summarize with 1 line and sum contratos and qnt/valor"):
+        #    the loan_balances rows group by date — Contratos and
+        #    Qtd/valor are the SUMS across the session's three markets
+        #    (Registro · D+0 · D+1); the taxas read the same
+        #    simple-mean family the KPI owns (Taxa doador (méd.) = the
+        #    session's DnrAvrgRate simple mean — the SAME number the
+        #    KPI card shows, one number across surfaces), the máx. is
+        #    the session's greatest DnrMaxRate, and the tomador (méd.)
+        #    is the session's TkrAvrgRate simple mean.
         if lb_rows:
-            lbrows: list[list[Any]] = []
+            lb_by_date_rows: dict[str, list[dict]] = {}
             for r in lb_rows:
+                lb_by_date_rows.setdefault(r["d"], []).append(r)
+            lbrows: list[list[Any]] = []
+            for d in sorted(lb_by_date_rows, reverse=True):
+                sess = lb_by_date_rows[d]
+                contracts = sum((r["contracts"] or 0.0) for r in sess)
+                value = sum((r["value"] or 0.0) for r in sess)
+                name = next((r["name"] for r in sess
+                             if r["name"] and r["name"] != "—"), "—")
+                dnr_rates = [r["dnr_rate"] for r in sess
+                             if r["dnr_rate"] is not None]
+                dnr_maxes = [r["dnr_max"] for r in sess
+                             if r["dnr_max"] is not None]
+                tkr_rates = [r["tkr_rate"] for r in sess
+                             if r["tkr_rate"] is not None]
                 lbrows.append([
-                    {"text": _iso2br(r["d"]),
+                    {"text": _iso2br(d),
                      "tooltip": "O pregão do registro (RptDt)."},
-                    r["market"],
-                    r["name"],
-                    _fmt_num(r["contracts"], decimals=0)
-                    if r["contracts"] is not None else "—",
-                    _fmt_num(r["value"], decimals=0)
-                    if r["value"] is not None else "—",
-                    _fmt_num(r["dnr_rate"] * 100.0, decimals=2) + "%"
-                    if r["dnr_rate"] is not None else "—",
-                    _fmt_num(r["dnr_max"] * 100.0, decimals=2) + "%"
-                    if r["dnr_max"] is not None else "—",
-                    _fmt_num(r["tkr_rate"] * 100.0, decimals=2) + "%"
-                    if r["tkr_rate"] is not None else "—",
+                    name,
+                    _fmt_num(contracts, decimals=0)
+                    if contracts else "—",
+                    _fmt_num(value, decimals=0)
+                    if value else "—",
+                    _fmt_num((sum(dnr_rates) / len(dnr_rates)) * 100.0,
+                             decimals=2) + "%"
+                    if dnr_rates else "—",
+                    _fmt_num(max(dnr_maxes) * 100.0, decimals=2) + "%"
+                    if dnr_maxes else "—",
+                    _fmt_num((sum(tkr_rates) / len(tkr_rates)) * 100.0,
+                             decimals=2) + "%"
+                    if tkr_rates else "—",
                 ])
             sections.append(table_section(
                 "Empréstimos registrados (contratos e taxas)",
-                ["Pregão", "Mercado", "Empresa", "Contratos",
+                ["Pregão", "Empresa", "Contratos",
                  "Qtd/valor (contratos)", "Taxa doador (méd.)",
                  "Taxa doador (máx.)", "Taxa tomador (méd.)"],
                 lbrows, sortable=True,
                 note="Os contratos registrados no dia e as taxas "
-                     "doador/tomador — BTBLoanBalance, o 'Empréstimos "
+                     "doador/tomador — UMA linha por pregão: a soma "
+                     "dos contratos e do qtd/valor dos mercados "
+                     "Registro · Neg. Eletrônica D+0 · D+1 (as taxas "
+                     "méd. são a média simples dos mercados do dia; a "
+                     "máx. é a maior) — BTBLoanBalance, o 'Empréstimos "
                      "registrados' do capítulo BDI (fonte "
                      "b3-api-lending-balance)."))
 
-        # ── [1.0.0.12] THE CHAPTER'S TAPE — BTBTrade (the per-CONTRACT
-        #    negócios of the session) and Renewals (the contract
-        #    renewals), the lending chapter's third and fourth tables
-        #    (the roadmap's completion ask). Both read defensively —
-        #    the tables ride only after their sources' first synces
-        #    (b3-api-lending-trades / b3-api-lending-renewals) — and
-        #    both own-ticker fence (the after_hours rule). The LATEST
-        #    session only, capped for the render (the count in the
-        #    note names the whole day).
-        lt_rows: list[dict[str, Any]] = []
-        lr_rows: list[dict[str, Any]] = []
-        try:
-            conn3 = _lend_connect("lending", read_only=True)
-            try:
-                lt_rows = [
-                    {"d": str(r[0] or "")[:10], "tk": str(r[1] or "").strip(),
-                     "qty": _br_float(r[2]), "rate": _br_float(r[3]),
-                     "trade": str(r[4] or "").strip(),
-                     "market": str(r[5] or "").strip(),
-                     "time": str(r[6] or "").strip(),
-                     "seller": str(r[7] or "").strip(),
-                     "buyer": str(r[8] or "").strip(),
-                     "action": str(r[9] or "").strip()}
-                    for r in conn3.execute(
-                        "SELECT RptDt, TckrSymb, Quantity, Rate,"
-                        " TradeId, MarketBTB, EntryTime, Seller,"
-                        " Buyer, UpdateAction"
-                        " FROM lending_trades WHERE TckrSymb = ?"
-                        " ORDER BY RptDt DESC, rowid", (tk,)).fetchall()]
-            finally:
-                conn3.close()
-        except Exception:
-            lt_rows = []
-        try:
-            conn4 = _lend_connect("lending", read_only=True)
-            try:
-                lr_rows = [
-                    {"d": str(r[0] or "")[:10], "tk": str(r[1] or "").strip(),
-                     "qty": _br_float(r[2]), "val": _br_float(r[3]),
-                     "rate": _br_float(r[4]),
-                     "trade": str(r[5] or "").strip(),
-                     "market": str(r[6] or "").strip(),
-                     "kind": str(r[7] or "").strip(),
-                     "lender": str(r[8] or "").strip(),
-                     "borrower": str(r[9] or "").strip()}
-                    for r in conn4.execute(
-                        "SELECT RptDt, TckrSymb, BTBContractQuantity,"
-                        " BTBContractFinancialValue,"
-                        " RemunerationRatePercent, TradeNumber,"
-                        " MarketType, RenewalType, Lender, Borrower"
-                        " FROM lending_renewals WHERE TckrSymb = ?"
-                        " ORDER BY RptDt DESC, rowid", (tk,)).fetchall()]
-            finally:
-                conn4.close()
-        except Exception:
-            lr_rows = []
-        counts["lending_trades"] = len(lt_rows)
-        counts["lending_renewals"] = len(lr_rows)
-        _LT_CAP = 200
-        _LR_CAP = 200
-        # [1.0.0.12] EACH TAPE READS ITS OWN LATEST SESSION — the
-        # chapter's four sources sync INDEPENDENTLY (the positions'
-        # evening walk can answer EMPTY for today while the trades'
-        # export already answered today's partial tape — live-verified:
-        # 60 rows for the next day while the positions carry the prior
-        # one); filtering by the POSITIONS' session would render an
-        # empty table over data that exists. Each table owns max(RptDt)
-        # of its own read.
-        if lt_rows:
-            lt_latest_date = max(r["d"] for r in lt_rows)
-            lt_all_latest = [r for r in lt_rows
-                             if r["d"] == lt_latest_date]
-            lt_latest = lt_all_latest[:_LT_CAP]
-            ltrows: list[list[Any]] = [
-                [{"text": _iso2br(r["d"]),
-                  "tooltip": "O pregão do negócio (RptDt)."},
-                 _fmt_num(r["qty"], decimals=0)
-                 if r["qty"] is not None else "—",
-                 _fmt_num(r["rate"] * 100.0, decimals=2) + "%"
-                 if r["rate"] is not None else "—",
-                 {"text": r["trade"],
-                  "tooltip": "O TradeId do contrato (BTBTrade)."},
-                 r["market"], (r["time"] or "—"),
-                 (r["seller"] or "—"), (r["buyer"] or "—"),
-                 (r["action"] or "—")]
-                for r in lt_latest]
-            cap_note_lt = (
-                "" if len(lt_all_latest) <= _LT_CAP else
-                f" — exibindo os {len(lt_latest)} primeiros dos "
-                f"{len(lt_all_latest)} negócios do pregão")
-            sections.append(table_section(
-                "Negócios de empréstimo do pregão (BTBTrade)",
-                ["Pregão", "Qtd (ações)", "Taxa", "Trade", "Mercado",
-                 "Hora", "Vendedor", "Comprador", "Ação"],
-                ltrows, sortable=True,
-                note="Os negócios de empréstimo por contrato do último "
-                     "pregão da fonte (" + _iso2br(lt_latest_date)
-                     + ") — a fita per-contrato do capítulo BDI "
-                     "(BTBTrade, fonte b3-api-lending-trades"
-                     + cap_note_lt + ")."))
-        if lr_rows:
-            lr_latest_date = max(r["d"] for r in lr_rows)
-            lr_all_latest = [r for r in lr_rows
-                             if r["d"] == lr_latest_date]
-            lr_latest = lr_all_latest[:_LR_CAP]
-            lrrows: list[list[Any]] = [
-                [{"text": _iso2br(r["d"]),
-                  "tooltip": "O pregão da renovação (RptDt)."},
-                 _fmt_num(r["qty"], decimals=0)
-                 if r["qty"] is not None else "—",
-                 _fmt_num(r["val"], decimals=2)
-                 if r["val"] is not None else "—",
-                 _fmt_num(r["rate"], decimals=2) + "%"
-                 if r["rate"] is not None else "—",
-                 {"text": r["trade"],
-                  "tooltip": "O TradeNumber do contrato renovado "
-                             "(Renewals)."},
-                 r["market"], (r["kind"] or "—"),
-                 (r["lender"] or "—"), (r["borrower"] or "—")]
-                for r in lr_latest]
-            cap_note_lr = (
-                "" if len(lr_all_latest) <= _LR_CAP else
-                f" — exibindo os {len(lr_latest)} primeiros das "
-                f"{len(lr_all_latest)} renovações do pregão")
-            sections.append(table_section(
-                "Renovações de empréstimos do pregão (Renewals)",
-                ["Pregão", "Qtd (contratos)", "Valor (R$)", "Taxa",
-                 "Trade", "Mercado", "Tipo", "Cedente", "Tomador"],
-                lrrows, sortable=True,
-                note="As renovações de contratos de empréstimo do "
-                     "último pregão da fonte ("
-                     + _iso2br(lr_latest_date) + ") — o capítulo BDI "
-                     "das renovações (Renewals, fonte "
-                     "b3-api-lending-renewals" + cap_note_lr + ")."))
+        # ── [1.0.0.13] THE TAPE TABLES LEFT (the user's ask: "we
+        #    dont need tables Negócios de empréstimo do pregão
+        #    (BTBTrade) and Renovações de empréstimos do pregão
+        #    (Renewals)") — the 1.0.0.12 per-contract/renewal
+        #    tables and their reads are gone from the payload (all
+        #    three doors: the company tab, the ticker/extra page).
+        #    The SOURCES stay in the registry (b3-api-lending-trades
+        #    / b3-api-lending-renewals keep syncing lending.db —
+        #    the data is one query away if a surface ever wants it
+        #    back); the counts no longer carry the tape keys.
         return {"ticker": tk, "status": "ok",
                 "sub": sub, "label": label, "rows": rows,
                 "session_br": session_br, "db_missing": False,
