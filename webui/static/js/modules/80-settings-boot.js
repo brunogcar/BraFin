@@ -1510,7 +1510,7 @@ function initHomeManage(fromPanel) {
         fam: 'ports', icon: '💼', label: 'Carteira',
         listName: 'ports',
         blurb: '💡 Os cards de CARTEIRA do Painel — 💰 Últimos e 📅 ' +
-          'Próximos proventos, o 🧪 Simular (what-if), a 🔥 heatmap ' +
+          'Próximos proventos, o 🧪 Simular, a 🔥 heatmap ' +
           'ano × mês e o 💼 resumo (patrimônio · resultado dia / mês / ' +
           'ano / total · caixa). Arraste no grid para onde fizer ' +
           'sentido. [v2.2.1.15] A seção mora dentro da aba ⭐ Carteiras ' +

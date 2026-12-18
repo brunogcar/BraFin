@@ -247,6 +247,50 @@ def lending_payload(ticker: str) -> dict[str, Any]:
     return out
 
 
+def termo_payload(ticker: str) -> dict[str, Any]:
+    """[1.0.0.14] The equity-forward (termo) book for one ticker —
+    the 🧮 Termo tab's own payload (ExtraService.termo(): the B3 API's
+    DerivativesOpenPosition, segment EQUITY FORWARD — the page class
+    + 'T' symbol) trimmed to the machine consumer's read: the KPIs
+    (OI, quantidade, valor financeiro, PM), the open-position snapshot
+    table, the per-session history and the two chart configs
+    (Ações × Cotação × PM · Contratos × Ratio — an agent reconstructs
+    the series from the datasets; a browser mounts them as-is). Local
+    data only, offline by design (the honest not_synced/empty states
+    ride through untouched)."""
+    tk = ticker.upper()
+    try:
+        from webui.services.extra import ExtraService
+        data = _svc(ExtraService).termo(tk)
+    except Exception as e:
+        return {"ticker": tk, "status": "error", "error": str(e)}
+    out: dict[str, Any] = {
+        "ticker": tk,
+        "status": data.get("status", "ok"),
+        "source": "B3 API — DerivativesOpenPosition, segmento EQUITY "
+                  "FORWARD (derivatives.db)",
+        "kpis": [
+            {"label": k.get("label"), "value": k.get("value"),
+             "tooltip": k.get("tooltip")}
+            for k in data.get("kpis", []) if isinstance(k, dict)
+        ],
+        "sections": [],
+    }
+    for sec in data.get("sections", []):
+        if not isinstance(sec, dict):
+            continue
+        if sec.get("type") == "chart" and sec.get("chart_data"):
+            out["sections"].append({
+                "type": "chart", "title": sec.get("title"),
+                "chart_data": sec["chart_data"]})
+        elif sec.get("type") == "table":
+            out["sections"].append({
+                "type": "table", "title": sec.get("title"),
+                "columns": sec.get("columns"),
+                "rows": sec.get("rows")})
+    return out
+
+
 def macro_payload() -> dict[str, Any]:
     """The macro digest — the MacroService's own overview payload
     (the KPIs the page renders plus its chart/table sections; the

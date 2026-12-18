@@ -551,3 +551,46 @@ def test_the_first_run_seed_is_the_minimal_grid(tmp_path, monkeypatch):
     # [1.0.0.11] the user's own resize: "📊 Indicadores macro make
     # default size 3 x 2,5" — the 3×2,5 default (was 3×3).
     assert last["height"] == 2.5         # 2,5 row units — the 3×2,5 default
+
+
+# ── [1.0.0.14] THE PAINEL LIVE READ ──────────────────────────────────────────
+
+def test_the_live_read_answers_the_route_and_the_empty_star_set(client):
+    """[1.0.0.14] /api/webui/home/live — the 30s cadence's ONE read: the
+    ⭐ cards' fresh bodies + the portfolio overview. No starred accounts
+    → the honest empty set (the cadence has nothing to repaint)."""
+    res = client.get("/api/webui/home/live")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "ok"
+    assert data["star_cards"] == []
+    assert isinstance(data.get("overview"), dict)
+
+
+def test_the_live_read_skips_the_heatmap_walk(tmp_path, monkeypatch):
+    """[1.0.0.14] THE LIVE ECONOMY — the cadence's _star_cards pass
+    rides include_heatmap=False: the proventos year×month walk (the
+    card's heaviest part, a payments HISTORY whose grain is daily at
+    most) never rides the 30s tick; the DOM's own heatmap stays where
+    it is (the surgical repaint touches the day-gain strip and the
+    ticker rows only)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    svc = homemod.HomeService()
+    # a star entry in the layout so the live walk actually fires
+    from webui.services.settings import SettingsService
+    SettingsService().update(
+        {"painel.layout": [{"id": "star:abc1234567", "section": "star",
+                            "row": 1, "col": 1, "width": "medium"}]})
+    seen = {}
+
+    def _spy_star(self, star_keys, quotes, live_map=None, session_date="",
+                  include_heatmap=True):
+        seen["include_heatmap"] = include_heatmap
+        return []
+
+    monkeypatch.setattr(homemod.HomeService, "_star_cards", _spy_star)
+    monkeypatch.setattr(homemod, "_market_snapshot",
+                        lambda: {"status": "not_synced", "symbols": []})
+    out = svc.live_payload()
+    assert out["status"] == "ok"
+    assert seen["include_heatmap"] is False    # the live economy pinned

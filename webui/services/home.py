@@ -152,7 +152,7 @@ import sqlite3
 import sys
 import threading
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from webui.adapters.contract import kpi
@@ -858,7 +858,7 @@ _ALERT_CATALOG: list[tuple[str, str]] = [
 _CART_CATALOG: list[tuple[str, str]] = [
     ("prov_last", "💰 Últimos proventos"),
     ("prov", "📅 Próximos proventos"),
-    ("sim", "🧪 Simular (what-if)"),
+    ("sim", "🧪 Simular"),
     ("div_heat", "🔥 Proventos ano × mês"),
     ("port", "💼 Carteira (resumo)"),
 ]
@@ -2407,6 +2407,7 @@ class HomeService:
                     quotes: dict | None,
                     live_map: dict[str, dict[str, Any]] | None = None,
                     session_date: str = "",
+                    include_heatmap: bool = True,
                     ) -> list[dict[str, Any]]:
         """One card per starred account — the header's day gain + every
         held ticker's live quote (price pill + signed % + position),
@@ -2620,16 +2621,99 @@ class HomeService:
             # on the Painel itself, one grid per starred account. The
             # offline walk (no network self-heal), the report's own
             # payment-date/cash-truth convention.
-            try:
-                from webui.services.portfolio_provents import \
-                    proventos_report as _prov_rep
-                _pr = _prov_rep(f"account:{aid}", offline=True)
-                if _pr.get("ok") and (_pr.get("heatmap") or {}).get("years"):
-                    card["heatmap"] = _pr["heatmap"]
-            except Exception:
-                pass
+            # [1.0.0.14] `include_heatmap=False` — the LIVE READ's own
+            # economy: the 30s repaint only touches the day-gain strip
+            # and the ticker rows (the parts that move intraday); the
+            # heatmap is a payments HISTORY (daily grain at most) and
+            # its walk is the heaviest part of the card — the live tick
+            # keeps the DOM's own heatmap where it is.
+            if include_heatmap:
+                try:
+                    from webui.services.portfolio_provents import \
+                        proventos_report as _prov_rep
+                    _pr = _prov_rep(f"account:{aid}", offline=True)
+                    if _pr.get("ok") and (_pr.get("heatmap") or {}).get("years"):
+                        card["heatmap"] = _pr["heatmap"]
+                except Exception:
+                    pass
             out.append(card)
         return out
+
+    @staticmethod
+    def _star_pool(star_keys: list[str]) -> list[str]:
+        """[1.0.0.14] The ⭐ accounts' own held tickers — the live
+        candidate pool's star arm (factored out of _compute so the
+        live read asks the same question without duplicating the
+        replay walk). A deleted account or an empty book contributes
+        nothing; a held position with a nonzero quantity does."""
+        pool: list[str] = []
+        if not star_keys:
+            return pool
+        try:
+            from webui.services.portfolio import (
+                portfolio_service as _psvc,
+            )
+            _psnap = _psvc()._snapshot()
+            _acc_ids = {a["id"] for a in _psnap.get("accounts", [])}
+            for aid in star_keys:
+                if aid not in _acc_ids:
+                    continue    # a deleted account — no pool, no card
+                _atxs = [t for t in _psnap.get("txs", [])
+                         if t.get("account_id") == aid]
+                if not _atxs:
+                    continue
+                _raw, _ = _psvc()._replay_for(
+                    aid, _atxs, rev=_psnap["rev"])
+                for tk, pos in (_raw or {}).items():
+                    if abs(pos.get("qty", 0.0)) > 1e-9:
+                        pool.append(str(tk).strip().upper())
+        except Exception:
+            return []
+        return pool
+
+    def live_payload(self) -> dict[str, Any]:
+        """[1.0.0.14] THE PAINEL LIVE READ — the ⭐ cards' fresh bodies
+        for the client's 30s cadence (the user's ask: the Simular and
+        Carteira widgets already update without a reload — "i would
+        like 🔧 Gerenciar Painel [and] ⭐Carteiras … those values to
+        autoupdate as well"). ONE lightweight read: the star cards
+        rebuilt from the live-quote overlay (the same _star_cards
+        walk the full payload owns, heatmap skipped — the 30s repaint
+        only touches the day-gain strip and the ticker rows, and the
+        heatmap walk is the card's heaviest part), plus the portfolio
+        overview (the 🔧 box's own Minhas Carteiras table — the same
+        payload loadPortfolioWidget renders). The live quotes ride the
+        150s memo _fetch_b3_live already owns — a 30s cadence never
+        hammers the chain."""
+        layout = _layout_setting() or []
+        star_keys = [e["id"][len("star:"):] for e in layout
+                     if e["id"].startswith("star:")]
+        star_cards: list[dict[str, Any]] = []
+        if star_keys:
+            try:
+                snap = _market_snapshot()
+                live_cands = self._live_candidates(
+                    snap, [], [], star_ids=self._star_pool(star_keys))
+                live_map = self._fetch_b3_live(live_cands)
+                snap = self._live_overlay_snap(snap, live_map)
+                quotes = self._quotes(snap)
+                star_cards = self._star_cards(
+                    star_keys, quotes, live_map,
+                    session_date=snap.get("session_date") or "",
+                    include_heatmap=False)
+            except Exception:
+                star_cards = []
+        overview: dict[str, Any] = {}
+        try:
+            from webui.services.portfolio import (
+                portfolio_service as _psvc,
+            )
+            overview = _psvc().overview()
+        except Exception:
+            overview = {}
+        return {"status": "ok", "star_cards": star_cards,
+                "overview": overview,
+                "server_now": datetime.now().isoformat(timespec="seconds")}
 
     # ── cotahist ranking cards ──────────────────────────────────────────────
     def _ranking_cards(self, snap: dict,
@@ -5142,7 +5226,7 @@ class HomeService:
         ativo options per scope. The rows stay saved until cleared
         (localStorage) whichever scope is selected."""
         card: dict[str, Any] = {
-            "key": "sim", "title": "🧪 Simular (what-if)",
+            "key": "sim", "title": "🧪 Simular",
             "subtitle": "O que acontece se eu vender X a Y?",
             "sim_kind": True,
             "href": "/webui/carteira",
@@ -5908,30 +5992,12 @@ class HomeService:
         # own held tickers join the live candidate pool at PRIORITY
         # (right after the configured ticker KPIs: the user's own
         # money reads live prices first, never behind the rank pools).
+        # [1.0.0.14] the pool walk rides its OWN helper (_star_pool)
+        # — the live read (live_payload) asks the same question every
+        # 30s without duplicating the replay logic.
         star_keys = [e["id"][len("star:"):] for e in layout
                      if e["id"].startswith("star:")]
-        star_pool: list[str] = []
-        if star_keys:
-            try:
-                from webui.services.portfolio import (
-                    portfolio_service as _psvc,
-                )
-                _psnap = _psvc()._snapshot()
-                _acc_ids = {a["id"] for a in _psnap.get("accounts", [])}
-                for aid in star_keys:
-                    if aid not in _acc_ids:
-                        continue    # a deleted account — no pool, no card
-                    _atxs = [t for t in _psnap.get("txs", [])
-                             if t.get("account_id") == aid]
-                    if not _atxs:
-                        continue
-                    _raw, _ = _psvc()._replay_for(
-                        aid, _atxs, rev=_psnap["rev"])
-                    for tk, pos in (_raw or {}).items():
-                        if abs(pos.get("qty", 0.0)) > 1e-9:
-                            star_pool.append(str(tk).strip().upper())
-            except Exception:
-                star_pool = []
+        star_pool = self._star_pool(star_keys)
         live_cands = self._live_candidates(snap, ticker_ids, index_ids,
                                            star_ids=star_pool)
         live_map = self._fetch_b3_live(live_cands)

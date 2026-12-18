@@ -224,9 +224,19 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     doador (méd.) (0.49% — the session's DnrAvrgRate simple mean, the
     user's simplification), the contratos KPI
     (1894 + 458 = 2.352), the contracts/taxas TABLE, and the
-    four-series EVOLUTION CHART (Cotação × PM on R$ · Contratos left ·
-    Taxa % own axis) once two sessions exist. The sibling PETR3's rows
-    never ride (the fence owns both sources)."""
+    four-series EVOLUTION CHART once two sessions exist. The sibling
+    PETR3's rows never ride (the fence owns both sources).
+    [1.0.0.14] THE TERMO FAMILY'S OWN PALETTE (the user's consistency
+    ask: "look more like PETR4T — Ações × Cotação × PM … use the same
+    colors and legend from termo chart"): the title drops the ticker,
+    the legend labels are the termo chart A's own ("Ações (qtd)" ·
+    "Cotação (R$)" · "PM (R$)"), the gray/blue/dark-red trio rides,
+    and the Taxa % line keeps its yellow-dashed self on the SAME
+    right axis the prices own ("having 3 axis is confusing" — the
+    y2 is gone). Plus THE TWIN: "Contratos × Taxa" — the termo
+    Contratos × Ratio chart's own shape (yellow bars + the solid
+    green taxa line), side by side with the existing chart in the
+    consecutive-charts grid."""
     _mk_db("lending", LEND_COLS, LEND_ROWS)
     _mk_db("lending_balance", LB_COLS, LB_ROWS)
     from webui.services.extra import ExtraService
@@ -237,37 +247,59 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     assert kpis["Taxa doador (méd.)"] == "0,49%"
     assert kpis["Preço médio (R$)"] == "35,50"
     assert out["counts"] == {"lending": 2, "lending_balance": 3}
-    # the sections: positions table + THE CHART + the contracts table
+    # the sections: positions table + THE TWO CHARTS + the contracts table
     kinds = [s["type"] for s in out["sections"]]
-    assert kinds.count("chart") == 1
+    assert kinds.count("chart") == 2
     assert kinds.count("table") == 2
-    chart = next(s for s in out["sections"] if s["type"] == "chart")
+    charts = [s for s in out["sections"] if s["type"] == "chart"]
+    chart = charts[0]
+    # [1.0.0.14] the title carries NO ticker (the page header owns it)
+    assert chart["title"] == "Empréstimos × Cotação"
     cd = chart["chart_data"]
     assert cd["type"] == "line"
     labels = cd["data"]["labels"]
     assert labels == ["2026-12-15", "2026-12-16"]   # ASC, two sessions
     ds = {d["label"]: d["data"] for d in cd["data"]["datasets"]}
-    # [1.0.0.10] QTD (AÇÕES) — the user's ask ("contratos = qtd (ações)
-    # and use green for that line"): the left-axis series is the TOTAL
-    # lent quantity per pregão (this seed carries no Total rows — the
-    # component sum is the fallback: 100k | 108k), GREEN; the old gray
-    # Contratos series (the loan_balances contracts) left the chart.
-    assert ds["Qtd (ações)"] == [100000.0, 108000.0]
+    # [1.0.0.14] AÇÕES (QTD) — the termo chart A's own GRAY on the left
+    # axis (the user's consistency ask; the old green retired): the
+    # session's total lent quantity per pregão (this seed carries no
+    # Total rows — the component sum is the fallback: 100k | 108k).
+    assert ds["Ações (qtd)"] == [100000.0, 108000.0]
     lend_ds = {d["label"]: d for d in cd["data"]["datasets"]}
-    assert lend_ds["Qtd (ações)"]["borderColor"] == "#22c55e"
+    assert lend_ds["Ações (qtd)"]["borderColor"] == "#a6a6a6"
+    assert lend_ds["Cotação (R$)"]["borderColor"] == "#4472c4"
+    assert lend_ds["PM (R$)"]["borderColor"] == "#c00000"
+    # TWO axes only — the taxa rides the prices' own right axis now
     assert {d["label"]: d["yAxisID"] for d in cd["data"]["datasets"]} == {
-        "Qtd (ações)": "y", "Cotação": "y1", "PM": "y1", "Taxa %": "y2"}
+        "Ações (qtd)": "y", "Cotação (R$)": "y1", "PM (R$)": "y1",
+        "Taxa %": "y1"}
+    assert "options" not in cd or "scales" not in (cd.get("options") or {})
     assert "Contratos" not in ds   # retired from the chart (the KPI +
     # the registered-loans table own the contracts)
     # Taxa: the weighted rate ×100 per day (0.31 | 0.49)
     assert ds["Taxa %"] == [0.31, 0.49]
     # PM: Σ Balance ÷ Σ StockBalance per day (34.00 | 35.50)
-    assert ds["PM"] == [34.0, 35.5]
-    # the scales: the three axes with their own titles
-    sc = cd["options"]["scales"]
-    assert sc["y"]["position"] == "left"
-    assert sc["y1"]["title"]["text"] == "R$"
-    assert sc["y2"]["title"]["text"] == "% a.a."
+    assert ds["PM (R$)"] == [34.0, 35.5]
+    # [1.0.0.14] THE TWIN — "Contratos × Taxa" (no ticker): the yellow
+    # bars (the session's Σ contracts — the SAME sum the table's
+    # Contratos reads) against the solid green taxa line with its own
+    # right axis, the termo Contratos × Ratio chart's own draw order
+    # (line order 0 paints on top of the bars order 2).
+    twin = charts[1]
+    assert twin["title"] == "Contratos × Taxa"
+    tcd = twin["chart_data"]
+    tds = {d["label"]: d for d in tcd["data"]["datasets"]}
+    assert set(tds) == {"Contratos (dia)", "Taxa doador (méd.)"}
+    assert tds["Contratos (dia)"]["type"] == "bar"
+    assert tds["Contratos (dia)"]["data"] == [1700.0, 2352.0]
+    assert tds["Contratos (dia)"]["borderColor"] == "#e8c33a"
+    assert tds["Contratos (dia)"]["backgroundColor"] == "#e8c33acc"
+    assert tds["Contratos (dia)"]["order"] == 2
+    assert tds["Taxa doador (méd.)"]["data"] == [0.31, 0.49]
+    assert tds["Taxa doador (méd.)"]["borderColor"] == "#16a34a"
+    assert tds["Taxa doador (méd.)"]["backgroundColor"] == "#16a34a"
+    assert tds["Taxa doador (méd.)"]["order"] == 0
+    assert {d["yAxisID"] for d in tcd["data"]["datasets"]} == {"y", "y1"}
     # [1.0.0.13] THE SUMMARIZED REGISTRATIONS TABLE — the user's ask
     # ("no need to have 3 lines for Registro + D+0 + D+1: summarize
     # with 1 line and sum contratos and qnt/valor"): ONE row per
@@ -297,6 +329,49 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     assert r15[4] == "0,31%"
     assert "b3-api-lending-balance" in lb["note"]
     assert "UMA linha por pregão" in lb["note"]
+
+
+def test_the_users_own_three_market_session_the_2716_fixture():
+    """[1.0.0.14] THE USER'S OWN EXAMPLE as an explicit fixture (the
+    openai 1.0.0.13 review's action item: "add the exact 2.716 /
+    23.729.089 lending fixture" — the paste's own numbers, not merely a
+    representative aggregation): PETR4's 2026-12-17 session carries the
+    three markets — Registro 1.119 contratos / 16.955.882 · Neg.
+    Eletrônica D+0 3 / 33.500 · Neg. Eletrônica D+1 1.594 / 6.739.707 —
+    and the summarized table answers ONE line: 2.716 contratos
+    (1.119 + 3 + 1.594) and 23.729.089 (16.955.882 + 33.500 +
+    6.739.707), the same sums the Contratos × Taxa chart's bars read."""
+    # the session rides 16/12 — the same session the positions seed
+    # owns (the KPI's own anchor is the positions' latest pregão)
+    rows = [
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "Registro",
+         "1119", "16955882", "0.0049", "0.01", "0.0049", "674000000"),
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.",
+         "Neg. Eletrônica D+0", "3", "33500", "0.0049", "0.01",
+         "0.0049", "1300000"),
+        ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.",
+         "Neg. Eletrônica D+1", "1594", "6739707", "0.0049", "0.01",
+         "0.0049", "267000000"),
+    ]
+    _mk_db("lending", LEND_COLS, LEND_ROWS)
+    _mk_db("lending_balance", LB_COLS, rows)
+    from webui.services.extra import ExtraService
+    out = ExtraService().lending("PETR4")
+    kpis = {k["label"]: k["value"] for k in out["kpis"]}
+    assert kpis["Contratos"] == "2.716"
+    lb = out["sections"][-1]
+    assert len(lb["rows"]) == 1                     # ONE line, not three
+    r = lb["rows"][0]
+    assert r[2] == "2.716"                          # 1.119 + 3 + 1.594
+    assert r[3] == "23.729.089"              # 16.955.882+33.500+6.739.707
+    # the twin chart's bars read the SAME sums (the bar series spans
+    # every date on the chart's labels — 15/16 carry no loan_balance
+    # rows in this seed, so the honest None gaps ride)
+    twin = [s for s in out["sections"] if s["type"] == "chart"
+            and s["title"] == "Contratos × Taxa"]
+    assert twin
+    bars = twin[0]["chart_data"]["data"]["datasets"][0]
+    assert bars["data"] == [None, 2716.0]
 
 
 # ── [1.0.0.10] THE TOTAL-ROW SEMANTICS — the user's own rule ──────────────────

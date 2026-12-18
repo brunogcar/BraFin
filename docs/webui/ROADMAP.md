@@ -252,7 +252,10 @@ the trades precedent (no roadmap item — the rescue IS the answer).
 and Renewals tables left the 🤝 payload — the summarized registrations
 line owns the day; the SOURCES stay in the registry — 32 fontes — the
 data keeps landing in lending.db, one query away if a surface ever
-wants it back).
+wants it back). [1.0.0.14] the 🤝 tab's own chart pair follows the
+termo family's palette (Empréstimos × Cotação — the gray/blue/red
+trio, the taxa line sharing the R$ axis) with the NEW twin Contratos
+× Taxa (yellow bars × the solid green taxa line, side by side).
 
 - [ ] **The B3 indices and macro tables** `[dados]`
   - **Status (1.0.0.12 — LIVE-VERIFIED)**: 🔕 OPEN, with the live read recorded — the portal's composition tables are **EMPTY**: `Previa`, `PreviaQuadrimestral` (carteiras teóricas — the natural first pick, no current source) and `INDEXES` (Evolução dos índices) answer HTTP 200 with a VALID dict and ZERO columns/rows on every date probed (the portal serves the definitions but B3 hasn't populated them). The published-but-unclaimed: `EconomicIndicators` (440 rows/day — the RTD indicator vocabulary), `HistoricalExchange` (3 rows/day), `SharesInvesVolum` (5 rows/day — investor participation), `AverageChart` (13 monthly points).

@@ -432,13 +432,18 @@ def test_the_circuit_breaker_aborts_the_dead_source(tmp_path, monkeypatch):
     "not started" is a real number, and completed + in_flight +
     not_started == total — the whole accounting identity. A live
     answer (ok/empty) still RESETS the streak — a mixed day never
-    trips."""
+    trips.
+    [1.0.0.14] THE HALF-OPEN PROBE — the trip probes the source first
+    (a raw GET on PETR); this pin answers DEAD, so the abort stays
+    the abort (the probe-alive revival has its own pin below)."""
     issuers = [f"T{i:03d}" for i in range(40)]
     monkeypatch.setattr(se2, "_tracked_tickers", lambda: issuers)
     monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
     monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
     monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
     monkeypatch.setattr(se2, "_etf_roots", lambda: [])
+    monkeypatch.setattr(se2, "_probe_source_alive",
+                        lambda: (False, "sonda PETR falhou: teste"))
     n = {"i": 0}
 
     def _fake_sync(ticker="", force=False, trace_id=""):
@@ -498,6 +503,8 @@ def test_degraded_answers_never_reset_the_breaker(tmp_path, monkeypatch):
     monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
     monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
     monkeypatch.setattr(se2, "_etf_roots", lambda: [])
+    monkeypatch.setattr(se2, "_probe_source_alive",
+                        lambda: (False, "sonda PETR falhou: teste"))
     flip = {"v": True}
 
     def _mixed_sync(ticker="", force=False, trace_id=""):
@@ -532,6 +539,8 @@ def test_the_mixed_outage_trips_on_the_shared_not_ok_counter(
     monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
     monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
     monkeypatch.setattr(se2, "_etf_roots", lambda: [])
+    monkeypatch.setattr(se2, "_probe_source_alive",
+                        lambda: (False, "sonda PETR falhou: teste"))
     step = {"n": 0}
 
     def _alt_sync(ticker="", force=False, trace_id=""):
@@ -559,20 +568,191 @@ def test_the_fetch_timeout_is_eight_seconds():
     assert se2._FETCH_TIMEOUT == 8.0
 
 
+# ── [1.0.0.14] THE NO-PROVENTOS WALK — the 400/404 classification, the
+# half-open probe, and the revival that lets a junk-headed universe
+# finish (the user's old-db report: "with that, that bd will never
+# finish, lots of tickers dont have proventos, it will always fail").
+# ────────────────────────────────────────────────────────────────────────────
+
+def test_a_404_answer_classifies_as_empty_not_error(monkeypatch):
+    """[1.0.0.14] An issuer the endpoint itself does not know answers
+    HTTP 400/404 — a REAL no-data answer (the [] list's own
+    semantics), never an error: the old classification fed the circuit
+    breaker, and a universe headed by such roots tripped it at the
+    same point on every run. The http_status marker rides the result
+    (the bulk pass's own all-404 guard). A 500 stays an error — a
+    server error is source trouble, not a no-data answer."""
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(status_code=404,
+                                                  raises=True))
+    res = se2.sync(ticker="JUNK", force=True)
+    assert res["status"] == "empty"          # NOT "error"
+    assert res["http_status"] == 404
+    assert "HTTP 404" in res["error"]
+
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(status_code=400,
+                                                  raises=True))
+    res = se2.sync(ticker="JUNK2", force=True)
+    assert res["status"] == "empty"
+    assert res["http_status"] == 400
+
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(status_code=500,
+                                                  raises=True))
+    res = se2.sync(ticker="PETR", force=True)
+    assert res["status"] == "error"          # a 5xx is still source trouble
+    assert "http_status" not in res
+
+
+def test_the_half_open_probe_reads_the_source_not_the_issuer(monkeypatch):
+    """[1.0.0.14] _probe_source_alive — the breaker's own question,
+    asked of the SOURCE: alive is HTTP 200 + a body that parses as JSON
+    + not the known-degraded empty-string payload. A timeout, a 5xx, a
+    blank body, an HTML WAF page and the '""' degradation body all
+    answer dead (the abort stays the abort)."""
+    # alive: 200 + real JSON (even a JSON string like the live API's)
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text='[{"a": 1}]',
+                                                  json_value=[{"a": 1}]))
+    alive, note = se2._probe_source_alive()
+    assert alive is True and "respondeu" in note
+
+    # the known-degraded '""' body — a 200 that is never a healthy answer
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text='""',
+                                                  json_value=""))
+    alive, _ = se2._probe_source_alive()
+    assert alive is False
+
+    # a 5xx
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(status_code=503,
+                                                  raises=True))
+    alive, note = se2._probe_source_alive()
+    assert alive is False and "503" in note
+
+    # a timeout / connection error
+    def _raise(*a, **k):
+        raise TimeoutError("timed out")
+    monkeypatch.setattr(se2.httpx, "get", _raise)
+    alive, _ = se2._probe_source_alive()
+    assert alive is False
+
+
+def test_the_alive_probe_revives_the_walk_to_the_end(tmp_path, monkeypatch):
+    """[1.0.0.14] THE REVIVAL — the user's old-db wall: 20 erroring
+    junk roots at the head of the universe, healthy issuers after
+    them. The 1.0.0.13 breaker aborted at 15 with the tail untried —
+    every run, the same point, "that bd will never finish". NOW the
+    trip probes PETR, the probe answers alive, the streak resets and
+    the walk CONTINUES: all 40 issuers attempted, the errors counted
+    honestly, the result carrying the probes disclosure."""
+    issuers = [f"T{i:03d}" for i in range(40)]
+    monkeypatch.setattr(se2, "_tracked_tickers", lambda: issuers)
+    monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_etf_roots", lambda: [])
+    monkeypatch.setattr(se2, "_probe_source_alive",
+                        lambda: (True, "sonda PETR: a fonte respondeu"))
+    n = {"i": 0}
+
+    def _junk_then_ok(ticker="", force=False, trace_id=""):
+        n["i"] += 1
+        # the first 20 are the junk wall (timeouts), the rest answer ok
+        return ({"status": "error", "ticker": ticker,
+                 "error": "simulated timeout"}
+                if n["i"] <= 20 else
+                {"status": "empty", "ticker": ticker})
+
+    monkeypatch.setattr(se2, "sync", _junk_then_ok)
+    res = se2.sync_all(force=True)
+    # the walk COMPLETED — every issuer attempted, no abort
+    assert "breaker" not in res
+    assert res["total"] == 40
+    assert res["ok"] == 20 and res["errors"] == 20
+    assert n["i"] == 40                     # nobody left untried
+    # the revival is disclosed
+    assert res.get("probes", 0) >= 1
+    assert "sondas" in res.get("detail", "")
+    # errors > 0 → partial (the honest verdict; never "failed")
+    assert res["status"] == "partial"
+
+
+def test_the_all_404_episode_still_aborts_via_the_probe(tmp_path,
+                                                        monkeypatch):
+    """[1.0.0.14] THE ALL-404 GUARD — a scheme change would answer
+    400/404 for EVERYONE (the 404-empties never feed the not-ok
+    streak, so the classic breaker is blind to it): 15 consecutive
+    HTTP-empties trip their OWN streak, and the probe (PETR itself
+    404ing / not answering) answers dead — the abort stays, with the
+    honest endpoint-changed note. The []-empty (a real answer) resets
+    the streak — only a wall of http-marked empties can trip it."""
+    issuers = [f"T{i:03d}" for i in range(40)]
+    monkeypatch.setattr(se2, "_tracked_tickers", lambda: issuers)
+    monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_etf_roots", lambda: [])
+    monkeypatch.setattr(se2, "_probe_source_alive",
+                        lambda: (False, "sonda PETR: HTTP 404"))
+
+    def _all_404(ticker="", force=False, trace_id=""):
+        time.sleep(0.02)
+        return {"status": "empty", "ticker": ticker, "http_status": 404}
+
+    monkeypatch.setattr(se2, "sync", _all_404)
+    res = se2.sync_all(force=True)
+    assert "breaker" in res                 # the abort stays the abort
+    assert res["status"] == "partial"
+    assert "endpoint pode ter mudado" in res["detail"]
+    assert res["breaker_completed"] == se2._BREAKER_LIMIT
+
+    # …but a MIXED wall (a 404, a real [], a 404…) never trips it: the
+    # []-empty resets the http-empty streak — only the pure wall (15 in
+    # a row) is the endpoint-changed signature.
+    monkeypatch.setattr(se2, "_probe_source_alive",
+                        lambda: (True, "sonda PETR: a fonte respondeu"))
+    flip = {"v": False}
+
+    def _alternating(ticker="", force=False, trace_id=""):
+        flip["v"] = not flip["v"]
+        return ({"status": "empty", "ticker": ticker, "http_status": 404}
+                if flip["v"] else
+                {"status": "empty", "ticker": ticker})
+
+    monkeypatch.setattr(se2, "sync", _alternating)
+    res2 = se2.sync_all(force=True)
+    assert "breaker" not in res2            # the alternation flows through
+    assert res2["ok"] == 40
+
+
 # ── sync()'s own parse: the empty-payload answer ─────────────────────────────
 
 class _FakeResp:
     """A minimal httpx.Response stand-in for the parse section (HTTP
-    200 + the raise_for_status / json / text surface sync() reads)."""
+    200 + the raise_for_status / json / text surface sync() reads).
+    [1.0.0.14] `status_code`/`raises` — an HTTPStatusError answer for
+    the 400/404 classification pin."""
 
     def __init__(self, text: str = "", json_value=None,
-                 json_raises: bool = False):
-        self.status_code = 200
+                 json_raises: bool = False, status_code: int = 200,
+                 raises: bool = False):
+        self.status_code = status_code
         self.text = text
         self._json_value = json_value
         self._json_raises = json_raises
+        self._raises = raises
 
     def raise_for_status(self):
+        if self._raises:
+            raise se2.httpx.HTTPStatusError(
+                f"{self.status_code} for test",
+                request=se2.httpx.Request("GET", "https://test"),
+                response=se2.httpx.Response(self.status_code,
+                                            request=se2.httpx.Request(
+                                                "GET", "https://test")))
         return None
 
     def json(self):

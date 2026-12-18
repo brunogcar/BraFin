@@ -7,9 +7,8 @@
 > Protocol client can call over stdio. The REST casca's own reference
 > lives in [API.md](API.md) — the two doors, one builder set.
 
-Last updated: 2026-12-17 (1.0.0.9 — the seventh tool `emprestimos`,
-the malformed-name crash fix, the loop's own net, and the stdout
-qualification below; the door's shape last touched at 1.0.0.7)
+Last updated: 2026-12-19 (1.0.0.14 — the eighth tool `termo`, the
+equity-forward book; the door's shape last touched at 1.0.0.7)
 
 [1.0.0.8] Split from docs/webui/API.md (the user's ask: "API.md, perhaps
 split into also MCP.md") — the REST casca stays in API.md, the MCP casca
@@ -58,7 +57,7 @@ working — [1.0.0.6]): a TTY-only stderr banner says what it's waiting
 for (piped clients never see it), and the flags answer and exit 0
 without touching a DB — `--list-tools`, `--version`, `-h/--help`.
 
-## The seven tools
+## The eight tools
 
 [1.0.0.7] The user's own set and naming — no `brafin_` prefix (the
 server's identity rides the handshake's `serverInfo`; a client's tool
@@ -67,6 +66,9 @@ market pair and the one-ticker quote; `health` and `painel` stay the
 REST door's own surfaces; carteira stays out by design (read-only
 casca). [1.0.0.9] The seventh tool: `emprestimos` — the securities-
 lending door (the 🤝 tab's own payload; the BDI lending chapter).
+[1.0.0.14] The eighth tool: `termo` — the equity-forward door (the 🧮
+Termo tab's own payload; the same builder the REST twin
+`/api/v1/company/{t}/termo` serves).
 
 | Tool | Args | Returns |
 |------|------|---------|
@@ -75,11 +77,12 @@ lending door (the 🤝 tab's own payload; the BDI lending chapter).
 | `valuation` | `ticker` (required) | The full ratios snapshot: P/L, P/VPA, EV/EBITDA, dividend yield, ROE/ROA/ROIC, all 37 registry metrics, freshness |
 | `proventos` | `ticker` (required) | The canonical proventos agenda: data-com/data-ex/pagamento, split-adjusted rates, JCP basis |
 | `emprestimos` | `ticker` (required) | [1.0.0.9] The securities-lending positions (BDI): Σ saldo, Σ quantidade, preço médio (PM), taxa média a.a., contratos, the per-session rows and the evolution chart config |
+| `termo` | `ticker` (required) | [1.0.0.14] The equity-forward (termo) book: OI, quantity, financial value, PM, the PM-vs-spot ratio, the per-session history and both chart configs (Ações × Cotação × PM · Contratos × Ratio) |
 | `macro` | — | The macro digest: SGS/Focus-backed KPIs (CDI, Selic, IPCA, câmbio) with their series |
 | `mercados` | — | The market overview: synced B3 indices side by side, the cross-index presence walk |
 
 Each tool returns the SAME JSON the REST door serves, as a text content
-block. The four ticker tools are validated at the boundary against the
+block. The five ticker tools are validated at the boundary against the
 SAME `webui.validators` rule the REST door owns — ONE input contract for
 both doors: a malformed symbol answers JSON-RPC `-32602` invalid-params
 where the REST door answers FastAPI's 422 (a bad symbol never reaches an

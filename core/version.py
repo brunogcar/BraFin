@@ -1,4 +1,29 @@
-"""core/version.py — [1.0.0.13] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.14] THE ONE VERSION STAMP.
+
+[1.0.0.14] the no-proventos round — the OLD-db walk finishes (the
+user's report: "with that, that bd will never finish, lots of tickers
+dont have proventos, it will always fail"): HTTP 400/404 answers
+"empty" (the issuer the endpoint itself does not know is a real
+no-data answer, never an error), and the circuit breaker goes
+HALF-OPEN — at trip time one probe on PETR asks whether the SOURCE is
+still answering; alive resets the streaks and the walk CONTINUES to
+the end (a junk-root wall flows through, the all-404 endpoint-change
+signature still aborts honestly). The emprestimos chart wears the
+TERMO family's own palette (the title drops the ticker, the legend
+labels and gray/blue/dark-red colors match Ações × Cotação × PM, the
+Taxa % line rides the prices' own right axis — three axes was
+confusing) with the NEW twin "Contratos × Taxa" (yellow bars + the
+solid green taxa line, side by side in the consecutive-charts grid),
+the termo charts' titles drop the class prefix (the description
+carries it), the Ratio line is unmistakably solid (brighter green,
+full-opacity point fills, 3px stroke), the 🧪 Simular widget loses
+its "(what-if)" tail, the PAINEL LIVE CADENCE repaints the ⭐ cards'
+day-gain strips and ticker rows + the 💼 resumo + the Carteira widget
+every 30s while visible (the same no-reload the Simular cadence owns),
+the MCP grows its eighth tool `termo` (with the REST twin
+/api/v1/company/{t}/termo), and the README slims to the essential
+with the detail moved to docs/.
+
 
 [1.0.0.13] the hardening round — the four reviews' own P2s answered
 (the SWR flake's race is dead: the background rebuild parks on a gate
@@ -95,4 +120,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.13"
+__version__ = "1.0.0.14"

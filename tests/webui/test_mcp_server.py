@@ -100,7 +100,8 @@ def test_tools_list_answers_the_user_named_six_tools():
     tools = resp["result"]["tools"]
     names = {t["name"] for t in tools}
     assert names == {"quote", "financeiro", "valuation",
-                     "proventos", "emprestimos", "macro", "mercados"}
+                     "proventos", "emprestimos", "termo", "macro",
+                     "mercados"}
     for t in tools:
         assert t["description"]
         assert t["inputSchema"]["type"] == "object"
@@ -348,7 +349,7 @@ def test_list_tools_flag_prints_the_surface_and_exits():
     )
     assert proc.returncode == 0, proc.stderr
     out = [ln for ln in proc.stdout.splitlines() if ln.strip()]
-    assert len(out) == 8          # [1.0.0.9] the 7 tools + the footer line
+    assert len(out) == 9          # [1.0.0.9] the 7 tools + the footer line; [1.0.0.14] the eighth (termo) joined
     for name in ("quote", "financeiro", "valuation", "proventos",
                  "emprestimos", "macro", "mercados"):
         assert any(ln.startswith(name) for ln in out), name
@@ -471,4 +472,34 @@ def test_the_emprestimos_tool_answers_the_lending_payload():
                         "method": "tools/call",
                         "params": {"name": "emprestimos",
                                    "arguments": {"ticker": "not-a-ticker!"}}})
+    assert resp["error"]["code"] == -32602
+
+
+def test_the_termo_tool_answers_the_forward_payload():
+    """[1.0.0.14] THE EIGHTH TOOL — termo: the equity-forward door (the
+    🧮 Termo tab's own payload through public_api.termo_payload — the
+    same builder the REST twin /api/v1/company/{t}/termo serves).
+    Against an empty data root it degrades honestly (the empty
+    sections list — no snapshot, no history, no charts) and never
+    raises; the boundary rule rides for it too."""
+    resp = mcps.handle({"jsonrpc": "2.0", "id": 31,
+                        "method": "tools/call",
+                        "params": {"name": "termo",
+                                   "arguments": {"ticker": "PETR4"}}})
+    assert resp["result"]["isError"] is False
+    payload = json.loads(resp["result"]["content"][0]["text"])
+    assert payload["ticker"] == "PETR4"
+    assert "EQUITY FORWARD" in payload["source"]
+    assert isinstance(payload["kpis"], list)
+    # the honest empty-root degrade: the snapshot table rides with its
+    # EMPTY rows (the tab's own degrade shape) and NO chart sections
+    kinds = [sec.get("type") for sec in payload["sections"]]
+    assert "chart" not in kinds
+    assert kinds == ["table"]
+    assert payload["sections"][0]["rows"] == []
+    # and the boundary rule rides for the eighth tool too
+    resp = mcps.handle({"jsonrpc": "2.0", "id": 32,
+                        "method": "tools/call",
+                        "params": {"name": "termo",
+                                   "arguments": {"ticker": "XXXX"}}})
     assert resp["error"]["code"] == -32602

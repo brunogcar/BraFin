@@ -41,22 +41,36 @@ def test_css_and_asset_versions():
     reached a cached browser; 194 refetches it + the partial-verdict
     amber) and the JS family v=201 → v=202 (20-company-charts.js:
     appendSyncLog's sync.partial label + its seat at the table-refresh
-    condition)."""
-    assert "00-bootstrap.js?v=202" in _BASE
+    condition). [1.0.0.14] the JS family v=202 → v=203 (40-sim-widgets:
+    the PAINEL LIVE CADENCE + the Simular rename; 80-settings-boot:
+    the blurb) — app.css stays 194 (the round touched no CSS rule —
+    the ALWAYS bump-what-changed discipline)."""
+    assert "00-bootstrap.js?v=203" in _BASE
     assert "app.css?v=194" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot"):
-        assert f"{name}.js?v=202" in _BASE
+        assert f"{name}.js?v=203" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=194" in base
-    assert "00-bootstrap.js?v=202" in base
+    assert "00-bootstrap.js?v=203" in base
     # the stale versions never ride a live tag
     assert "app.css?v=193\"" not in base
-    assert "00-bootstrap.js?v=201\"" not in base
+    assert "00-bootstrap.js?v=202\"" not in base
+
+
+def test_the_changed_module_is_explicitly_pinned():
+    """[1.0.0.14] the openai 1.0.0.13 review's action item — "add an
+    explicit 20-company-charts.js?v=202 static-asset assertion … the
+    module whose behavior changed": the module that CHANGED carries
+    its own named pin (this round: 40-sim-widgets.js — the live
+    cadence; the whole family rides the same bump, the changed one
+    is what the regression must catch first)."""
+    assert "40-sim-widgets.js?v=203" in _BASE
+    assert "40-sim-widgets.js?v=202\"" not in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

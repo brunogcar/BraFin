@@ -92,6 +92,30 @@ next issuer only as one completes, so at trip time "not started" is a
 REAL number (never a queued future the cancel can't reach), and the
 disclosure carries the three honest counts (completed · in_flight ·
 not_started).
+
+[1.0.0.14] THE NO-PROVENTOS WALK (the user's report: the OLD db's
+universe starts with a wall of issuer roots the API does not know —
+"0000", "0001", "0074"… — every one answering an HTTP error, so 15
+consecutive not-oks trip the breaker at the SAME point on EVERY run:
+"with that, that bd will never finish, lots of tickers dont have
+proventos, it will always fail"). Two moves, both preserving the
+breaker's own purpose (a DEAD source must still abort fast):
+(1) HTTP 400/404 → "empty" — an issuer the endpoint itself does not
+know is a real NO-DATA answer (the [] list's own semantics), never an
+error; it counts as ok in the bulk verdict AND resets every streak.
+(2) THE HALF-OPEN PROBE — when a streak DOES reach 15, one raw GET on
+a known-liquid issuer (PETR) asks the only question that matters: IS
+THE SOURCE STILL ANSWERING? A probe that returns HTTP 200 with real
+JSON means the source is alive and the streak was issuer-specific
+(junk roots, not an outage) — the walk RESETS the streaks and
+CONTINUES (the db finishes, every issuer attempted); a probe that
+times out / answers 5xx / answers the known-degraded '""' body means
+the source itself is down — the abort stays exactly as it was. The
+same probe guards a SECOND streak — 15 consecutive HTTP-empties (the
+"endpoint changed for everyone" signature a scheme change would
+serve) — so an all-404 episode still aborts honestly while a junk
+wall flows through. The result carries `probes` (how many
+probe-revivals kept the walk alive).
 """
 
 from __future__ import annotations
@@ -140,6 +164,53 @@ _ISIN_TICKERS_ROOT: str = ""
 _FETCH_TIMEOUT = 8.0
 _BREAKER_LIMIT = 15
 _BULK_MARKER = "__bulk_run__"
+# [1.0.0.14] the half-open probe's own knobs: a KNOWN-LIQUID issuer
+# (PETR — the one root the endpoint surely knows) and a SHORT timeout
+# (4s — half the walk's own; a source that cannot answer PETR in 4s
+# is not healthy enough to keep walking).
+_PROBE_ISSUER = "PETR"
+_PROBE_TIMEOUT = 4.0
+
+
+def _probe_source_alive() -> tuple[bool, str]:
+    """[1.0.0.14] THE HALF-OPEN PROBE — the breaker's own question,
+    asked of the SOURCE (not the issuer that tripped it): one raw GET
+    on a known-liquid issuer. Alive means HTTP 200 AND a body that
+    parses as JSON AND is not the known-degraded empty-string payload
+    ('""' — the documented outage signature, which IS a 200 answer
+    but never a healthy one). Everything else — a timeout, a
+    connection error, a 5xx, an HTML WAF page that fails the JSON
+    parse — answers dead: the abort stays the abort.
+
+    Returns (alive, note) — the note rides the progress log so the
+    user reads WHY the walk continued (or died)."""
+    params = {"issuingCompany": _PROBE_ISSUER, "language": "pt-br"}
+    b64 = base64.b64encode(
+        json.dumps(params, separators=(",", ":")).encode()).decode()
+    url = f"{API_BASE}/{b64}"
+    try:
+        resp = httpx.get(url, timeout=_PROBE_TIMEOUT, headers={
+            "User-Agent": "Mozilla/5.0",
+            "Accept": "application/json",
+        })
+    except Exception as e:
+        return False, (f"sonda {_PROBE_ISSUER} falhou: "
+                       f"{type(e).__name__}")
+    if resp.status_code != 200:
+        return False, f"sonda {_PROBE_ISSUER}: HTTP {resp.status_code}"
+    body = (resp.text or "").strip()
+    if not body:
+        return False, f"sonda {_PROBE_ISSUER}: corpo vazio"
+    try:
+        parsed = resp.json()
+    except Exception:
+        return False, (f"sonda {_PROBE_ISSUER}: corpo não-JSON "
+                       "(a fonte não está saudável)")
+    if isinstance(parsed, str) and not parsed.strip():
+        return False, (f"sonda {_PROBE_ISSUER}: o payload degradado "
+                       "de corpo vazio (a interrupção conhecida)")
+    return True, (f"sonda {_PROBE_ISSUER}: a fonte respondeu "
+                  "(HTTP 200, JSON válido)")
 
 
 def _isin_cache_root() -> str:
@@ -303,6 +374,26 @@ def sync(
                 "Accept": "application/json",
             })
             resp.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            # [1.0.0.14] THE NO-PROVENTOS CLASSIFICATION — an issuer
+            # the endpoint itself does not know (HTTP 400/404) is a
+            # REAL no-data answer, the [] list's own semantics: the
+            # old "error" verdict fed the circuit breaker, and a
+            # universe whose head is a wall of such roots tripped the
+            # breaker at the same point on every run — "that bd will
+            # never finish, lots of tickers dont have proventos". The
+            # http_status marker rides the result so the bulk pass can
+            # guard the all-404 episode (the endpoint-changed
+            # signature) with its own probe.
+            code = int(getattr(getattr(e, "response", None),
+                               "status_code", 0) or 0)
+            if code in (400, 404):
+                return {"status": "empty", "ticker": ticker,
+                        "http_status": code,
+                        "error": f"API answered HTTP {code} — no "
+                                "supplement page for this issuer"}
+            return {"status": "error", "ticker": ticker,
+                    "error": f"API request failed: {e}"}
         except Exception as e:
             return {"status": "error", "ticker": ticker, "error": f"API request failed: {e}"}
 
@@ -829,11 +920,31 @@ def sync_all(
     # at trip time "not started" is a REAL number (never a queued
     # future Future.cancel() cannot reach), and the disclosure carries
     # the three honest counts: completed · in_flight · not_started.
+    #
+    # [1.0.0.14] THE HALF-OPEN PROBE — the trip is no longer a blind
+    # abort. The user's old-db report: a universe headed by a wall of
+    # issuer roots the API does not know served 15 consecutive not-oks
+    # at the SAME point on EVERY run — the walk never progressed past
+    # the wall, "that bd will never finish". At trip time ONE raw GET
+    # on a known-liquid issuer (PETR — _probe_source_alive) asks
+    # whether the SOURCE is still answering: alive (HTTP 200 + real
+    # JSON) means the streak was issuer-specific — the streaks reset
+    # and the walk CONTINUES (the db finishes); anything else (timeout,
+    # 5xx, the '""' degraded body) means the source is down and the
+    # abort stays exactly the 1.0.0.13 behavior. A SECOND streak — 15
+    # consecutive HTTP-empties (400/404, the "endpoint changed for
+    # everyone" signature) — rides the same probe: an all-404 episode
+    # aborts honestly, a junk wall flows through. `probes` counts the
+    # revivals for the disclosure.
     consecutive_errs = 0
     consecutive_degraded = 0
     consecutive_not_ok = 0
+    consecutive_http_empty = 0
     breaker_fired = False
     breaker_left = breaker_inflight = 0
+    breaker_note = ""
+    breaker_reason = ""
+    probes = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         pending: set = set()
         submitted = 0
@@ -843,6 +954,24 @@ def sync_all(
             while len(pending) < workers and submitted < len(issuers):
                 pending.add(pool.submit(_one, issuers[submitted]))
                 submitted += 1
+
+        def _abort(why: str) -> None:
+            # the queued-but-unstarted futures die here (the lazy
+            # submission's whole point: everything in `pending` is
+            # genuinely RUNNING); the never-submitted tail is the
+            # honest not_started.
+            nonlocal breaker_fired, breaker_left, breaker_inflight
+            nonlocal breaker_reason
+            breaker_fired = True
+            breaker_reason = why
+            for f2 in pending:
+                f2.cancel()
+            breaker_left = len(issuers) - submitted
+            breaker_inflight = len(pending)
+            _progress(
+                f"[b3_div] sync_all: circuit breaker — {why}, "
+                f"abortando ({breaker_left} não tentados, "
+                f"{breaker_inflight} em voo)")
 
         _submit_more()
         while pending and not breaker_fired:
@@ -867,15 +996,26 @@ def sync_all(
                 # in a row (the 1.0.0.11 two-streak shape never would:
                 # 14 + 14 alternating = 28 unhealthy, no trip); an
                 # ok/empty still resets EVERY streak.
+                # [1.0.0.14] …and the HTTP-EMPTY streak (400/404 —
+                # the no-proventos classification) builds ONLY on the
+                # http-marked empties: a []-empty, an ok, a degraded
+                # (the endpoint demonstrably answers 200) or an error
+                # all break the "404 for everyone" pattern and reset
+                # it.
                 if st in ("ok", "skipped", "empty"):
                     ok += 1
                     consecutive_errs = 0
                     consecutive_degraded = 0
                     consecutive_not_ok = 0
+                    if st == "empty" and r.get("http_status") in (400, 404):
+                        consecutive_http_empty += 1
+                    else:
+                        consecutive_http_empty = 0
                 elif st == "degraded":
                     degraded += 1
                     consecutive_degraded += 1
                     consecutive_not_ok += 1
+                    consecutive_http_empty = 0
                     # degraded NEVER resets the error streak (the known
                     # outage shape); an ok/empty still resets BOTH.
                 else:
@@ -883,6 +1023,7 @@ def sync_all(
                     consecutive_errs += 1
                     consecutive_not_ok += 1
                     consecutive_degraded = 0
+                    consecutive_http_empty = 0
                 done += 1
                 if on_progress is not None:
                     try:
@@ -892,23 +1033,46 @@ def sync_all(
                     except Exception:
                         pass
                 if consecutive_not_ok >= _BREAKER_LIMIT:
-                    breaker_fired = True
-                    # the queued-but-unstarted futures die here (the
-                    # lazy submission's whole point: everything in
-                    # `pending` is genuinely RUNNING); the
-                    # never-submitted tail is the honest not_started.
-                    for f2 in pending:
-                        f2.cancel()
-                    breaker_left = len(issuers) - submitted
-                    breaker_inflight = len(pending)
-                    _progress(
-                        f"[b3_div] sync_all: circuit breaker — "
-                        f"{consecutive_not_ok} resultados não-ok "
-                        f"consecutivos ({consecutive_errs} erros / "
-                        f"{consecutive_degraded} degradados), abortando "
-                        f"({breaker_left} não tentados, "
-                        f"{breaker_inflight} em voo)")
-                    break
+                    alive, note = _probe_source_alive()
+                    if alive:
+                        probes += 1
+                        _progress(
+                            f"[b3_div] sync_all: circuit breaker — "
+                            f"{consecutive_not_ok} resultados não-ok "
+                            f"consecutivos ({consecutive_errs} erros / "
+                            f"{consecutive_degraded} degradados); "
+                            f"{note} — emissores ruins, não a fonte: "
+                            "continuando o passeio")
+                        consecutive_errs = 0
+                        consecutive_degraded = 0
+                        consecutive_not_ok = 0
+                        consecutive_http_empty = 0
+                    else:
+                        breaker_note = note
+                        _abort(
+                            f"{consecutive_not_ok} resultados não-ok "
+                            f"consecutivos ({consecutive_errs} erros / "
+                            f"{consecutive_degraded} degradados); "
+                            f"{note}")
+                        break
+                elif consecutive_http_empty >= _BREAKER_LIMIT:
+                    alive, note = _probe_source_alive()
+                    if alive:
+                        probes += 1
+                        _progress(
+                            f"[b3_div] sync_all: "
+                            f"{consecutive_http_empty} vazios-HTTP "
+                            f"consecutivos; {note} — emissores sem "
+                            "página de proventos, não a fonte: "
+                            "continuando o passeio")
+                        consecutive_http_empty = 0
+                    else:
+                        breaker_note = note
+                        _abort(
+                            f"{consecutive_http_empty} vazios-HTTP "
+                            f"consecutivos; {note} — o endpoint pode ter "
+                            "mudado (400/404 para todos)")
+                        break
             if not breaker_fired:
                 _submit_more()
 
@@ -932,17 +1096,31 @@ def sync_all(
         "skipped": skipped,
         "seeded": seeded,
     }
+    # [1.0.0.14] the probe-revival disclosure — a walk that CONTINUED
+    # past a trip says so (the honest "the source was alive; those
+    # issuers are the problem, not the endpoint").
+    if probes:
+        result["probes"] = probes
     if breaker_fired:
         result["breaker"] = breaker_left
         result["breaker_inflight"] = breaker_inflight
         result["breaker_completed"] = done
         result["detail"] = (
-            f"circuit breaker: {consecutive_not_ok} resultados não-ok "
-            f"consecutivos ({consecutive_errs} erros / "
-            f"{consecutive_degraded} degradados) — "
-            f"{breaker_left} emissores não tentados, "
-            f"{breaker_inflight} em voo, {done} concluídos (a fonte "
-            "não está respondendo; rode novamente mais tarde)"
+            "circuit breaker: "
+            + (breaker_reason
+               or (f"{consecutive_not_ok} resultados não-ok "
+                   f"consecutivos ({consecutive_errs} erros / "
+                   f"{consecutive_degraded} degradados)"))
+            + f" — {breaker_left} emissores não tentados, "
+              f"{breaker_inflight} em voo, {done} concluídos"
+            + (f"; {breaker_note}" if breaker_note else "")
+            + " (a fonte não está respondendo; rode novamente mais "
+              "tarde)"
+        )
+    elif probes:
+        result["detail"] = (
+            f"{probes} sondas da fonte responderam viva — o passeio "
+            "continuou pelos emissores sem proventos até o fim"
         )
     # [v2.1.14] The BDRX seed disclosure: how many constituents this
     # run pulled in (0 when they were all tracked already — coverage

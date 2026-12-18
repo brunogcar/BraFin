@@ -284,6 +284,19 @@ def home_layout_only():
     return JSONResponse(_home_service.layout_payload())
 
 
+@router.get("/home/live")
+def home_live():
+    """[1.0.0.14] THE PAINEL LIVE READ — the ⭐ cards' fresh bodies +
+    the portfolio overview, for the client's 30s cadence (the user's
+    ask: the Simular/Carteira widgets already repaint without a reload
+    — the ⭐ carteiras cards, the 💼 resumo and the 🔧 box's Minhas
+    Carteiras values should follow). The live quotes ride the 150s
+    memo the painel's own overlay owns — a 30s poll never hammers the
+    chain. NOT memoized itself: the cadence wants the freshest walk
+    the memo will give it."""
+    return JSONResponse(_home_service.live_payload())
+
+
 @router.get("/search", response_class=HTMLResponse)
 def search(request: Request, q: str = Query("")):
     """Ticker search — returns HTML fragment for HTMX swap."""

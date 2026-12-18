@@ -77,6 +77,15 @@ def company_proventos(ticker: Ticker):
     return JSONResponse(public_api.proventos_payload(ticker))
 
 
+@router.get("/company/{ticker}/termo",
+            summary="The equity-forward (termo) book for one ticker")
+def company_termo(ticker: Ticker):
+    # [1.0.0.14] the termo twin of the MCP's eighth tool — the 🧮
+    # Termo tab's own payload (OI, PM, the PM-vs-spot ratio, the
+    # per-session history) behind the read-only REST door.
+    return JSONResponse(public_api.termo_payload(ticker))
+
+
 @router.get("/macro", summary="The macro digest (SGS/Focus-backed KPIs)")
 def macro():
     return JSONResponse(public_api.macro_payload())

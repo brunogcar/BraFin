@@ -49,7 +49,7 @@ def test_health_answers_the_machine_state(client):
     data = res.json()
     assert data["status"] == "ok"
     assert data["app"] == "BraFin"
-    assert data["version"] == "1.0.0.13"    # [1.0.0.13] core/version.py — the one stamp
+    assert data["version"] == "1.0.0.14"    # [1.0.0.14] core/version.py — the one stamp
     assert isinstance(data["data_root"], str) and data["data_root"]
     db = data["database"]
     assert db["status"] in ("ok", "warn", "fail")
@@ -92,6 +92,7 @@ def test_the_v1_surface_is_documented_in_the_openapi(client):
                 "/api/v1/company/{ticker}/financeiro",
                 "/api/v1/company/{ticker}/valuation",
                 "/api/v1/company/{ticker}/proventos",
+                "/api/v1/company/{ticker}/termo",
                 "/api/v1/macro", "/api/v1/mercados", "/api/v1/painel"):
         assert path in paths, path
 

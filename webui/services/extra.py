@@ -494,10 +494,19 @@ def _norm_market(m: Any) -> str:
     + whitespace collapse (an inner double space must not either) +
     casefold, in one place (claude's 1.0.0.12 P3: the literal
     ``.strip().lower()`` comparison degraded a "Neg. Eletrônica D + 0"
-    to the total-ratio path — benign numbers, misleading note)."""
+    to the total-ratio path — benign numbers, misleading note).
+    [1.0.0.14] THE SPACED-PLUS CLOSURE (z.ai's 1.0.0.13 P3-2 — the
+    review's own example "Neg. Eletrônica D + 0" normalized to
+    "neg. eletrônica d + 0", which still missed the "d+0" vocabulary):
+    whitespace collapse alone never removes the spaces AROUND the plus,
+    so the D + 0 / D + 1 spellings still fragmented. The normalizer
+    now squeezes every `+`'s flanking whitespace too — "d + 0" and
+    "d+0" are the same market."""
+    import re
     import unicodedata
-    return unicodedata.normalize(
+    s = unicodedata.normalize(
         "NFC", " ".join(str(m or "").strip().split())).lower()
+    return re.sub(r"\s*\+\s*", "+", s)
 
 
 def _lending_pm_complete(components: list[dict]) -> bool:
@@ -2968,9 +2977,16 @@ class ExtraService:
                     })
                 sections.append({
                     "type": "chart",
-                    "title": f"{sym} — Ações × Cotação × PM",
+                    # [1.0.0.14] THE TICKER LEFT THE TITLE (the user's
+                    # consistency ask: "also remove PETR4T — ") — the
+                    # page header already names the company; the class
+                    # symbol rides the DESCRIPTION instead (a second
+                    # T class would render two same-titled sections
+                    # otherwise).
+                    "title": "Ações × Cotação × PM",
                     "description": (
-                        "A posição a termo da classe em cada pregão "
+                        f"A posição a termo da classe {sym} em cada "
+                        "pregão "
                         "sincronizado: a quantidade de ações (CurQty — "
                         "eixo esq.) contra o preço a termo (PM = FwdPric "
                         "÷ CurQty) e a cotação à vista da classe "
@@ -2997,9 +3013,13 @@ class ExtraService:
             if any(v is not None for v in ratio):
                 sections.append({
                     "type": "chart",
-                    "title": f"{sym} — Contratos × Ratio",
+                    # [1.0.0.14] same rename — the class symbol rides
+                    # the description, the title stays the chart's own
+                    # name (the user's ask).
+                    "title": "Contratos × Ratio",
                     "description": (
-                        "Os contratos a termo em aberto (OpnIntrst — "
+                        f"Os contratos a termo em aberto da classe {sym} "
+                        "(OpnIntrst — "
                         "barras amarelas, eixo esq.) contra o Ratio do "
                         "termo — PM ÷ Cotação × 10.000 (10.000 = "
                         "paridade: o termo custa o mesmo que a vista; "
@@ -3007,24 +3027,26 @@ class ExtraService:
                         "desconto), no eixo dir."),
                     "chart_data": {"type": "line",
                         "data": {"labels": dates, "datasets": [
-                            # [v2.2.1.12] THE CONTRATOS AS BARS (the
-                            # user's ask: "make contratos area into
-                            # bars, still yellow") — the dataset-level
-                            # bar type rides the same mixed-chart
-                            # contract the MACD histogram owns; the
-                            # yellow stays.
                             # [1.0.0.13] THE DRAW ORDER FLIPPED (the
                             # user's report: "Ratio line is too light
-                            # in the contrast with yellow bars — make
-                            # opacity 100%"): Chart.js draws the
-                            # LOWEST `order` LAST (on top) — with no
-                            # order pins the bars (dataset 0) painted
-                            # OVER the line at 80% alpha, washing it
-                            # out; the line was never translucent, it
-                            # was UNDER the bars. The Ratio (order 0)
-                            # and the Paridade (order 1) now paint
-                            # above the bars (order 2) at full
-                            # opacity.
+                            # in the contrast with yellow bars"): Chart.js
+                            # draws the LOWEST `order` LAST (on top) — with
+                            # no order pins the bars (dataset 0) painted
+                            # OVER the line, washing it out. The Ratio
+                            # (order 0) and the Paridade (order 1) paint
+                            # above the bars (order 2).
+                            # [1.0.0.14] THE SECOND PASS ON THE SAME
+                            # REPORT ("make opacacity 100%" — the draw
+                            # order alone did not read as enough contrast
+                            # against the yellow): the Ratio line is now
+                            # UNMISTAKABLY solid — the brighter green
+                            # (#16a34a — the dark #15803d read washed
+                            # against the yellow in the dark theme), a
+                            # full-opacity backgroundColor (the triangle
+                            # points' own fills — the translucent default
+                            # was part of the "light" look), a 3px stroke
+                            # (was 2.5) and radius-2 points. No alpha
+                            # anywhere on the line.
                             {"type": "bar",
                              "label": "Contratos (OI)",
                              "data": [r.get("oi") for r in hist],
@@ -3033,8 +3055,9 @@ class ExtraService:
                              "yAxisID": "y", "order": 2},
                             {"label": "Ratio (PM ÷ Cotação × 10 mil)",
                              "data": ratio,
-                             "borderColor": "#15803d", "borderWidth": 2.5,
-                             "pointRadius": 1.5,
+                             "borderColor": "#16a34a",
+                             "backgroundColor": "#16a34a",
+                             "borderWidth": 3, "pointRadius": 2,
                              "pointStyle": "triangle", "tension": 0.25,
                              "fill": False, "yAxisID": "y1",
                              "order": 0},
@@ -3704,72 +3727,136 @@ class ExtraService:
                          "Sem BTBLoanBalance sincronizado — a série "
                          "Taxa pede a fonte "
                          "'b3-api-lending-balance'.")
+            # [1.0.0.14] THE TERMO FAMILY'S OWN PALETTE (the user's
+            # consistency ask: "look more like PETR4T — Ações × Cotação
+            # × PM … use the same colors and legend from termo chart
+            # into emprestimo chart") — the gray/blue/dark-red trio the
+            # termo chart A owns rides here too, the SAME legend labels
+            # ("Ações (qtd)" · "Cotação (R$)" · "PM (R$)"), and the
+            # title drops the ticker (the page header already names it).
+            # The TAXA % line stays the way it was (yellow, dashed) but
+            # rides the SAME right axis the prices own — "having 3 axis
+            # is confusing": two axes, like the termo chart. Its honest
+            # scale lives in the Contratos × Taxa chart right beside it.
             sec = chart_section(
-                "Empréstimos × Cotação — " + tk,
+                "Empréstimos × Cotação",
                 {
                     "type": "line",
                     "data": {"labels": labels, "datasets": [
-                        # Qtd (ações) — GREEN, the LEFT axis (the
-                        # image's gray 0-300M line was this series; the
-                        # user's ask: green) — the session's total lent
+                        # Ações (qtd) — the termo chart A's own gray,
+                        # the LEFT axis — the session's total lent
                         # quantity, the Total row's StockBalance.
-                        {"label": "Qtd (ações)", "type": "line",
+                        {"label": "Ações (qtd)", "type": "line",
                          "data": qtd_series,
-                         "borderColor": "#22c55e", "pointRadius": 2,
-                         "borderWidth": 1.5, "tension": 0.15,
+                         "borderColor": "#a6a6a6", "pointRadius": 1.5,
+                         "borderWidth": 1.5, "tension": 0.25,
                          "spanGaps": True, "yAxisID": "y", "order": 4},
-                        # Cotação — right axis R$ (the house's own
-                        # cotação line color)
-                        {"label": "Cotação", "type": "line",
-                         "data": cotacao,
-                         "borderColor": "#334155", "pointRadius": 0,
-                         "borderWidth": 2.5, "tension": 0.15,
-                         "spanGaps": True, "yAxisID": "y1", "order": 0},
-                        # PM — right axis R$ (the total's weighted
-                        # price: Σ Balance ÷ Σ StockBalance per pregão)
-                        {"label": "PM", "type": "line",
+                        # PM (R$) — the termo chart's dark red (the
+                        # total's weighted price per pregão)
+                        {"label": "PM (R$)", "type": "line",
                          "data": pm_series,
-                         "borderColor": "#ef4444", "pointRadius": 0,
-                         "borderWidth": 3.0, "tension": 0.15,
+                         "borderColor": "#c00000", "pointRadius": 0,
+                         "borderWidth": 2, "tension": 0.25,
                          "spanGaps": True, "yAxisID": "y1", "order": 1},
-                        # Taxa % a.a. — its own right axis (yellow,
-                        # dotted, as the image's)
+                        # Cotação (R$) — the termo chart's blue
+                        {"label": "Cotação (R$)", "type": "line",
+                         "data": cotacao,
+                         "borderColor": "#4472c4", "pointRadius": 0,
+                         "borderWidth": 2, "tension": 0.25,
+                         "spanGaps": True, "yAxisID": "y1", "order": 0},
+                        # Taxa % a.a. — yellow, dotted, as ever — now on
+                        # the SAME right axis as the prices (the user's
+                        # ask; a small number on the R$ scale, honest
+                        # disclosure below, real scale in the twin chart)
                         {"label": "Taxa %", "type": "line",
                          "data": taxa_series,
                          "borderColor": "#F1C232",
                          "borderDash": [4, 3],
                          "pointRadius": 0, "borderWidth": 1.5,
-                         "tension": 0.15, "spanGaps": True,
-                         "yAxisID": "y2", "order": 2},
+                         "tension": 0.25, "spanGaps": True,
+                         "yAxisID": "y1", "order": 2},
                     ]},
-                    "options": {"scales": {
-                        "y": {"beginAtZero": True, "position": "left",
-                              "title": {"display": True,
-                                        "text": "Qtd (ações)"}},
-                        "y1": {"position": "right",
-                               "grid": {"drawOnChartArea": False},
-                               "title": {"display": True, "text": "R$"}},
-                        "y2": {"position": "right",
-                               "grid": {"drawOnChartArea": False},
-                               "title": {"display": True,
-                                         "text": "% a.a."}},
-                    }},
+                    # [1.0.0.14] NO SCALES BLOCK — the termo chart A
+                    # ships none either (the renderer builds the y/y1
+                    # pair itself): one family, one look.
                 },
                 description=(
-                    "A QTD (AÇÕES) emprestadas em aberto (linha verde, "
+                    "As AÇÕES emprestadas em aberto (linha cinza, "
                     "eixo esquerdo — o StockBalance da linha Total do "
-                    "BDI) com o PREÇO MÉDIO da posição (PM, eixo R$) e "
-                    "a cotação; a TAXA doador (méd.) no eixo próprio. "
+                    "BDI) com o PREÇO MÉDIO da posição (PM, vermelho) e "
+                    "a cotação (azul), ambas no eixo R$ à direita — o "
+                    "mesmo par de eixos e cores do gráfico Ações × "
+                    "Cotação × PM da aba Termo; a TAXA doador (méd.) "
+                    "(amarela, tracejada) divide o MESMO eixo R$ "
+                    "(% a.a. é escala pequena — a leitura honesta dela "
+                    "está no gráfico Contratos × Taxa ao lado). "
                     "O PM de cada pregão segue a regra de completude "
                     "(a média ponderada de Neg. Eletrônica D+0 · D+1 · "
                     "Registro pelo qtd quando o pregão traz os três "
                     "componentes com preço; a razão saldo ÷ qtd da linha "
                     "TOTAL do BDI quando não — a mesma regra da tabela "
-                    "acima, pregão a pregão). " + note_taxa
+                    "abaixo, pregão a pregão). " + note_taxa
                 ),
             )
             sec["chart_height"] = 375
             sections.append(sec)
+            # [1.0.0.14] THE TWIN — "make for emprestimo similar chart
+            # like from … PETR4T — Contratos × Ratio … side by side with
+            # the existing one": the lending market's own Contratos ×
+            # Taxa — the session's total contracts (the SAME sum the
+            # summarized table's Contratos reads — Σ across the three
+            # markets) as the yellow BARS (the termo twin's own shape),
+            # against the taxa doador (méd.) as the GREEN line with its
+            # own right axis (the termo ratio line's own styling — the
+            # solid #16a34a family). Consecutive chart sections share
+            # the fin-charts-grid: side by side on desktop, stacked on
+            # the narrow phone.
+            contracts_series = [
+                (lb_by_date[d]["contracts"]
+                 if lb_by_date.get(d, {}).get("contracts") else None)
+                for d in dates
+            ]
+            if any(v is not None for v in contracts_series):
+                sec_b = chart_section(
+                    "Contratos × Taxa",
+                    {
+                        "type": "line",
+                        "data": {"labels": labels, "datasets": [
+                            # Contratos (barras) — yellow, left axis,
+                            # order 2 (the line paints on top — the
+                            # termo twin's own draw-order contract)
+                            {"type": "bar",
+                             "label": "Contratos (dia)",
+                             "data": contracts_series,
+                             "borderColor": "#e8c33a", "borderWidth": 1,
+                             "backgroundColor": "#e8c33acc",
+                             "yAxisID": "y", "order": 2},
+                            # Taxa doador (méd.) — the solid green line,
+                            # right axis, order 0 (on top of the bars)
+                            {"label": "Taxa doador (méd.)",
+                             "data": taxa_series,
+                             "borderColor": "#16a34a",
+                             "backgroundColor": "#16a34a",
+                             "borderWidth": 3, "pointRadius": 2,
+                             "pointStyle": "triangle", "tension": 0.25,
+                             "fill": False, "yAxisID": "y1", "order": 0},
+                        ]},
+                    },
+                    description=(
+                        "Os contratos de empréstimo registrados no pregão "
+                        "(barras amarelas, eixo esq. — a soma dos três "
+                        "mercados: Registro + Neg. Eletrônica D+0 + D+1, "
+                        "o mesmo número da coluna Contratos da tabela "
+                        "abaixo) contra a TAXA doador (méd.) % a.a. "
+                        "(linha verde, eixo dir. — a média simples das "
+                        "DnrAvrgRate do dia, o mesmo número do KPI) — o "
+                        "gêmeo de empréstimo do gráfico Contratos × Ratio "
+                        "da aba Termo: o volume da day-trade de "
+                        "empréstimo contra o preço dela."
+                    ),
+                )
+                sec_b["chart_height"] = 375
+                sections.append(sec_b)
 
         # ── [1.0.0.9 → 1.0.0.13] THE CONTRACTS/TAXA TABLE — ONE LINE
         #    PER PREGÃO (the user's ask: "no need to have 3 lines for

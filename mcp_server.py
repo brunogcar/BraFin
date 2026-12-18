@@ -11,7 +11,8 @@ LM Studio, Hermes-style agents. Part one's shape:
     tools/list / tools/call (+ the empty lists Claude probes with:
     prompts/list, resources/list, resources/templates/list,
     logging/setLevel);
-  - [1.0.0.9] seven tools, all read-only, all local data (webui/services/
+  - [1.0.0.9 → 1.0.0.14] eight tools (termo joined), all read-only,
+  - all local data (webui/services/
     public_api.py — the ONE builder set both doors share);
   - ZERO new dependencies: the loop is stdlib json/sys only (the
     agent repo's MCP stack was a deliberate SPINOFF §13.2 omission;
@@ -40,7 +41,7 @@ contract (stdout stays JSON-RPC only):
   - a TTY-only stderr banner (a real MCP client pipes stdin — never
     a terminal — so clients never see it; a human at the prompt now
     reads what the server is waiting FOR, in the first second);
-  - `--list-tools` — the 7 tools on stdout, then exit 0 (no DB touched:
+  - `--list-tools` — the 8 tools on stdout, then exit 0 (no DB touched:
     the engines stay asleep); `-h/--help` prints the usage.
 
 Tool errors answer `isError: true` results (the spec's tool-error
@@ -168,6 +169,27 @@ _TOOLS = [
             "additionalProperties": False,
         },
     },
+    # [1.0.0.14] the eighth tool: termo — the equity-forward book
+    # (the 🧮 Termo tab's own payload; the same builder the new REST
+    # twin /company/{t}/termo serves).
+    {
+        "name": "termo",
+        "description": "The equity-forward (termo) book for one "
+                       "ticker: the open contracts (OI), quantity, "
+                       "financial value, forward price (PM) and the "
+                       "PM-vs-spot ratio, with the per-session "
+                       "history and both chart configs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ticker": {"type": "string",
+                           "description": "B3 ticker (PETR4)",
+                           "pattern": _TICKER_PATTERN},
+            },
+            "required": ["ticker"],
+            "additionalProperties": False,
+        },
+    },
     {
         "name": "macro",
         "description": "The macro digest: SGS/Focus-backed KPIs "
@@ -208,6 +230,8 @@ def _payload(tool: str, arguments: dict) -> dict:
         return papi.proventos_payload(str(arguments.get("ticker", "")))
     if tool == "emprestimos":
         return papi.lending_payload(str(arguments.get("ticker", "")))
+    if tool == "termo":
+        return papi.termo_payload(str(arguments.get("ticker", "")))
     if tool == "macro":
         return papi.macro_payload()
     if tool == "mercados":
@@ -413,7 +437,7 @@ _USAGE = """BraFin MCP server (stdio, JSON-RPC 2.0 — one line per message).
                                     MCP stdio transport — an MCP client
                                     drives it: Claude, LM Studio, the
                                     parent agent repo)
-  python mcp_server.py --list-tools   the 7 tools, then exit
+  python mcp_server.py --list-tools   the 8 tools, then exit
   python mcp_server.py --version      the version the handshake answers
 
 A bare run in a TERMINAL prints a one-screen banner to stderr (what

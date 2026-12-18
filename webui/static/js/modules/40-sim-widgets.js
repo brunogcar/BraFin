@@ -452,7 +452,7 @@ function homeSimCard(card, width) {
     painelResizeHandle() +
     painelHideHandle() +
     '<div class="home-card-head"><div class="home-card-title">' +
-    valEsc(card.title || '🧪 Simular (what-if)') + '</div>' +
+    valEsc(card.title || '🧪 Simular') + '</div>' +
     // [v2.2.1.5] THE SUBTITLE LEFT (the user's ask: remove the "O que
     // acontece se eu vender X a Y? · escopo: … · preço vazio = cotação
     // atual · nada é gravado" line) — the account selector itself
@@ -1454,7 +1454,13 @@ function renderHome(grid, data) {
     else if (m.w === 'ranking') html += homeCard(m.d, e.width, e);
     // [v2.1.15.5] the ⭐ account card — its own renderer (the header's
     // day-gain strip + the ranking row family underneath).
-    else if (m.w === 'star') html += homeStarCard(m.d, e.width, e);
+    // [1.0.0.14] the entry stashes for the LIVE cadence (the rows
+    // slice + width the repaint needs — the surgical repaint below
+    // reads them without a re-render).
+    else if (m.w === 'star') {
+      html += homeStarCard(m.d, e.width, e);
+      if (m.d && m.d.account_id) _homeStarEntries[m.d.account_id] = e;
+    }
     // [v2.2.0.13] the 🧪 what-if widget rides its own interactive
     // renderer (the form + results body — the alert family's sim key;
     // the body wires itself after the grid lands).
@@ -1542,5 +1548,157 @@ function renderHome(grid, data) {
   }
   applyPainelLayout();
   syncHomeGrids();
+  // [1.0.0.14] THE PAINEL LIVE CADENCE — the grid landed (or
+  // re-rendered): the 30s arm re-arms (a hidden tab's timer died at
+  // its own visibility check; the fresh render means surfaces to
+  // watch again).
+  _painelLiveArm();
 }
+
+// ═══ [1.0.0.14] THE PAINEL LIVE CADENCE ═══════════════════════════
+// The user's ask (the widgets named by their ⚙️ tree paths): the 🧪
+// Simular and 💼 Carteira > 🧪 Simular widgets already "update their
+// values without page reload" — "i would like 🔧 Gerenciar Painel /
+// ⭐Carteiras > ⭐Carteiras … those values to autoupdate as well"
+// (the example is the star card's header: "Jésus · 350417-4 / hoje
+// −R$ 8.892,00 / -0,77%") and "⭐Carteiras > 💼 Carteira (resumo)
+// values in that widgets to autoupdate as well". ONE 30s cadence,
+// ONE lightweight read (/api/webui/home/live — the star cards'
+// fresh bodies + the portfolio overview), three surgical repaints:
+// (a) each ⭐ card's gain strip + ticker rows (the heatmap DOM stays
+// — the live payload carries no heatmap, its walk is the card's
+// heaviest part and its grain is daily at most); (b) the 💼 resumo
+// body through the SAME scoped read the select's own change owns
+// (_hsScopeRead — the generation fence included); (c) the Carteira
+// widget below the grid (#home-portfolio — the Minhas Carteiras
+// table + the ⭐ watch box) when its slot is IN the viewport. The
+// same discipline the sim cadence owns: nothing visible → no tick
+// (the visibilitychange listener re-arms), one request in flight at
+// a time, one surface's paint failure never breaks the others.
+var _homeStarEntries = {};
+var _painelLive = { timer: null, inflight: false };
+
+function _painelLiveVisible() {
+  if (document.hidden) return false;
+  // a ⭐ card actually rendered (getClientRects: empty under a
+  // display:none ancestor — the same honesty the sim cadence owns)
+  var stars = document.querySelectorAll('.home-card-star');
+  for (var i = 0; i < stars.length; i++) {
+    if (stars[i].getClientRects().length > 0) return true;
+  }
+  // the 💼 resumo body on screen
+  var pb = document.getElementById('home-port-body');
+  if (pb && pb.getClientRects().length > 0) return true;
+  // the Carteira widget below the grid — only when scrolled to
+  var hp = document.getElementById('home-portfolio');
+  if (hp && hp.getClientRects().length > 0 && hp.children.length) {
+    var r = hp.getBoundingClientRect();
+    if (r.bottom > 0 && r.top < window.innerHeight) return true;
+  }
+  return false;
+}
+
+// the ⭐ card's own SURGICAL repaint — the header strip (label +
+// tone-colored gain + pct, homeStarCard's own markup) and the ticker
+// rows (the entry's own opts.rows slice); the card's outer element,
+// its handles and its heatmap stay exactly where they are (the
+// grid's drag/resize own delegated listeners — a DOM swap would
+// keep working, but the heatmap would flash out and back for
+// nothing).
+function _homeStarRepaint(card) {
+  if (!card || !card.account_id) return;
+  var el = document.querySelector(
+    '[data-painel-id="star:' + card.account_id + '"]');
+  if (!el) return;
+  var toneCls = card.tone === 'pos' ? 'val-pos'
+    : (card.tone === 'neg' ? 'val-neg' : 'val-zero');
+  var strip = el.querySelector('.home-star-gain');
+  if (strip) {
+    strip.innerHTML = card.gain_brl
+      ? '<span class="home-star-gain-lbl">' +
+        valEsc(card.gain_lbl || 'hoje') + '</span> <span class="' +
+        toneCls + '"><b>' + valEsc(card.gain_brl) + '</b></span>' +
+        (card.gain_pct
+          ? ' <span class="' + toneCls + '">' +
+            valEsc(card.gain_pct) + '</span>' : '')
+      : '<span class="home-star-gain-lbl">' +
+        valEsc(card.gain_lbl || 'hoje') +
+        '</span> <span class="muted">—</span>';
+  }
+  var sub = el.querySelector('.home-card-sub');
+  if (sub && card.subtitle) sub.textContent = card.subtitle;
+  var scroll = el.querySelector('.home-card-scroll');
+  var items = card.items || [];
+  var entry = _homeStarEntries[card.account_id];
+  var rowsN = (entry && entry.opts) ? parseFloat(entry.opts.rows) : NaN;
+  var rows = (isFinite(rowsN) && rowsN >= 1 && rowsN <= 20)
+    ? items.slice(0, Math.floor(rowsN)) : items;
+  if (scroll) {
+    scroll.innerHTML = rows.length
+      ? rows.map(homeTickerRow).join('')
+      : '<div class="muted home-card-empty">' +
+        valEsc(card.empty || 'Sem dados') + '</div>';
+  }
+}
+
+function _painelLiveArm() {
+  if (_painelLive.timer) return;          // already armed
+  _painelLive.timer = setTimeout(function() {
+    _painelLive.timer = null;
+    // nothing visible → no tick; the visibilitychange listener and
+    // the next grid render re-arm (the sim cadence's own contract)
+    if (!_painelLiveVisible()) return;
+    _painelLiveTick();
+  }, 30000);
+}
+
+function _painelLiveTick() {
+  if (_painelLive.inflight) { _painelLiveArm(); return; }
+  _painelLive.inflight = true;
+  // (b) the 💼 resumo body — the SAME scoped read the select's
+  // change owns (generation-fenced, error-state honest); it fires
+  // independently of the live read's own payload.
+  var pb = document.getElementById('home-port-body');
+  if (pb && pb.getClientRects().length > 0 && window.__homePortCardData) {
+    try { _hsScopeRead(window.__homePortCardData, 'port'); }
+    catch (e) { /* one surface's read never breaks the others */ }
+  }
+  fetch('/api/webui/home/live?_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(j) {
+      _painelLive.inflight = false;
+      if (j && j.status === 'ok') {
+        // (a) the ⭐ cards — surgical repaints, one failure never
+        // breaks the others
+        (j.star_cards || []).forEach(function(c) {
+          try { _homeStarRepaint(c); } catch (e) { /* per-card */ }
+        });
+        // (c) the Carteira widget below the grid — the SAME render
+        // the boot owns, only when the slot is scrolled into view
+        // (a re-render while nobody looks is flicker for nothing)
+        var hp = document.getElementById('home-portfolio');
+        if (j.overview && j.overview.has_data && hp &&
+            hp.getClientRects().length > 0 && hp.children.length) {
+          var rct = hp.getBoundingClientRect();
+          if (rct.bottom > 0 && rct.top < window.innerHeight &&
+              typeof renderPortfolioWidget === 'function') {
+            try { renderPortfolioWidget(j.overview); }
+            catch (e) { /* the widget keeps its last paint */ }
+          }
+        }
+      }
+      _painelLiveArm();
+    })
+    .catch(function() {
+      _painelLive.inflight = false;
+      _painelLiveArm();   // a failed tick never disarms the cadence
+    });
+}
+
+// the tab's own back-transition — a hidden tab stopped the ticks;
+// coming back re-arms immediately (the sim cadence's own listener
+// contract, one listener for the module).
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') _painelLiveArm();
+});
 

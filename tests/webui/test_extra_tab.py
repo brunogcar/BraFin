@@ -1303,10 +1303,11 @@ class TestTheV2215TermoFences(unittest.TestCase):
                 # "move charts … before the table Histórico por
                 # pregão") — the sections read: snapshot table · the
                 # per-class chart pair · the Histórico table LAST.
+                # [1.0.0.14] THE TITLE DROPS THE TICKER (the user's
+                # consistency ask: "also remove PETR4T — ") — the
+                # class symbol rides the chart's DESCRIPTION now.
                 titles = [s.get("title") for s in out["sections"]]
-                self.assertTrue(
-                    str(titles[1]).startswith("PETR4T — Ações × "
-                                              "Cotação × PM"))
+                self.assertEqual(titles[1], "Ações × Cotação × PM")
                 self.assertEqual(titles[-1], "Histórico por pregão")
                 # the history table: 2 sessions, not 3 (the duplicate
                 # collapsed)
@@ -1610,22 +1611,34 @@ class TestTheV22110Round(unittest.TestCase):
                 self.assertEqual(db_["Contratos (OI)"]["backgroundColor"],
                                  "#e8c33acc")
                 self.assertNotIn("fill", db_["Contratos (OI)"])
-                self.assertEqual(db_["Ratio (PM ÷ Cotação × 10 mil)"]
-                                 ["borderColor"], "#15803d")
                 # [1.0.0.13] THE DRAW-ORDER PINS (the user's report:
                 # "Ratio line is too light in the contrast with yellow
                 # bars — make opacity 100%"): Chart.js draws the LOWEST
                 # order LAST (on top) — unpinned, the bars (dataset 0)
-                # painted OVER the line at 80% alpha; the Ratio (0) and
-                # the Paridade (1) now paint ABOVE the bars (2) at full
-                # opacity, and the line itself reads 2.5.
+                # painted OVER the line; the Ratio (0) and the Paridade
+                # (1) now paint ABOVE the bars (2).
+                # [1.0.0.14] THE SECOND PASS ON THE SAME REPORT (the
+                # draw order alone still read "too light"): the line is
+                # UNMISTAKABLY solid now — the brighter green #16a34a,
+                # a full-opacity backgroundColor (the triangle points'
+                # own fills), a 3px stroke and radius-2 points. No
+                # alpha anywhere on the line.
                 self.assertEqual(db_["Contratos (OI)"]["order"], 2)
                 self.assertEqual(
                     db_["Ratio (PM ÷ Cotação × 10 mil)"]["order"], 0)
                 self.assertEqual(db_["Paridade (10.000)"]["order"], 1)
                 self.assertEqual(
+                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["borderColor"],
+                    "#16a34a")
+                self.assertEqual(
+                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["backgroundColor"],
+                    "#16a34a")
+                self.assertEqual(
                     db_["Ratio (PM ÷ Cotação × 10 mil)"]["borderWidth"],
-                    2.5)
+                    3)
+                self.assertEqual(
+                    db_["Ratio (PM ÷ Cotação × 10 mil)"]["pointRadius"],
+                    2)
                 # the ratio math: per ÷ close × 10.000
                 # (260000÷10000=26.0 → 26.0/25.0*10000 = 10400.0)
                 self.assertEqual(
@@ -1834,13 +1847,17 @@ class TestTheV22111Round(unittest.TestCase):
                 snap = out["sections"][0]["rows"]
                 self.assertEqual({r[0]["text"] for r in snap},
                                  {"AXIA3T"})
-                # the charts — ONE pair, the page's own class only
+                # the charts — ONE pair, the page's own class only.
+                # [1.0.0.14] the TITLES dropped the ticker (the user's
+                # consistency ask) — the class symbol rides the
+                # DESCRIPTION now: the pair's own identity disclosure
                 charts = [s for s in out["sections"]
                           if s.get("type") == "chart"]
                 self.assertEqual(len(charts), 2)
                 for ch in charts:
-                    self.assertIn("AXIA3T", ch["title"])
-                    self.assertNotIn("AXIA7T", ch["title"])
+                    self.assertIn("classe AXIA3T", ch["description"])
+                    self.assertNotIn("AXIA7T", ch["description"])
+                    self.assertNotIn("AXIA3T", ch["title"])
                 # the sibling class NEVER rode anything
                 self.assertNotIn("AXIA7T", blob)
                 # the KPI reads the own-class contract
