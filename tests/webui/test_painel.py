@@ -632,3 +632,67 @@ def test_the_painel_footer_slots_left_and_the_banner_carries_the_sources(
     total = len(_status_rows())
     assert total > 0
     assert f"de {total} atualizada" in body
+
+
+def test_the_ranking_rows_carry_the_starred_flag(tmp_path, monkeypatch):
+    """[1.0.0.20] THE ⭐ BADGE'S OWN PIPE — the ranking card rows ride
+    a ``starred`` flag when the ticker is held in one of the ⭐
+    CARTEIRAS (the user's ask: "● RAIZ55 ⭐ RAIZEN"): the payload marks
+    the rows from the union of EVERY ⭐ account's held tickers (never
+    just the ones whose cards ride the layout — the badge is the
+    BOOK's fact), and an account without the ⭐ never contributes."""
+    import json
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    import webui.services.home as home_mod
+    from webui.services.home import HomeService
+
+    # a ⭐ account holding PETR4; a plain account holding VALE5
+    (tmp_path / "webui_portfolio.json").write_text(json.dumps({
+        "users": [{"id": "u1", "name": "Ana"}],
+        "accounts": [
+            {"id": "a1", "name": "XP", "user_id": "u1", "watch": True},
+            {"id": "a2", "name": "RI", "user_id": "u1", "watch": False},
+        ],
+        "txs": [
+            {"id": "t1", "account_id": "a1", "date": "2026-01-05",
+             "type": "buy", "ticker": "PETR4", "quantity": 100,
+             "price": 30.0, "fees": 0.0},
+            {"id": "t2", "account_id": "a2", "date": "2026-01-05",
+             "type": "buy", "ticker": "VALE5", "quantity": 100,
+             "price": 60.0, "fees": 0.0},
+        ],
+        "watchlist": [], "tickers": {},
+    }, ensure_ascii=False), encoding="utf-8")
+
+    starred = HomeService._starred_held()
+    assert starred == {"PETR4"}
+
+    # the ranking rows mark their own: PETR4 starred, VALE5 not
+    # (the cards build rides the synthetic snapshot directly — the
+    # row() shape is pinned through the flag the builder threads)
+    snap = {"status": "ok", "session_date": "2026-12-18",
+            "symbols": [
+                {"ticker": "PETR4", "name": "Petrobras", "close": 35.0,
+                 "variation_pct": -1.2, "trade_count": 1000,
+                 "volume": 1e9, "bdi_code": 2},
+                {"ticker": "VALE5", "name": "Vale", "close": 60.0,
+                 "variation_pct": 0.8, "trade_count": 900,
+                 "volume": 9e8, "bdi_code": 2},
+            ]}
+    cards = HomeService._ranking_cards(
+        HomeService.__new__(HomeService), snap, 0, starred=starred)
+    items = {}
+    for c in cards:
+        for it in c["items"]:
+            items.setdefault(it["ticker"], it)
+    assert items["PETR4"]["starred"] is True
+    assert items["VALE5"]["starred"] is False
+    # an empty pool badges nobody (the honest degrade)
+    cards2 = HomeService._ranking_cards(
+        HomeService.__new__(HomeService), snap, 0, starred=None)
+    for c in cards2:
+        for it in c["items"]:
+            assert it["starred"] is False

@@ -3303,7 +3303,10 @@ def test_overview_renders_the_seeded_pregao(investor_root):
     assert kpis["Pregão"] == "18/12/2026"
     assert kpis["Compras (R$)"] == "R$ 368,8 mi"
     assert kpis["Vendas (R$)"] == "R$ 368,8 mi"
-    assert kpis["Volume total (R$)"] == "R$ 737,5 mi"
+    # [1.0.0.20] the KPI's own name names its basis (openai's review:
+    # "Volume total" read as single-count turnover; the label is the
+    # bilateral compras + vendas now)
+    assert kpis["Volume bilateral (R$)"] == "R$ 737,5 mi"
     assert kpis["Maior comprador"] == "Investidor Estrangeiro · 28,92%"
     # the day's table: the five types, the portal's own order
     tbl = r["sections"][1]

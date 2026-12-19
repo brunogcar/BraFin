@@ -2671,6 +2671,30 @@ class HomeService:
             return []
         return pool
 
+    @staticmethod
+    def _starred_held() -> set[str]:
+        """[1.0.0.20] THE ⭐ BADGE'S OWN POOL — the union of EVERY ⭐
+        account's held tickers (the user's ask: a ranking row wears a
+        ⭐ when "the ticker is in one of the carteiras with ⭐"),
+        regardless of whether that account's card rides the Painel
+        layout (the badge is the BOOK's fact, never the layout's). A
+        broken/degraded read answers the empty set — the badge is an
+        affordance, never a wall (the same honest-degrade contract
+        _star_pool owns)."""
+        try:
+            from webui.services.portfolio import (
+                portfolio_service as _psvc,
+            )
+            _psnap = _psvc()._snapshot()
+            _watch_ids = [a["id"] for a in _psnap.get("accounts", [])
+                          if a.get("watch")]
+        except Exception:
+            return set()
+        if not _watch_ids:
+            return set()
+        return {str(t).strip().upper()
+                for t in HomeService._star_pool(_watch_ids)}
+
     def live_payload(self) -> dict[str, Any]:
         """[1.0.0.14] THE PAINEL LIVE READ — the ⭐ cards' fresh bodies
         for the client's 30s cadence (the user's ask: the Simular and
@@ -2716,8 +2740,9 @@ class HomeService:
                 "server_now": datetime.now().isoformat(timespec="seconds")}
 
     # ── cotahist ranking cards ──────────────────────────────────────────────
-    def _ranking_cards(self, snap: dict,
-                       live_count: int = 0) -> list[dict[str, Any]]:
+    def _ranking_cards(self, snap: dict, live_count: int = 0,
+                       starred: set[str] | None = None
+                       ) -> list[dict[str, Any]]:
         """The FOUR kinds (negócios / volumes / altas / baixas) × the FOUR
         universe slices (nativas / ETF / FII / BDR) — sixteen cards.
 
@@ -2803,6 +2828,12 @@ class HomeService:
             # variation came from the live chain this refresh (the
             # client badges it so a live price is distinguishable from
             # the EOD fallback).
+            # [1.0.0.20] the ``starred`` flag — the ticker is held in
+            # one of the ⭐ CARTEIRAS (the user's ask: "in case the
+            # ticker is in one of the carteiras with ⭐ i want it to be
+            # ● RAIZ55 ⭐ RAIZEN" — the client paints the ⭐ after the
+            # pill; the ranking row's own ask, never the ⭐ cards'
+            # rows, which are starred by definition).
             return {
                 "ticker": s["ticker"],
                 "name": s["name"],
@@ -2815,6 +2846,8 @@ class HomeService:
                 # flag: the price came from the live chain but the memo
                 # is 60–150s old (the gray ⏱ dot, not the green one).
                 "stale": bool(s.get("stale")),
+                "starred": (bool(starred)
+                            and s["ticker"] in starred),
             }
 
         top = _card_rows()
@@ -6021,7 +6054,8 @@ class HomeService:
         # snapshot missed falls back to its own live row instead of
         # discarding a quote the walk had earned).
         rank = {c["key"]: (lambda c=c: c)
-                for c in self._ranking_cards(snap, live_count)}
+                for c in self._ranking_cards(
+                    snap, live_count, starred=self._starred_held())}
         builders: dict[str, Any] = {
             "ibov": lambda: self._index_card("IBOV", "IBOV · Top 10",
                                              quotes, live_map),

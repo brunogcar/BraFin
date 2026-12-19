@@ -1,4 +1,62 @@
-"""core/version.py — [1.0.0.19] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.20] THE ONE VERSION STAMP.
+
+[1.0.0.20] THE HISTORICAL-BACKFILL + PAINEL-POLISH ROUND (the user's
+own list + the four LLM reviews of 1.0.0.19 answered): (1) **THE BDI
+HISTORICAL BACKFILL** — the user's question ("doenst bdi have
+historical data to fill the tables and specially the db?") answered
+in the engine: every per-date BDI table (the lending family's four ·
+the market-size trio · the derivatives/after_hours rescue twins)
+carries a bdi_history target (21 pregões — the app's own 21-session
+convention); a successful sync whose table still lacks the pregões
+walks the missing BUSINESS days back and lands each through the same
+_upsert_table (idempotent per date; an exact-date ask never walks —
+the [1.0.0.9] contract; trades stays out — its per-trade tape alone
+would be tens of millions of rows); (2) **THE PAINEL POLISH** — the
+📊 KPIs tickers' 52-week chart wears the DAY'S OWN COLOR (red on a
+negative day, green on a positive one), the 🃏 ranking rows carry the
+⭐-CARTEIRAS badge (● RAIZ55 ⭐ RAIZEN — the ⭐ rides when the paper
+is held in one of the ⭐ accounts) and the dot gains its breathing
+room (● RAIZ55, 6px), the 💼 Carteira (resumo) reads its width-aware
+font (≤2 columns shrink a notch, ≥3 keep the full size), and the ☰
+menu's ACTIVE hover deepens on every family (86% → 78% brand on the
+drawer; the same treatment now rides the tab bar and the subtab
+pills — openai's finding that only the drawer ever got it); (3) **THE
+EVOLUÇÃO CHART'S OWN COLORS** — the "Strike médio composto ×
+Cotação" cotação line wears the Empréstimos chart's blue #4472c4
+(the old slate drowned on the dark themes) and the "Razão Call/Put"
+diff composto line wears PINK; (4) **THE SLOW CARD** — the 💼
+Carteira (resumo)'s own 2.2s report root-caused to the dividend
+cashflows walk's QUADRATIC shape (the whole tx list re-scanned per
+ticker × account pair): ONE pass groups the txs by account and names
+the real (account, ticker) pairs — the ladder calls and the
+entitlement walk stay byte-for-byte, only the never-traded pairs
+stop paying for nothing; (5) **THE 1.0.0.19 REVIEWS ANSWERED** — the
+mixed after-hours table's quantity reads COALESCE(TradQty,
+FinInstrmQty) with NULL-filled slots (three reviews, one fix — a
+legacy table grown by the BDI rescue never loses a BDI day's quantity
+again), the Opções tab lights on positions data alone (the OR of the
+chain probe and the derivatives.db book — openai's P2), the disabled
+theme separator can never become a saved value (the validator skips
+the disabled options — claude 2's reproduced PUT), the P/C charts'
+"Volume Calls"/"Volume Puts" legends read plain "Calls"/"Puts" (the
+round's own claim, deepseek 2's P3), the Investidores KPI names its
+own basis ("Volume bilateral (R$)" — openai's recommendation), the
+grid manager's boot reset owns BOTH lists and the page tag carries
+the company identity (openai's lifecycle edge — an old issuer's
+registrations can never answer another issuer's manager); (6) **THE
+LINT/CI GATES** — ruff gains the F601/F602 repeated-dict-key pair and
+the F704/F707 unreachable-statement pair (the first catch retired
+_CARTEIRA_VIEW_SLUGS' own duplicate "proventos" key), and the CI
+workflow is REPAIRED (the push trigger's mangled `branches: ain]`
+filter meant the gate only ever ran on pull requests — and this
+repo's commits land directly on main, so CI NEVER RAN; the trigger
+matches [main] again and the pytest fresh-clone suite joined CI as
+its own job).
+
+Tests: 1523 passed / 6 skipped on a fresh clone. ruff: all checks
+passed (with the two new rule pairs). Statics: JS ?v=207 /
+app.css ?v=197.
+
 
 [1.0.0.19] THE CHART VOCABULARY + THE GRIDS + THE BDI MARKET-SIZE
 ROUND (the user's list, the four LLM reviews of 1.0.0.18 answered,
@@ -314,4 +372,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.19"
+__version__ = "1.0.0.20"

@@ -3573,10 +3573,19 @@ function homeTickerRow(item) {
   // wrapped the dot UNDER the ticker).
   // [v2.1.15.4] the STALE twin (deepseek 3) — a memo-served quote
   // 60–150s old wears the GRAY dot instead.
+  // [1.0.0.20] THE ⭐ CARTEIRAS BADGE (the user's ask: "in case the
+  // ticker is in one of the carteiras with ⭐ i want it to be
+  // ● RAIZ55 ⭐ RAIZEN") — the row wears a ⭐ right after the ticker
+  // pill when the server's ``starred`` flag says the paper is held in
+  // one of the ⭐ accounts (the badge rides the RANKING rows — the ⭐
+  // cards' own rows are starred by definition and stay clean).
   var liveDot = liveDotHtml(item);
+  var starHtml = item.starred
+    ? ' <span class="tk-star" title="Nas suas carteiras com ⭐">⭐</span>'
+    : '';
   return '<a class="ticker-row' + (item.live ? ' is-live' : '') + '" href="/webui/company/' +
          encodeURIComponent(item.ticker) + '" title="' + infoTip + '">' +
-    '<span class="tk">' + liveDot + tkPillHtml(item.ticker) + '</span>' +
+    '<span class="tk">' + liveDot + tkPillHtml(item.ticker) + starHtml + '</span>' +
     '<span class="tk-info" title="' + infoTip + '">' + infoHtml + '</span>' +
     '<span class="tk-val">' + valHtml + '</span>' +
     '<span class="tk-var">' + vHtml + '</span>' +
@@ -3725,7 +3734,12 @@ function homeStarCard(card, width, entry) {
 // in the header band's pill; the line only shows WHERE it sits on the
 // series, painted with the price-band palette so pill + reference
 // line + the position bar under the chart read as one scheme.
-function homeSparkHtml(spark, price) {
+// [1.0.0.20] THE DAY'S OWN COLOR (the user's ask: "if the tickers
+// are in daily negative, chart instead of green, should be red"):
+// the 52-week series stays a series, but its line + fill wear the
+// day's sign — green on a positive day, RED on a negative one (the
+// .is-neg class owns the palette flip; the wrapper carries it).
+function homeSparkHtml(spark, price, isNeg) {
   if (!spark || spark.length < 2) {
     // No series (unsynced window / degraded symbol) — the empty state
     // keeps the middle band's height so the card doesn't collapse.
@@ -3751,7 +3765,8 @@ function homeSparkHtml(spark, price) {
   var refStyle = price
     ? ' style="stroke:' + safeColor(price.pill) + '"'
     : '';
-  return '<div class="home-tk-spark" title="Fechamentos das últimas 52 semanas — a linha tracejada marca o último fechamento">' +
+  return '<div class="home-tk-spark' + (isNeg ? ' is-neg' : '') + '"' +
+    ' title="Fechamentos das últimas 52 semanas — a linha tracejada marca o último fechamento">' +
     '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" ' +
       'aria-hidden="true" focusable="false">' +
       '<polygon class="home-tk-spark-area" points="' + area + '"/>' +
@@ -3870,7 +3885,11 @@ function homeTickerCard(tc, width) {
         '</div>' +
       '</div>' +
       '<div class="home-tk-chart">' +
-        homeSparkHtml(tc.spark, tc.price) +
+        // [1.0.0.20] the day's own color — the chart wears the
+        // variation's sign (green up-day, red down-day)
+        homeSparkHtml(tc.spark, tc.price,
+                      v !== null && v !== undefined &&
+                      v.charAt(0) === '-') +
         barHtml +
       '</div>' +
       '<div class="home-tk-meta">' +

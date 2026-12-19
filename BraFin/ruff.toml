@@ -1,0 +1,51 @@
+# ruff.toml — [1.0.0.4] THE FIRST LINT GATE (the truth gate).
+#
+# The CI workflow (.github/workflows/lint.yml) runs `ruff check .` on
+# every push to main and every PR — pinned to the same version the
+# tree was verified green with (0.17.7).
+#
+# WHAT THIS GATE IS: the rules that catch code you cannot trust —
+# syntax errors, undefined names, mistaken comparisons and the
+# pyflakes families that indicate the code does not do what it reads
+# like. All of them are GREEN on a fresh clone today, and the first
+# run of the gate caught TWO real bugs (a missing `import sqlite3`
+# in data_sources/cvm/fre/status_reporter.py's except clause — the
+# corrupt-DB degrade path died on NameError — and a local `list[Any]`
+# in webui/routes/api.py reading an `Any` the module never imported).
+#
+# WHAT THIS GATE IS NOT (yet): the full E4/E7/E9/F default families
+# carry a ~574-finding legacy backlog (266 F401 unused imports among
+# them — with side-effect REGISTRY imports to respect before any
+# autofix) plus the style families (E1/E2/E5 and the import-order
+# world). Those join round by round as the backlog burns down — never
+# in one sweep over a tree this size.
+#
+# Local run:  pip install ruff==0.17.7 && ruff check .
+
+target-version = "py311"
+
+[lint]
+select = [
+    # the code cannot be parsed / does not name-check
+    "E9",     # syntax errors — a file that does not parse never ships
+    "F821",   # undefined names
+    "F823",   # a local referenced before its own definition
+    # comparisons that do not mean what they read
+    "E711",   # `== None` (never `is None`)
+    "E712",   # `== True` / `== False` (never the bare boolean)
+    "E714",   # `is not` on a string literal
+    "E721",   # type comparison with `==` (never `is`)
+    # statements that cannot do what they claim
+    "F601",   # a repeated dict key literal (the second write silently
+              # wins — [1.0.0.20] the FIRST catch: _CARTEIRA_VIEW_SLUGS
+              # carried "proventos" twice)
+    "F602",   # a repeated dict key variable (the same, one indirection up)
+    "F631",   # an assertion on a tuple (asserts the truthiness, always)
+    "F632",   # `is` on a string literal
+    "F633",   # an invalid `__all__` entry
+    "F701",   # break outside a loop
+    "F702",   # continue outside a loop
+    "F704",   # yield outside a function (a module-level generator)
+    "F706",   # return outside a function
+    "F707",   # default except not last (unreachable arms)
+]

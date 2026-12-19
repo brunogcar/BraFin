@@ -36,10 +36,16 @@ select = [
     "E714",   # `is not` on a string literal
     "E721",   # type comparison with `==` (never `is`)
     # statements that cannot do what they claim
+    "F601",   # a repeated dict key literal (the second write silently
+              # wins — [1.0.0.20] the FIRST catch: _CARTEIRA_VIEW_SLUGS
+              # carried "proventos" twice)
+    "F602",   # a repeated dict key variable (the same, one indirection up)
     "F631",   # an assertion on a tuple (asserts the truthiness, always)
     "F632",   # `is` on a string literal
     "F633",   # an invalid `__all__` entry
     "F701",   # break outside a loop
     "F702",   # continue outside a loop
+    "F704",   # yield outside a function (a module-level generator)
     "F706",   # return outside a function
+    "F707",   # default except not last (unreachable arms)
 ]

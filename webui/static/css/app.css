@@ -455,7 +455,15 @@ a:hover { text-decoration: underline; }
    that. The menu's own hover states own themselves now: no underline
    on any state, and the ACTIVE tab's hover reads a BIT darker — a
    color-mix over the theme's own brand (every theme, no per-theme
-   overrides; the plain brand line before it is the fallback). */
+   overrides; the plain brand line before it is the fallback).
+   [1.0.0.20] A BIT MORE (the user's call: "you added just too
+   little, dont need to go to far, but a bit more than you did") —
+   the drawer's active-hover mix deepens 86% → 78% brand, and the
+   SAME treatment now rides the main tab bar and the subtab pills'
+   ACTIVE hovers too (openai's review on 1.0.0.19 — the darker
+   active-hover only ever reached the drawer): the underline-styled
+   tabs wear a soft brand TINT (the underline tabs have no fill of
+   their own to darken). */
 .left-drawer-link:hover, .left-drawer-link:focus-visible,
 a.tab-btn:hover, a.tab-btn:focus-visible,
 .subtab-nav a.subtab-btn:hover, .subtab-nav a.subtab-btn:focus-visible {
@@ -464,8 +472,14 @@ a.tab-btn:hover, a.tab-btn:focus-visible,
 .left-drawer-link.active:hover,
 .left-drawer-link.active:focus-visible {
   background: var(--color-brand);
-  background: color-mix(in srgb, var(--color-brand) 86%, #000);
+  background: color-mix(in srgb, var(--color-brand) 78%, #000);
   color: #fff;
+}
+a.tab-btn.active:hover, a.tab-btn.active:focus-visible,
+.subtab-nav a.subtab-btn.active:hover,
+.subtab-nav a.subtab-btn.active:focus-visible {
+  background: color-mix(in srgb, var(--color-brand) 12%, transparent);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 .left-drawer-foot {
   margin-top: auto; padding: var(--space-3) var(--space-2) 0;
@@ -809,6 +823,17 @@ a.tab-btn:hover, a.tab-btn:focus-visible,
 .home-tk-spark-line {
   fill: none; stroke: var(--color-success); stroke-width: 1.6;
   stroke-linejoin: round; stroke-linecap: round;
+}
+/* [1.0.0.20] THE DAY'S OWN COLOR (the user's ask: "if the tickers are
+   in daily negative, chart instead of green, should be red") — a
+   negative day flips the 52-week line + its soft fill to the danger
+   palette; the dashed reference line keeps its own price-band color
+   (the pill + line + bar scheme stays one). */
+.home-tk-spark.is-neg .home-tk-spark-line {
+  stroke: var(--color-danger);
+}
+.home-tk-spark.is-neg .home-tk-spark-area {
+  fill: var(--color-danger);
 }
 .home-tk-spark-ref {
   stroke: var(--color-text-sec); stroke-width: 1;
@@ -1845,7 +1870,21 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   align-items: center;
   white-space: nowrap;
 }
-.ticker-row .tk .live-dot { margin-right: 4px; }
+/* [1.0.0.20] THE DOT'S OWN BREATHING ROOM (the user's ask: "also
+   there is a space between ● and RAIZ55" / "i want to add a space
+   betwwen the dot and ticker") — the old 4px read as nothing at
+   13.5px mono; 6px owns a visible gap on every row the dot renders
+   (the 🃏 ranking rows and the ⭐ carteiras rows ride the same
+   .ticker-row slot). */
+.ticker-row .tk .live-dot { margin-right: 6px; }
+/* [1.0.0.20] THE ⭐ CARTEIRAS BADGE — the ranking row's own mark: the
+   paper is held in one of the user's ⭐ accounts (the tooltip says
+   it; the emoji rides its own line-height so the row's metrics never
+   shift). */
+.tk-star {
+  font-size: 11px; line-height: 1; margin-left: 2px;
+  vertical-align: baseline;
+}
 .ticker-row .tk-info {
   font-size: 12px;
   color: var(--color-text-sec);
@@ -6690,6 +6729,21 @@ ul.cart-manage-list > li.hm-dragging {
 .home-port-val {
   font-family: var(--font-mono); font-size: 13px; font-weight: 600;
   white-space: nowrap;
+}
+/* [1.0.0.20] THE WIDTH-AWARE FONT (the user's ask: "if it is set to use
+   <=2 columns, reduce a bit the font size; if its set to colum >=3
+   keep current font size") — the 💼 resumo's six cells shrink their
+   type a notch on the S/M buckets (1–2 columns, where a full BRL
+   value has to fit half the card) and keep the full size on L/full
+   (3+ columns, where the room is there). The container query below
+   keeps its own collapse rule untouched. */
+.home-port-card.painel-w-small .home-port-val,
+.home-port-card.painel-w-medium .home-port-val {
+  font-size: 11.5px;
+}
+.home-port-card.painel-w-small .home-port-lbl,
+.home-port-card.painel-w-medium .home-port-lbl {
+  font-size: 10px;
 }
 /* [v2.2.1.16] THE THREE METRIC GROUPS — RETIRED (the user's revert:
    the v2.2.1.15 hero-pair take read as the opposite of the ask; the

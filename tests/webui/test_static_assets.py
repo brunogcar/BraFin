@@ -63,24 +63,32 @@ def test_css_and_asset_versions():
     per-paper read + the Contratos (qtd) vocabulary in
     30-ticker-tools.js; the select separator + the mercado day picker
     in 20-company-charts.js — and app.css's own one-line manager rows
-    + the menu hover round)."""
-    assert "00-bootstrap.js?v=206" in _BASE
-    assert "app.css?v=196" in _BASE
+    + the menu hover round).
+    [1.0.0.20] the JS family v=206 → v=207 AND app.css v=196 → v=197
+    (the historical-backfill + painel-polish round: the ticker card's
+    day-colored chart + the ⭐ ranking badge + the dot's breathing
+    room in 30-ticker-tools.js; the boot reset's both lists + the
+    company-identity page tag in 50-grid-system.js — and app.css's
+    own is-neg spark palette + the tk-star + the port card's
+    width-aware font + the menu's deepened active hover on every
+    family)."""
+    assert "00-bootstrap.js?v=207" in _BASE
+    assert "app.css?v=197" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap"):
-        assert f"{name}.js?v=206" in _BASE
+        assert f"{name}.js?v=207" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=196" in base
-    assert "00-bootstrap.js?v=206" in base
+    assert "app.css?v=197" in base
+    assert "00-bootstrap.js?v=207" in base
     # the stale versions never ride a live tag
-    assert "app.css?v=195\"" not in base
-    assert "00-bootstrap.js?v=204\"" not in base
+    assert "app.css?v=196\"" not in base
     assert "00-bootstrap.js?v=205\"" not in base
+    assert "00-bootstrap.js?v=206\"" not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
@@ -92,11 +100,14 @@ def test_the_changed_module_is_explicitly_pinned():
     same bump, the changed one is what the regression must catch
     first). [1.0.0.19] the changed set is the grid/sim/ticker one —
     50-grid-system.js carries the round's headline (the manager's
-    eager catalog + the 1×1 default + the drag's own claim)."""
-    assert "50-grid-system.js?v=206" in _BASE
-    assert "50-grid-system.js?v=205\"" not in _BASE
-    assert "70-carteira-page.js?v=206" in _BASE
-    assert "70-carteira-page.js?v=205\"" not in _BASE
+    eager catalog + the 1×1 default + the drag's own claim).
+    [1.0.0.20] the changed set is the painel one — 30-ticker-tools.js
+    (the day-colored chart + the ⭐ badge) and 50-grid-system.js (the
+    boot reset + the page tag)."""
+    assert "50-grid-system.js?v=207" in _BASE
+    assert "50-grid-system.js?v=206\"" not in _BASE
+    assert "30-ticker-tools.js?v=207" in _BASE
+    assert "30-ticker-tools.js?v=206\"" not in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -537,3 +548,58 @@ class TestTheLiveFirstEvolucao:
                 "                  : 'evolucao'))));") in js
         # the on-screen default the repaint decision reads
         assert "var prevPerf = st.perfTab || 'live';" in js
+
+
+class TestThe10020PainelRound:
+    """[1.0.0.20] the user's own picks — the Painel surfaces' pins:
+    the 📊 ticker card's chart wears the day's color, the 🃏 ranking
+    rows carry the ⭐-carteiras badge and the dot's breathing room,
+    the 💼 resumo reads its width-aware font, and the ☰ menu's active
+    hover deepens on every family."""
+
+    @staticmethod
+    def _js30() -> str:
+        return (REPO / "webui" / "static" / "js" / "modules"
+                / "30-ticker-tools.js").read_text(encoding="utf-8")
+
+    def test_the_ticker_chart_wears_the_days_color(self):
+        js = self._js30()
+        # the negative day rides the spark as the is-neg class
+        assert "function homeSparkHtml(spark, price, isNeg) {" in js
+        assert "(isNeg ? ' is-neg' : '')" in js
+        # the caller reads the variation's own sign
+        assert "v.charAt(0) === '-') +" in js
+        # the CSS palette flip — line + fill, the danger pair
+        assert ".home-tk-spark.is-neg .home-tk-spark-line {" in _CSS
+        assert ".home-tk-spark.is-neg .home-tk-spark-area {" in _CSS
+
+    def test_the_ranking_rows_carry_the_star_and_the_gap(self):
+        js = self._js30()
+        # the ⭐ badge rides the server's starred flag, after the pill
+        assert ("var starHtml = item.starred" in js
+                and 'class="tk-star"' in js)
+        assert "title=\"Nas suas carteiras com ⭐\"" in js
+        assert "tkPillHtml(item.ticker) + starHtml" in js
+        # the dot's breathing room — 6px (the old 4px read as nothing)
+        assert ".ticker-row .tk .live-dot { margin-right: 6px; }" in _CSS
+        assert ".tk-star {" in _CSS
+
+    def test_the_resumo_reads_its_width_aware_font(self):
+        # <=2 columns shrink; >=3 keep the full size
+        assert (".home-port-card.painel-w-small .home-port-val,"
+                in _CSS)
+        assert (".home-port-card.painel-w-medium .home-port-val {"
+                "\n  font-size: 11.5px;\n}" in _CSS)
+        assert (".home-port-card.painel-w-medium .home-port-lbl {"
+                "\n  font-size: 10px;\n}" in _CSS)
+
+    def test_the_menu_active_hover_deepens_everywhere(self):
+        # the drawer mix deepened 86% → 78% ("a bit more than you did")
+        assert ("color-mix(in srgb, var(--color-brand) 78%, #000)"
+                in _CSS)
+        # the same treatment now rides the tab bar + subtab pills
+        assert ("a.tab-btn.active:hover, a.tab-btn.active:focus-visible,"
+                in _CSS)
+        assert (".subtab-nav a.subtab-btn.active:hover," in _CSS)
+        assert ("color-mix(in srgb, var(--color-brand) 12%, transparent)"
+                in _CSS)

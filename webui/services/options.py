@@ -100,7 +100,12 @@ _COLOR_COUNT_PUT_FILL = "rgba(241, 195, 50, 0.22)"
 _COLOR_RATIO_G = "#6AA84F"             # razão > 1 — green column
 _COLOR_RATIO_Y = "#F1C232"             # razão = 1 — yellow column
 _COLOR_RATIO_R = "#CC0000"             # razão < 1 — red column
-_COLOR_DIFF = "#334155"                # diff composto — solid dark line
+_COLOR_DIFF = "#ec4899"                # diff composto — [1.0.0.20]
+                                     # PINK (the user's ask: "line diff
+                                     # (composto) make it pink") — the
+                                     # old #334155 slate sat on the dark
+                                     # themes' own background and drowned
+                                     # beside the PMC lines
 _COLOR_DIFF_ALT = "#64748b"            # diff séries — dashed gray-blue line
 
 # Chain tables: top-N rows by volume (the static dashboard dumps every
@@ -573,13 +578,18 @@ class OptionsService:
                 "labels": labels,
                 "datasets": [
                     {
-                        "label": "Volume Calls", "type": "bar",
+                        # [1.0.0.20] THE VOCABULARY OWNED (deepseek 2's
+                        # P3 — the round's own claim): the legend reads
+                        # plain "Calls"/"Puts" here too, the same pair
+                        # the rest of the Opções vocabulary wears (the
+                        # "Volume" prefix was the last holdout).
+                        "label": "Calls", "type": "bar",
                         "data": [o.get("call_volume", 0) or 0 for o in obs],
                         "backgroundColor": _COLOR_CALL,
                         "yAxisID": "y", "order": 3, "borderWidth": 0,
                     },
                     {
-                        "label": "Volume Puts", "type": "bar",
+                        "label": "Puts", "type": "bar",
                         "data": [o.get("put_volume", 0) or 0 for o in obs],
                         "backgroundColor": _COLOR_PUT,
                         "yAxisID": "y", "order": 2, "borderWidth": 0,
@@ -1089,10 +1099,10 @@ class OptionsService:
                     "data": {
                         "labels": labels,
                         "datasets": [
-                            {"label": "Volume Calls", "data":
+                            {"label": "Calls", "data":
                              [s.get("call_volume", 0) for s in strikes],
                              "backgroundColor": _COLOR_CALL, "borderWidth": 0},
-                            {"label": "Volume Puts", "data":
+                            {"label": "Puts", "data":
                              [s.get("put_volume", 0) for s in strikes],
                              "backgroundColor": _COLOR_PUT, "borderWidth": 0},
                         ],
@@ -1883,7 +1893,13 @@ class OptionsService:
                      "yAxisID": "y1", "order": 1},
                     {"label": "Cotação", "type": "line",
                      "data": [r["close"] for r in rows],
-                     "borderColor": "#334155", "pointRadius": 0,
+                     # [1.0.0.20] THE TERM CHART'S OWN BLUE (the user's
+                     # ask: "i cant see the line with cotação — use same
+                     # color as in Empréstimos × Cotação"): the old
+                     # #334155 slate drowned on the dark themes; the
+                     # emprestimos chart's Cotação blue is the palette
+                     # the eye already knows.
+                     "borderColor": "#4472c4", "pointRadius": 0,
                      "tension": 0.15, "spanGaps": True, "borderWidth": 2.5,
                      "yAxisID": "y1", "order": 0},
                 ]},

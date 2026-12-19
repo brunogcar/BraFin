@@ -239,3 +239,22 @@ class TestTheVerifyOnlyPair:
 
     def test_g2_the_reset_owns_the_path_to_the_default(self):
         assert "setEntries(key, [], null, true, null);" in JS
+
+
+class TestThe10020LifecycleFence:
+    """[1.0.0.20] openai's review on 1.0.0.19 — the two lifecycle
+    edges: the eager catalog could never shed another company's
+    registrations (every company route read the same 'company' tag),
+    and init()'s reset cleared _pageKeys alone. The ticker now rides
+    the page tag (one company's registrations can never answer another
+    company's page — every TAB of the same company keeps the shared
+    tag) and the boot reset owns BOTH lists."""
+
+    def test_the_company_tag_carries_the_ticker(self):
+        assert "return 'company:' + (seg || '');" in JS
+        assert ("if (p.indexOf('/webui/company/') === 0)"
+                " return 'company';") not in JS
+
+    def test_the_boot_reset_owns_both_lists(self):
+        assert "_pageKeys = [];" in JS
+        assert "_views = {};" in JS

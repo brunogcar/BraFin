@@ -680,8 +680,9 @@ _CARTEIRA_VIEW_SLUGS: dict[str, str] = {
     "evolucao-live-mensal": "perf:live:mensal",
     # [v2.2.0.8] the Proventos subtabs (the user's ask: assign URLs
     # to the tabs — Visão geral is the new first tab, the bare
-    # proventos slug's default).
-    "proventos": "proventos",
+    # proventos slug's default). [1.0.0.20] ruff F601 — the bare
+    # slug's own entry rode twice (the dict head above owns it; the
+    # duplicate is retired, same value, dead weight).
     "proventos-visao": "proventos:visao",
     "proventos-eventos": "proventos:eventos",
     "proventos-previsao": "proventos:previsao",

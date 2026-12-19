@@ -1025,7 +1025,16 @@ class SettingsService:
                 return False, f"Máximo {spec['max']}."
             return True, n
         if t == "select":
-            opts = {o["value"] for o in spec.get("options", [])}
+            # [1.0.0.20] THE DISABLED OPTION IS NOT A VALUE (claude 2 +
+            # openai's reviews on 1.0.0.19): the 🎨 Tema separator rides
+            # the options list with `disabled: True` — the renderer
+            # honors it, but the server validator used to accept ANY
+            # option value, so a crafted PUT {"ui.theme": ""} landed
+            # the unselectable separator AS the theme. The validator
+            # now skips the disabled entries the same way the select
+            # does (a value the UI can never pick can never persist).
+            opts = {o["value"] for o in spec.get("options", [])
+                    if not o.get("disabled")}
             if value in opts:
                 return True, value
             return False, "Opção inválida."

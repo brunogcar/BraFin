@@ -137,9 +137,13 @@ The full contracts: [docs/webui/API.md](docs/webui/API.md) ·
   [DETAILS — the data root](docs/DETAILS.md#the-data-root-database).
 - **`.env`** — optional, machine-local, no secrets; every knob in
   [DETAILS — configuration](docs/DETAILS.md#configuration-env).
-- **Tests + lint** — `python -m pytest -q` (1506 passed / 6 skipped
-  on a fresh clone, at 1.0.0.19 — the 6 §16 pins run when the synced
-  DBs exist) and `ruff check .` (the CI twin). The
+- **Tests + lint** — `python -m pytest -q` (1523 passed / 6 skipped
+  on a fresh clone, at 1.0.0.20 — the 6 §16 pins run when the synced
+  DBs exist) and `ruff check .` (the CI twin). [1.0.0.20] the CI
+  workflow runs BOTH gates on every push to main and every PR — the
+  ruff truth gate (`ruff check .` — the rules curated in
+  `ruff.toml`) and the pytest fresh-clone suite (its own job; the
+  commit's check icon answers both). The
   portability and isolation discipline:
   [DETAILS — tests](docs/DETAILS.md#tests--the-discipline-in-full).
 

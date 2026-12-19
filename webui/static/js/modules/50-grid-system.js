@@ -2047,7 +2047,20 @@ var PageGrids = (function() {
   //    whose grids are on the CURRENT page and VISIBLE) ──────────────
   function pageTag() {
     var p = location.pathname;
-    if (p.indexOf('/webui/company/') === 0) return 'company';
+    // [1.0.0.20] THE COMPANY IDENTITY RIDES THE TAG (openai's review
+    // on 1.0.0.19 — the lifecycle edge): every company route read the
+    // SAME 'company' tag, so a swap-style navigation to ANOTHER issuer
+    // (unreachable today — company-to-company is a full page load —
+    // but the fragment machinery owns same-page swaps) would leave the
+    // old issuer's eager registrations eligible for the new issuer's
+    // manager. The ticker rides the tag: one company's registrations
+    // ('company:PETR4') can never answer another company's page —
+    // while every TAB of the SAME company keeps the one shared tag
+    // (the eager across-tabs listing the 1.0.0.19 round owns).
+    if (p.indexOf('/webui/company/') === 0) {
+      var seg = p.slice('/webui/company/'.length).split('/')[0];
+      return 'company:' + (seg || '');
+    }
     var m = p.match(/^\/webui\/([a-z]+)/);
     if (!m) return 'dashboard';
     return m[1] === 'webui' ? 'dashboard' : m[1];
@@ -2463,7 +2476,15 @@ var PageGrids = (function() {
 
   // ── boot ──────────────────────────────────────────────────────────
   function init() {
+    // [1.0.0.20] THE FULL CATALOG RESET (openai's review on 1.0.0.19 —
+    // the lifecycle edge): init() used to clear _pageKeys alone, so a
+    // re-init could never shed the OLD page's _views registrations
+    // (company-to-company navigation today is a full page load that
+    // re-evaluates the module — the edge is unreachable — but the boot
+    // reset now owns BOTH lists: a future swap-style navigation can
+    // never inherit another company's manager catalog).
     _pageKeys = [];
+    _views = {};
     if (_mo) return;
     if (typeof MutationObserver !== 'undefined') {
       _mo = new MutationObserver(function(muts) {

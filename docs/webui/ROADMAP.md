@@ -30,6 +30,29 @@
 > The prune now runs verified: an item only leaves or stays on code
 > evidence.
 >
+> **[1.0.0.20] THE HISTORICAL-BACKFILL PRUNE** (the user's question
+> — "doenst bdi have historical data to fill the tables and
+> specially the db?" — answered in the engine, plus the four 1.0.0.19
+> review fixes): the BDI per-date tables' HISTORICAL BACKFILL shipped
+> as `bdi_history` (catalog.py — 21-pregão targets on the lending
+> family · the market-size trio · the derivatives/after_hours rescue
+> twins) + `sync_engine.py`'s `_bdi_history_backfill` (the business-day
+> walk behind every successful landing, idempotent per date; an
+> exact-date ask never walks — the [1.0.0.9] contract; trades
+> deliberately stays OUT — its per-trade tape alone would be tens of
+> millions of rows, a storage round of its own). The review answers
+> ride the same commit: the mixed after-hours table's COALESCE(TradQty,
+> FinInstrmQty) read + NULL-filled slots (extra.py's [1.0.0.20]
+> sniff), the Opções tab's positions-data OR (company_tabs.py), the
+> disabled theme separator's 400 (settings.py's _coerce), the P/C
+> legends' plain Calls/Puts (options.py), the Investidores KPI's own
+> bilateral name, and the grid manager's company-identity page tag +
+> both-lists boot reset (50-grid-system.js). The lint gates grew
+> their own round too (ruff's F601/F602 + F704/F707; the CI push
+> trigger's `branches: ain]` corruption repaired + the pytest suite
+> joined CI). No OPEN item left on this code — the round's work was
+> the user's fresh list, not this file's picks.
+>
 > **[1.0.0.19] THE VOCABULARY + GRIDS + BDI PRUNE** (the user's
 > list + the four 1.0.0.18 reviews, all verified in code before
 > leaving): (1) **Bank/FII/BDR valuation policies** — webui/services/

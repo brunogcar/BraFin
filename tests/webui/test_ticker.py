@@ -844,3 +844,133 @@ class TestThe10019AfterHoursBdiShape:
             row = tbl[0]["rows"][0]
             flat = " ".join(str(c) for c in row)
             assert "40,73" in flat and "43.900" in flat
+
+
+class TestThe10020AfterHoursMixedShape:
+    """[1.0.0.20] THE MIXED TABLE (three reviews on 1.0.0.19 — claude
+    2 · deepseek 2 · openai): a legacy-shaped after_hours table that a
+    BDI rescue later grew (ensure_schema's ALTER TABLE ADD COLUMN)
+    carries BOTH families in one table — the legacy rows own TradQty,
+    the BDI rows own FinInstrmQty, and the legacy-branch SELECT used
+    to read the BDI days' quantity as NULL over data that WAS there.
+    The qty column now reads COALESCE(TradQty, FinInstrmQty) when both
+    exist, and a column the table never grew selects NULL (never a
+    "no such column" on a minimal legacy shape)."""
+
+    @staticmethod
+    def _legacy_table(b3, with_bdi_cols):
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "after_hours.db"))
+        c.execute(
+            "CREATE TABLE after_hours (RptDt TEXT, TckrSymb TEXT,"
+            " ISIN TEXT, SgmtNm TEXT, Mkt TEXT, LastPric TEXT,"
+            " OscnPctg TEXT, MinPric TEXT, MaxPric TEXT,"
+            " TradAvrgPric TEXT, TradQty TEXT, NtlFinVol TEXT,"
+            " _ingested_at TEXT)")
+        if with_bdi_cols:
+            # the BDI rescue's grown-in columns (ensure_schema's own
+            # ALTER TABLE ADD COLUMN — FinInstrmQty is the one the
+            # BDI rows write their quantity into)
+            c.execute("ALTER TABLE after_hours ADD COLUMN FinInstrmQty TEXT")
+        c.close()
+
+    def test_the_sniff_coalesces_the_qty_on_a_mixed_table(self):
+        from webui.services.extra import _ah_read_columns
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._legacy_table(b3, with_bdi_cols=True)
+            c = sqlite3.connect(str(b3 / "after_hours.db"))
+            cols = _ah_read_columns(c)
+            c.close()
+            assert cols is not None
+            assert "COALESCE(TradQty, FinInstrmQty)" in cols
+            # the full legacy read stays — every slot keeps its place
+            assert cols[0] == "TckrSymb" and cols[1] == "RptDt"
+            assert cols[2] == "LastPric" and cols[7].startswith("COALESCE")
+
+    def test_the_mixed_table_answers_both_families(self):
+        """The end-to-end fence: a legacy row keeps its full OHLC read
+        (its own TradQty) and a BDI row in the SAME table answers its
+        quantity from FinInstrmQty — the COALESCE never lets a BDI
+        day's qty read NULL over data that IS there."""
+        import os
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._legacy_table(b3, with_bdi_cols=True)
+            c = sqlite3.connect(str(b3 / "after_hours.db"))
+            c.execute(
+                "INSERT INTO after_hours (RptDt, TckrSymb, LastPric,"
+                " OscnPctg, MinPric, MaxPric, TradAvrgPric, TradQty,"
+                " NtlFinVol, _ingested_at)"
+                " VALUES ('2026-12-18','PETR4','41.00','0.5','40.8',"
+                "'41.2','40.95','12000','492300','t')")
+            # the BDI day: no OHLC, its qty rides FinInstrmQty
+            c.execute(
+                "INSERT INTO after_hours (RptDt, TckrSymb, TradAvrgPric,"
+                " FinInstrmQty, NtlFinVol, _ingested_at)"
+                " VALUES ('2026-12-17','PETR4','40.50','43900',"
+                "'1777950','t')")
+            c.commit()
+            c.close()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(sub="after_hours:PETR4")
+            finally:
+                del os.environ["WEBUI_DATA_ROOT"]
+            assert out["paper"] == "PETR4"
+            rows = out["rows"]
+            assert len(rows) == 2
+            # the legacy row keeps its full read
+            assert rows[0]["d"] == "2026-12-18"
+            assert rows[0]["last"] == 41.0
+            assert rows[0]["qty"] == 12000.0
+            # the BDI row in the SAME table: qty from FinInstrmQty
+            assert rows[1]["d"] == "2026-12-17"
+            assert rows[1]["last"] is None
+            assert rows[1]["avg"] == 40.5
+            assert rows[1]["qty"] == 43900.0
+            assert rows[1]["vol"] == 1777950.0
+
+    def test_a_minimal_legacy_table_never_throws(self):
+        """[deepseek 2's P3 on 1.0.0.19] A legacy table that carries
+        LastPric but never grew TradAvrgPric/TradQty/NtlFinVol (the
+        columns the fixed legacy SELECT lists) used to make the
+        SELECT throw "no such column" — the sniff now NULL-fills every
+        slot the table doesn't own (the honest "—")."""
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from webui.services.extra import _ah_read_columns, _ah_row
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            c = sqlite3.connect(str(b3 / "after_hours.db"))
+            c.execute(
+                "CREATE TABLE after_hours (RptDt TEXT, TckrSymb TEXT,"
+                " LastPric TEXT, OscnPctg TEXT, MinPric TEXT,"
+                " MaxPric TEXT, _ingested_at TEXT)")
+            c.execute("INSERT INTO after_hours VALUES"
+                      " ('2026-12-18','PETR4','41.00','0.5','40.8',"
+                      "'41.2','t')")
+            c.commit()
+            cols = _ah_read_columns(c)
+            assert cols is not None
+            # the missing slots read NULL — the SELECT never throws
+            r = c.execute("SELECT " + ", ".join(cols) +
+                          " FROM after_hours WHERE TckrSymb = 'PETR4'"
+                          ).fetchone()
+            c.close()
+            row = _ah_row(cols, r)
+            assert row["last"] == 41.0 and row["osc"] == 0.5
+            assert row["avg"] is None and row["qty"] is None
+            assert row["vol"] is None

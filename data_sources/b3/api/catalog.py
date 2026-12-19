@@ -157,6 +157,10 @@ B3_TABLES = {
         # not-regular session's consolidated trades; 8 columns,
         # content-verified live).
         "bdi_table":  "ConsolidatedTradesRVAfter",
+        # [1.0.0.20] the backfill rides the rescue's own ladder (the
+        # BDI rows carry RptDt natively; the mixed-table qty read owns
+        # the COALESCE — extra.py's [1.0.0.20] sniff)
+        "bdi_history": 21,
         "db_file":    "after_hours.db",
         "table":      "after_hours",
         "pk":         None,
@@ -183,6 +187,11 @@ B3_TABLES = {
                                     # the ladder's winning date rides
                                     # the rows (the per-date delete key
                                     # + the one-snapshot reads need it)
+        # [1.0.0.20] THE HISTORICAL BACKFILL on the rescue path too —
+        # the 🧮 Termo page's "Histórico por pregão" reads THIS table
+        # (RptDt-keyed per-date appends), so the backfill fills the
+        # termo history the same way the lending family's fills theirs
+        "bdi_history": 21,
         "db_file":    "derivatives.db",
         "table":      "derivatives",
         "pk":         None,
@@ -215,6 +224,14 @@ B3_TABLES = {
     "lending": {
         "bdi_table":  "BTBLendingOpenPosition",
         "bdi_only":   True,
+        # [1.0.0.20] THE HISTORICAL BACKFILL DEPTH — the portal serves
+        # ANY date's rows, but the daily sync lands ONE day at a time;
+        # a table with fewer distinct RptDt pregões than this target
+        # backfills the missing business days on the next successful
+        # sync (the user's ask: "doesnt bdi have historical data to
+        # fill the tables and specially the db?"). 21 pregões — the
+        # app's own 21-session convention, a real month of history.
+        "bdi_history": 21,
         "db_file":    "lending.db",
         "table":      "lending_open_positions",
         "pk":         None,
@@ -229,6 +246,7 @@ B3_TABLES = {
     "lending_balance": {
         "bdi_table":  "BTBLoanBalance",
         "bdi_only":   True,
+        "bdi_history": 21,
         "db_file":    "lending.db",
         "table":      "loan_balances",
         "pk":         None,
@@ -258,6 +276,7 @@ B3_TABLES = {
         "bdi_table":  "BTBTrade",
         "bdi_only":   True,
         "bdi_inject_rptdt": True,
+        "bdi_history": 21,
         "db_file":    "lending.db",
         "table":      "lending_trades",
         "pk":         None,
@@ -268,6 +287,7 @@ B3_TABLES = {
         "bdi_table":  "Renewals",
         "bdi_only":   True,
         "bdi_inject_rptdt": True,
+        "bdi_history": 21,
         "db_file":    "lending.db",
         "table":      "lending_renewals",
         "pk":         None,
@@ -310,6 +330,7 @@ B3_TABLES = {
         "bdi_table":  "SharesInvesVolum",
         "bdi_only":   True,
         "bdi_inject_rptdt": True,
+        "bdi_history": 21,
         "db_file":    "investor_volume.db",
         "table":      "investor_volume",
         "pk":         None,
@@ -320,6 +341,7 @@ B3_TABLES = {
         "bdi_table":  "DerivativesMtM",
         "bdi_only":   True,
         "bdi_inject_rptdt": True,
+        "bdi_history": 21,
         "db_file":    "derivatives_summary.db",
         "table":      "derivatives_mtm",
         "pk":         None,
@@ -330,6 +352,7 @@ B3_TABLES = {
         "bdi_table":  "DailyAverageDerivatives2",
         "bdi_only":   True,
         "bdi_inject_rptdt": True,
+        "bdi_history": 21,
         "db_file":    "derivatives_summary.db",
         "table":      "derivatives_daily_average",
         "pk":         None,

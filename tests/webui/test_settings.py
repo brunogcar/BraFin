@@ -1005,3 +1005,40 @@ def test_the_theme_select_puts_the_pair_on_top_with_a_separator():
     ids = [o["value"] for o in opts if o["value"]]
     assert len(ids) == len(set(ids))
     assert sum(1 for o in opts if o.get("disabled")) == 1
+
+
+def test_the_disabled_separator_is_never_a_saved_value():
+    """[1.0.0.20] THE VALIDATOR OWNS THE DISABLED OPTION TOO (claude 2's
+    review on 1.0.0.19, P2 — reproduced live: a crafted
+    ``PUT /api/webui/settings {"ui.theme": ""}`` answered 200 and
+    landed the UNSELECTABLE separator as the stored theme). The select
+    renderer honors `disabled`; the server-side _coerce used to accept
+    every option VALUE including the separator's empty one — the
+    validator now skips the disabled entries, so a value the UI can
+    never pick can never persist either."""
+    from webui.services.settings import SettingsService
+    spec = {"type": "select",
+            "options": [{"value": "light", "label": "Claro"},
+                        {"value": "", "label": "--------",
+                         "disabled": True},
+                        {"value": "dark", "label": "Escuro"}]}
+    # a disabled option's value is INVALID even though it rides the list
+    ok, msg = SettingsService._coerce(spec, "")
+    assert not ok
+    assert msg == "Opção inválida."
+    # the real options still validate
+    assert SettingsService._coerce(spec, "light") == (True, "light")
+    assert SettingsService._coerce(spec, "dark") == (True, "dark")
+    # and an unknown value stays rejected as ever
+    assert SettingsService._coerce(spec, "nope")[0] is False
+
+
+def test_the_real_theme_separator_value_is_refused_end_to_end():
+    """[1.0.0.20] THE END-TO-END FENCE — the real ui.theme spec (the
+    registry's own options list with its disabled -------- line) must
+    refuse the separator's empty value through the same _coerce the
+    PUT route rides (the 400 the review asked for)."""
+    from webui.services.settings import _SCHEMA_BY_KEY, SettingsService
+    spec = _SCHEMA_BY_KEY["ui.theme"]
+    ok, msg = SettingsService._coerce(spec, "")
+    assert not ok, "the separator must never validate as a theme"

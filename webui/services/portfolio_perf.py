@@ -417,13 +417,37 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
     from webui.services.portfolio_provents import _events as _prov_events
     out: list[tuple[str, float, str]] = []
     meta = {"events": 0, "no_pay_date": 0, "net_total": 0.0}
-    tickers = sorted({t.get("ticker", "") for t in txs if t.get("ticker")})
+    # [1.0.0.20] THE QUADRATIC TWIN — the walk used to re-scan the
+    # WHOLE tx list per (ticker × account) pair (the 💼 Carteira
+    # (resumo) card's own 2.2s report: ~T×A list comprehensions over
+    # every transaction, plus a ladder rebuild for pairs that never
+    # traded the ticker). ONE pass groups the txs by account and names
+    # the (account, ticker) pairs that actually TOUCH the paper — the
+    # ladder calls and the entitlement walk stay byte-for-byte, only
+    # the never-traded pairs stop paying for nothing.
+    txs_by_acc: dict[str, list[dict]] = {}
+    pairs: set[tuple[str, str]] = set()
+    for t in txs:
+        aid = str(t.get("account_id") or "")
+        txs_by_acc.setdefault(aid, []).append(t)
+        tk0 = str(t.get("ticker") or "").strip().upper()
+        if tk0:
+            pairs.add((aid, tk0))
+            # an INPLIT ARRIVAL makes the TARGET ticker's ladder too
+            # (_ticker_ladder's own rule — the position arrives there)
+            if t.get("type") == "corp" and t.get("action") == "inplit":
+                nt = str(t.get("new_ticker") or "").strip().upper()
+                if nt and nt != tk0:
+                    pairs.add((aid, nt))
+    tickers = sorted({p[1] for p in pairs})
     for tk in tickers:
         ladders: list[tuple[list[dict], list[str], str]] = []
         for acc in accounts:
-            acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
+            acc_txs = txs_by_acc.get(str(acc["id"])) or []
             if not acc_txs:
                 continue
+            if (str(acc["id"]), tk) not in pairs:
+                continue    # never traded here — no ladder to build
             from webui.services.portfolio import portfolio_service as _psvc
             rows = _psvc()._ticker_ladder(acc_txs, tk)
             if rows:

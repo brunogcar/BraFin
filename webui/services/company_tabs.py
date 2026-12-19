@@ -34,8 +34,11 @@ THE CONTRACT (three rules, ONE home):
 THE READS (one per tab/subtab — the same fence the pane's own read owns):
   has_options(t)     → b3/cotahist.db cotahist_derivatives, underlying =
                        the issuer ROOT (PETR4 → PETR — the chain read
-                       the Opções tab's Cadeia/Volume/IV subtabs ride);
-                       no chain → no Opções tab at all;
+                       the Opções tab's Cadeia/Volume/IV subtabs ride)
+                       OR [1.0.0.20] the derivatives.db open-positions
+                       book (SgmtNm EQUITY CALL/PUT, the Posições/
+                       Evolução read); no chain AND no positions → no
+                       Opções tab at all;
   has_emprestimos(t) → b3/lending.db lending_open_positions, the page's
                        OWN ticker (the 🤝 tab's own fence — a sibling
                        class PETR3 is PETR3's page's data);
@@ -167,16 +170,41 @@ def _one(db: str, sql: str, params: tuple) -> bool | None:
 # ── the main-tab probes ─────────────────────────────────────────────────────
 
 def has_options(ticker: str) -> bool:
-    """The Opções tab — the cotahist derivatives CHAIN for the issuer's
-    root (the Cadeia/Volume/Vol. Implícita read). No chain → the whole
-    tab hides (every one of its subtabs reads the same source); a
-    missing cotahist.db stays fail-open."""
+    """The Opções tab — [1.0.0.20] the OR of the tab's TWO data
+    sources (openai's review on 1.0.0.19, P2): the cotahist
+    derivatives CHAIN for the issuer's root (the Cadeia/Volume/Vol.
+    Implícita read) OR the derivatives.db open-positions book (the
+    Posições/Evolução read — a different source the tab also owns).
+    The old chain-only gate hid the whole tab — Posições and Evolução
+    included — for a company whose open-interest book was synced but
+    whose chain never landed (the positions pane stayed deep-linkable
+    but the nav never offered it).
+
+    THE COMPOSITE'S OWN FAILO-OPEN REFINEMENT: an UNKNOWN chain db
+    keeps the tab exactly as ever (the primary source is unreadable —
+    never a hide); but when a READABLE chain answers a real-empty, the
+    positions book's own UNKNOWN does not resurrect the tab (the
+    primary's verdict wins; the deep link stays live and the 5-minute
+    memo re-answers after a sync) — only REAL positions data does.
+    """
     tk = (ticker or "").strip().upper()
     root = _root_of(tk)
-    hit = _one_cotahist(
+    chain = _one_cotahist(
         "SELECT 1 FROM cotahist_derivatives WHERE underlying = ? LIMIT 1",
         (root,))
-    return True if hit is None else hit
+    if chain is None or chain:
+        # unknown chain db (fail-open) or a real chain → the tab lives
+        return True
+    # the chain is a real-empty: the positions book gets its own vote
+    # (SgmtNm EQUITY CALL/PUT, the issuer root's own series — GLOB
+    # ROOT[0-9]* keeps the ownership fence: PETRAB1 never rides PETR4)
+    pos = _one(
+        "derivatives",
+        "SELECT 1 FROM derivatives WHERE SgmtNm IN"
+        " ('EQUITY CALL','EQUITY PUT')"
+        " AND TckrSymb GLOB ? LIMIT 1",
+        (root + "[0-9]*",))
+    return bool(pos)
 
 
 def has_emprestimos(ticker: str) -> bool:

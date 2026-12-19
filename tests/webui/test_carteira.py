@@ -4145,3 +4145,128 @@ class TestV2223InsidersHonestContract:
         assert "Nenhum cluster" in out["empty"], (
             "the engine's own no-data answer is the honest empty — "
             "never a failure")
+
+
+class TestThe10020DividendCashflowsWalk:
+    """[1.0.0.20] THE QUADRATIC TWIN — the 💼 Carteira (resumo) card's
+    own 2.2s report traced to _dividend_cashflows: the walk re-scanned
+    the WHOLE tx list per (ticker × account) pair (T×A comprehensions
+    over every transaction, plus a full ladder rebuild for pairs that
+    never traded the ticker). ONE pass groups the txs by account and
+    names the real (account, ticker) pairs — the ladder calls and the
+    entitlement walk stay byte-for-byte (the numbers must not move),
+    only the never-traded pairs stop paying for nothing."""
+
+    def _book(self, tmp_path, n_tickers=12, n_accounts=4,
+              txs_per_ticker=15):
+        """A synthetic heavy book: N tickers × A accounts, every ticker
+        traded in ONE account (the real-world shape — a name lives in
+        one or two accounts), a handful of buys each."""
+        import json
+        root = tmp_path
+        root.mkdir(parents=True, exist_ok=True)
+        users, accounts, txs = [], [], []
+        for u in range(2):
+            uid = f"u{u}"
+            users.append({"id": uid, "name": f"User {u}"})
+        for a in range(n_accounts):
+            aid = f"a{a}"
+            accounts.append({"id": aid, "name": f"Acc {a}",
+                             "user_id": f"u{a % 2}", "watch": False})
+        for t in range(n_tickers):
+            tk = f"T{t:04d}"
+            aid = f"a{t % n_accounts}"
+            for k in range(txs_per_ticker):
+                txs.append({
+                    "id": f"tx{t}-{k}", "account_id": aid,
+                    "date": f"2024-01-{k + 1:02d}", "type": "buy",
+                    "ticker": tk, "quantity": 10, "price": 20.0,
+                    "fees": 0.0,
+                })
+        (root / "webui_portfolio.json").write_text(json.dumps({
+            "users": users, "accounts": accounts, "txs": txs,
+            "watchlist": [], "tickers": {},
+        }, ensure_ascii=False), encoding="utf-8")
+        return root
+
+    def test_the_numbers_do_not_move(self, tmp_path, monkeypatch):
+        """Equivalence first: the grouped walk answers the SAME
+        cashflows the old per-pair comprehension walk did (a dividend
+        event credited to the account that held the paper at the
+        ex-date, JCP net of the 15% IRRF)."""
+        self._book(tmp_path)
+        import os
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                            raising=False)
+        monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+        os.environ["CVM_SKIP_SYNC"] = "1"
+        from webui.services import portfolio as pfmod
+        monkeypatch.setattr(pfmod, "_quotes_for",
+                            lambda tickers: {"status": "ok",
+                                             "symbols": []})
+        monkeypatch.setattr(pfmod.PortfolioService,
+                            "_maybe_backfill_meta", lambda self: None)
+        svc = pfmod.PortfolioService()
+        from webui.services.portfolio_perf import _dividend_cashflows
+        snap = svc._snapshot()
+        accounts = snap["accounts"]
+        # a dividend for ONE traded ticker — 100 shares held → R$ 100
+        # gross credited on the pay date
+        tk = "T0003"
+        events = [{
+            "ex_date": "2024-06-01", "pay_date": "2024-06-10",
+            "rate": 1.0, "type": "dividendo", "jcp_gross": False,
+        }]
+        import webui.services.portfolio_provents as pp
+        monkeypatch.setattr(pp, "_events",
+                            lambda ticker, offline=False:
+                            events if ticker == tk else [], raising=True)
+        out, meta = _dividend_cashflows(
+            accounts, snap["txs"], "2024-12-31", offline=True)
+        # 150 shares of T0003 across the buys (15 × 10) → R$ 150
+        assert len(out) == 1
+        assert out[0][0] == "2024-06-10"
+        assert abs(out[0][1] - 150.0) < 1e-9
+        assert out[0][2] == "a3"        # the account that traded T0003
+
+    def test_the_walk_stays_flat_in_pairs(self, tmp_path, monkeypatch):
+        """The performance contract: the ladder is built ONLY for the
+        (account, ticker) pairs that actually traded — never for the
+        T×A cross product (the old walk built A ladders per ticker,
+        the new one builds the 1-2 that own rows)."""
+        self._book(tmp_path)
+        import os
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                            raising=False)
+        monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+        os.environ["CVM_SKIP_SYNC"] = "1"
+        from webui.services import portfolio as pfmod
+        monkeypatch.setattr(pfmod, "_quotes_for",
+                            lambda tickers: {"status": "ok",
+                                             "symbols": []})
+        monkeypatch.setattr(pfmod.PortfolioService,
+                            "_maybe_backfill_meta", lambda self: None)
+        import webui.services.portfolio_provents as pp
+        monkeypatch.setattr(pp, "_events",
+                            lambda ticker, offline=False: [],
+                            raising=True)
+        svc = pfmod.PortfolioService()
+        from webui.services.portfolio_perf import _dividend_cashflows
+        snap = svc._snapshot()
+        calls: list[tuple[str, str]] = []
+
+        def _counting_ladder(txs, ticker):
+            calls.append((str(txs[0].get("account_id") if txs else ""),
+                          str(ticker)))
+            return []
+
+        monkeypatch.setattr(type(svc), "_ticker_ladder",
+                            staticmethod(_counting_ladder), raising=True)
+        out, _ = _dividend_cashflows(
+            snap["accounts"], snap["txs"], "2024-12-31", offline=True)
+        # 12 tickers × 4 accounts would be 48 calls; every ticker
+        # lives in ONE account → exactly 12 (the real pairs only)
+        assert len(calls) == 12
+        assert out == []

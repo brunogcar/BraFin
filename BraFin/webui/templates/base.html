@@ -1,0 +1,1938 @@
+{# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
+
+[1.0.0.19] the JS family bump ?v=207 + app.css ?v=196: THE GRID ROUND +
+THE SIM TWIN — (a) 50-grid-system.js: the company pages' 1×1 widget
+default, the manager's EAGER catalog registration (the 🧩 lists every
+view's cards, mounted or not), the drag's own-claim fix (left moves),
+the manager's ONE-LINE card rows and the transactional reset (parked
+saves ride the restore + ownership generations); (b) 40-sim-widgets.js +
+70-carteira-page.js: the covering-buy legs ("fechou X de Y · abriu
+W"), the price-provenance badges (ao vivo · último fechamento ·
+informado) and the panel's deferred stale note; (c) 30-ticker-tools.js:
+the 🌙 After Hours per-paper reading + the Contratos (qtd) vocabulary;
+(d) 20-company-charts.js: the select's separator entry + the mercado
+day picker — and app.css's own manager one-line rows + the menu hover
+(no underline; the active tab's hover a bit darker, every theme).
+
+[1.0.0.18] the JS family bump ?v=205 + app.css ?v=195: THE FOUR-SURFACE
+ROUND — (a) 10-flight-charts.js: the cold-build PROGRESSIVE ANSWER (a
+staged row paints the sections that landed while the 3s poll keeps
+going); (b) 40-sim-widgets.js: the auto-price cadence's FAILED-tick
+staleness marker (the what-if says when it couldn't — and retries);
+(c) 20-company-charts.js: the macro side-by-side tables' MOBILE TABBED
+view (the tabs' own delegated switch); (d) 70-carteira-page.js: the
+📌 Posições' CUSTO COBERTO column (the dividend-payback read + the
+years-to-payback tooltip). app.css ?v=194 → 195: the side-by-side tabs'
+own rules (the mobile tab bar + the display:contents cells) + the three
+new themes' color-scheme rows.
+
+[1.0.0.17] the JS family bump ?v=204 (70-carteira-page.js): THE
+LIVE-FIRST EVOLUÇÃO — the 🔴 LIVE pill opens the 💼 Carteira > 📈
+Evolução subtab bar (the default selection arms 'live', the bare
+evolucao URL lands on the LIVE family, and the Curva gains its own
+explicit evolucao-curva deep link) + the LIVE granularity bar flips
+to Diário - Mensal - Anual (the live pregão opens the bar, the year
+read closes it). CSS unchanged this round — app.css stays ?v=194.
+
+[1.0.0.13] THE CACHE-BUST REPAIR — app.css ?v=193 → 194 and the JS
+family ?v=201 → 202. THE HONEST DISCLOSURE (z.ai's 1.0.0.12 P2-2):
+the 1.0.0.12 round changed app.css (the sync page's .sync-header box
++ the #sync-page-subsecs air) but never bumped the pin — every
+visitor's browser kept serving the cached v193 and the round's
+spacing never rendered (the user's own second ask for the same space
+was the symptom; the ALWAYS rule exists because of the v2.1.11
+incident). This round's pins:
+  - ?v=194 (app.css): the missed 1.0.0.12 rules finally refetch —
+    the sync tabs' own air (space-5, both tabs: the Sincronizar
+    tudo/Forçar buttons and the Diagnóstico do Sistema panel) + the
+    sync-ev-sync-partial amber (the partial verdict's own color);
+  - ?v=203 (the JS family, 40-sim-widgets.js): the PAINEL LIVE
+    CADENCE — the ⭐ cards' day-gain strip + ticker rows and the 💼
+    resumo body repaint on a 30s beat while visible, the 🧪 Simular
+    widget title drops its "(what-if)" tail, and the 🔧 box's own
+    blurb follows ([1.0.0.14]).
+  - ?v=202 (the JS family, 20-company-charts.js): appendSyncLog's
+    sync.partial label + its seat at the table-refresh condition
+    (a partial run refreshes the freshness table like a completed
+    one).
+
+[1.0.0.10] the JS family bump ?v=201: 00-bootstrap.js + 20-company-
+charts.js (the 🤝 Empréstimos payload's new Total-row chart shape) +
+30-ticker-tools.js (the 🎛️ Opções + 🤝 Empréstimos panes on
+/webui/ticker/extra) + 80-settings-boot.js (the 📊 KPIs tickers
+2×2,5 default) — CSS unchanged this round; app.css stays ?v=193.
+([1.0.0.9] had bumped the family to v=199 — the Empréstimos tab's
+boot row, the pane's own loader, and the first-run marker's
+per-install key.)
+
+[1.0.0.6] the JS family bump ?v=197: 80-settings-boot.js — the 📊
+Indicadores macro widget's 3×3 default at the ⚙️ box (widthFor/
+heightFor — the minimal first run's ONE alert widget seeds large · 3
+row units; the rest of the catalog rides the payload, one click
+away). CSS unchanged this round — app.css stays ?v=192.
+[1.0.0.4] the JS family bump ?v=196: 50-grid-system.js +
+80-settings-boot.js — THE TEN-LINE WIDGET (the user's ask: the 🔧
+Gerenciar Painel height select tops at 10 lines now, was 9): the
+select's own option loop (1,0 a 10,0 in 0,5 steps), the grid's
+height clamp, the resize-grip math and the settings page's own height
+select all answer the same 1–10 — the server's read boundary
+(home.py _height_units) and the layout parse (settings.py) ride the
+same range bump. (CSS unchanged this round — app.css stays ?v=192.)
+[1.0.0.2] the JS family bump ?v=195: 70-carteira-page.js — the caixa
+edit prefill KEEPS ITS TYPE (the display 'aporte'/'retirada' vocabulary
+translated back to the select's own 'deposit'/'withdraw' — the old
+assignment landed on no option and the first save answered 400) + the
+Lucro $ column reads its sign (green positive / red negative, the Lucro
+% sibling's own vocabulary) + the field-error msg line.
+[1.0.0.0] THE CUT (BraFin nasce — the agent repo's WebUI, spun off to
+its own repo; the round ALSO carries the v2.2.2.6-reviews' fixes):
+  - ?v=194/?v=191 (JS modules/app.css): 💰/📅 — the Data ex/Data pag
+    cells read AMBER-HIGHLIGHTED when the date IS today (the Brasília
+    day — the user's ask) + the DPA chip's tooltip carries the full
+    value; the non-tabbed DPA chip rides the compact twin (a wide
+    "R$ 1,2345" never overflows the 72px track) + the pill clamps to
+    its track (a 7-char ticker ellipsizes, never clipped); the
+    ≤374px NARROW-CARD BUDGET (the five columns fit a 320px card —
+    the row never overflows the card that used to clip it); 🏢/🕵️ —
+    the JS cluster renderers carry the negative-volume inversion (a
+    NEGATIVE compra reads red / venda reads green — one vocabulary
+    with the server-side tables); the VLMO bound is a PARAMETER now
+    (ZoneInfo America/Sao_Paulo — the tz database owns the policy).
+
+[v2.2.2.6] THE FIT/CENTER + BRASÍLIA-BOUND ROUND (the user's four asks
++ the two v2.2.2.5 reviews' real findings):
+  - ?v=192/?v=190 (JS modules/app.css): 💰/📅 — the DPA header + chip
+    read CENTERED, the Data ex/Data pag data at 10.5px, the ex track
+    66→58px, the tail owns a 44px MINIMUM ("Data pag." never vanishes)
+    + every header label carries its own full-text title; 🏢 — the Reg.
+    data + label CENTERED, the Semana data at 10.5px (the fit ask),
+    the compact pill on EVERY alert row (a 6-char ticker never clips);
+    🕵️ the carteira table's Registros th rides th-pill (the label sat
+    adrift in the 291px auto column) + the deep-linked /insiders view
+    boots its own loader (the empty-pane boot bug); the Mensal/por-
+    cargo/movimentações NEGATIVE volumes invert the side colors (vol
+    comprado negativo → RED, vol vendido negativo → GREEN — the zero
+    rule stays); the VLMO future bound reads the BRASÍLIA day
+    (date('now','-3 hours') — both directions fixed) + the anti-join
+    rides the same date universe (a future superseding version
+    suppresses nothing); the digest's partial-only cluster group rides
+    (a fully-unavailable walk discloses, never silently skips); the
+    DDM merge's com bridge never collapses two DISTINCT same-com DDM
+    declarations (differing ex or differing pay survives); js_bundle
+    pins the 543-name count + the async function form.
+
+[v2.2.2.5] THE ALIGNMENT-TRUE + REVIEW-WAVE ROUND (the user's asks +
+the five external reviews' real findings, all in the code first):
+  - ?v=191/?v=189 (JS modules/app.css): THE TRUE COLUMN ALIGNMENT —
+    the cols headers AND the rows ride the SAME FIXED-px tracks (the
+    auto tracks sized every row by its own content: every row's
+    columns sat at a different x — 52·56·34·52 + 1fr cluster ·
+    52·44·72·66 + 1fr has-ex), the cells ellipsize into their own
+    tracks, the tabbed space-between splay is dead; 🏢 "Registros" →
+    "Reg." + the Semana cell carries the YEAR back (dd/mm/aa);
+    📅/💰 due_fb — the com/ex fallback under "Data pag." reads muted
+    + tooltip; 🕵️ the carteira cluster table's Volume th rides th-num
+    (a left th over a right td was the skew); the zero volumes wear
+    NO font color (the numeric vol rides every insider payload);
+    🧪 Resultado = Σ VENDAS − Σ COMPRAS (the direction flip), hidden
+    when the sim doesn't carry BOTH sides; the 🌐 delete guards its
+    GET (a failed read can never wipe the rules) + drops ONE
+    occurrence (identical twins survive); the digest's upcoming group
+    sorts the unresolved ex AFTER the resolved ones, the 🏢 group
+    names the SIDE (n compras/vendas) + discloses partial VLMO reads;
+    the DDM merge keeps record_date-only rows (event_date falls back
+    to the com) + dedupes on the com anchors; the VLMO reads gain the
+    FUTURE bound (date('now')) + the company clusters ride the
+    date-bounded windowed twins (the 400-row cap residue); the CNPJ
+    normalization rides ONE builder (cnpj_norm_sql — index + WHERE
+    from the same home).
+
+[v2.2.2.4] THE DATE-SEMANTICS + ALIGNMENT + USER-UI WAVE ROUND (the
+review of v2.2.2.3 + the user's fix1 asks — one commit, no fix naming):
+  - ?v=191/?v=188 (JS modules/app.css): F1/F2 — the 📅/💰 Data ex
+    column reads the TRUE data-ex (data_ex — B3 session-resolved via
+    the engine's ONE _resolve_data_ex · the DDM's own ex_date · "—"
+    when unresolved), never the com anchor the ex_date alias carried;
+    the DDM record_date substitute is gone (record_date = the com);
+    F5 — the reverse=True tie-breaker flips die (two-pass stable
+    sorts); F7/F8 — the cols headers wear the rows' own tracks
+    (home-alert-cols-cluster / -ex, the renderer picks by shape); U1 —
+    the carteira cluster table rides the 🏢 card's column vocabulary;
+    U2/U3 — the proventos-mix 🍩 pair rides ONE builder + ONE palette;
+    U4 — the fired ⚠️ alert rows click into the ticker's own page.
+    THE USER'S fix1 WAVE: the headers TRULY over the columns (the
+    space-between splay is dead · 1fr tails); 🏢 fits a 2-column
+    placement (Volume Total → Volume · dd/mm week · 11px vol ·
+    verde-compra/vermelho-venda); 📅/💰 DATA PAG. (data sozinha) with
+    💰 ordered por data ex (mais recente primeiro); ⚠️/🌐 cabeça →
+    ⚙️ + 🚫 per entry (the DELETE by id · the rule filtered out of
+    painel.market_alerts); the 🕰️ digest + 🏢 clusters · 💰 últimos
+    (dia pagamento) · 📅 próximos (dia data ex); the insiders'
+    Volume Mensal vendido NEGATIVO + linha ACUMULADA + the volume
+    columns' green/red fonts (Movimentações · Mensal · Por Cargo ·
+    the carteira 🕵️ table); the closure audit RETIRED (the script +
+    the manifest deleted at the user's ask).
+
+[v2.2.2.3] THE REVIEW-FIX + COLUMN-SPLIT + NEWEST-FIRST ROUND (openai on
+v2.2.2.2 — F1–F8, the user's cluster/proventos asks):
+  - ?v=189/?v=186 (JS modules/app.css — the v2.2.2.3 round: openai F1+F2
+    — the closure audit walks the RECURSIVE closure now (relative imports,
+    computed dynamic-import callsites); F3 — the VLMO index ladder; F4 —
+    the cluster cards' honest not-synced/partial disclosure; F5 — the
+    insiders' Brasília clock; F6 — js_bundle.py pins the nine; F7 — the
+    identity name line's min-height; F8 — --standalone --sync; U1/U2/U3
+    — every cluster surface reads NEWEST-FIRST (company · carteira ·
+    painel); U3b — the 🏢 Registro de cluster's SPLIT COLUMNS (Registros
+    · Semana · Volume Total) + the cols header row; U4/U5 — the 📅/💰
+    proventos cards' DATA EX column (the 📅 card sorted por data ex).
+
+[v2.2.2.0] THE REVIEW-FIX + SPINOFF-READINESS ROUND (openai+deepseek on
+v2.2.1.18 — the three real findings of the .18 review, the user's UI
+asks and the spin-off groundwork):
+  - ?v=185/?v=184 (app.js/app.css — the v2.2.2.0 round: deepseek
+    BLOCKER — the split-chain negative-TTL gate shipped INVERTED
+    (the miss re-hit the DB every call inside the window, then served
+    the cached empty chain FOREVER once it expired — the process-
+    lifetime poison, delayed by 60s; the gate now holds the miss
+    inside the window and retries after); openai M1 — the ⭐-only
+    selector's validity check runs on the MATCHING account only (the
+    old check reset a valid starred selection to 'all' whenever any
+    unrelated unstarred sibling followed it — the "it doesn't keep
+    the carteira selected" report) and U2 — the resumo's select
+    carries NO "Todas as contas" option at all (anything invalid
+    lands on the FIRST ⭐ account; zero ⭐ hides the select); openai
+    M2 — a successful live-quote fallback RETIRES its negative stamp
+    (the stale 120s negative never again reports a working key as
+    missing for the 60s gap); the KPI category rides the backend
+    catalog payload (the 🧩 "Outros" bucket is GONE); the evolution
+    charts' VOLUMES are stepped areas (block-trading/after-hours/Σ);
+    the stock-future page gains per-ticker stepped volume areas (a
+    lighter shade of each line's own color), MONTH labels on the
+    price lines ("ago/26 — PETR4Q26") and a Mês column after
+    Vencimento; the after-hours chart gains the dashed PREÇO MÉDIO
+    line; the identity card stacks icon|ticker+name (the icon no
+    longer breaks the row); the BraFin wordmark reads the user's
+    two-tone pair (Bra #008d7c · Fin #f13839); the idle search line
+    is gone (:empty) and the topbar's vertical padding is a notch
+    tighter).
+
+[v2.2.1.18] THE UNION-ISOLATION + FINANCIAL-PARSE + BRASILIA-BOUND +
+CACHE-DEDUPE + MACRO-EXTENSION ROUND (openai+deepseek on v2.2.1.17
+— the five findings, the user's KPI/macro asks and the company icon):
+  - ?v=184/?v=183 (app.js/app.css — the v2.2.1.18 round: deepseek
+    HIGH 2 — a failed split-chain read no longer POISONS the cache for
+    the process (60s negative TTL; a successful chain re-reads after
+    10min so a NEW split announcement reaches a running process);
+    deepseek LOW 6 / openai LOW 4 — the split bound's default "today"
+    is the BRASÍLIA date (a UTC host never flips the rate before the
+    effective date has begun in Brazil); openai MED 1 — the directory
+    batch's union pass ISOLATES per account (one account's replay
+    failure never erases the healthy accounts' shared baseline);
+    openai MED 2 — the radar's DFP metric parse is finite-gated and
+    per-ticker-degrading ("N/A"/NaN never kills the card);
+    openai LOW 3 — the batch cache invalidation is DEDUPED by the
+    resolved (engine, CNPJ); THE USER'S KPIs macro round — the five
+    FX majors (EUR/USD CAD/USD GBP/USD JPY/USD CNY/USD), ADA/SOL and
+    minério/soja/milho/café/celulose ride the live chain + the 🌎🪙🛢️
+    manage families; the 💼 resumo's select is ⭐-only (the user's
+    ask); the stock-future's three market tables sit SIDE BY SIDE; the
+    block-trading table is the CURRENT ticker's own lots only; the
+    identity card carries the icones-b3 company ICON).
+
+[v2.2.1.16] THE REVIEW-FIX ROUND (openai+deepseek on v2.2.1.15 — the
+BASELINE-UNIVERSE + FUTURE-WINDOW + GRID-COMMIT-RACE fixes) — the
+version log:
+  - ?v=181/?v=180 (app.js/app.css — the v2.2.1.16 round: openai 1 —
+    the resumo baseline read joins the QUOTABLE universe (bdi_code IN
+    the share-like set) with a deterministic same-day tie-break (the
+    most-traded print wins); deepseek 2 + openai 8 — recent_sessions
+    rides the same scope and its close() never raises; openai 2 +
+    deepseek 1 — the performance window reads SETTLED dates only (a
+    future-only book answers the not-yet-started empty) and the caixa
+    ledger's audit trail is settled-only (the curve still extends,
+    balance_at's bisect owns every read); openai 3 — the KPI grid
+    writeback packs against the INITIATING grid's LIVE width (never a
+    hidden pane's count, never a stale rAF-cached one); openai 4 — the
+    pre-load mutations ride the writeback and save; openai 5 — the
+    macro composite's one-time fit marker PERSISTS (opts.fit through
+    the settings vocabulary + the home payload — a user-resized
+    composite is never re-grown); openai 6 — ONE cleanPainelLayout()
+    owns every layout PUT (the ✕ hide path strips the _mc children
+    now); openai 7 — the Extra badge's composite key is injective
+    (tag+escape, every vocabulary).
+
+[v2.2.1.14] THE REVIEW-FIX + USER-LOGO + ALERT-ROW-GRID ROUND — the
+version log:
+  - ?v=178/?v=177 (app.js/app.css — the v2.2.1.14 round: openai's
+    review on v2.2.1.13 — the widgets' boot NORMALIZES the persisted
+    scope against the fresh payload's offered set BEFORE the
+    persisted-scope fetch (openai 1 — a lost ⭐ / a deleted account
+    never fetches phantom numbers under the "Todas as contas"
+    label); the ⚠️/🌐 alert rows' FLAGLESS grids (the user's report:
+    "last updated messed a bit with its CSS after removing icons, its
+    columns are messed, data displays in a odd way" — the 22px dead
+    flag column the removed icon span owned left with it); and the
+    USER'S OWN BraFin logo — webui/static/img/brafin-logo.png now
+    carries the user's uploaded mark BIT FOR BIT (the user's report:
+    "still see the one you created… not the logo i provided"),
+    object-fit: contain, no generated ring).
+
+[v2.2.1.13] THE SIGNED-BASIS + HONEST-WIDGETS ROUND — the version
+log: the 💼 resumo's user's grid order + the signed-basis
+Resultado (total) + the cash completeness flag (openai 1/2/3); the
+widgets' ⭐-only scope select + the ONE scoped read with its honest
+error state (openai 4/6); the alert rows' per-entry icons retired;
+the alert manager's value-keyed 🗑️ (openai 9); the after-hours
+session key normalized [:10] at the source (openai 5); the counts
+scan pushed into SQLite with the shared bucket vocabulary (deepseek
+2/3/4/9); the prov-size read-time height migration retired; the
+image logo slot (v2.2.1.13's generated mark — replaced by the user's
+own this round).
+
+[v2.2.1.3] THE WATCH-ON-CARTEIRA + SIM-FIX + TERMO/AFTER-HOURS +
+INDICATOR-GROUPS ROUND — the version log:
+  - ?v=164/?v=167 (app.js/app.css — the v2.2.1.3 round: the 🔎
+    Tickers Observados table below the Carteira's grids (the same ⭐
+    surface the Painel owns — one surface-agnostic builder/wiring
+    pair), the ⚙️ Observados & Cadastro organized as sub-tabs with
+    the NEW 🧱 Colunas da tabela manager (the same
+    home.watch_columns list), the 🧪 widget's saved-data display fix
+    (the double-prefix bug — 'account:account:{id}' never matched a
+    scope), the 🚫 delete-op icon, the "Resultado" totals label, the
+    +20% panel width (648→778px), the 🧮 Termo (derivatives.db —
+    EQUITY FORWARD) and 🌙 After Hours (after_hours.db) Extra
+    subtabs, and the Financeiro's interactive indicator-trend groups
+    (📈 Rentabilidade · 💰 Margens · ⚖️ Alavancagem)).
+
+[v2.2.1.2] THE EXTRA-COMPACT + SIM-FLOW + Z-DECEMBER + REVIEW-8 ROUND
+— the version log:
+  - ?v=163/?v=166 (app.js/app.css — the v2.2.1.2 round: the Carteira
+    simulator's totals strip reads Compras − Vendas (the user's ask:
+    "instead of Σ Δ Lucro realizado i want the difference between
+    compras e vendas") and the Δ left the table header ("remove Δ
+    from Δ Lucro realizado" — the horizontal scrollbar's own width);
+    the Painel widget loads EVERY saved scope (the user:{id} slots the
+    Carteira saves under — "i still cant load from widged the saved
+    ⭐") and its selector offers only ⭐ accounts + the scopes with
+    saved ops ("i see another user, that i have not ⭐ any wallet");
+    the Tickers Extra tables gain the with-quote filter + the
+    sortable headers + the Início/Fim split + the MAIN-ticker links
+    (ABEVOQ26 → ABEV3) + the calm Ticker/ISIN palette (the issuer-root
+    family hue; the ISIN paints only on a known type code).
+
+[v2.2.1.1] THE EXTRA-REAL-DATA + SIM-PER-ACCOUNT-STORE ROUND — the
+version log:
+  - ?v=162/?v=165 (app.js/app.css — the v2.2.1.1 round: the Extra
+    tables' REAL-DATA PASS — the doubled/tripled catalog rows deduped
+    at the source (the instruments full-snapshot sync repair) AND at
+    the read (GROUP BY TckrSymb), the probed columns (ISIN · Asst ·
+    TradgStartDt · TradgEndDt — the user's "important columns"), the
+    ativo-objeto with the Asst fallback (the futures carry their
+    underlying there), the Empresa fallback (the futures' empty
+    CrpnNm borrows the issuer's own share-row name), the trades.db
+    daily market read (Último with the price-range palette · Osc. %
+    · Vol. R$), the vocabulary color pills (Segmento · Mercado ·
+    ISIN), the th-num/val-val alignment (the headers sat left over
+    right-aligned data — the exact diagonal the v1.6 rule prevents),
+    the root-boundary fence (PETRAB1 never rides PETR4's page), the
+    fail-open Extra capability (a missing/locked DB keeps the tab),
+    the 100× exercise-price fix, the rights history's Classe column
+    + dedup, the goal bar's yellow-at-50% milestone, and the 🧪
+    SIM STORE: the operations AND the calculations save PER ACCOUNT
+    (rows + the whole result payload, kept until cleared), the
+    Painel's widget becomes the READ-ONLY display of what the
+    Carteira saved (with the 🔄 re-executar + the live follow), and
+    the results table's compact Op. icon column (✅/❌ + tooltip,
+    header "Op.") + the Preço color scheme).
+
+[v2.2.1.0] THE COMPANY-PAGES-ROUND-1 + EXTRA-TICKER-FAMILY + SIM-PER-
+ACCOUNT + REVIEW-6 ROUND — the version log:
+  - ?v=161/?v=164 (app.js/app.css — the v2.2.1.0 round: the company
+    page's EXTRA tab (stock future / receipts / rights / warrants /
+    block trading — the SctyCtgyNm non-common buckets + the
+    'Equity Block Trading Lot' SgmtNm case, five lazy subtabs over
+    the generic /sections/extra:* dispatcher), THE HONEST-VISIBILITY
+    RULE (Proventos/Opções/Extra hide only when there is no data —
+    the cheap capability probes; the deep links stay live), the
+    🏷️ Ticker's EXTRA family (one sub-pill per bucket, the live
+    count badges), the 🎯 meta bars' GRADIENT JOURNEY (red → yellow
+    → green, continuous interpolation), the 🍩 legends' values
+    retired (the ring's own tooltip owns the read), the 🧪 Simular
+    widget's ⭐ PER-ACCOUNT SELECT (the saved rows repeat against
+    the selected account; scope + rows persist until cleared), the
+    compact sim pass (2×2 KPI grid — no scrollbar on the panel
+    section, fits a 2-col painel card), and the review fixes: the
+    option strikes read the FILE's own column (mistral B6-F1 — 90%+
+    of series were digit-decoded wrong + the one-time migration),
+    the SGS malformed-empty partial precedence (openai P1), the
+    sector peer isolation (openai P2), the F1/F2 cadence re-arms
+    (mistral) + the queued-tick fence capture (openai P2)).
+
+[v2.2.0.13] THE SIM-DEEPEN + GOAL-TONES + SIM-WIDGET + REVIEW-5 ROUND —
+the version log:
+  - ?v=160/?v=163 (app.js/app.css — the v2.2.0.13 round: the 🧪
+    simulator's ativo selection SURVIVES the re-render (➕/simular
+    never resets it), Δ Lucro realizado without the "+" (red when
+    negative) + the Σ Δ Lucro realizado and buys/sells totals + the
+    per-KPI difference line, the auto-priced read FOLLOWS THE MARKET
+    (a silent 30s re-run while the sim section is open), the ❌ to
+    the RIGHT of the row, the 🧪 Simular CARD in the Painel's ⚠️
+    Avisos family (localStorage rows, scope all), the 🎯 meta bars'
+    red/yellow/green thirds, the header→🕰️ digest breather, the
+    alerts' message in their OWN section (openai P1), the simulator
+    completeness from per-ticker prices (openai P1), the generation
+    fence (openai P2), the opt-in money-mask hints (openai P3)).
+
+[v2.2.1.9] THE COLD-BUILD-ANSWER + FAMILY-COLORS + ALERTS-COMPACT ROUND —
+the version log:
+  - ?v=170/?v=173 (app.js/app.css): the COLD-MISS KICK (the user's
+    "AXIA3 still taking long to load, almost always fails on first
+    try" — a first-ever financeiro visit now answers an immediate
+    {building: true} + a background build; the pane polls every 3s
+    through finFetchOverview, no minutes-long HTTP request to drop),
+    the GLOBAL T/F ticker rules (T = termo · F = odd lot — one hue
+    per KIND everywhere), the EXTRA-FAMILY colors (the futures'
+    month-shade orange ramp, the receipts/rights/warrants/block
+    family hues with the F variant surpassing the odd-lot rule, the
+    after-hours' regular 3/4/11/BDR scheme), the per-sub EXTRA column
+    sets (the Categoria column between Segmento and Mercado; the
+    futures drop Exercício/Tipo/Estilo, receipts/warrants/block drop
+    Exercício/Vencimento/Tipo/Estilo, the termo table's own
+    Segmento/Categoria/Mercado), the ⚠️ Alertas de preço card
+    TRIGGERED-ONLY (the user's "just display alerta that passed the
+    set alert") + the COMPACT two-line rows (no side/bottom
+    scrollbars on a lone entry), the 🌐 market tab's one-word-per-line
+    CSS fix (the stacking rule covers #sp-market-body), the market
+    PUT's serialized save chain (the submitted-snapshot judgment +
+    response.ok), the settings PUT's cookie-derived interface values,
+    the drawer's every-path focus restore, and the SWR fences (the
+    post-build fingerprint re-check + the negative-age guard).
+
+[v2.2.1.8] THE ALERTS-UNIFY + MARKET-TAB + TRAJ-STACK + SWR-PERF ROUND —
+the version log:
+  - ?v=169/?v=172 (app.js/app.css — the v2.2.1.8 round: the ⚠️ Alertas
+    de preço unification (the Painel widget reads the alerts store —
+    every alert, no ⭐/user scoping — and 🔔→⚠️ everywhere), the 🌐
+    Alertas de mercado rules' own ⚙️ panel tab (left 🛠️ Global,
+    immediate saves), the Trajetória tables ALWAYS stacked with
+    Tendência first, the conta view bar's plain chrome (no box, no
+    scope line), the SWR payload cache + the ends-only TTM walk).
+
+[v2.2.0.12] THE HEADER-BOX + TICKER-COLUMNS + SIM/ALERTAS-PANEL ROUND —
+the version log:
+  - ?v=159/?v=162 (app.js/app.css — the v2.2.0.12 round: the
+    company-style header box on every main page (macro-header /
+    cart-head / home-head-row), the Ticker listing's 4 sets with
+    Negócios + Volumes (R$) after the name + the price pill on
+    Cotação, the rankings' own 5th column, L · 3 cols defaults, the
+    🧪 Simular + 🔔 Alertas side-panel sections, the ⚙️ badge's
+    log-section door, the Macro/Ferramentas subtab intro boxes, the
+    continuous intro texts, ➕ Nova conta, 🔄 Recarregar/📊
+    Importar planilha retired from the Carteira header).
+
+[WebUI 2.0] THE SD.NEXT SHELL (vladmandic/sdnext — "the tab bars work,
+options opening tabs" round):
+  - The SIDEBAR IS GONE; the primary navigation is a horizontal TOP
+    TAB BAR (their tab-nav pattern) rendered from webui/nav.py (the ONE
+    home of the tab ids) through routes/pages.py's _ctx (order +
+    visibility from the ui.tabs setting — the ui_tab_reorder port).
+  - NO-RELOAD NAVIGATION: the tabs are HTMX-driven — hx-get fetches the
+    page, hx-select="#content" extracts the content pane from the full
+    response, hx-swap="outerHTML show:window:top" replaces it and
+    hx-push-url keeps the URL honest (middle/ctrl-click falls through to
+    the plain href — accessibility and bookmarks keep working). The
+    shell never re-renders: app.js's syncMainTabs() re-syncs the active
+    tab + document.title on every htmx:afterSettle, and the page
+    loaders all live in the body-level afterSettle handler already
+    (pane-guarded, idempotent — the v1.20+ dual-boot architecture).
+  - Alt+1..9 switch tabs, "/" focuses the search box (SD.Next's
+    keyboard-shortcut setting, ported as fixed bindings in app.js).
+  - ?v=101 (app.js/app.css — the 2.0.1 URL-contract round).
+  - ?v=108 (app.js/app.css — the v2.0.9 total-return round: the delta
+    cells + the horizontal composition chart, the accent reload/dropdown,
+    the catch-gen guards, the dead-retry fix; the Caixa/Agenda views).
+  - ?v=108 (app.js/app.css — the v2.0.10 round: the SETTINGS-SAVE fix
+    (the row-DIV data-key listeners that nulled every edit), the views
+    map's Caixa/Agenda fix, the 🔁 recurrence UI, the 📅 calendar twins,
+    the ➕ Transação price autofetch, the side-by-side macro tables, the
+    force-sync button, the chart-leak + lazy-race fixes).
+  - ?v=110 (app.js/app.css — the v2.0.11 round: the rank-evolution
+    y.reverse + the flight tokens + the settings in-flight preservation
+    + the price autofetch guards + the recurrence EDIT modal).
+  - ?v=112 (app.js/app.css — the v2.0.12 round: the recurrence GLOBAL
+    SWEEP, the Alocação's two labeled donuts, the Transações Preço
+    pills, the Proventos Histórico sort persistence, the picker
+    aborts, the BDR overflow palette).
+  - ?v=128 (app.js/app.css — the v2.1.6 round: THE REVIEW-FIXES
+    round — 🥧 Alocação em SUB-ABAS (🏭 Por setor · 🎯 Por ativo ·
+    🎯 Meta · 💧 Liquidez, com a coluna Pregões 20d), o 🔥 heatmap
+    lendo R$ …,xx alinhado à direita, os 📅 widgets listando TUDO (sem
+    o "+N outros" — o TODOS demonstrações só contando ações B3), a 🌱
+    Sustentabilidade viva (o payout morto + o fetch-stampede dos
+    FIIs no bridge), o guard UNIT por BDI (FIIs/ETFs recuperam o
+    market cap), a Atribuição com JCP líquido + short como passivo,
+    os pools de prejuízo POR CATEGORIA no IR, o layout round-trip
+    posicional-seguro, a Meta sem 500 e sem apagar a meta antiga,
+    metas de tickers vendidos visíveis, DIR/REC fora da liquidez, o
+    Histórico com os anos de PREJUÍZO na distribuição + amostra
+    mínima + guarda de evento corporativo + a linha quebrando no
+    mês sem dado + a data da leitura + UM convencional de percentil.
+  - ?v=157/?v=160 (app.js/app.css — the v2.2.0.10 round: THE USER
+    ROUND + ROOT-ISOLATION — the ⭐ Observados & Cadastro panel section
+    (the ⚙️ Gerenciar modal retired — new icon + specific name +
+    sidebar, the user's ask) + the 🔄 Recarregar text/outline twin, the
+    corner grips (⠿ TL · ✕ TR · ◢ BR), the ticker rich cards' own
+    chrome, the multi-set listing (4 side-by-side tables) + Var% right,
+    the Busca vocab palette + ISIN search/align, the Média Proventos
+    12M widget + the pace line retired + the donut tooltips' dataIndex
+    fix (the literal "0% ()"), the macro 20y windows + the 20A chip +
+    the CDI diária (daily ladder ÷252), the Atividade charts/tables
+    side by side, the Focus IPCA/Selic/Câmbio subtabs, the Ganho por
+    pregão legend retired, the Cotação Histórica 450px, the PageGrids
+    G2/G3/G4 review fences, and the backend root-isolation sweep.)
+  - ?v=156 (app.js/app.css — the v2.2.0.9 round: THE RACE-FENCES +
+    GRID-SMOOTHNESS + TICKER ROUND — the PageGrids race fixes (the
+    pre-load dirty set, gesture exclusivity gids, the serialized save
+    chain behind the generation fence, the authoritative resetLayouts),
+    the 🧩/🔧 rail scoping twins, the ➕ Transação panel section (the
+    tx modal retired), the account KPI row retired, the carteira rich
+    cards' grips + the height-resize break fix, the Proventos goal row
+    side by side + the top legends + the per-ticker donut palette, the
+    goal-save honesty, the fetcher generation fence completed + the
+    preflight OData WARN, the root-isolation sweep, and the NEW 🏷️
+    Ticker tab (rankings + listing + the Instruments.db search)).
+  - ?v=155 (app.js/app.css — the v2.2.0.8 round: THE REVIEW-3 ROUND:
+    the shared KPI column system (a PageGrids col-1 = a 📈 macro cell),
+    the one-line ⓘ label, the load-gate/lifecycle fixes (U1-U9), the
+    🔧 header buttons retired (🧩 Gerenciar Grid lives in the rail),
+    🔧 Gerenciar Painel painel-only, the ➕ Movimentação panel section,
+    the Proventos Visão geral refactor + its subtab URLs)
+  - ?v=151 (app.js/app.css — the v2.2.0.3 round: THE SIDE-PANEL +
+    LIGHT-RAMP + DIAS-SCALE round — the ⚙️ topbar door + the four-section
+    right panel (sync · global · manage · log, subsection chips), the
+    residual-scrollbar kill, the fluxo 1M/tall/sign-cells, the Últimas
+    heat + P/C traffic light + collapsibles, the cadeia/posições light
+    ramp, the dias.png 18-step scale).
+  - ?v=150 (app.js/app.css — the v2.2.0.2 round: THE RED-FLAGS-FOLD +
+    CONFIG-MOVES + INDICES round — the tied-median/WCAG heat ramp, the
+    pill-column shrink-to-fit, the 📖 Livro's pager, the thesis
+    drawer, the income-mix donut, the indices allocation pane, the
+    digest kinds + colors, the per-⭐-carteira 🔥 heatmaps).
+  - ?v=149 (app.js/app.css — the v2.2.0.1 round: THE TTM-SIGN-RIGHT +
+    CADEIA-HEAT + AUDIT-LEDGER round — the calculations registry
+    CARRIES THE SIGN on roe/roa/margins (the RAPT4 root cause), the
+    cadeia's Cart. column (fixed series-code pattern + qty pins),
+    the opções heatmaps (Coberta/Descoberta/Titulares/Lançadores +
+    the IV split), the 📖 Livro de caixa audit trail, the heat cell
+    contract, the chart-leak + live-quote-race + backslash fixes).
+  - ?v=148 (app.js/app.css — the v2.2.0 round: THE EVOLUÇÃO-ALIGN +
+    FEES-UI + CONTRACT-TYPE-SAFETY ROUND — the collapsed-section
+    cascade fix (.val-cat's overflow: hidden silently beat
+    .val-collapse's overflow-x: auto — the Banda column CLIPPED
+    instead of scrolling; the counts right-aligned like every number;
+    the Banda compact "UB 45,67 · LB 40,01" with the R$ on the
+    header), the 💸 Taxas subtab (the fee-drag analyzer's UI over the
+    .9 backend), the user-level 💰 Caixa surface (consolidated + the
+    90-day combo lanes), the company header's LIVE quote (60s poll
+    over /price), the DARF two-step confirm, the yellow zero-crossing
+    on the fluxo cumulatives, the heat-null hatch (s.d. ≠ 0,00), the
+    BDR/native period badges, the tooltip-doesn't-override-center
+    renderer fix, the type-safe contract validator and the phantom
+    dialog scrollbar.
+  - ?v=147 (app.js/app.css — the v2.1.15.9 round: THE PRUNE +
+    EVOLUCAO-CENTER + REVIEW-GUARDS ROUND — the memo-registry PRUNE
+    NameError (mistral F1 — the .8 identity guard read `lk` outside
+    its comprehension; every walk past 24 keys with an expired memo
+    500ed forever), the Opções Histórico's count columns CENTERED
+    ({center: true} → td.val-ctr + th-ctr — the .8 bare <td> under a
+    right-aligned th-num header) and the Banda ±2σ on ONE nowrap line
+    ("UB · LB" — the .8 wrappable fold absorbed the whole 9-column
+    squeeze and clipped the last chars), the 2025 grade boundary at
+    the Ofício's own 10/03, the "(esperado)" disclosure on the 2027
+    press-expected tail (grade_source oficio/press), the cls/link/
+    analysis VALUE guards (deepseek #2/#4 + openai #5), and the 💸
+    Taxas backend (the /fees route + fees_report — fees per broker/
+    account/month ÷ volume vs the realized profit; the UI subtab +
+    the 🧭 Índices / 🔁 DRIP / goal-bar features follow in the next
+    rounds).)
+  - ?v=146 (app.js/app.css — the v2.1.15.8 round: THE REVIEW-CORRECTION +
+    GRADE-TABLE round — the Opções Histórico's corrected asks (the
+    PLAIN Data column — the .7 counts fold was not asked; Nº Calls
+    green / Nº Puts red on their own columns; the right-aligned
+    two-line Banda cell — op-band-cell replaces the left-fold), the
+    Ações % do Total chart riding the 16 GROUPED faixas like its
+    horizontal twin (max "≥ 100", not the raw ≥ 5.000 BDR bins), the
+    Proventos Histórico's Fonte pills (Todas · B3 · Agenda — the
+    roadmap's source filter), the B3 GRADE PERIOD TABLE (Cinzas
+    13:00–17:55 + call 18:00, the 2025/2026 US-DST shortening
+    direction fixed, the press-expected March-2027 seasonal tail, one
+    deterministic garbled-date fallback), the LIVE pill handoff
+    keeping the current subtab's slug (mistral F3 — the bare
+    evolucao-live push was lossy), the memo registry guard + identity
+    recheck, ONE Brasília date per performance request, and the
+    contract guard's full cell vocabulary (lines/analysis/rs/payers
+    had been logging violations on valid payloads since v2.0.10).)
+  - ?v=145 (app.js/app.css — the v2.1.15.7 round: THE SUBTAB-URL +
+    SCHEDULE-TRUTH round — the Evolução subtabs 📈 Curva / 🧮 Atribuição
+    reach the URL (evolucao-curva / evolucao-atribuicao — the user's
+    ask) and carteiraPop repaints the SAME-LEVEL subtab pops (F1: Back
+    from Mensal to Anual left the DOM on Mensal), the LIVE family's
+    charts grow +50% height (300→450px / 240→360px mobile), the ⭐ cards
+    keep their grid POSITION through a settings rebuild (the missing
+    stars counter) and name their session on a fully-EOD book ("08/12
+    · fechamento", never a lying "hoje"), the Opções Evolução charts
+    rename Séries→"Calls"/"Puts", grow +50% (250→375px) and the Razão
+    chart gains the period bar; its Histórico rides the opcounts Data
+    column (nº calls green · nº puts red) + the two-line Banda cell
+    (the overflow out of the page is gone) — [v2.1.15.9 note: BOTH
+    shapes were replaced — .8 moved the counts to their own columns
+    and .9 read them CENTERED with the Banda on one nowrap line]), the
+    Ações "% do Total" chart pins y 0–100 like the % por Faixa twin,
+    the sync page's
+    Último Sync column reads ONE clock (the UTC-stamped DDM/index rows
+    stopped showing +3h vs their local-naive twins).)
+  - ?v=144 (app.js/app.css — the v2.1.15.6 round: THE ANUAL-RESTORE +
+    ⭐-ONLY + HOLIDAY-DOT round — the ANUAL pane is ONE green/red BAR
+    per pregão again (the user's call: "restore what you did
+    originally for anual, having multiple areas in this one will just
+    polute the data" — the gêmeas stay on Mensal/Diário), the LIVE
+    subtab push WRITES the compound URL (F1 — viewUrl() never knew
+    the slug; reload landed on Posições), the ⭐ Carteiras catalog
+    lists ONLY the accounts with ⭐ (titled "usuário · carteira") and
+    the RESOLVER keeps the star: entries (the grid renders the saved
+    cards at last — the round's own bug), the dot's B3-holiday table
+    (2024–2030 — never a green pulse on Carnaval), the header's
+    partial-live gain, the memo's single-flight + fresh clock, the
+    retryable states carrying b3_open.)
+  - ?v=143 (app.js/app.css — the v2.1.15.5 round: THE LIVE-DOT +
+    ⭐ CARTEIRAS + BENCH-TWINS round — the LIVE pill's own dot (green
+    while the B3 pregão runs, red while closed — b3_session_state),
+    the ⚡ Diário emote, the Anual/Mensal panes carry ALL THREE series
+    (Carteira gold + the IBOV/S&P 500 applied twins), the corp-action
+    baseline FOLD (a split never books a phantom loss — F1), the
+    last-valid-close weekend guard, the live-only book, the
+    EOD-only Melhor/Pior/Dias stats, the 90s walk memo + force=1, the
+    LIVE subtab URL push, the ⭐ Carteiras painel family (one card per
+    starred account: header day gain + per-ticker live rows), the
+    ranking subtitle's own STALE bucket.)
+  - ?v=142 (app.js/app.css — the v2.1.15.4 round: THE LIVE TAB +
+    COVERAGE round — the 📅 Diário grew into the 🔴 LIVE family
+    (Anual · Mensal · Diário, the /live-history payload, weekends
+    never a point, the today-live tail), the Carteira is ONE gold
+    STEPPED AREA (the acumulado line retired), the F1 fix (all three
+    LLMs — the Yahoo reserve capped at half the budget so the 8s
+    Painel walk runs Yahoo again), the movers pools first in the
+    live walk, the IBOV/SMLL fallback to the live row, the per-card
+    N/M ao vivo subtitle, the 📊 ticker-card dot IN FRONT of the
+    pill, the gray STALE dot (the 60s honesty window), the
+    no_baseline/no_session Valor-agora KPIs, the dead-benchmark
+    tooltip + the "(aguarda abertura)" flat label.)
+  - ?v=141 (app.js/app.css — the v2.1.15.3 round: THE ALWAYS-ON
+    TWIN + LIVE-DOT-SHAPE round — the off-session benchmark charts
+    FLAT (the S&P 500 area never vanishes from the morning Diário
+    again), the legend reads the payload's own order (Carteira ganho →
+    acumulado → IBOV → S&P 500), the live dot IN FRONT of the ranking
+    tickers (the column widened — no more wrap), the 📈 macro KPI live
+    dot, the IBOV/SMLL Top 10 constituents live-priced, the cancelled
+    futures never negative-cache, the TradingView budget reserve, the
+    Painel live walk's own 8s budget + stale memo.)
+  - ?v=140 (app.js/app.css — the v2.1.15.2 round: THE PER-TICKER
+    FRESHNESS + BOUNDED-CHAIN + LIVE-PAINEL round — the per-ticker live
+    stale guard, the bounded B3 chunk execution + cancel_futures, the
+    intraday_series straggler callbacks, the no_baseline vs no_live
+    split, the fail-closed benchmark date, the held-ticker stale-session
+    guard, the DYNAMIC session close (18:05 during US DST), the split
+    Variação do dia (R$ + %, red/green), the Carteira profit LINE, the
+    🃏 ranking cards + 📊 ticker KPIs LIVE overlay (the live dot badge).
+  - ?v=139 (app.js/app.css — the v2.1.15.1 round: THE DATA-INTEGRITY
+    + RETRY round — the 📅 Diário daily.png redraw (ganho-do-dia
+    COLUMNS + the IBOV/S&P 500 STEPPED AREAS, the session clock, the
+    no_live retry), the 🎯 Meta pane retired, the live-overlay
+    decouple + stale guard)
+  - ?v=138 (app.js/app.css — the v2.1.15 round: LIVE QUOTES + the
+    INTRADAY pane; the v2.1.14 was THE INTEGRITY + EXACT-CLASS
+    round — the Opções ON/PN class book (Cart. pin column + financial
+    volume), the fcTable days-to-pay column + no_pay_date badge, the
+    Agenda 📊 Projeção 12m tab, the per-account caixa projection chart
+    + table, the donut basis note, the flat {text, chip, tooltip} cell
+    + the object-cell guards)
+  - ?v=136 (app.js/app.css — the v2.1.13.1 round: THE GRID-STALL FIX —
+    the ⚙️ modal's lightweight /home/layout fetch + 12s abort, the IPE
+    unfiltered stamp, the market-alert "Outro ticker" editor, spanGaps/
+    stepped chart datasets)
+  - ?v=132 (app.js/app.css — the v2.1.10 round: THE WORKBOOK-CHARTS +
+    BDR-COVERAGE + ROADMAP-BATCH round — the Evolução charts
+    rebuilt as the user's own (counts on the LEFT axis: calls
+    blue bars + puts yellow stepped area; the ratio chart's
+    color-coded columns + the two diff lines), the standalone
+    diff chart gone, the proventos widgets' badge split
+    (ticker + prov-badge columns, the prov-pill tabs), the
+    índices table's Drift checkboxes + the selector's
+    dark-theme fix, the BDRX-seeded dividends sync + the
+    365-day BDR window, the ⭐ Alvo column + the ⚠️/🔥/💼
+    Painel cards, PM ajustado, the meta de renda passiva
+    bar, the proventos-que-pararam read and the 💰 Caixa
+    Projeção 90d subtab.
+  - ?v=131 (app.js/app.css — the v2.1.9 round: THE EVOLUÇÃO +
+    DRIFT-SELECTOR + PROVENTOS-SWAP round — the Opções Evolução
+    subtab (the user's workbook as a tab: the composite strike médio
+    per day), the índices' 🗂️ company selector over the daily-drift
+    chart (the pick persists per index), the constituents table
+    collapsed by default, the Painel's proventos pair back (offline +
+    shared) with the demonstrações pair retired, and the dividendos
+    BDR union).
+  - ?v=130 (app.js/app.css — the v2.1.8 round: THE GRID-SLIM +
+    CORRELAÇÃO-V2 + DRIFT round — the retired alert widgets, the
+    correlação correctness pass (one ticker is enough), the tools
+    tab-highlight sync, the daily-drift índices chart, the 🥧
+    sector drill-down, the 🔁 dia-útil rules, the IR stale-response
+    guard and the WACC tax pre-fill).
+  - ?v=129 (app.js/app.css — the v2.1.7 round: THE REVIEW-PICKS round —
+    the 📅 widgets' vertical SCROLL (the body min-height fix) + the
+    release DATE first + the 💰/🧾 LAST twins; the 👤 usuário SUB-ABAS
+    (🏦 Contas · 🧾 IR); the 🌱 Sustentabilidade payout chip + the
+    Distribuição 12m column + the tab memo; the 📋 Ano beside the
+    table name; Financeiro's 3 new Red Flags + the ratio trend + the
+    FCO × Lucro chart + the Alocação/DVA card + the sector-median
+    benchmark + the WACC what-if; 🧰 Correlação (ativos × macro); the
+    Proventos Consistência card; the rank evolution's union read.
+  - ?v=127 (app.js/app.css — the v2.1.5 round: THE GRID-POLISH
+    round — touch drag on the grid grips, the ⚙️ toolbar (restaurar
+    padrão · desfazer · copiar/colar layout), the ✕ hide button, the
+    per-widget opts (🃏 ranking rows) + the Carteira's new views
+    (🏢 Eventos · 🪙 Sustentabilidade · 📈 Atribuição · 🪙 Previsão ·
+    🔥 heatmap filters) + the IR month's previsão read.
+  - ?v=126 (app.js/app.css — the v2.1.4 round: THE IR MEMÓRIA (the 🔍
+    vendas drill-down + the CSV) + THE 💳 DARF PAYMENTS DIALOG (valor
+    pago, data, referência, comprovante + the status ladder); 💧
+    LIQUIDEZ / PRAZO DE SAÍDA on 🥧 Alocação; the Agenda's 📥
+    RECEBIMENTOS block (presumed received + ✓ conferir / 🚨 não
+    recebi); the proventos visão geral MENSAL (Composição Mensal por
+    Tipo + Yield de cada mês over the whole recorded history) + the
+    mensal trio's header pattern + the per-year Histórico; the 📅
+    Avisos widgets' TABS (Minha carteira ↔ Todos, DPA + data com).
+  - ?v=125 (app.js/app.css — the v2.1.3 round: THE RESIZE GRIP — every
+    widget gains the ◢ bottom-right corner (width in columns + height
+    in row units, live preview, Esc cancels, save on release); THE
+    PATH-INDEPENDENT DRAG (every dragover rebuilds the preview from
+    the drag-start snapshot); EUR/BRL (ptax) on 📈 KPIs macro + the
+    Câmbio page; the 📅 Avisos widgets (próximos proventos +
+    demonstrações financeiras with the statutory CVM deadlines); the
+    ⭐ fallback (ROE/ROA/Marg. Líq. lêem o TTM do Financeiro quando o
+    walk valuation falha — o caso RAPT4); the evolução chart trio
+    (Ações out, Patrimônio verde, IBOV azul, legendas sem "(aportes
+    aplicados)"); the mensal yield canvas survives the empty year; the
+    overview yield covers TODOS os anos gravados; the taxonomy-aware
+    PL (2.03|2.08 por descrição) + the Red Flags tri-state (ℹ Não
+    aplicável / Não verificável) + a checagem do DFC. Ctrl+F5 after
+    the upgrade.)
+  - ?v=123 (app.js/app.css — the v2.1.1 round: THE GRID MADE FREE — the
+    height buckets join the width buckets (the row-unit grid), the 2D
+    occupancy packer, the DARF-liquidado registry + the ⚠️ card reading
+    it, the proventos trio order, the ⚙️ dead-mutation fix)
+  - ?v=121 (app.js/app.css — the v2.1.0 round: THE GRID PAINEL — one
+    flat painel.layout, the cross-section drag with live reflow, the
+    size buckets replacing the height math, the ⚠️ DARF alert card, the
+    ⚙️ box's ⚠️ Avisos + size selects, the scoped 🔍 preview, the IR
+    prejuízos strip, the mensal 12-month charts, the 🛰️ sync-stamp
+    line gone from the Painel; Ctrl+F5 after the upgrade).
+  - ?v=120 (app.js/app.css — the v2.0.20 round: the ⭐ table's sortable/
+    lock, the ⭐ fundamentals columns, the year selectors, the IR bar)
+  - ?v=118 (app.js/app.css — the v2.0.18 round: the Painel's direct
+    drag-to-reorder + the height ratios + the ⚡ column-managed ⭐
+    table + the recurrence preview modal + the proventos heatmap +
+    the LIVE indices KPIs' degradation line; the client half of the
+    round — Ctrl+F5 after the upgrade).
+  - ?v=116 (app.js/app.css — the v2.0.16 round: the Visão Geral's
+    Red Flags link rides data-nav-sub (the deep-nav interceptor —
+    no more full reload), the DVA table's newest-first read).
+  - ?v=115 (app.js/app.css — the v2.0.15 round: the valuation Red
+    Flags panel-ID fix (tab-val-red_flags → tab-val-red-flags — the
+    subtab that never loaded), the Red Flags presentation (✓/⚠
+    status coloring, wrapped multi-line divergence detail, the
+    per-year Divergência breakdown) + the planilha commit-error row
+    mapping).
+  - ?v=114 (app.js/app.css — the v2.0.14 round: the Red Flags SUBTABS
+    (financeiro + valuation) + the compact Visão Geral pointer, the
+    macro page's KPI chips (juros/inflation ladders on every subtab),
+    the per-row planilha dedup + the Operação/total-column/price/qty
+    rules + the Taxas column, the REAL chart-leak fix
+    (destroyChartsIn at the loader), the Outros slice gray, the Agenda
+    no-date rows + the aggregated próximo pagamento, the de-duplicated
+    carteira buttons, the proventos anual oldest-first tables, the TR
+    delta's 4-decimal gate, the 8-band TR ladder's distinct pairs).
+  - ?v=113 (app.js/app.css — the v2.0.13 round: the TR ladder chip +
+    the sign-based p.p. chips on the Painel, the planilha integrity
+    rules + the corrected-file dedup + the preview scroll cap, the
+    picker abort race fix, the Alocação chart-lifecycle + short-only
+    note + mixed-leg "—" + the Outros tooltip, the cash-only Evolução,
+    the ETF benchmark gate, the CDI prefund backstop, the Δ-column
+    fix, the Agenda's próximo-pagamento card).
+[WebUI v2] Changes:
+  - Cache-busting query strings on all static URLs (prevents browser caching stale JS/CSS)
+  - Favicon link
+  - FOUC prevention
+[WebUI v1.5] HARDENING:
+  - ?v=39 (static asset version bump)
+  - charts.js script tag REMOVED (dead file — WebUICharts was never called)
+  - FOUC script reads ONLY the server-rendered cookie value (the old
+    localStorage read was never written anywhere — a stale value could
+    override the selected theme; cookie is the single source of truth)
+  - Theme + language switchers are BUTTONS now (the old <a href="?theme=">
+    navigated with a query param the server ignores — dead URL state)
+  - Sidebar collapse persists in localStorage (was reset on every page load)
+    [WebUI 2.0] the sidebar itself is gone; the key stays unused.
+  - Search input has an aria-label
+[WebUI v1.11] ?v=51 (Macro page — app.js/app.css) — table cells dd/mm/yyyy, chart axes + tooltips via renderValChart — see CHANGELOG)
+[WebUI v1.12] ?v=52 (Mercado page — app.js/app.css + nav item)
+[WebUI v1.13] ?v=53 (Mercado Fluxo family — app.js + mercado.html)
+[WebUI v1.14] ?v=54 (Mercado Índices family — app.js + mercado.html)
+[WebUI v1.15] ?v=55 (Mercado Inflação family — app.js + mercado.html: month-axis formatting)
+[WebUI v1.16] ?v=56 (Mercado Juros family — app.js + mercado.html)
+[WebUI v1.17] ?v=57 (Mercado Ações family — app.js + mercado.html: interaction honoring)
+[WebUI v1.18] ?v=58 (Mercado Proventos family — app.js + mercado.html: loadDividendosSubtab)
+[WebUI v1.19] ?v=59 (Painel redesign — dashboard.html + sync_box partial)
+[WebUI v1.20] ?v=61 (System log drawer + schema-driven settings — app.js/app.css;
+  top-bar 📜 button, right drawer on every page, Configurações re-rendered
+  from GET /api/webui/settings)
+[WebUI v1.21] ?v=62-65 (Carteira — app.js/app.css/carteira.html/company.html:
+  the portfolio page shell + engine + REST surface, then the drill-down
+  rework: users → accounts → account navigation, contextual buttons,
+  centered dialogs, BR money/date masks, 🚨 short + ⚠️ bonificação
+  flags, quick ✅/❌ on positions, ⭐ on company pages; Painel: ⭐ Tickers
+  Observados own box + contas grouped by user + Lucro % fix + KPIs
+  +TR/IPCA mês/IGP-M mês + Maiores Volumes card; Gerenciar scrolls in
+  ONE place (pinned title/actions), click outside cancels, money mask
+  truly cents-fill, styled 🗑️ confirmations; the wide modal's flex
+  layout scoped to [open]; see docs/webui/CHANGELOG.md)
+[WebUI v1.22] ?v=66 (app.js: hardening wave — store-safety banner,
+  mixed long+short 🔀 PM/pct '—', short-creation warnings, sell@R$0
+  hint, parseBr paste fix; see CHANGELOG)
+[WebUI v1.22.1] ?v=67 (app.js: latent-XSS closings — safeColor on the
+  heatmap cell colors, escaped fmtDate/fmtMonth fallthroughs, the
+  valuation subnav pills on data-valsub + ONE delegated listener
+  instead of interpolated onclick args; see CHANGELOG)
+[WebUI v1.23] ?v=71 (app.js/app.css/mercado.html: the Poupança family
+  (loader + pills) + COLLAPSIBLE table sections (the `collapsed` flag —
+  the Histórico mensal convention across Inflação/Juros/Poupança); see
+  CHANGELOG)
+[WebUI v1.26] ?v=75 (company.html/company tabs: the Governança/IPE SPLIT —
+  Informações Periódicas is its own tab; the Ano facet chronological
+  ordering fix; see docs/webui/CHANGELOG.md)
+[WebUI v1.26.1] ?v=76-77 (app.js/app.css/company tabs/shareholders.py:
+  single-series legend suppression, the theme-aware histogram
+  current-price outline, collapsible Indicadores charts, ins-pill
+  cargo/tipo colors + Por Tipo, fin payload cache, Menos Comuns
+  heatmap, DPA multi-source merge, the Acionistas Visão Geral dedup +
+  current-snapshot ownership charts, stray version-banner removal;
+  see docs/webui/CHANGELOG.md)
+[WebUI v1.27] ?v=78-80 (the Ferramentas main tab + its first tool,
+  Comparação — pages/tools.html, webui/services/comparison.py, the
+  /api/webui/tools/comparison endpoints, initToolsPage in app.js and
+  the .cmp-* styles: picker + chips, the Cotação Histórica side-by-side
+  cards with the Tudo/10A/…/1M range pills, the ranked grid
+  (Demonstrativos incl.), radar + bars + base-100 with the same pills;
+  see docs/webui/CHANGELOG.md)
+[WebUI v1.28] ?v=81 (Ferramentas' second tool — the Screener: one
+  ticker × its whole sector's medians. webui/services/screener.py, the
+  /api/webui/tools/screener endpoint, the initScreener half of
+  initToolsPage in app.js + the .scr-* styles and the second family
+  pill in pages/tools.html: single-ticker picker (?s= deep link — both
+  tools' URL params coexist), the Mediana KPI row, the sector table
+  (one class per company, P/L cheapest-first, subject highlighted),
+  the P/L and ROE position charts with the median dashed line, and the
+  Meu Valor × Mediana verdict table with its badges; see
+  docs/webui/CHANGELOG.md)
+[WebUI v1.28.1] ?v=82 (the Ferramentas trio + the visible log: the
+  Backtest tool MOVES here from the company page (picker + ?b= deep
+  link, BR dd/mm/aaaa chart axes, aligned trade log, +2 KPI cards);
+  Screener — sortable sector table with best-of-column ✓, heat-tinted
+  Meu Valor × Mediana, proper loading cards everywhere; Comparação —
+  every grid row ranked (✓ on Mercado + Dividendos too); Painel —
+  BOVA11/SMAL11/IVVB11 ETF row + Maiores Altas BDR; the 📜 drawer —
+  HTTP/App filter pills + the terminal tail (print tee: [ratios]/[webui]
+  lines, uvicorn banners, request query strings); see
+  docs/webui/CHANGELOG.md)
+[WebUI v1.28.2] ?v=84 (the stability round: stale-response guards on
+  the three Ferramentas loaders, the Screener's Cancelar + the signed
+  median delta + missing-last Segmento sort, the log's thread-safe tee
+  + the date line, the Painel's BDR/ETF data-layer fix — BDRs (BDI
+  34/35/36) reach the DB + the share-like quote universe — the BDR
+  card after Maiores Baixas, the vs Setor heat; see
+  docs/webui/CHANGELOG.md)
+[WebUI v1.28.3] ?v=89 (the Painel settings round, complete:
+  the ⚙️ Gerenciar Painel box — top-right icon; THREE separate sets —
+  (1) the macro KPI cards MANAGED (home.kpis) with the Mercado
+  families' options (CDI, Meta Selic, Selic/CDI mercado, IPCA/IGP-M/
+  INPC mês·12m·ano, Poupança mês·12m·ano), (2) the ticker KPI cards
+  (home.ticker_kpis — arrange/add/remove, any share-like instrument)
+  reading in THREE HORIZONTAL BANDS — the header (ticker + badge +
+  name left, price pill + day % right), the FULL-WIDTH 52-week chart
+  (green line, soft fill, the value's dashed reference line) with the
+  52-week position bar under it, then Mín 52 sem · Máx 52 sem ·
+  Volume (dia) label-left/value-right, (3) the ranking boxes
+  (home.cards, with the NEW Maiores Quedas BDR) at full size; the
+  ranking rows STANDARDIZED — ticker · info (peso/negócios/volume/
+  name, tooltip "volume — R$ 1,87 bi") · price pill · %; the MAIN
+  PRICES wear the Ações 22-range palette pill EVERYWHERE (always the
+  main price only — Máx/Mín, PM and multiples stay plain); the ⭐
+  Tickers Observados managed IN the Painel, the table reading Ticker
+  · Nome · Setor · Preço · Mín (dia) · Máx (dia) · Var. (dia) ·
+  Mín (52) · Máx (52) · Var. (52) (quotes_for() ships the session
+  high/low; the 52-week series feeds Var. (52)); see
+  docs/webui/CHANGELOG.md)
+[WebUI v1.28.12] ?v=99 (the review round — the nota-import importCell XSS closed at the sink + the server-side _clean_text belt; before it, the ranking-cards family round + ROA + the
+  proventos schemes completed + the fluxo acumulados: every ranking
+  kind on the Painel gains its ETF / FII / BDR twins (Maiores Altas /
+  Maiores Quedas for ETF and FII "same way as it was created for BDR"
+  + Mais Negócios / Maiores Volumes for ETF, FII and BDR — the
+  catalog doubles, 8 → 18 boxes, the ⚙️ Gerenciar Painel box arranges
+  them all); the Histórico heatmap + the Rentabilidade e Crescimento
+  subtab gain ROA right after ROIC (the registry's own
+  earnings ÷ total_assets ratio — its own 5A band chart + the trend
+  table row); the proventos views wear the schemes they were missing
+  (the two_column's Tipo / Valor por ação / Yield na data-ex rows chip
+  with the proventos pastel / DPA ladder / dividend-yield ladder, the
+  Anual table's Yield no ano column chips with the dividend-yield
+  ladder and the histórico's Yield Ex column chips the same way —
+  every event ships yield_color); and the Mercado → Fluxo → Por
+  Investidor gains the two ACUMULADOS below each of the 5 daily
+  charts — the MENSAL (one point per month) and the ANUAL (the
+  running YTD line that resets each Jan 1st), both lines painting
+  GREEN above zero and RED below (the signLine dataset flag —
+  renderValChart installs Chart.js's per-segment borderColor); see
+  docs/webui/CHANGELOG.md)
+[WebUI v1.28.9] ?v=97 (the Windows save fix + the valuation speed
+  round + the schemes applied where they were missing + the Focus
+  history round: atomic_write's os.replace gains a bounded transient-lock
+  retry (WinError 5/32 — an AV/indexer/concurrent-reader handle on
+  webui_portfolio.json made test_parse_br_dot_decimal fail on Windows;
+  6 attempts, 20→320ms); the engine cache's fingerprint map keyed by
+  FUNCTION names (the price/beta/selic/shares/dividends rows were
+  validated against the DFP filing fingerprint — every ITR/DFP sync
+  nuked the market-data cache and forced the full 11×5Y COTAHIST beta
+  recompute: the "valuation taking long time again") + the COTAHIST
+  fingerprint reading the REAL cotahist table (the old daily_prices
+  query never resolved — the quotes side of every composite fingerprint
+  was silently dead); the ValuationService subtabs payload-cached (the
+  financials v1.26.1 pattern — a hit serves the whole JSON + the ⚡
+  provenance note); the ROIC/ROE/ROA scheme live on the Retornos grid
+  (chips) + its bar chart (each bar its range color) + the valuation
+  overview (ROE KPI card + Resultado TTM rows) + Todas as métricas;
+  the DPA scheme joins the same three places the user asked for (the
+  Métricas de Mercado DPA (TTM) row + the Per-share DPA row + Todas as
+  métricas); the proventos KPIs gain Payout (TTM) beside Dividend
+  Yield (TTM), both wearing their payout/divyield chips; the mercado
+  proventos charts moved onto the registry palette (they still carried
+  the v1.28.6 medium tones) and the Atualização Monetária badge gets
+  its background back (the CSS said -atm, the payload says
+  at_monetaria); the Focus family gains the EVOLUTION charts — the
+  visão geral opens with the combined IPCA · PIB · Selic · Câmbio
+  mediana chart (dual axis: % left, Câmbio R$ right) and every
+  indicator subtab opens with its own mediana-per-year chart, riding
+  the BCB Focus (Olinda) annual history (the catalog now carries the
+  annual pairs + the sync window 100→1000 — the history ACCUMULATES
+  in focus.db, the fluxo-style saving already in place); every table's
+  ▲/=/▼ direction glyphs wear green/yellow/red (the app's own
+  val-pos/val-zero/val-neg semantics); the websockets/uvicorn
+  deprecation warnings silenced in pytest.ini (third-party, kgraph's
+  uvicorn import — the suite's only output is now the counts); see
+  docs/webui/CHANGELOG.md)
+[WebUI v1.28.8] ?v=95 (the 42-failure round + the fundamentalist
+  color schemes: every failure from the user's full pytest run fixed —
+  the 27 ddm/dividends dashboard tests rewritten for the v2 4-tab
+  Proventos dashboard (they still asserted the retired 1-tab/4-KPI
+  shape and patched a query_engine.summary the module no longer
+  imports — now they document the BDR split, the 6 whole-agenda KPIs,
+  the per-empresa/per-day aggregations and the graceful no-data
+  contract), the 6 ddm/acoes tests PT-BR-ized (Ações · Negócios ·
+  Última (R$) · Variação · Distribuição de Preços — the v2 strings the
+  v1 tests never met) + price_history joined the mocks (a live DB made
+  the chart count nondeterministic — 3 charts, not 1), the 8 report
+  tests updated to the [v2.5] PT-BR compact suffixes (R$ 1,23 mi ·
+  R$ 500,00 bi — the M/B/T → mi/bi/tri conversion fmt_brl shipped in
+  v2.5; the v1.2-era assertions never followed), the stagger test
+  repointed at the propose._sleep seam (patching global time.sleep
+  also caught ~90k sleeps from the sandbox's background telemetry/
+  schedule threads — 90,003 recorded durations broke the count), and
+  the brapi test hardened to a source-shaped check (a leftover
+  __pycache__ dir of the deleted package kept the directory alive on
+  Windows and failed the exists() — now only *.py sources trip it);
+  PLUS two order-dependence diseases the full run never reached: the
+  the bare agent-era root attribute = in test_portfolio leaked past pytest's
+  revert (later DB-resolving suites saw a deleted tmp_path — ddm/
+  focus degraded to empty tabs) and the focus tests patched only the
+  query_engine source (any earlier import of the dashboard module
+  bound the REAL all_data — now both namespaces, the acoes/dividends
+  pattern); and the user's three new Google-Sheets schemes go live as
+  chips on the comparison grid's Div Yield · Payout · ROE · ROA rows
+  AND the Mediana do Setor column: payout (strong red <= 0 -> pink ->
+  cream -> sage -> the blues > 1), dividend yield (the gold ladder
+  3-5% -> GREEN 7.5-10% sweet spot -> the suspicious blues > 10%) and
+  ROIC/ROE/ROA (the blue ladder to 100% -> PURE RED > 100%, the
+  too-good-to-be-true alarm) — all three sharing the DPA.png family
+  bands, one color language; and the proventos pastels get THE DARKER
+  CUT ("all alike, too pastel, washed out" — every pastel drops ~9
+  HSL lightness points, REST corrected to the sheet's #FFE599 gold
+  before darkening; see docs/webui/CHANGELOG.md)
+[WebUI v1.28.7] ?v=94 (the tests round + the financial-filer engines:
+  the 202 pytest collection errors killed — mcp pinned <2 with an
+  actionable ImportError, tree_sitter_languages degrading gracefully,
+  and a tests/conftest.py dependency guard that turns a wrong-
+  interpreter run into ONE message with the venv command; tests/webui
+  reorganized PER-AREA — 19 per-release files became 27 area files +
+  one conftest.py, duplicates merged, order-dependence fixed (the IPE
+  import-order trap + the CVM_SKIP_DB_CACHE env leak); and the B3SA3
+  engines finished: financial_result/Cobertura Juros, D&A's 6.% DFC
+  scope (the EBITDA family), shares from the B3 dividends company_info
+  (P/L · P/VPA · EV/EBITDA · DY · market cap + the Histórico walls),
+  ebt/tax for ROIC, the parent-account preference, the honest
+  Financials-unavailable diagnosis (SEM contas · individuais · the
+  4-line DRE sample), empresas+contas atomic per year, engine-cache g2
+  code tag; see docs/webui/CHANGELOG.md)
+[WebUI v1.28.6] ?v=93 (the color-scheme registry round: the vocabulary
+  schemes gain their ONE home — skills/_colors/vocab.py (cargo/tipo
+  moved, ATIVO + ticker endings + ISIN types new) — and the user's
+  spreadsheet rules go live: every ticker wears its ending's pill
+  (3 ON yellow · 4 PN green · 5 PNA violet · 6 PNB rose · 11 UNIT sky ·
+  32-39 BDR orange) on the Painel rankings + ticker cards, carteira,
+  observados, screener, Ações and the company identity card; the ISIN
+  pill on Identificação reads the embedded type code (ACNOR/ACNPR/
+  ACNPA/ACNPB/CDAM); the Insiders Movimentações gain the ATIVO pill +
+  the Por Ativo subtab (the by_tipo twin on the asset-class axis); the
+  cargo/tipo/ativo column HEADERS align with their pills (pill columns
+  are left-aligned now, both Movimentações tables). Also: B3SA3 works —
+  the four letters-only ticker regexes that rejected B3's own ticker
+  (DFP/ITR/FRE/IPE lookups, Valuation's "Invalid ticker format", the
+  cotahist quote universe) accept stem digits; the bridge FCA fast-path
+  now ensures dividends (proventos for locally-resolved tickers); ITR/
+  DFP/FRE/IPE/CAD syncs LOG ([itr] lines in the drawer + terminal) and
+  partial failures honestly report FALHOU; brapi fully removed (the
+  401-noise ^BVSP call — Beta reads the COTAHIST proxy); see
+  docs/webui/CHANGELOG.md)
+[WebUI v1.28.5] ?v=91 (the Backtest exit-rules fix: the "Saída por
+  sinal" thresholds now render BELOW the "Sair quando o sinal reverter"
+  checkbox and obey it — checked shows the fields, unchecked hides
+  them (they sat ABOVE the toggle, inert, and "abaixo" pointed at
+  nothing); the Trade Log's pairing audit line — every entrada has its
+  saída, a leftover position is closed at the last close ("fim do
+  período")); the Carteira corp round: the corp form shows ONLY the
+  event fields (qty/preço/taxas hidden), two new corporate actions —
+  🔀 INPLIT (grupamento com troca de ticker, RAIZ4 → RAIZ55: qty×=f,
+  PM÷=f, custo total and patrimônio intact; fator 1 = renomeação) and
+  🔔 DIREITOS DE SUBSCRIÇÃO (rights received free at PM R$ 0,00; sell
+  at market to realize, venda a R$ 0,00 when they expire — now legal
+  on zero-cost positions, refused on costful ones); see
+  docs/webui/CHANGELOG.md)
+[WebUI v1.28.4] ?v=90 (the cross-tool round: the 🎯/⏪/⚖ links
+  between the Ferramentas — every comparison column and the screener
+  head carry "abrir no Screener" / "simular no Backtest" / "comparar";
+  the Screener's Posição column — the subject's rank per metric inside
+  the sector ("P/L: 12º de 38"; 1º in green) + the range filters on
+  the sector table (P/L · Div Yield % · Market Cap R$ bi, min–max) +
+  📋 copiar resumo (the verdict table as markdown in the clipboard);
+  the Comparação's Mediana do Setor column (every grid row against the
+  sector median — progressive fill, cached per sector); Cancelar on
+  the Comparação and BOTH Backtest loads (meta + run); see
+  docs/webui/CHANGELOG.md)
+#}<!DOCTYPE html>
+<html lang="{{ locale }}" data-theme="{{ theme }}" data-accent="{{ accent or 'teal' }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Brazilian Financial Data{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+
+  {# ── FOUC prevention: cookie is the single source of truth (server renders
+     data-theme from it); nothing writes localStorage anymore ── #}
+  <script>
+    (function() {
+      var saved = document.documentElement.getAttribute('data-theme') || 'dark';
+      document.documentElement.setAttribute('data-theme', saved);
+    })();
+  </script>
+
+  {# ── Theme CSS variables (inline, from theme.py) ── #}
+  <style>{{ theme_css | safe }}</style>
+
+  {# ── Vendor JS (local, no CDN) — with cache-busting ── #}
+  <script src="/static/vendor/htmx.min.js?v=47"></script>
+  <script defer src="/static/vendor/alpine.min.js?v=47"></script>
+  <script src="/static/vendor/chart.umd.min.js?v=47"></script>
+  <script src="/static/vendor/hammer.min.js?v=47"></script>
+  <script src="/static/vendor/chartjs-plugin-zoom.min.js?v=47"></script>
+
+  {# ── App CSS ── #}
+  {# v2.2.0.9 fixes: v=158 (CSS-only bumps so cached app.css refetches) —
+     v157: the .sp-nav-btn[hidden] rail guard (the flex beat the UA
+     hidden rule; 🧩/➕ leaked onto the Painel rail);
+     v158: the sp-sec-tx .cart-modal-actions sticky twin;
+     v159: both sticky twins rewritten as ID selectors (#sp-sec-mov/
+     #sp-sec-tx — the sections carry the id, not a same-named class,
+     so the original class rule never matched and the footers never
+     stuck). #}
+  <!-- [v2.2.1.10] the load clock's own rules. -->
+  <!-- [1.0.0.13] THE CACHE-BUST REPAIR — the 1.0.0.12 round changed
+       app.css without the bump (the tabs' air never reached the
+       browsers); 194 refetches it + the partial-verdict amber. -->
+  <link rel="stylesheet" href="/static/css/app.css?v=197">
+</head>
+<body>
+  <div class="app-shell">
+    {# ── [WebUI 2.0] The sticky header: topbar + MAIN TAB BAR (the
+       SD.Next shell — vladmandic/sdnext: the horizontal tab-nav is the
+       primary navigation). The tabs render from webui/nav.py (ONE home)
+       with the order/visibility from the ui.tabs setting; each is an
+       HTMX link — hx-select extracts the new page's #content, the swap
+       replaces this page's #content and hx-push-url keeps the URL
+       honest, so the shell (and every chart below) never re-renders on
+       navigation. syncMainTabs() in app.js owns the active state after
+       the swap; the plain href stays for ctrl/middle-click, bookmarks
+       and no-JS. Company pages highlight no main tab (the pre-2.0
+       convention — the search box is their path). ── #}
+    <div class="app-header">
+      <header class="topbar">
+        {# [v2.2.1.6] THE LEFT DRAWER DOOR — the ☰ Menu button (the
+           user's ask: an emote + text menu BEFORE the logo that opens
+           a left sidebar with the app's six primary pages). The drawer
+           itself + its scrim live right after the topbar (one
+           markup, initLeftDrawer in app.js owns open/close). #}
+        <div class="drawer-toggle-wrap">
+          <button type="button" class="icon-btn drawer-toggle" id="drawer-toggle"
+                  aria-label="Menu — navegação" aria-controls="left-drawer"
+                  aria-expanded="false" title="Abrir o menu de navegação">
+            <span aria-hidden="true">☰</span><span class="drawer-toggle-label">Menu</span>
+          </button>
+        </div>
+        {# [v2.2.1.6] THE BRAND — the old "📊 WebUI" became a mark and
+           [v2.2.1.7] named it BraFin: a Brazilian-flag + finance mark
+           (the green field, the yellow rhombus and the blue globe
+           carrying a rising white quote line) + the name; clicking it
+           goes to the 🏠 Painel (the app's home — the same HTMX swap
+           the drawer links ride, no full reload).
+           [v2.2.1.13] THE IMAGE LOGO (the user's ask: "i want to use
+           this image as BraFin logo") — the v2.2.1.7 inline SVG left
+           for the generated mark (webui/static/img/brafin-logo.png,
+           the same green/rhombus/navy visual the app's own mark
+           rode); the link keeps its aria-label, the img rides
+           aria-hidden (the link speaks for it).
+           [v2.2.1.15] THE 2× SLOT (the user's size ask) — 26 → 52px. #}
+        <a class="topbar-brand" href="/webui"
+           hx-get="/webui" hx-select="#content" hx-target="#content"
+           hx-swap="outerHTML show:window:top" hx-push-url="true"
+           title="BraFin — 🏠 Painel" aria-label="BraFin — voltar ao Painel">
+          <img class="brand-logo brand-logo-img" src="/static/img/brafin-logo.png"
+               width="52" height="52" alt="" aria-hidden="true"
+               loading="eager" decoding="async">
+          {# [v2.2.2.0] U8 — the two-tone wordmark (the user's own pair:
+             "color Bra #008d7c · color Fin #f13839") — the two halves
+             read as the brand's own colors, fixed (not themed). #}
+          <span class="brand-title"><span class="brand-bra">Bra</span><span class="brand-fin">Fin</span></span>
+        </a>
+        <div class="search-box">
+          <input type="text"
+                 aria-label="{{ t('company.search_placeholder') }}"
+                 placeholder="{{ t('company.search_placeholder') }}"
+                 hx-get="/api/webui/search"
+                 hx-trigger="keyup changed delay:300ms"
+                 hx-target="#search-results"
+                 name="q"
+                 autocomplete="off">
+          <div id="search-results" class="search-results"></div>
+        </div>
+        <div class="topbar-actions">
+          {# [v2.2.1.7] THE 🎨/🌐 SWITCHERS LEFT THE TOPBAR (the user's ask:
+             they live in ⚙️ Configurações → 🛠️ Global → Interface now —
+             Tema · Cor de destaque · Idioma, cookie-backed exactly as
+             they always were; the settings form applies them on save).
+             The ⚙️ panel door and the search stay the header's chrome. #}
+          {# [v2.2.0.3] THE SIDE PANEL DOOR — the user's SD.Next ask: the
+             📜 Log do sistema position in the topbar becomes a ⚙️
+             Configurações button (not a settings page — the ENTRY that
+             opens the right side panel; openai's study: "the 🗄️
+             management surfaces one interaction grammar"). The four
+             sections live in the panel: 🔄 Sincronização · 🛠️ Global ·
+             🔧 Gerenciar Painel · 📜 Log do sistema. The unseen-ERROR
+             badge from the old 📜 button rides the ⚙️ (the log's own
+             signal — SD.Next's error-count badge on the console
+             button, logMonitor.ts). #}
+          <div class="syslog-switcher">
+            <button class="icon-btn syslog-toggle" id="sidepanel-toggle"
+                    aria-label="{{ t('nav.panel') }}" title="{{ t('nav.panel') }} — painel lateral">⚙️
+              <span class="syslog-badge" id="syslog-badge" hidden></span>
+            </button>
+          </div>
+        </div>
+      </header>
+        {# [v2.2.1.7] THE MAIN TAB BAR LEFT (the user's ask: the ☰ Menu
+           drawer IS the primary navigation now — a second bar saying the
+           same six pages was redundant chrome; every tab's href/key lives
+           in nav.py once, the drawer renders it). syncMainTabs() in
+           app.js keeps the drawer's active state honest after every swap. #}
+        <div class="drawer-scrim" id="drawer-scrim" hidden></div>
+      <aside class="left-drawer" id="left-drawer" role="dialog"
+             aria-modal="false" aria-label="Menu — navegação" hidden>
+        <div class="left-drawer-head">
+          <span class="left-drawer-title">☰ Menu</span>
+          <button type="button" class="syslog-icon-btn" id="left-drawer-close"
+                  aria-label="{{ t('common.close') }}"
+                  title="{{ t('common.close') }}">✕</button>
+        </div>
+        <nav class="left-drawer-nav" aria-label="Páginas">
+          {% for tab in drawer_tabs %}
+          <a href="{{ tab.href }}"
+             class="left-drawer-link{{ ' active' if tab.active else '' }}"
+             data-tab="{{ tab.id }}"
+             data-title="{{ t(tab.key) }} — BraFin"
+             title="{{ t(tab.key) }}"
+             {% if tab.active %}aria-current="page"{% endif %}
+             hx-get="{{ tab.href }}"
+             hx-select="#content"
+             hx-target="#content"
+             hx-swap="outerHTML show:window:top"
+             hx-push-url="true">
+            <span class="icon" aria-hidden="true">{{ tab.icon }}</span>
+            <span class="label">{{ t(tab.key) }}</span>
+          </a>
+          {% endfor %}
+        </nav>
+        <p class="left-drawer-foot muted">BraFin — mercados brasileiros em uma tela</p>
+      </aside>
+    </div>
+
+    {# ── Content area (HTMX swaps here — the main tabs swap this whole
+       element's outerHTML, the subtab loaders swap inside it) ── #}
+    <main class="content" id="content">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  {# ── [v2.2.0.3] THE RIGHT SIDE PANEL — the user's SD.Next ask (the
+     vladmandic/sdnext settings tab family read by the four reviews:
+     one vertical section rail + one body, every management surface
+     under ONE interaction grammar). The 📜 drawer of [v1.20] MOVED IN
+     as the panel's fourth section (initSyslogDrawer still owns the
+     SSE lifecycle + the error badge — now connected while the LOG
+     section is active, the 15s badge poll otherwise). The other three
+     sections render client-side on demand:
+       🔄 Sincronização — the freshness table (GET /api/webui/sync/status
+           HTML) + Sincronizar tudo / Forçar (the delegated .sync-btn
+           listener already owns the buttons wherever they land);
+       🛠️ Global — the settings form (GET /api/webui/settings), one
+           SECTION AT A TIME (the user's subsection ask — SD.Next's
+           vertical tab), the search still greps EVERY section, the
+           dirty rows + savebar still PUT the patch;
+       🔧 Gerenciar Painel — the widget manager (initHomeManage renders
+           the same body into the panel; subsection chips filter the
+           families), available on EVERY page now;
+       📜 Log do sistema — the old drawer, whole.
+     initSidePanel() in app.js owns the open/close (scrim + ESC + the
+     page-scroll lock + focus restore), the rail's active section and
+     the localStorage persistence (deepseek: the theme/locale
+     pattern); openai's rule holds — closing the panel never cancels a
+     background job (sync runs server-side; the log degrades to poll). #}
+  <div class="sidepanel-scrim" id="sidepanel-scrim" hidden></div>
+  <aside class="side-panel" id="side-panel" role="region"
+         aria-label="{{ t('nav.panel') }} — painel lateral">
+    <div class="side-panel-head">
+      {# [v2.2.0.6] the panel's own ⚙️ emote (the user's ask) — the
+         title stays “Configurações” even though the TAB renamed itself
+         to 🛠️ Global (nav.panel ≠ nav.settings now). #}
+      <span class="side-panel-title" id="side-panel-title">⚙️ {{ t('nav.panel') }}</span>
+      <button class="syslog-icon-btn" id="sidepanel-close" aria-label="{{ t('common.close') }}"
+              title="{{ t('common.close') }}">✕</button>
+    </div>
+    <div class="side-panel-frame">
+      <nav class="side-panel-nav" id="side-panel-nav" role="tablist"
+           aria-label="Seções do painel">
+        <button type="button" class="sp-nav-btn is-active" data-sp-sec="sync"
+                role="tab" aria-selected="true" id="sp-tab-sync"
+                aria-controls="sp-sec-sync">🔄<span>Sincronização</span></button>
+        <button type="button" class="sp-nav-btn" data-sp-sec="global"
+                role="tab" aria-selected="false" id="sp-tab-global"
+                aria-controls="sp-sec-global">🛠️<span>Global</span></button>
+        {# [v2.2.1.12] 🔧 GERENCIAR PAINEL rides right after 🛠️ Global
+           (the user's ask: "on right side bar place 🔧 Gerenciar Painel
+           after 🛠️ Global"); the 🌐 Alertas de mercado tab follows it. #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="manage"
+                data-sp-page="dashboard"
+                role="tab" aria-selected="false" id="sp-tab-manage"
+                aria-controls="sp-sec-manage">🔧<span>Gerenciar Painel</span></button>
+        {# [v2.2.1.8] 🌐 ALERTAS DE MERCADO — its own main tab (the user's
+           ask: "take that config from 🛠️ Global and make Alertas de
+           mercado (regras) its own main tab on ⚙️ Configurações right
+           side bar"): the rules editor's own panel section — the rules
+           left 🛠️ Global's Painel subsection (the schema row is hidden
+           now) and this dedicated tab renders the same 🌐 rules editor
+           with immediate saves.
+           [1.0.0.11] THE PAINEL-ONLY GATE (the user's ask: "both
+           configs for ⚠️ Alertas de preço - 🌐 Alertas de mercado -
+           should be avaiable only on painel, not company, tickers,
+           etc"): data-sp-page="dashboard" — the tab rides the
+           PAINEL's own ⚙️ sidebar only (the carteira/company/ticker
+           pages lose it; syncSpNav hides the button off-Painel). #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="market"
+                data-sp-page="dashboard"
+                role="tab" aria-selected="false" id="sp-tab-market"
+                aria-controls="sp-sec-market">🌐<span>Alertas de mercado</span></button>
+        {# [v2.2.0.7] 🔧 Gerenciar Grid — the per-page KPI grid manager
+           as a PANEL SECTION (the user's ask: no more modal boxes —
+           every 🔧 on every page opens HERE, scoped to the views that
+           are visible on the current page). #}
+        {# [v2.2.0.9] the user's ask — the Painel has no page grids, 🧩
+           only shows on its own pages (data-sp-not-page="dashboard"
+           hides the rail button there; syncSpNav reads the twin). #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="grids"
+                data-sp-not-page="dashboard"
+                role="tab" aria-selected="false" id="sp-tab-grids"
+                aria-controls="sp-sec-grids">🧩<span>Gerenciar Grid</span></button>
+        {# [v2.2.0.8] ➕ Movimentação — the aporte/retirada form as a
+           PANEL SECTION (the user's ask: the ➕ Movimentação box opens
+           in the right side bar of the Carteira page, never a modal);
+           data-sp-page="carteira" — the rail button only exists there. #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="mov"
+                data-sp-page="carteira"
+                role="tab" aria-selected="false" id="sp-tab-mov"
+                aria-controls="sp-sec-mov">➕<span>Movimentação</span></button>
+        {# [v2.2.0.9] ➕ Transação — the buy/sell/corporate form retired
+           from the modal into the panel (the user's ask: "add ➕
+           Transação to right side bar as was done to ➕ Movimentação,
+           ofc, its per page"); data-sp-page="carteira" — the rail
+           button only exists there. #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="tx"
+                data-sp-page="carteira"
+                role="tab" aria-selected="false" id="sp-tab-tx"
+                aria-controls="sp-sec-tx">➕<span>Transação</span></button>
+        {# [v2.2.0.10] ⭐ Observados & Cadastro — the Carteira's old ⚆
+           Gerenciar modal retired into the panel (the user's ask: "add
+           to the right sidebar" — the same migration ➕ Movimentação and
+           ➕ Transação rode); data-sp-page="carteira" — the rail button
+           only exists there. [v2.2.0.11] the icon is 🔎 now (the user's
+           ask — the ⭐ stays the Painel's own starred-accounts mark). #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="assets"
+                data-sp-page="carteira"
+                role="tab" aria-selected="false" id="sp-tab-assets"
+                aria-controls="sp-sec-assets">🔎<span>Observados &amp; Cadastro</span></button>
+        {# [v2.2.0.12] 🔔 Alertas — its own section (the user's ask: "🔔
+           Alertas de preço remove from inside the config and add to
+           carteira top right buttons, but clicking it will open on
+           right side bar"); the form + the live list moved out of 🔎
+           Observados &amp; Cadastro into this carteira-scoped tab; the
+           header's ⚠️ button opens it. [v2.2.1.8] the emote is ⚠️ now
+           (the user's consistency ask — every alerts surface wears the
+           same one, the Painel widget included).
+           [v2.2.1.11] THE GATE IS GONE (the user's ask: "painel > ⚙️
+           Configurações > ⚠️ Alertas de preço — add to the right side
+           bar config, so we can set or edit from main config as
+           well"): no more data-sp-page="carteira" — the tab rides
+           EVERY page's ⚙️ sidebar (the renderer is the top-level
+           alerts module in app.js now, so the form + the live list
+           answer anywhere, not only on the Carteira).
+           [1.0.0.11] THE PAINEL-ONLY GATE IS BACK (the user's ask:
+           "both configs … should be avaiable only on painel, not
+           company, tickers, etc. ⚠️ Alertas de preço config is
+           available at 💼 Carteira as well" — the v2.2.1.11
+           every-page widening is RETIRED): data-sp-page="dashboard"
+           — the tab rides the PAINEL's own ⚙️ sidebar only. #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="alerts"
+                data-sp-page="dashboard"
+                role="tab" aria-selected="false" id="sp-tab-alerts"
+                aria-controls="sp-sec-alerts">⚠️<span>Alertas de preço</span></button>
+        {# [v2.2.0.12] 🧪 Simular — the what-if simulator retired from the
+           modal into the panel (the user's ask: "make simular open on
+           right side bar"); the operations PERSIST until 🧹 Limpar or
+           the per-row ❌; data-sp-page="carteira" — the rail button
+           only exists there (the account view bar's own 🧪 button
+           opens it too). #}
+        <button type="button" class="sp-nav-btn" data-sp-sec="sim"
+                data-sp-page="carteira"
+                role="tab" aria-selected="false" id="sp-tab-sim"
+                aria-controls="sp-sec-sim">🧪<span>Simular</span></button>
+        <button type="button" class="sp-nav-btn" data-sp-sec="log"
+                role="tab" aria-selected="false" id="sp-tab-log"
+                aria-controls="sp-sec-log">📜<span>Log do sistema</span></button>
+      </nav>
+      <div class="side-panel-body">
+
+        {# ── 🔄 Sincronização (client-rendered by initSidePanel: the
+           freshness table lands here) — [v2.2.0.4] the section's own
+           two views: 📋 Fontes (the freshness table) and 🩺 Diagnóstico
+           (the pre-flight system checks the Sync page carries, the
+           user's ask) ── #}
+        <section class="sp-section" id="sp-sec-sync" role="tabpanel"
+                 aria-labelledby="sp-tab-sync">
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>🔄 Sincronização</span>
+              <span class="muted sp-hint" id="sp-sync-hint">carregando…</span>
+            </div>
+            <div class="sp-actions">
+              <button type="button" class="settings-btn sync-all-btn">Sincronizar tudo</button>
+              <button type="button" class="settings-btn sync-all-btn" data-force="1"
+                      title="Baixar TODAS as fontes agora, mesmo as atualizadas">Forçar</button>
+            </div>
+            <nav class="sp-subsec-row" id="sp-sync-subsecs"
+                 aria-label="Visões da sincronização">
+              <button type="button" class="sp-subsec is-active" data-sync-view="fontes">📋 Fontes</button>
+              <button type="button" class="sp-subsec" data-sync-view="diag">🩺 Diagnóstico</button>
+            </nav>
+          </div>
+          <div class="sp-scroll" id="sp-sync-holder">
+            <div class="loading">Carregando fontes…</div>
+          </div>
+          <div class="sp-scroll" id="sp-preflight-holder" hidden
+               data-preflight-root></div>
+          <p class="muted sp-note">
+            O painel completo — log ao vivo e histórico — está na página
+            <a href="/webui/sync">Sincronização</a>.
+          </p>
+        </section>
+
+        {# ── 🛠️ Global (client-rendered: the settings form, one schema
+           section at a time + the cross-section search) ── #}
+        <section class="sp-section" id="sp-sec-global" role="tabpanel"
+                 aria-labelledby="sp-tab-global" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row"><span>🛠️ Global</span></div>
+            <input type="search" class="settings-search" id="sp-settings-search"
+                   placeholder="Buscar em todas as seções…"
+                   aria-label="Buscar configurações" autocomplete="off">
+            <nav class="sp-subsec-row" id="sp-settings-subsecs"
+                 aria-label="Seções das configurações"></nav>
+          </div>
+          <div class="sp-scroll" id="sp-settings-root">
+            <div class="loading">Carregando configurações…</div>
+          </div>
+          <div class="settings-no-match" id="sp-settings-no-match" hidden>
+            Nenhuma configuração encontrada.
+          </div>
+        </section>
+
+        {# ── [v2.2.1.8] 🌐 Alertas de mercado — the rules' own home (they
+           left 🛠️ Global's Painel subsection at the user's ask); the
+           editor renders client-side through bootMarketSection (the
+           shared rules-editor vocabulary, saves IMMEDIATELY per rule
+           add/remove — no dirty bar for a rules manager) ── #}
+        <section class="sp-section" id="sp-sec-market" role="tabpanel"
+                 aria-labelledby="sp-tab-market" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>🌐 Alertas de mercado</span>
+              <span class="cart-modal-msg" id="sp-market-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-market-body">
+            <div class="loading">Carregando regras…</div>
+          </div>
+        </section>
+
+        {# ── 🔧 Gerenciar Painel (initHomeManage renders the same body
+           here; the subsection chips filter the families) ── #}
+        <section class="sp-section" id="sp-sec-manage" role="tabpanel"
+                 aria-labelledby="sp-tab-manage" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>🔧 Gerenciar Painel</span>
+              <span class="cart-modal-msg" id="home-manage-msg-panel"></span>
+            </div>
+            <nav class="sp-subsec-row" id="sp-manage-subsecs"
+                 aria-label="Famílias de widgets"></nav>
+          </div>
+          <div class="sp-scroll" id="sp-manage-body" data-hm-body></div>
+        </section>
+
+        {# ── 📜 Log do sistema (the old [v1.20] drawer, whole — the
+           ids live on so initSyslogDrawer keeps its machinery) ── #}
+        {# ── 🧩 Gerenciar Grid (client-rendered by PageGrids.renderManager
+           — the CURRENT page's visible views; lazy like the others) ── #}
+        <section class="sp-section" id="sp-sec-grids" role="tabpanel"
+                 aria-labelledby="sp-tab-grids" hidden>
+          <div class="sp-sec-head">
+            <nav class="sp-subsec-row" id="sp-grids-subsecs"
+                 aria-label="Visões do grid"></nav>
+          </div>
+          <div class="sp-scroll" id="sp-grids-body" data-pg-manager>
+            <span class="loading">Carregando configurações…</span>
+          </div>
+        </section>
+
+        {# ── [v2.2.0.8] ➕ Movimentação — the Carteira's aporte/retirada
+           form, retired from the modal box into the panel (the user's
+           ask: “the ➕ Movimentação box opens in the right side bar of
+           its page”). The wrapper keeps the cart-fund-modal id (every
+           $('cart-fund-modal') lookup in the carteira boot keeps
+           answering); the FORM is prevented from submitting (Enter
+           never reloads — the 💾 button owns the save). ── #}
+        <section class="sp-section" id="sp-sec-mov" role="tabpanel"
+                 aria-labelledby="sp-tab-mov" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>➕ Movimentação de caixa</span>
+              <span class="cart-modal-msg" id="cart-fund-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-mov-body">
+            <div id="cart-fund-modal" class="cart-fund-panel">
+            <form novalidate>
+              <h3 id="cart-fund-title">➕ Nova movimentação de caixa</h3>
+              <label class="cart-field">
+                <span>{{ t("carteira.account") }}</span>
+                <select id="cart-fund-account" class="cart-select"></select>
+                <em class="cart-err" data-err="account_id" hidden></em>
+              </label>
+              <div class="cart-grid-2">
+                <label class="cart-field">
+                  <span>Tipo</span>
+                  <select id="cart-fund-kind" class="cart-select">
+                    <option value="deposit">➕ Aporte (dinheiro entrou)</option>
+                    <option value="withdraw">➖ Retirada (dinheiro saiu)</option>
+                  </select>
+                  <em class="cart-err" data-err="kind" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>🗓️ {{ t("carteira.date") }} (dd/mm/aaaa)</span>
+                  <span class="cart-date-field">
+                    <input type="text" id="cart-fund-date" inputmode="numeric"
+                           placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+                    <button type="button" class="cart-icon-btn cart-date-btn"
+                            data-for="cart-fund-date" title="Abrir o calendário">📅</button>
+                    <input type="date" id="cart-fund-date-pick" class="cart-date-pick"
+                           aria-hidden="true" tabindex="-1" autocomplete="off">
+                  </span>
+                  <em class="cart-err" data-err="date" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>Valor (R$)</span>
+                  <input type="text" id="cart-fund-amount" inputmode="decimal"
+                         placeholder="0,00" autocomplete="off">
+                  <em class="cart-err" data-err="amount" hidden></em>
+                </label>
+              </div>
+              <div id="cart-fund-repeat" class="cart-repeat">
+                <div class="cart-grid-2">
+                  <label class="cart-field">
+                    <span>🔁 Repetir</span>
+                    <select id="cart-fund-repeat-mode" class="cart-select">
+                      <option value="">Não — só desta vez</option>
+                      <option value="monthly">Todo mês (agendamento automático)</option>
+                    </select>
+                    <em class="cart-err" data-err="repeat" hidden></em>
+                  </label>
+                  <label class="cart-field" id="cart-fund-repeat-day-field" hidden>
+                    <span>Dia do mês</span>
+                    <select id="cart-fund-repeat-day" class="cart-select">
+                      {%- for d in range(1, 29) -%}
+                      <option value="{{ d }}">todo dia {{ d }}</option>
+                      {%- endfor -%}
+                      <option value="29">todo dia 29</option>
+                      <option value="30">todo dia 30</option>
+                      <option value="31">todo dia 31 (ou o último do mês)</option>
+                      <option value="0">no último dia do mês</option>
+                    </select>
+                  </label>
+                  <label class="cart-field" id="cart-fund-repeat-end-field" hidden>
+                    <span>Até (opcional — dd/mm/aaaa)</span>
+                    <input type="text" id="cart-fund-repeat-end" inputmode="numeric"
+                           placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+                    <em class="cart-err" data-err="repeat_end" hidden></em>
+                  </label>
+                  <div class="cart-field" id="cart-fund-repeat-bday-field" hidden>
+                    <span>Caiu fora do pregão?</span>
+                    <label class="cart-check-row">
+                      <input type="checkbox" id="cart-fund-repeat-bday">
+                      <span>Ajustar para o <b>próximo pregão</b> (fim de
+                        semana/feriado — a data que vale)</span>
+                    </label>
+                  </div>
+                </div>
+                <div id="cart-fund-repeat-hint" class="cart-hints" hidden>
+                  💡 <b>Agendamento</b> — nada é lançado agora: no dia escolhido de
+                  cada mês o aporte/retirada é registrado automaticamente. A data
+                  acima vira a <b>primeira data</b>; acompanhe, pause, <b>edite</b>
+                  (✏️) ou exclua na aba 📅 Agenda. O ajuste «próximo pregão» lê o
+                  calendário de sessões do próprio cotahist (sem cotações
+                  sincronizadas, a ocorrência cai no dia bruto).
+                </div>
+              </div>
+              <label class="cart-field">
+                <span>{{ t("carteira.note") }}</span>
+                <input type="text" id="cart-fund-note" maxlength="120" autocomplete="off">
+                <em class="cart-err" data-err="note" hidden></em>
+              </label>
+              <div class="cart-hints">
+                💡 Aporte = transferência que <b>entrou</b> na corretora;
+                retirada = o que <b>saiu</b>. Compras e vendas NÃO vão aqui (são
+                internas — o caixa desconta sozinho). Compra sem saldo vira
+                aporte implícito na própria data — o Retorno total continua
+                certo mesmo sem registro.
+              </div>
+              <div class="cart-modal-actions">
+                <button type="button" value="cancel" class="cart-btn"
+                        data-close>{{ t("common.cancel") }}</button>
+                <button type="button" value="save" class="cart-btn primary"
+                        data-save>💾 {{ t("common.save") }}</button>
+              </div>
+            </form>
+            </div>
+          </div>
+        </section>
+
+        {# ── [v2.2.0.9] ➕ Transação — the Carteira's buy/sell/corporate
+           form, retired from the modal box into the panel (the user's
+           ask: "add ➕ Transação to right side bar as was done to ➕
+           Movimentação, ofc, its per page"). The wrapper keeps the
+           cart-tx-modal id (every $('cart-tx-modal') lookup in the
+           carteira boot keeps answering); the FORM is prevented from
+           submitting (Enter never reloads — the 💾 button owns the
+           save). The markup is carteira.html's old dialog body, whole. ── #}
+        <section class="sp-section" id="sp-sec-tx" role="tabpanel"
+                 aria-labelledby="sp-tab-tx" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>➕ Transação</span>
+              <span class="cart-modal-msg" id="cart-tx-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-tx-body">
+            <div id="cart-tx-modal" class="cart-fund-panel">
+            <form novalidate>
+              <h3 id="cart-tx-title">➕ {{ t("carteira.new_tx") }}</h3>
+              <div id="cart-tx-posctx" class="cart-posctx" hidden></div>
+              <label class="cart-field">
+                <span>{{ t("carteira.account") }}</span>
+                <select id="cart-tx-account" class="cart-select"></select>
+                <em class="cart-err" data-err="account_id" hidden></em>
+              </label>
+              <div class="cart-grid-2">
+                <label class="cart-field">
+                  <span>{{ t("carteira.ticker") }}</span>
+                  <input type="text" id="cart-tx-ticker" maxlength="8" autocomplete="off"
+                         placeholder="POMO4" style="text-transform: uppercase;">
+                  <em class="cart-err" data-err="ticker" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>{{ t("carteira.type") }}</span>
+                  <select id="cart-tx-type" class="cart-select">
+                    <option value="buy">✅ {{ t("carteira.buy") }}</option>
+                    <option value="sell">❌ {{ t("carteira.sell") }}</option>
+                    <option value="corp">🔀 {{ t("carteira.corp") }}</option>
+                  </select>
+                  <em class="cart-err" data-err="type" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>🗓️ {{ t("carteira.date") }} (dd/mm/aaaa)</span>
+                  {# [v2.0.10] The 📅 calendar twin — a hidden native <input type="date">
+                     rides beside the masked text field (the user's ask: "if possible,
+                     open calendar to select date"); the button calls showPicker() and
+                     the pick writes back dd/mm/aaaa (the mask + validation stay the
+                     single path — the calendar is just another way to fill it). #}
+                  <span class="cart-date-field">
+                    <input type="text" id="cart-tx-date" inputmode="numeric"
+                           placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+                    <button type="button" class="cart-icon-btn cart-date-btn"
+                            data-for="cart-tx-date" title="Abrir o calendário">📅</button>
+                    <input type="date" id="cart-tx-date-pick" class="cart-date-pick"
+                           aria-hidden="true" tabindex="-1" autocomplete="off">
+                  </span>
+                  <em class="cart-err" data-err="date" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span id="cart-tx-qty-label">{{ t("carteira.quantity") }}</span>
+                  <input type="text" id="cart-tx-qty" inputmode="decimal"
+                         placeholder="0" autocomplete="off">
+                  <em class="cart-err" data-err="quantity" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>{{ t("carteira.price") }}</span>
+                  <input type="text" id="cart-tx-price" inputmode="decimal"
+                         placeholder="0,00" autocomplete="off">
+                  <em class="cart-err" data-err="price" hidden></em>
+                </label>
+                <label class="cart-field">
+                  <span>{{ t("carteira.fees") }}</span>
+                  <input type="text" id="cart-tx-fees" inputmode="decimal"
+                         placeholder="0,00" autocomplete="off">
+                  <em class="cart-err" data-err="fees" hidden></em>
+                </label>
+              </div>
+              {# [v2.0.10] The price autofetch's line — ticker + date set → the
+                 day's price loads into the Preço field (editable; the link
+                 re-fetches). Hidden until there's something to say. #}
+              <div id="cart-tx-price-hint" class="cart-hints cart-price-hint" hidden></div>
+              {# [v1.22.3] Evento corporativo — desdobramento / grupamento /
+                bonificação: the factor re-bases quantity and PM (nothing is
+                traded; the custo total stays). Shown only when type=corp.
+                [v1.22.4] NOTHING pre-selected: pick the event first, then the
+                factor.
+                [v1.28.5] The money/qty fields are HIDDEN in corp mode (only
+                the event fields matter — "quantidade e preço ficam ocultos"),
+                the family grows by INPLIT (grupamento com troca de ticker —
+                RAIZ4 → RAIZ55) and DIREITOS DE SUBSCRIÇÃO (the one action
+                that DOES carry a quantity — the rights received, at zero
+                cost). #}
+              <div id="cart-tx-corp" hidden>
+                <div class="cart-grid-2">
+                  <label class="cart-field">
+                    <span>{{ t("carteira.corp_action") }}</span>
+                    <select id="cart-tx-action" class="cart-select">
+                      <option value="">— selecione o evento —</option>
+                      <option value="split">✂️ {{ t("carteira.corp_split") }}</option>
+                      <option value="group">🧲 {{ t("carteira.corp_group") }}</option>
+                      <option value="bonus">🎁 {{ t("carteira.corp_bonus") }}</option>
+                      <option value="inplit">🔀 {{ t("carteira.corp_inplit") }}</option>
+                      <option value="rights">🔔 {{ t("carteira.corp_rights") }}</option>
+                    </select>
+                    <em class="cart-err" data-err="action" hidden></em>
+                  </label>
+                  <label class="cart-field" id="cart-tx-factor-field">
+                    <span>{{ t("carteira.corp_factor") }}</span>
+                    <input type="text" id="cart-tx-factor" inputmode="decimal"
+                           placeholder="2" autocomplete="off">
+                    <em class="cart-err" data-err="factor" hidden></em>
+                  </label>
+                  <label class="cart-field" id="cart-tx-newticker-field" hidden>
+                    <span>{{ t("carteira.corp_new_ticker") }}</span>
+                    <input type="text" id="cart-tx-newticker" maxlength="8"
+                           autocomplete="off" placeholder="RAIZ55"
+                           style="text-transform: uppercase;">
+                    <em class="cart-err" data-err="new_ticker" hidden></em>
+                  </label>
+                </div>
+                <div class="cart-corp-help">
+                  <b>Como funciona:</b> escolha o evento e salve — nada é
+                  comprado ou vendido (por isso quantidade, preço e taxas ficam
+                  <b>ocultos</b>; o único número é o fator — ou a quantidade, nos
+                  direitos).
+                  <ul>
+                    <li>✂️ <b>Desdobramento</b> — mais ações: fator 2 = cada ação vira 2 (1.000 → 2.000).</li>
+                    <li>🧲 <b>Grupamento</b> — menos ações: fator 0,5 = cada 2 viram 1 (1.000 → 500).</li>
+                    <li>🎁 <b>Bonificação</b> — ações grátis: fator 1,1 = +10% de ações (1.000 → 1.100).</li>
+                    <li>🔀 <b>Inplit</b> — grupamento com <b>troca de ticker</b>
+                      (ex.: RAIZ4 → RAIZ55): informe o fator (0,01 = cada 100
+                      viram 1) e o novo código — a quantidade multiplica, o PM
+                      divide e a posição migra com o <b>custo total intacto</b>.
+                      Fator 1 = só troca o código (renomeação).</li>
+                    <li>🔔 <b>Direitos de subscrição</b> — direitos recebidos
+                      <b>de graça</b> (ex.: RAIZ1/RAIZ14/RAIZ16): informe o
+                      ticker do direito e a quantidade — entram a PM R$ 0,00.
+                      Venda ao preço de mercado para realizar; se vencerem sem
+                      valor, registre a <b>venda a R$ 0,00</b> (zerada, sem
+                      lucro/perda); para exercer, venda os direitos a R$ 0,00 e
+                      compre as ações novas pelo preço de emissão.</li>
+                  </ul>
+                  Registre na <b>data ex</b> (o dia em que a posição já vale o
+                  novo número de ações). Frações a B3 liquida em dinheiro — se
+                  você recebeu, registre uma venda da fração.
+                </div>
+              </div>
+              {# [v2.0.10] 🔁 Agendar — the monthly repetition (the user's ask:
+                 "monthly buy or sell assets automaticly ... at some specific or
+                 repeat dates at the current price at the time"). CREATE-only (the
+                 block hides on edit + corp): Não = the normal one-off tx;
+                 "Todo mês" = a recurrence RULE fires on the chosen day each
+                 month — the price mode picks between the day's own price
+                 (mercado) and the fixed price typed above. #}
+              <div id="cart-tx-repeat" class="cart-repeat">
+                <div class="cart-grid-2">
+                  <label class="cart-field">
+                    <span>🔁 Repetir</span>
+                    <select id="cart-tx-repeat-mode" class="cart-select">
+                      <option value="">Não — só desta vez</option>
+                      <option value="monthly">Todo mês (agendamento automático)</option>
+                    </select>
+                    <em class="cart-err" data-err="repeat" hidden></em>
+                  </label>
+                  <label class="cart-field" id="cart-tx-repeat-day-field" hidden>
+                    <span>Dia do mês</span>
+                    <select id="cart-tx-repeat-day" class="cart-select">
+                      {%- for d in range(1, 29) -%}
+                      <option value="{{ d }}">todo dia {{ d }}</option>
+                      {%- endfor -%}
+                      <option value="29">todo dia 29</option>
+                      <option value="30">todo dia 30</option>
+                      <option value="31">todo dia 31 (ou o último do mês)</option>
+                      <option value="0">no último dia do mês</option>
+                    </select>
+                  </label>
+                  <label class="cart-field" id="cart-tx-repeat-price-field" hidden>
+                    <span>Preço de cada mês</span>
+                    <select id="cart-tx-repeat-price" class="cart-select">
+                      <option value="market">Preço do dia (mercado na data)</option>
+                      <option value="fixed">Preço fixo (o informado acima)</option>
+                    </select>
+                  </label>
+                  <label class="cart-field" id="cart-tx-repeat-end-field" hidden>
+                    <span>Até (opcional — dd/mm/aaaa)</span>
+                    <input type="text" id="cart-tx-repeat-end" inputmode="numeric"
+                           placeholder="dd/mm/aaaa" maxlength="10" autocomplete="off">
+                    <em class="cart-err" data-err="repeat_end" hidden></em>
+                  </label>
+                  {# [v2.1.8] THE DIA-ÚTIL RULE (the user's pick): an occurrence
+                     landing on a weekend/holiday books at the NEXT B3 session,
+                     at that session's close — the session calendar is cotahist's
+                     own distinct dates. #}
+                  <div class="cart-field" id="cart-tx-repeat-bday-field" hidden>
+                    <span>Caiu fora do pregão?</span>
+                    <label class="cart-check-row">
+                      <input type="checkbox" id="cart-tx-repeat-bday">
+                      <span>Ajustar para o <b>próximo pregão</b> (fim de
+                        semana/feriado — e o preço do pregão)</span>
+                    </label>
+                  </div>
+                </div>
+                <div id="cart-tx-repeat-hint" class="cart-hints" hidden>
+                  💡 <b>Agendamento</b> — nada é lançado agora: no dia escolhido de
+                  cada mês a transação é registrada automaticamente (com o preço
+                  do mercado na data, ou o fixo). A data acima vira a
+                  <b>primeira data</b>; acompanhe, pause, <b>edite</b> (✏️) ou
+                  exclua na aba 📅 Agenda. O ajuste «próximo pregão» lê o
+                  calendário de sessões do próprio cotahist (sem cotações
+                  sincronizadas, a ocorrência cai no dia bruto).
+                </div>
+              </div>
+              <label class="cart-field">
+                <span>{{ t("carteira.note") }}</span>
+                <input type="text" id="cart-tx-note" maxlength="200" autocomplete="off">
+                <em class="cart-err" data-err="note" hidden></em>
+              </label>
+              <div id="cart-tx-hints" class="cart-hints" hidden></div>
+              <div class="cart-modal-actions">
+                <button type="button" value="cancel" class="cart-btn"
+                        data-close>{{ t("common.cancel") }}</button>
+                <button type="button" value="save" class="cart-btn primary"
+                        data-save>💾 {{ t("common.save") }}</button>
+              </div>
+            </form>
+            </div>
+          </div>
+        </section>
+
+        {# ── [v2.2.0.10] ⭐ Observados &amp; Cadastro — the Carteira's
+           manage body (the old ⚆ Gerenciar modal box), retired into
+           the panel (the user's ask). The wrapper keeps the body/msg
+           ids (every $('cart-manage-body')/$('cart-manage-msg') lookup
+           in the carteira boot keeps answering); renderManage renders
+           into the section's own scroller through window.__cartManageRender
+           (the panel's ensureSection boot + the header's ⭐ button). ── #}
+        <section class="sp-section" id="sp-sec-assets" role="tabpanel"
+                 aria-labelledby="sp-tab-assets" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>🔎 Observados &amp; Cadastro</span>
+              <span class="cart-modal-msg" id="cart-manage-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-assets-body">
+            <div id="cart-manage-body" class="cart-manage-body">
+              {% include "partials/_pane_loading.html" %}
+            </div>
+          </div>
+        </section>
+        {# ── [v2.2.0.12] ⚠️ Alertas de preço — the section the header's
+           ⚠️ button and the rail tab reach (the user's ask); the body
+           renders client-side through window.__cartAlertsRender (the
+           carteira boot's own form + live list, the assets-section
+           pattern). [v2.2.1.8] 🔔 → ⚠️ (the user's emote-consistency
+           ask — the Painel's widget wears the same one). ── #}
+        <section class="sp-section" id="sp-sec-alerts" role="tabpanel"
+                 aria-labelledby="sp-tab-alerts" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>⚠️ Alertas de preço</span>
+              <span class="cart-modal-msg" id="cart-alerts-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-alerts-body">
+            <div id="cart-alerts-body" class="cart-manage-body">
+              {% include "partials/_pane_loading.html" %}
+            </div>
+          </div>
+        </section>
+        {# ── [v2.2.0.12] 🧪 Simular — the what-if simulator's panel
+           section (the user's ask: "make simular open on right side
+           bar"); the form/results/msg ids ride the section (the old
+           modal's own ids — every lookup in the carteira boot keeps
+           answering), the body renders through
+           window.__cartSimRender ── #}
+        <section class="sp-section" id="sp-sec-sim" role="tabpanel"
+                 aria-labelledby="sp-tab-sim" hidden>
+          <div class="sp-sec-head">
+            <div class="sp-subhead-row">
+              <span>🧪 Simular — o que acontece se eu vender X a Y?</span>
+              <span class="cart-modal-msg" id="cart-sim-msg"></span>
+            </div>
+          </div>
+          <div class="sp-scroll" id="sp-sim-body">
+            <div id="cart-sim-form" class="cart-manage-body"></div>
+            <div id="cart-sim-results"></div>
+          </div>
+        </section>
+        <section class="sp-section" id="sp-sec-log" role="tabpanel"
+                 aria-labelledby="sp-tab-log" hidden>
+          <div class="syslog-head">
+            <div class="syslog-head-row">
+              <span class="syslog-state" id="syslog-state" title="{{ t('logs.live') }}"></span>
+              <span class="syslog-spacer"></span>
+              <button class="syslog-icon-btn" id="syslog-pause" aria-label="{{ t('logs.pause') }}"
+                      title="{{ t('logs.pause') }}">⏸</button>
+              <button class="syslog-icon-btn" id="syslog-clear" aria-label="{{ t('logs.clear') }}"
+                      title="{{ t('logs.clear') }}">🧹</button>
+            </div>
+            <div class="syslog-filters" id="syslog-filters" role="group" aria-label="{{ t('logs.filter_label') }}">
+              {# [v1.28.1] HTTP/App join the level pills — the drawer now also
+                 carries the terminal tail (ratios progress, [webui] notes),
+                 so a source filter keeps the request lines findable. #}
+              <button class="syslog-pill is-active" data-filter="all">{{ t('logs.filter_all') }}</button>
+              <button class="syslog-pill" data-filter="http">{{ t('logs.filter_http') }}</button>
+              <button class="syslog-pill" data-filter="app">{{ t('logs.filter_app') }}</button>
+              <button class="syslog-pill" data-filter="warning">{{ t('logs.filter_warning') }}</button>
+              <button class="syslog-pill" data-filter="error">{{ t('logs.filter_error') }}</button>
+            </div>
+          </div>
+          <div class="syslog-list" id="syslog-list" data-filter="all">
+            <div class="syslog-empty">{{ t('logs.empty') }}</div>
+          </div>
+          <div class="syslog-foot">
+            <span id="syslog-count">—</span>
+            <button class="syslog-jump" id="syslog-jump" hidden>↓ {{ t('logs.new_entries') }}</button>
+          </div>
+        </section>
+
+      </div>
+    </div>
+  </aside>
+
+  {# ── [v2.2.0.7] the 🔧 Gerenciar Grid lives in the side panel
+     (the #sp-sec-grids section) — the modal is retired. ── #}
+
+  {# ── [WebUI v2.0.2] The nav-catalog island — the slug catalogs (webui/nav.py,
+     the ONE home) as JSON for app.js's client-side subtab navigation
+     (deepNavApply/navResolve: URL → internal ids without duplicating the
+     slug tables in JS). type="application/json" so nothing executes it;
+     the tojson filter (templating.py) escapes </ and stays quote-honest. ── #}
+  <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
+
+  {# ── App JS — at end of body so DOM exists when it runs ── #}
+  {# [v2.2.2.2] THE APP.JS SPLIT — Phase 1.5's first installment
+     (docs/webui/SPINOFF.md §13): the one 31,039-line file is now NINE
+     ordered plain <script> modules (no bundler, no SPA — the standing
+     constraint). The ORDER below is the ORDER — the modules share the
+     global lexical scope exactly as the single file did (top-level
+     const/let/hoisted functions are visible to everything loaded
+     after them), and the concatenation of the files below, in this
+     order, IS the old app.js byte-for-byte (the round's split test
+     re-proves it: tests read the bundle the same way the browser
+     loads it — base.html's script order). The next installments split
+     the two remaining giants (20-company-charts 6.7k · 70-carteira-page
+     9.4k — initCarteiraPage is the single biggest construct). ── #}
+  <script src="/static/js/modules/00-bootstrap.js?v=207"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=207"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=207"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=207"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=207"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=207"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=207"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=207"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=207"></script>
+</body>
+</html>

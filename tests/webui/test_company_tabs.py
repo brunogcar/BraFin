@@ -382,3 +382,50 @@ def test_the_wiring_contracts():
     assert 'data-subtab="{{ active_sub }}"' in extra_tpl
     api = _read("webui/routes/api.py")
     assert 'ctx["extra_caps"] = extra_sub_caps(ticker)' in api
+
+
+# ── [1.0.0.20] the Opções OR: the positions-only company ────────────────────
+
+def test_the_options_tab_lives_on_positions_alone(client):
+    """[1.0.0.20] openai's review on 1.0.0.19 (P2): has_options gated
+    on the cotahist CHAIN alone, but the tab's Posições/Evolução
+    subtabs read the derivatives.db open-positions book — a company
+    with a synced positions book and no chain rows lost the whole tab
+    (the panes stayed deep-linkable; the nav never offered them). The
+    OR lights the tab on either source; the ownership fence holds
+    (PETRAB1 never rides PETR4's root), and a REAL-empty on both
+    sides still hides."""
+    from webui.services import company_tabs
+    # the chain db exists and answers a REAL empty for the roots
+    _mk_cotahist_deriv([])
+    # the positions book: PETR4's root has open CALL series, a foreign
+    # root's drift (PETRAB1 — GLOB ROOT[0-9]* never matches it) doesn't
+    _mk_db("derivatives", DERIV_COLS, [
+        ("PETR415", "PETR4", "2026-12-16", "1200", "800", "0",
+         "EQUITY CALL"),
+        ("PETRAB1", "PETRAB", "2026-12-16", "10", "9", "0",
+         "EQUITY PUT"),
+    ])
+    assert company_tabs.has_options("PETR4") is True
+    # a root with NEITHER chain NOR positions (a real-empty on both)
+    # still hides — the OR never over-shows on honest empties
+    assert company_tabs.has_options("ZZZZ4") is False
+
+
+def test_the_options_tab_hides_when_both_sources_read_real_empty(client):
+    """[1.0.0.20] the composite's honest hide: a READABLE chain with
+    no rows AND a READABLE positions book with no EQUITY CALL/PUT
+    series for the root → the tab hides (the old chain-only verdict,
+    now confirmed by the second source too)."""
+    from webui.services import company_tabs
+    _mk_cotahist_deriv([
+        ("VALEJ80", "2026-12-16", "2027-01-15", "VALE", "CALL", 80.0),
+    ])
+    _mk_db("derivatives", DERIV_COLS, [
+        # a FINANCIAL-segment row never lights the EQUITY CALL/PUT vote
+        ("VALEF38", "VALE", "2026-12-16", "500", "0", "0", "FINANCIAL"),
+    ])
+    assert company_tabs.has_options("VALE4") is True    # the chain wins
+    # ZZZZ: the chain db is readable-empty for the root and the
+    # positions book carries no ZZZZ equity series → hidden
+    assert company_tabs.has_options("ZZZZ4") is False

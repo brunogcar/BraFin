@@ -229,10 +229,17 @@ class InvestidoresService:
                 "b3-api-investor-volume, o mais recente por padrão. A "
                 "tabela 'Pregões sincronizados' abaixo escolhe o dia "
                 "(?date=YYYY-MM-DD na URL abre um pregão direto)."),
-            kpi("Volume total (R$)", _brl_compact(total),
-                "Compras + vendas de todos os tipos no pregão — o "
-                "denominador das duas participações (a fatia de cada "
-                "tipo é o seu lado sobre ESTE total)."),
+            # [1.0.0.20] THE BILATERAL NAME (openai's review on
+            # 1.0.0.19): "Volume total" read as single-count turnover,
+            # but the basis is compras + vendas — every trade rides a
+            # buyer's purchase AND a seller's sale (bilateral gross).
+            # The label now names its own basis; the tooltip keeps the
+            # full story (the two participações divide this one total).
+            kpi("Volume bilateral (R$)", _brl_compact(total),
+                "Compras + vendas de todos os tipos no pregão — o volume "
+                "BRUTO bilateral (cada negócio conta o lado compra E o "
+                "lado venda), o denominador das duas participações (a "
+                "fatia de cada tipo é o seu lado sobre ESTE total)."),
             kpi("Compras (R$)", _brl_compact(tot_buy),
                 "Somatório do volume financeiro de compras dos cinco "
                 "tipos de investidor no pregão."),

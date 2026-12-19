@@ -419,17 +419,35 @@ def _ah_read_columns(conn) -> list[str] | None:
     and the caller maps the row accordingly — the legacy db keeps its
     full read; the BDI db reads what it carries (the average price
     and the volume; last/min/max/osc answer None and render "—").
-    """
+
+    [1.0.0.20] THE MIXED TABLE (three reviews on 1.0.0.19 — claude 2
+    · deepseek 2 · openai): ``ensure_schema`` grows a legacy table
+    with the BDI rescue's columns (``ALTER TABLE ADD COLUMN``), so a
+    db that lived BOTH eras carries BOTH families in ONE table — the
+    legacy branch won the sniff (LastPric is present) and the BDI
+    days' quantity read NULL over a FinInstrmQty that WAS there
+    (their TradQty is the never-written grown-in column). The legacy
+    SELECT now reads ``COALESCE(TradQty, FinInstrmQty)`` when the
+    table carries both families — the legacy rows keep their own
+    TradQty, the BDI rows answer theirs — and every column the table
+    never grew selects NULL in its own slot (the honest "—", never a
+    "no such column" on a minimal legacy shape)."""
     try:
         cols = [str(r[1]) for r in conn.execute(
             "PRAGMA table_info(after_hours)").fetchall()]
     except Exception:
         return None
     if "LastPric" in cols:
-        # the legacy shape — the full OHLC read
-        return ["TckrSymb", "RptDt", "LastPric", "OscnPctg",
-                "MinPric", "MaxPric", "TradAvrgPric", "TradQty",
-                "NtlFinVol"]
+        # the legacy shape — the full OHLC read. The QTY column
+        # COALESCEs when the BDI family grew in (the mixed table);
+        # a column the table never carried reads NULL (position kept).
+        qty = ("COALESCE(TradQty, FinInstrmQty)"
+               if ("TradQty" in cols and "FinInstrmQty" in cols)
+               else ("TradQty" if "TradQty" in cols else "FinInstrmQty"))
+        return [c if (c in cols or c.startswith("COALESCE")) else "NULL"
+                for c in ("TckrSymb", "RptDt", "LastPric", "OscnPctg",
+                          "MinPric", "MaxPric", "TradAvrgPric", qty,
+                          "NtlFinVol")]
     if "TradAvrgPric" in cols:
         # the BDI rescue shape — the average price + qty + volume
         return ["TckrSymb", "RptDt", "TradAvrgPric", "FinInstrmQty",

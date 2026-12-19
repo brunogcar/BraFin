@@ -272,8 +272,17 @@ def sync(
 
         _progress(f"[b3_sync] CSV parsed: {len(rows):,} rows, {len(columns)} columns, status={file_status or 'N/A'} ({elapsed_download:.1f}s download)")
 
-        return _upsert_table(conn, table, columns, rows, actual_date,
-                              file_status)
+        res = _upsert_table(conn, table, columns, rows, actual_date,
+                            file_status)
+        # [1.0.0.20] THE HISTORICAL BACKFILL rides the CSV success too
+        # — the CSV stays primary, the BDI fills the table's missing
+        # earlier pregões (the same rescue ladder, per date). Never on
+        # a user-specified date (the exact-date contract) or a partial
+        # file (the skipped-partial returns own their own paths above).
+        if res.get("status") == "ok":
+            _bdi_history_backfill(conn, table, actual_date,
+                                  _user_specified_date)
+        return res
 
     except Exception as e:
         return {"status": "error", "table": table, "date": date_str, "error": str(e)}
@@ -516,7 +525,12 @@ def _bdi_only_sync(conn: sqlite3.Connection, table: str, date_str: str,
     columns, rows = _bdi_inject_rptdt(table, columns, rows, actual)
     _progress(f"[b3_sync] BDI {bdi_name}: {len(rows):,} rows, "
               f"{len(columns)} columns (data de {actual})")
-    return _upsert_table(conn, table, columns, rows, actual)
+    res = _upsert_table(conn, table, columns, rows, actual)
+    # [1.0.0.20] THE HISTORICAL BACKFILL — the day landed; the table's
+    # own missing pregões follow (the user's ask: the db filled with
+    # the portal's history, not one day at a time).
+    _bdi_history_backfill(conn, table, actual, user_specified)
+    return res
 
 
 def _bdi_fallback_sync(conn: sqlite3.Connection, table: str,
@@ -560,7 +574,99 @@ def _bdi_fallback_sync(conn: sqlite3.Connection, table: str,
     columns, rows = _bdi_inject_rptdt(table, columns, rows, actual)
     _progress(f"[b3_sync] BDI {bdi_name} (resgate do CSV): {len(rows):,} "
               f"rows, {len(columns)} columns (data de {actual})")
-    return _upsert_table(conn, table, columns, rows, actual)
+    res = _upsert_table(conn, table, columns, rows, actual)
+    # [1.0.0.20] THE HISTORICAL BACKFILL rides the rescue too — the
+    # rescued table owns the same RptDt-keyed per-date contract.
+    _bdi_history_backfill(conn, table, actual, user_specified)
+    return res
+
+
+# ── [1.0.0.20] THE BDI HISTORICAL BACKFILL ──────────────────────────────────
+# The user's ask: "doenst bdi have historical data to fill the tables and
+# specially the db?" — the portal serves ANY date's rows, but the daily
+# sync lands ONE day at a time, so a fresh install's tables carry only the
+# days it has lived (the 🤝 Empréstimos history tables and the 🧮 Termo
+# "Histórico por pregão" read 1-2 pregões on a new machine). The
+# bdi_history catalog flag names each table's TARGET of distinct RptDt
+# pregões; a successful landing whose table is still short of the target
+# walks the missing BUSINESS days back and lands each through the same
+# _upsert_table (the per-date delete makes every re-land idempotent).
+
+_BDI_BACKFILL_CAL_CAP = 60   # calendar days walked back at most
+
+
+def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
+                          actual: str,
+                          user_specified: bool = False) -> int:
+    """[1.0.0.20] Fill a per-date BDI table's missing pregões up to
+    its catalog's ``bdi_history`` target (distinct RptDt dates).
+
+    The walk: the business days strictly before the landed ``actual``
+    date, newest first; every date already in the table skips (never
+    a re-fetch), every date the portal doesn't answer (a holiday, an
+    unpublished day) skips honestly (one ladder attempt, max_back=1 —
+    the date asked is the date that must answer). Stops at the target
+    count or the calendar cap; returns the number of pregões landed.
+
+    A user-specified date never backfills — an exact-date ask honors
+    the date (the bdi_only family's own [1.0.0.9] contract).
+    """
+    entry = B3_TABLES.get(table) or {}
+    try:
+        target = int(entry.get("bdi_history") or 0)
+    except (TypeError, ValueError):
+        target = 0
+    bdi_name = entry.get("bdi_table")
+    if not target or not bdi_name or user_specified:
+        return 0
+    db_table = entry["table"]
+    try:
+        have = {str(r[0])[:10] for r in conn.execute(
+            f"SELECT DISTINCT RptDt FROM {db_table}").fetchall()}
+    except Exception:
+        return 0          # unknown table shape — never a wedge
+    if len(have) >= target:
+        return 0          # the history is already there — the cheap exit
+    from data_sources.b3.api import instruments_bdi as bdi
+    _progress(f"[b3_sync] BDI backfill {bdi_name}: {len(have)}/{target} "
+              f"pregões na tabela — buscando o histórico")
+    try:
+        d = datetime.strptime(str(actual)[:10], "%Y-%m-%d")
+    except ValueError:
+        return 0
+    deadline = d - timedelta(days=_BDI_BACKFILL_CAL_CAP)
+    landed = 0
+    try:
+        while d > deadline and len(have) < target:
+            d -= timedelta(days=1)
+            if d.weekday() >= 5:
+                continue        # Sat/Sun — the B3 never publishes
+            ds = d.strftime("%Y-%m-%d")
+            if ds in have:
+                continue
+            try:
+                got = bdi._fetch_catalog_dated(bdi_name, ds, 1)
+            except Exception:
+                continue
+            if got is None:
+                continue        # holiday / not published — next date
+            a2, columns, rows = got
+            columns, rows = _bdi_inject_rptdt(table, columns, rows, a2)
+            if not rows:
+                continue
+            _upsert_table(conn, table, columns, rows, a2)
+            have.add(a2)
+            landed += 1
+            _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} → "
+                      f"{len(rows):,} rows ({len(have)}/{target} "
+                      f"pregões)")
+    except Exception as e:      # pragma: no cover — the safety net
+        _progress(f"[b3_sync] BDI backfill {bdi_name}: parou "
+                  f"({type(e).__name__}: {e}) — o próximo sync segue")
+    if landed:
+        _progress(f"[b3_sync] BDI backfill {bdi_name}: {landed} pregões "
+                  f"preenchidos ({len(have)}/{target})")
+    return landed
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────

@@ -1,0 +1,96 @@
+# .github/workflows/lint.yml — [1.0.0.4] THE FIRST AUTOMATION.
+#
+# [1.0.0.7] THE CHECKOUT, ROOT-CAUSED FOR REAL — run #3 (1.0.0.6) died
+# with `fatal: mismatched algorithms: client sha1; server sha256`:
+# actions/checkout@v5 + ref: ${{ github.ref }} was the right CLASS of
+# fix (the v4 sha-fetch "couldn't find remote ref" is gone), but the
+# ACTION still `git init`s a SHA-1 repository before fetching, and this
+# repository's object format is SHA-256 — the fetch itself can never
+# negotiate (openai's P1: the action's Node-side git init cannot be
+# configured into sha256; no version of actions/checkout supports a
+# SHA-256 repo today). The action is REPLACED by a manual checkout
+# that inits the WORKING COPY with the right object format:
+#
+#     git init --object-format=sha256
+#     git remote add origin https://github.com/<repo>.git
+#     git fetch --depth=1 origin +<the event's named ref>
+#     git checkout ${{ github.sha }}          (fails loudly if the ref moved)
+#     test "$(git rev-parse HEAD)" = "${{ github.sha }}"   (the pin)
+#
+# The ref fetched is the EVENT's named ref (refs/heads/main on push,
+# refs/pull/N/merge on pull_request) — a real named ref the server
+# always serves; the checkout of ${{ github.sha }} then asserts the
+# event's exact commit was what got fetched (a branch that advanced
+# between the event and the job FAILS the checkout rather than linting
+# a different tree — the review's own demand). setup-python stays, now
+# pinned by full SHA (supply-chain hygiene).
+#
+# What this IS: GitHub Actions is GitHub's built-in CI — every push to
+# main (and every PR) gets a clean Linux VM, checks out the commit's
+# exact tree, installs the pinned ruff and runs the truth gate
+# (`ruff check .` — the rules curated in ruff.toml). The commit's check
+# icon on github.com goes green or red, and the Actions tab holds the
+# run's log. Free for public repositories; private ones bill from the
+# repo's included minutes (the ruff job runs in well under a minute;
+# the suite job in ~1-2 minutes).
+#
+# [1.0.0.20] TWO GATES NOW — the suite joined CI (the user's ask:
+# "lint / ruff — if needed, lets finetune or expand those tests; i
+# have no idea how they work"): the pytest job runs the FULL suite on
+# the same clean checkout (the fresh-clone contract — the DB-gated §16
+# pins skip themselves where the DBs don't exist, exactly as they do
+# on any fresh clone). And the push trigger is REPAIRED: the
+# `branches: ain]` corruption (a mangled `[main]`) made the push event
+# never match, so the gate only ever ran on pull requests — and this
+# repo's pushes land directly on main, meaning CI NEVER RAN. Both
+# gates now fire on every push to main and every PR.
+#
+# Local twin:  pip install ruff==0.17.7 && ruff check .
+# (the version is pinned so CI and the local run answer the same
+# verdict — bump BOTH together, deliberately.)
+
+name: lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ruff:
+    name: ruff — the truth gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repository — manual)
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git fetch --no-tags --prune --no-recurse-submodules --depth=1 \
+            origin "+${{ github.ref }}"
+          git checkout --progress --force "${{ github.sha }}"
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.11"
+      - run: pip install ruff==0.17.7
+      - run: ruff check .
+
+  pytest:
+    name: pytest — the fresh-clone suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repository — manual)
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git fetch --no-tags --prune --no-recurse-submodules --depth=1 \
+            origin "+${{ github.ref }}"
+          git checkout --progress --force "${{ github.sha }}"
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
