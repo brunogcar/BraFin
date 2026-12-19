@@ -1,4 +1,66 @@
-"""core/version.py — [1.0.0.17] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.18] THE ONE VERSION STAMP.
+
+[1.0.0.18] THE USER'S-PICKS ROUND + THE 1.0.0.17 REVIEWS ANSWERED
+(the user's own "lets do" list — six roadmap items, all shipped and
+all verified before leaving the file): (1) **DIVIDEND PAYBACK** —
+📌 Posições gains the CUSTO COBERTO column (the accumulated dividends
+received on the position, JCP net of the 15% IRRF, ÷ its adjusted
+cost — how much of the cost the dividend already paid back) with the
+years-to-payback tooltip (the same trailing-12m pace, how many years
+until the dividends pay the whole position; a fully-covered position
+answers "já pago — os dividendos cobriram a posição INTEIRA");
+(2) **THE EXPLICITLY-EMPTY DESTINATION** (openai 2 —
+the never-overwrite contract's last edge) — settings.py's grid
+normalizer now always rides a LEGITIMATE list value, empty or not, so
+a stored `tab-macro-focus_ipca: []` (a pane the user deliberately
+emptied) can't be silently dropped and overwritten by the legacy
+Focus pane's copy in the migration below; (3) **THE FAILED-TICK
+STALENESS MARKER** — 🧪 Simular's auto-price cadence: a failed price
+refresh now RE-ARMS the cadence (a failed refresh is a refresh that
+happened) and both surfaces wear the staleness note (the prices
+stopped refreshing — said so); (4) **THE MOBILE TABBED VIEW** —
+below 640px the side-by-side monthly pairs (Macro Juros/Inflação,
+the Mercado twins) render as TABS (IPCA | IGP-M; Selic | CDI | …)
+instead of a lost vertical stack — the desktop grid untouched; (5)
+**MULTIPLE THEMES** — solarized, midnight and high-contrast join
+webui/themes/ (the registry lists itself; all dark-family with the
+UA-native color-scheme rows); (6) **THE COLD-BUILD PROGRESSIVE
+ANSWER** — the background build writes STAGED rows (the body-so-far
+under `partial` + `sections_done`) as each section group lands; the
+3s poller paints what arrived (the KPI row first, the note says
+what's still coming) and keeps polling until the final row replaces
+the staged one.
+
+The 1.0.0.17 review round (deepseek + openai + z.ai — the commit
+5451827 reviews) is answered in the same engine: the STALE-ROOT
+CANARY (openai P1-A — a root the prefilter selected as stale is
+FORCE-fetched now; sync()'s age-blind skip can't answer "skipped"
+over an expired row and stamp the source fresh on a ghost), the
+HEALTHY CANARY (openai's finding — an http-marked 400/404 empty
+still counted in the ok bucket: the marker now demands a genuinely
+healthy answer — real data, a prefilter-verified skip, or a valid
+[]), the POOL-EXIT PURGE (openai P1-B + z.ai P2 + deepseek P2/P3 —
+the purge runs AFTER the executor exits, over the union of the
+drained ledger and the never-drained stragglers, under _WRITE_LOCK,
+with a failure that LOGS instead of swallowing), the ABORT-TIME
+SNAPSHOT + FINAL DRAIN (openai P1-C + z.ai P1 — a future that
+completes DURING the probe's own window is snapshotted and drained;
+completed + in_flight + not_started keeps the identity under real
+probe latency), the NO-DATA FRESHNESS CONTRACT (deepseek P2 — a
+400/404 over a root that HAS data leaves the row completely
+untouched: a failed refresh never reads as fresh), the ROOT STRIP
+(deepseek P3 — the predicate's own normalization rides the stored
+row too), and the LENDING TWIN rides the REST/MCP surface (the
+public API's lending payload carries BOTH chart configs now — the
+1.0.0.17 docstring's own promise). The PAINEL's two bottom slots
+(the 💼 Minhas Carteiras widget and the collapsed Fonte dos dados
+box) left the page at the user's ask — the box's one live check
+moved INTO the Diagnóstico line as the X de Y atualizadas badge
+(the same _status_rows walk the Sync page serves). The P3s:
+README/DETAILS' dated test counts finally name their own round, the
+DETAILS backlink points at the real WEBUI.md, and the ROADMAP's
+eight mangled `[Mercado]` tags ride again. The prune: six items out
+on cited code — 45 → 39 open.
 
 [1.0.0.17] THE PERMANENT-DEGRADED ROUND + THE CHARTS' OWN QNT (the
 user's own two reports): the 14:51 dividends walk — 2 ok / 73
@@ -180,4 +242,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.17"
+__version__ = "1.0.0.18"

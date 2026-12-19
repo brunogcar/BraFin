@@ -49,7 +49,7 @@ def test_health_answers_the_machine_state(client):
     data = res.json()
     assert data["status"] == "ok"
     assert data["app"] == "BraFin"
-    assert data["version"] == "1.0.0.17"    # core/version.py — the one stamp (bumped per round)
+    assert data["version"] == "1.0.0.18"    # core/version.py — the one stamp (bumped per round)
     assert isinstance(data["data_root"], str) and data["data_root"]
     db = data["database"]
     assert db["status"] in ("ok", "warn", "fail")
@@ -295,3 +295,45 @@ def test_the_painel_door_is_read_only_by_default(client, monkeypatch):
     assert res2.status_code == 200
     stamp = svc.get("painel.last_visit")
     assert stamp and stamp != "2026-12-01T08:00"
+
+
+# ── emprestimos ──────────────────────────────────────────────────────────────
+
+def test_lending_payload_carries_both_chart_configs(monkeypatch):
+    """[1.0.0.18] openai's P2-D — the machine surface's own twin: the
+    1.0.0.17 docstring (and MCP.md) promised the Contratos × Ratio
+    chart rode the lending payload, but `lending_payload()` still
+    `break`-ed after the FIRST chart section — the WebUI mounted both
+    twins while REST/MCP consumers saw Cotação × PM × Taxa only. The
+    payload now carries `charts` (EVERY chart config, page order) with
+    `chart` kept as the first for the pre-1.0.0.18 readers."""
+    from webui.services import public_api as pa
+
+    class _FakeSvc:
+        def lending(self, tk):
+            return {
+                "status": "ok",
+                "kpis": [{"label": "Σ contratos", "value": "10"}],
+                "rows": [{"date": "17/12/2026", "contracts": 10}],
+                "sections": [
+                    {"type": "chart", "title": "Cotação × PM × Taxa",
+                     "chart_data": {"type": "line",
+                                    "label": "Cotação × PM × Taxa"}},
+                    {"type": "table", "title": "rows",
+                     "columns": [], "rows": []},
+                    {"type": "chart", "title": "Contratos × Ratio",
+                     "chart_data": {"type": "bar",
+                                    "label": "Contratos × Ratio"}},
+                ],
+            }
+
+    monkeypatch.setattr(pa, "_svc", lambda svc_cls: _FakeSvc())
+    out = pa.lending_payload("petr4")
+    # BOTH configs ride, in page order — the twin is no longer the
+    # docstring's own ghost
+    labels = [c.get("label") for c in out["charts"]]
+    assert labels == ["Cotação × PM × Taxa", "Contratos × Ratio"]
+    # the first stays under `chart` for the pre-1.0.0.18 readers
+    assert out["chart"]["label"] == "Cotação × PM × Taxa"
+    # the table section never joins the chart list (the type gate holds)
+    assert len(out["charts"]) == 2

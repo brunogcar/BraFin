@@ -242,12 +242,24 @@ def lending_payload(ticker: str) -> dict[str, Any]:
         ],
         "rows": data.get("rows", []),
     }
-    # the chart config, verbatim (labels + the four datasets — an agent
-    # can reconstruct the series; a browser mounts it as-is)
+    # [1.0.0.17 → 1.0.0.18] the chart configs, verbatim (labels +
+    # datasets — an agent reconstructs the series; a browser mounts
+    # as-is). [1.0.0.17] shipped the docstring's promise ("the twin
+    # rides in the sections") but the loop still `break`-ed after the
+    # FIRST chart — the machine surface carried Cotação × PM × Taxa
+    # only (openai's P2-D: the WebUI claim was met, the REST/MCP
+    # claim was not). [1.0.0.18] BOTH configs ride: `charts` carries
+    # every chart section in page order (Cotação × PM × Taxa ·
+    # Contratos × Ratio); `chart` stays the first config for the
+    # pre-1.0.0.18 readers.
+    charts: list[dict[str, Any]] = []
     for sec in data.get("sections", []):
         if sec.get("type") == "chart" and sec.get("chart_data"):
-            out["chart"] = sec["chart_data"]
-            break
+            charts.append(sec["chart_data"])
+            if "chart" not in out:
+                out["chart"] = sec["chart_data"]
+    if charts:
+        out["charts"] = charts
     return out
 
 

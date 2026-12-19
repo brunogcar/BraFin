@@ -125,7 +125,11 @@ for _p, _tag in zip(JS_MODULES, _JS_TAGS):
 # first-load banner's boot, 30-ticker-tools.js) joins the count.
 # [1.0.0.11] 547 — the one-name round: window.__painelWidgetsRefresh
 # (the alerts widgets' live repaint, 30-ticker-tools.js) joins.
-EXPECTED_TOP_NAMES = 553
+# [1.0.0.18] 557 — the four-name round: _finPartialPainted
+# (10-flight-charts.js, the progressive answer's paint flag) and
+# _simCadenceFailed/_simCadenceMarkFailed/_simCadenceClearFailed
+# (40-sim-widgets.js, the failed-tick staleness marker) join.
+EXPECTED_TOP_NAMES = 557
 assert len(_NAME_HOME) == EXPECTED_TOP_NAMES, (
     f"the nine modules declare {len(_NAME_HOME)} unique top-level names "
     f"— the pin says {EXPECTED_TOP_NAMES}. A deliberate add/rename "

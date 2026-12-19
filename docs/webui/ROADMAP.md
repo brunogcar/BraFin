@@ -30,6 +30,27 @@
 > The prune now runs verified: an item only leaves or stays on code
 > evidence.
 >
+> **[1.0.0.18] THE USER'S PICKS PRUNE** (the user's own "lets do"
+> list — six items picked from this file, all shipped this round and
+> all verified in code before leaving): (1) **Dividend payback** —
+> portfolio.py's own "[1.0.0.18] DIVIDEND PAYBACK" block (the custo
+> coberto column + the years-to-payback tooltip) + the CUSTO COBERTO
+> column in 70-carteira-page.js; (2) **the saved-grid migration's
+> explicitly-empty destination** — settings.py's "[1.0.0.18] THE
+> EXPLICITLY-EMPTY EDGE" (a stored empty list now always rides, so
+> the Focus-split migration can't copy the legacy pane over it);
+> (3) **the simulator cadence's failure marker** — 40-sim-widgets.js's
+> "[1.0.0.18] THE FAILED-TICK STALENESS MARKER" (a failed refresh
+> re-arms the cadence and says so on both surfaces); (4) **the macro
+> side-by-side mobile tabbed view** — 20-company-charts.js's "[1.0.0.18]
+> THE MOBILE TABBED VIEW" renderer + the delegated tab switch
+> (≤640px, one table at a time, the pair's own title stems as tabs);
+> (5) **multiple themes** — solarized/midnight/high-contrast JSONs in
+> webui/themes/ + the color-scheme rows (the registry lists itself);
+> (6) **the cold-build progressive answer** — financials.py's staged
+> writer (partial body + sections_done per section group) + the
+> client's progressive paint. All six left this file on cited code.
+>
 > **[v2.2.1.8] THE REDO** (the user's asks: "there still lots of items
 > without Where, What changes and Result, also make new line between
 > each item, to make easier to read, provide better explanation to all
@@ -71,7 +92,7 @@ Every entry answers the same three questions, always in this order:
 | `[renda]` | Income reads (proventos, yield, goals) |
 | `[performance]` | Returns, benchmarks, attribution, curves |
 | `[caixa]` | Cash, movements, transfers, projections |
-| `[mercado]` | Market + company research surfaces |
+| `[m[Mercado]` | Market + company research surfaces |
 | `[extra]` | The 🧩 Extra tab's instrument families |
 | `[tickers]` | The 🏷️ Ticker page |
 | `[sim]` | The 🧪 Simular what-if engine |
@@ -99,13 +120,6 @@ Every entry answers the same three questions, always in this order:
   - **What changes**: replay the same book with every dividend reinvested at the pay-date closing price (the replay engine and the price-by-date lookup already exist — this is a new scenario over them).
   - **Result**: "how much more would I have if I had reinvested every dividend?" — one toggle.
 
-- [ ] **Dividend payback** (mistral, ~85% reuse) `[performance]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — untouched since registration.
-
-  - **Where**: Carteira → 📌 Posições (a "custo coberto" column).
-  - **What changes**: accumulated dividends received ÷ cost basis per position, with a years-to-payback tooltip.
-  - **Result**: "how many years until the dividends pay the whole position" per line.
-
 - [ ] **Rank evolution: relative-move measure** (openai's v2.1.13.1 review) `[performance]`
   - **Status (v2.2.1.15)**: 🔕 OPEN — untouched since registration.
 
@@ -116,42 +130,42 @@ Every entry answers the same three questions, always in this order:
 ## [caixa] — cash, movements, transfers
 
 *(v2.2.1.5 closed this family's open items: the cash ledger's implicit-fill drill-down — data × conta × valor, one click deep — and the saldo sparkline beside the movements table. Both shipped.)*
-## [mercado] — market + company research
+## [m[Mercado] — market + company research
 
-- [ ] **% of capital by investor type** (deepseek F4 — CHECKED in v2.1.12 AND re-checked v2.2.0.1: the FRE does NOT carry it) `[mercado]`
+- [ ] **% of capital by investor type** (deepseek F4 — CHECKED in v2.1.12 AND re-checked v2.2.0.1: the FRE does NOT carry it) `[m[Mercado]`
   - **Status (v2.2.1.15)**: 🔕 OPEN — source-verified twice (the FRE carries counts only); needs a different source or stays an honest “unknown”.
 
   - **Where**: company → 🏛️ Governança → Acionistas → Free Float (beside the counts chart).
   - **What changes**: the FRE's `distribuicao_capital` table carries only the NUMBER of holders by type (PF/PJ/Institucionais) — the CAPITAL share per type needs a quantity-by-type field the FRE does not have (verified twice against the synced schema). Building it needs a different source (a custody/agent-level dataset) or stays unbuilt — an honest "unknown", never a fabricated split.
   - **Result**: "who OWNS the float" (capital), not just "how many owners" (counts) — the question the tab's own subtitle asks.
 
-- [ ] **Auditor changes and related-party transaction checks** (deferred with the v2.1.2 Financeiro review — re-checked v2.2.0.1: the cache still does not carry the data) `[mercado]`
+- [ ] **Auditor changes and related-party transaction checks** (deferred with the v2.1.2 Financeiro review — re-checked v2.2.0.1: the cache still does not carry the data) `[m[Mercado]`
   - **Status (v2.2.1.15)**: 🔕 OPEN — cache re-verified to lack the data (v2.2.0.1); the sync-engine extension is the gate.
 
   - **Where**: company → Financeiro → Red Flags (two more checks).
   - **What changes**: two classic governance red flags — auditor rotation/changes and related-party transactions. The v2.2.0.1 re-check confirmed the synced FRE database carries only documentos / posicao_acionaria / distribuicao_capital / remuneracao_orgao / capital_social; the auditor's name and mandate live in the FRE `geral` sub-table (needs a sync-engine extension with the CVM CSV's exact column names verified against a real ZIP first — guessing them repeats the v1.1 all-NULL bug), and related-party transactions exist only as attachment TEXT, not structured rows.
   - **Result**: the full governance red-flag set — honest to add only when the source data is actually in the cache.
-- [ ] **DCF — one model, not two** (REVIEW-6) `[mercado]`
+- [ ] **DCF — one model, not two** (REVIEW-6) `[m[Mercado]`
   - **Status (v2.2.1.15)**: 🔕 OPEN.
 
   - **Where**: company → Valuation → Valor Intrínseco (the headline DCF card vs the sensitivity table's Base scenario).
   - **What changes**: make the normalized 5Y-median FCF model the canonical headline AND the sensitivity table's Base (one number), with the TTM-FCF read as a labeled fallback; today the two can legitimately disagree on the same card.
   - **Result**: the headline DCF and the table's Base column agree by construction; the label names which model the number rides.
-- [ ] **Bank/FII/BDR valuation policies** (REVIEW-6 + the v2.2.1.5 review's #5/#6) `[mercado]`
+- [ ] **Bank/FII/BDR valuation policies** (REVIEW-6 + the v2.2.1.5 review's #5/#6) `[m[Mercado]`
   - **Status (v2.2.1.15)**: 🔕 OPEN.
 
   - **Where**: company → Valuation (every ratio surface), gated by an issuer-classification policy field on the payload.
   - **What changes**: a policy registry — banks read P/BV · ROE · NIM · cost-to-income (no corporate EV/EBITDA/net-debt); FIIs read P/VP · DY · NAV · vacancy (FNET when synced); BDRs link the underlying + sibling classes and never run BR DFP formulas on a foreign issuer.
   - **Result**: a bank's page stops showing an EV/EBITDA that is a category error; the FII's page answers its own question set.
 
-- [ ] **Fluxo: per-investor coverage disclosure** (openai's v2.1.13.1 review) `[mercado]`
+- [ ] **Fluxo: per-investor coverage disclosure** (openai's v2.1.13.1 review) `[m[Mercado]`
   - **Status (v2.2.1.15)**: 🔔 PARTIAL — the genuine-zero day + net-basis label shipped (v2.1.14); the per-investor coverage line is open.
 
   - **Where**: Mercado → Fluxo (monthly/annual cumulative charts).
   - **What changes**: missing observations accumulate as zero (a missing day compounds as nothing); v2.1.14 fixed the genuine-zero day + the net-basis label — the per-investor coverage disclosure ("dias sem dado por investidor") is open.
   - **Result**: a partially-synced investor series never reads as a quiet period.
 
-- [ ] **Mercado: the Câmbio family + the Opções entry point** (deepseek's v2.1.13.1 review) `[mercado]`
+- [ ] **Mercado: the Câmbio family + the Opções entry point** (deepseek's v2.1.13.1 review) `[m[Mercado]`
   - **Status (v2.2.1.15)**: 🔔 PARTIAL — the DDM↔SGS twin notes + the Focus pointer shipped (v2.1.14); the Câmbio family wrapper and the Opções entry are open.
 
   - **Where**: the Mercado landing's family map.
@@ -223,13 +237,6 @@ Every entry answers the same three questions, always in this order:
   - **What changes**: A/B scenarios against the same snapshot; a sequence engine with cash/dividends/splits.
   - **Result**: the what-if grows into a planner without losing the quick answer.
 
-- [ ] **The simulator cadence's failure marker** (the v2.2.1.5 review's nicety) `[sim]`
-  - **Status (v2.2.1.15)**: 🔔 PARTIAL — the single-timer arbitration shipped (v2.2.1.5); the FAILED-tick staleness marker is open.
-
-  - **Where**: 🧪 Simular's auto-price cadence (the 30s refresh of auto-priced trades).
-  - **What changes**: the single-timer arbitration shipped in v2.2.1.5 (one timer per store slot, both surfaces subscribe); the visible staleness state on a FAILED tick (the prices stopped refreshing — say so) is the remaining nicety.
-  - **Result**: the what-if says when it couldn't — a failed price refresh never reads as current.
-
 ## [export] — files out
 
 - [ ] **IRPF export** (qwen's v2.1.13 review) `[export]`
@@ -271,7 +278,6 @@ lending chapter (BTBTrade + Renewals) already graduated to the
   - **What changes**: nothing until the user asks for a surface that needs one (the repo's own rule: no source without a consumer).
   - **Result**: the full menu, enumerated — every future "is there any available related to X?" answers from this list.
 
-
 ### The SGS OData family (BCB Comunicado Nº 46.468)
 
 - [ ] **SGS OData cutover: retire the BCData fallback** `[dados]`
@@ -305,13 +311,6 @@ lending chapter (BTBTrade + Renewals) already graduated to the
   - **Result**: the label and the data agree — the window named is the window served.
 
 ### The financials pipeline (the v2.2.1.4–1.8 perf line — the spinoff prep)
-- [ ] **The cold-build PROGRESSIVE ANSWER beyond the building poll** (the next step of what v2.2.1.9 started) `[dados]`
-  - **Status (v2.2.1.15)**: 🔔 PARTIAL — the building:true + poll shipped (v2.2.1.9); per-section streaming is open.
-
-  - **Where**: webui/services/financials.py (the cold-miss kick answers `{building: true}` + the client polls) + webui/static/js/modules/20-company-charts.js (finFetchOverview/finBuildPoll).
-  - **What changes**: v2.2.1.9 killed the dropped-connection failure (the first-ever financeiro visit answers building:true immediately and the pane polls every 3s — the user's "almost always fails on first try" pattern); the remaining step is PER-SECTION streaming (the KPI row first, the tables as they land — an SSE/poll per section over the same SWR registry).
-  - **Result**: the user sees the KPI row in <1s even on a cold cache — the roadmap's progressive-render pick, step 2.
-
 - [ ] **The residual wandering carteira flake** (the v2.2.0.5 forensics — narrowed again in v2.2.0.6/0.7) `[dados]`
   - **Status (v2.2.1.15)**: 🔕 OPEN — narrowed through v2.2.0.7; the forked-process bisect is the next step.
 
@@ -381,22 +380,6 @@ lending chapter (BTBTrade + Renewals) already graduated to the
   - **What changes**: the drag rides HTML5 drag-and-drop (the BROWSER owns the gesture — a stray pointerup never commits it) and the gid fence already guards the preview/commit pair; the review's ask (a pointer identity like the resize's `pid`) would only matter if the drag moved to pointer events. Registered so a future pointer-events migration knows the fence it must carry.
   - **Result**: whichever engine the drag rides, only its OWN gesture commits.
 
-- [ ] **The saved-grid migration's explicitly-empty destination** (openai 2 — the v2.2.0.11 review) `[ux]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — the never-overwrite contract's last edge.
-
-  - **Where**: webui/services/settings.py (the Focus-split migration).
-  - **What changes**: the normalizer drops a stored `tab-macro-focus_ipca: []` before the migration checks key presence, so an explicitly EMPTY layout can be overwritten by the legacy pane's copy. Preserving valid empty lists (or tracking original key presence) closes the never-overwrite contract's last edge.
-  - **Result**: a user who deliberately emptied a split pane keeps it empty across the migration.
-
-### The 🧩 Extra / macro surfaces
-
-- [ ] **Macro side-by-side tables: the mobile tabbed view** (qwen's v2.1.13.1 review) `[ux]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
-
-  - **Where**: the side-by-side monthly table grids (Macro Juros/Inflação, Mercado twins).
-  - **What changes**: below ~720px the pairs stack vertically (losing the comparison context); the tabbed mobile pattern (IPCA | IGP-M buttons) is open.
-  - **Result**: the comparison survives the phone.
-
 ### Theming & polish
 
 - [ ] **Color-scheme expansion** `[ux]`
@@ -405,13 +388,6 @@ lending chapter (BTBTrade + Renewals) already graduated to the
   - **Where**: the Carteira ledger's transaction types (+ FIIs when you share your conventions).
   - **What changes**: the remaining spreadsheet color rules wired to the existing palette system.
   - **Result**: every transaction type wears the color your sheets use.
-
-- [ ] **Multiple themes** `[ux]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — the theme system already loads JSONs; the palettes are the work.
-
-  - **Where**: ⚙️ → 🛠️ Global → Interface (the Tema dropdown).
-  - **What changes**: solarized, midnight, high-contrast theme JSONs (the theme system already loads any JSON dropped in webui/themes/ — it lists itself).
-  - **Result**: the look you like, switchable.
 
 - [ ] **Keyboard shortcut SEQUENCES** `[ux]`
   - **Status (1.0.0.17)**: 🔔 PARTIAL — the shipped half is old ([WebUI 2.0]): `/` focuses the search box and Alt+1..9 switch the top tabs (00-bootstrap.js's own keydown handler); the [1.0.0.17] verification re-read it against the code.

@@ -1103,8 +1103,19 @@ class SettingsService:
                                  "height": max(1.0, min(10.0, height)),
                                  **({"hidden": True}
                                     if x.get("hidden") else {})})
-                if clean:
-                    out_g[k.strip()] = clean
+                # [1.0.0.18] THE EXPLICITLY-EMPTY EDGE (deepseek's
+                # never-overwrite review): the old `if clean:` gate
+                # DROPPED a stored `tab-macro-focus_ipca: []` — a user
+                # who deliberately emptied a split pane stored exactly
+                # that, and a dropped key is indistinguishable from
+                # "never placed", so the Focus-split migration below
+                # copied the legacy pane's cards over the user's
+                # empty. An empty list IS a layout (the pane the user
+                # emptied) — the key now ALWAYS rides when the value is
+                # a list (empty or clean), so the migration's own
+                # `new_key not in out_g` membership test can't be
+                # fooled. Only non-list junk still drops.
+                out_g[k.strip()] = clean
             # [v2.2.0.11] deepseek 4 — THE FOCUS-SPLIT MIGRATION: the
             # macro Focus pane split into three (tab-macro-focus →
             # tab-macro-focus_ipca/_selic/_cambio), so a saved layout

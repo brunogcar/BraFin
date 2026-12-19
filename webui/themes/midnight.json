@@ -1,0 +1,20 @@
+{
+  "_name": "Meia-noite",
+  "tokens": {
+    "bg": "#0a0f1e",
+    "bg-sec": "#101830",
+    "bg-card": "#16203c",
+    "text": "#d9e2f5",
+    "text-sec": "#8592b8",
+    "border": "#26325a",
+    "brand": "#7aa2ff",
+    "brand-dim": "rgba(122,162,255,0.14)",
+    "accent": "#7aa2ff",
+    "info": "#4fc3f7",
+    "success": "#4ade80",
+    "warning": "#fbbf24",
+    "danger": "#f87171",
+    "chart-grid": "rgba(255,255,255,0.05)",
+    "chart-text": "#8592b8"
+  }
+}

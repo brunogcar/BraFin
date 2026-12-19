@@ -81,39 +81,27 @@
     {% include "partials/_pane_loading.html" %}
   </div>
 
-  {# [v1.21] Carteira widget — watched accounts + watchlist tickers
-     (GET /api/webui/portfolio/overview; loadPortfolioWidget() in app.js).
-     [v1.28.3] the ⭐ table gained the Máx/Mín 52 sem columns and its
-     "Gerenciar" opens the ⚙️ box above (data-hm-open="watch") instead of
-     navigating to /webui/carteira. Renders NOTHING when no account is
-     watched and the watchlist is empty. #}
-  <div id="home-portfolio" class="home-portfolio-slot"></div>
-
   {# [v1.7] Pre-flight banner — one-line system diagnosis (DBs, schema,
      WAL, vendor assets, adapters, config) linking to the Sync page for
      the full panel. Loads once per view — checks don't change on a 30s
      cadence and each run re-probes every DB. [v1.19] moved from the top
      to the bottom — diagnostics no longer lead the landing page; they
-     close it, right above the sync box. #}
+     close it.
+     [1.0.0.18] THE PAGE'S OWN LAST LINE — the two slots that used to
+     live below (the 💼 Minhas Carteiras widget — `#home-portfolio`,
+     `loadPortfolioWidget()` short-circuits on the missing slot — and
+     the collapsed Fonte dos dados sync box) left the painel at the
+     user's ask ("remove from below the grid"); the box's one live
+     check — how many DBs read atualizada — moved INTO this banner as
+     the X de Y atualizadas badge (the same _status_rows walk the
+     Sincronização page serves). The full freshness table, the live
+     SSE log and "Sincronizar tudo" stay on the Sync page. #}
   <div class="preflight-banner-slot"
        hx-get="/api/webui/preflight/banner"
        hx-trigger="load"
        hx-target="this"
        hx-swap="innerHTML">
     <span class="loading">Diagnóstico…</span>
-  </div>
-
-  {# [v1.19] Sync status — the VERY BOTTOM slot. The old top ribbon
-     rendered the full freshness table here; now a compact collapsed
-     <details> (overall count in the summary, the table inside) refreshes
-     on the same 30s cadence. The full panel with the live SSE log stays
-     on the Sincronização page — the note inside the box links there. #}
-  <div class="sync-box-slot"
-       hx-get="/api/webui/sync/box"
-       hx-trigger="load, every 30s"
-       hx-target="this"
-       hx-swap="innerHTML">
-    <span class="loading">{{ t("sync.checking") }}</span>
   </div>
 </div>
 

@@ -42,10 +42,26 @@ def preflight_panel(request: Request):
 
 @router.get("/banner", response_class=HTMLResponse)
 def preflight_banner(request: Request):
-    """One-line summary — HTML partial for the Dashboard."""
+    """One-line summary — HTML partial for the Dashboard.
+
+    [1.0.0.18] THE SOURCES-FRESHNESS BADGE rides the banner now: the
+    painel's two bottom slots (the 💼 Minhas Carteiras widget and the
+    collapsed Fonte dos dados box) left the page at the user's ask,
+    but the box's one live check — how many DBs read atualizada —
+    moved INTO the Diagnóstico line (the badge's own vocabulary,
+    computed over the same _status_rows walk the Sincronização page
+    serves). The banner still loads once per view (each run
+    re-probes every DB — a 30s cadence would re-probe them all)."""
+    from webui.routes.sync import _status_rows
     report = _preflight_service.run()
+    rows = _status_rows()
     return templates.TemplateResponse(
         request,
         "partials/preflight_banner.html",
-        {"report": report},
+        {
+            "report": report,
+            "sources_total": len(rows),
+            "sources_fresh": sum(1 for r in rows if not r["stale"]),
+            "sources_stale": sum(1 for r in rows if r["stale"]),
+        },
     )

@@ -1084,6 +1084,57 @@ def test_positions_yoc_12m_column(svc, monkeypatch):
     assert row["qty"] == "3.300"
 
 
+def test_positions_dividend_payback_column(svc, monkeypatch):
+    """[1.0.0.18] THE CUSTO COBERTO COLUMN (mistral's roadmap ask —
+    the adjusted-cost walk's own ~85% reuse): accumulated net
+    dividends received ÷ the position's cost basis, with the
+    years-to-payback estimate on the tooltip (the remaining adjusted
+    cost ÷ the trailing-12m receipts pace). 3300 × R$ 10 = R$ 33.000
+    of cost; R$ 9.900 accumulated (3.300 inside + 6.600 outside the
+    12m window — both PAID, both attributed to the surviving lot) →
+    30% covered; at the 12m pace of R$ 3.300/ano, the remaining
+    R$ 23.100 takes 7,0 years to pay."""
+    import webui.services.portfolio_provents as pp
+    from datetime import date as _d, timedelta as _td
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=3300, price=10.0, date="2024-01-05")
+    recent = (_d.today() - _td(days=10)).isoformat()
+    old = (_d.today() - _td(days=400)).isoformat()
+    from tests.webui.conftest import _fake_events
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": recent, "pay_date": recent, "rate": 1.0,
+         "type": "Dividendo"},          # +3.300 — the 12m pace
+        {"ex_date": old, "pay_date": old, "rate": 2.0,
+         "type": "Dividendo"},          # +6.600 — old but accumulated
+    ]})
+    svc._test_quotes["PETR4"] = 33.0
+    pp._RECV12_CACHE.clear()
+    pp._ADJ_CACHE.clear()
+    rep = svc.positions("all")
+    row = next(r for r in rep["positions"] if r["ticker"] == "PETR4")
+    # covered = 9.900 ÷ 33.000 = 30%
+    assert row["covered"] == pytest.approx(0.30, abs=0.001)
+    assert row["covered_br"] == "30,0%"
+    # payback = (33.000 − 9.900) ÷ 3.300/ano = 7,0 anos
+    assert row["payback_years"] == pytest.approx(7.0, abs=0.01)
+    assert row["payback_years_br"] == "7,0 anos"
+    # the tooltip's own inputs ride the row
+    assert row["recv_total_br"] == "R$ 9.900,00"
+    assert row["received_12m_br"] == "R$ 3.300,00"
+
+    # …and the position with no dividends reads the honest zero (a
+    # real value, never a None): 0% covered, no pace to estimate from
+    _fake_events(monkeypatch, {"PETR4": []})
+    pp._RECV12_CACHE.clear()
+    pp._ADJ_CACHE.clear()
+    rep2 = svc.positions("all")
+    row2 = next(r for r in rep2["positions"] if r["ticker"] == "PETR4")
+    assert row2["covered"] == pytest.approx(0.0, abs=1e-9)
+    assert row2["covered_br"] == "0,0%"
+    assert row2["payback_years"] is None     # no 12m pace — no estimate
+    assert row2["payback_years_br"] is None
+
+
 def test_overview_watch_rows_carry_raws_and_currency(svc, monkeypatch):
     """[v2.0.20] The ⭐ rows ship a RAW numeric per sortable column (the
     click-sort reads numbers — sorting the PT-BR strings was the

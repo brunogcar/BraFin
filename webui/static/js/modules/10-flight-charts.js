@@ -1534,6 +1534,12 @@ window.recalcFib = recalcFib;
 // poll-budget timeout (~12 min) both end with a RETRY button.
 var _finBuildTimers = {};
 var _finBuildPolls = {};
+// [1.0.0.18] THE PARTIAL-PAINT FLAG — a staged row already painted
+// the pane (onReady(partial) in finFetchOverview); the poll's own
+// n===1 spinner must not WIPE it — the poll keeps updating the
+// elapsed line only (its querySelector finds nothing after a paint,
+// which is exactly the no-op we want).
+var _finPartialPainted = {};
 // [v2.2.1.10] THE RETRY FLAG — the pane's RETRY button answers a
 // fresh bg-build failure, and the server answers _error to every
 // poller for a short grace window (the consume-on-read fix — a
@@ -1580,10 +1586,31 @@ function finFetchOverview(ticker, view, tab, onReady) {
         return;
       }
       if (data && data.building) {
+        // [1.0.0.18] THE PROGRESSIVE ANSWER — a staged row (the bg
+        // build's section-by-section write) paints what LANDED before
+        // the poll continues: the KPI row answers first (the pane's
+        // renderers default every missing section to "—"), the note
+        // says what's still coming, and the 3s poll keeps going until
+        // the final row replaces the staged one (building stops).
+        var p = data.partial;
+        var hasAny = false;
+        if (p) {
+          for (var k in p) {
+            if (k !== 'ticker' && p[k] != null) { hasAny = true; break; }
+          }
+        }
+        if (hasAny) {
+          p.cache_note = 'Seções prontas: ' +
+            (data.sections_done || []).join(' · ') +
+            ' — montando o resto…';
+          onReady(p);
+          _finPartialPainted[key] = true;
+        }
         finBuildPoll(tab, ticker, view, onReady);
         return;
       }
       _finBuildPolls[ticker + ':' + view] = 0;
+      delete _finPartialPainted[key];
       // [v2.2.1.10] the boot-to-painted clock — the WHOLE cold walk
       // (the first fetch + every 3s poll) rides the payload so the
       // pane can say how long the load took.
@@ -1601,6 +1628,7 @@ function finFetchOverview(ticker, view, tab, onReady) {
 function finBuildEnd(tab, ticker, view, html) {
   _finBuildPolls[ticker + ':' + view] = 0;
   delete _finBuildT0[ticker + ':' + view];
+  delete _finPartialPainted[ticker + ':' + view];
   tab.innerHTML = html +
     '<button type="button" class="settings-btn sp-retry-btn" ' +
     'data-fin-retry="' + valEsc(view) + '">Tentar novamente</button>';
@@ -1622,7 +1650,7 @@ function finBuildPoll(tab, ticker, view, onReady) {
   var key = ticker + ':' + view;
   var n = (_finBuildPolls[key] || 0) + 1;
   _finBuildPolls[key] = n;
-  if (n === 1) {
+  if (n === 1 && !_finPartialPainted[key]) {
     tab.innerHTML =
       '<div class="fin-building" role="status" aria-live="polite">' +
       '<div class="fin-building-title">⏳ Calculando os indicadores ' +

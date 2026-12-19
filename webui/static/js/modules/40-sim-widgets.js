@@ -323,6 +323,58 @@ function _simCadenceStop(scopeKey) {
 // request-time fingerprint rides the closure (the v2.2.1.4 commit
 // fence): a response whose slot changed under it is discarded for
 // persistence; a fresh answer saves and notifies every subscriber.
+//
+// [1.0.0.18] THE FAILED-TICK STALENESS MARKER (the v2.2.1.5 review's
+// nicety — the single-timer arbitration shipped; the visible half of
+// a FAILED tick stayed open): a failed price refresh used to die
+// SILENTLY — the timer never re-armed (the standing read was dead
+// until a visibility change or a manual run revived it) and the
+// prices the user was reading said nothing about their own age. A
+// failed tick now (1) RE-ARMS the cadence (a failed refresh is a
+// retry, never the end of the standing read) and (2) writes the
+// staleness note on the two status spans the surfaces already own
+// (the widget's hidden data-hs-savedat fence and the carteira
+// panel's #cart-sim-msg) — the saved numbers stay, but they read as
+// desatualizadas, never as fresh. A later successful tick clears
+// the note.
+var _simCadenceFailed = {};
+function _simCadenceMarkFailed(scopeKey, why) {
+  _simCadenceFailed[scopeKey] = Date.now();
+  var d = new Date();
+  var hh = ('0' + d.getHours()).slice(-2);
+  var mm = ('0' + d.getMinutes()).slice(-2);
+  var msg = '⚠️ Cotações automáticas falharam às ' + hh + ':' + mm
+    + ' — ' + (why || 'falha')
+    + ' (mostrando o último preço; re-tenta a cada 30s)';
+  try {
+    var body = document.getElementById('home-sim-body');
+    if (body && (_homeSim.scope || 'all') === scopeKey) {
+      var sp = body.querySelector('[data-hs-savedat]');
+      if (sp) { sp.textContent = msg; sp.style.display = ''; }
+    }
+    var cap = document.getElementById('cart-sim-msg');
+    if (cap && window._sidePanel && window._sidePanel.open
+        && window._sidePanel.sec === 'sim') {
+      cap.textContent = msg;
+    }
+  } catch (e) { /* the marker never breaks the tick */ }
+}
+function _simCadenceClearFailed(scopeKey) {
+  if (!_simCadenceFailed[scopeKey]) return;
+  delete _simCadenceFailed[scopeKey];
+  try {
+    var body = document.getElementById('home-sim-body');
+    if (body && (_homeSim.scope || 'all') === scopeKey) {
+      var sp = body.querySelector('[data-hs-savedat]');
+      if (sp) { sp.textContent = ''; sp.style.display = 'none'; }
+    }
+    var cap = document.getElementById('cart-sim-msg');
+    if (cap && cap.textContent
+        && cap.textContent.indexOf('Cotações automáticas') >= 0) {
+      cap.textContent = '';
+    }
+  } catch (e) { /* same — the clear never breaks a good tick */ }
+}
 function _simCadenceRun(scopeKey) {
   if (_simCadence.inflight[scopeKey]) return;    // one request per slot
   var slot = _cartSimGet(scopeKey);
@@ -356,11 +408,22 @@ function _simCadenceRun(scopeKey) {
                            trades: trades }),
   }).then(function(r) { return r.json(); }).then(function(j) {
     delete _simCadence.inflight[scopeKey];
-    if (!(j && j.ok)) return;
+    if (!(j && j.ok)) {
+      // [1.0.0.18] the failed tick: the marker paints the staleness
+      // (the what-if says when it couldn't — a failed price refresh
+      // never reads as current) and the cadence RETRIES instead of
+      // dying silently
+      _simCadenceMarkFailed(scopeKey,
+        String((j && (j._error || j.error)) || 'resposta inválida'));
+      _simCadenceArm(scopeKey);
+      return;
+    }
     var cur = _cartSimGet(scopeKey);
     if (_cartSimFp(cur.rows) !== snapFp) return;  // rows changed — the
                                                   // surface's own run owns it
     _cartSimSet(scopeKey, cur.rows, j);
+    _simCadenceClearFailed(scopeKey);            // a good tick un-says
+                                                  // the staleness
     _simCadence.subs.forEach(function(fn) {
       try { fn(scopeKey, j); } catch (e) { /* one surface's paint never
                                               kills the others */ }
@@ -368,6 +431,10 @@ function _simCadenceRun(scopeKey) {
     _simCadenceArm(scopeKey);                    // the standing read rides on
   }).catch(function() {
     delete _simCadence.inflight[scopeKey];
+    // [1.0.0.18] the network-failed tick rides the same contract:
+    // marked as stale, retried on the 30s cadence
+    _simCadenceMarkFailed(scopeKey, 'erro de rede');
+    _simCadenceArm(scopeKey);
   });
 }
 function _cartSimSetScope(scopeKey) {

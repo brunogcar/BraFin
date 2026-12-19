@@ -1,0 +1,20 @@
+{
+  "_name": "Alto contraste",
+  "tokens": {
+    "bg": "#000000",
+    "bg-sec": "#0a0a0a",
+    "bg-card": "#111111",
+    "text": "#ffffff",
+    "text-sec": "#d4d4d4",
+    "border": "#767676",
+    "brand": "#00e676",
+    "brand-dim": "rgba(0,230,118,0.18)",
+    "accent": "#00e676",
+    "info": "#4fc3f7",
+    "success": "#00e676",
+    "warning": "#ffd54f",
+    "danger": "#ff5252",
+    "chart-grid": "rgba(255,255,255,0.14)",
+    "chart-text": "#e0e0e0"
+  }
+}

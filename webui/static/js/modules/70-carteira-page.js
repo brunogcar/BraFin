@@ -1867,6 +1867,12 @@ function initCarteiraPage() {
       // existiu (vendas removem lotes FIFO com o seu caixa) e o JCP
       // conta LÍQUIDO do IRRF de 15% (como o caixa que caiu na conta).
       '<th class="th-num val-sortable" title="Custo real por ação, lote a lote: o custo dos lotes remanescentes − o provento que ELES receberam (JCP líquido de IRRF 15%) ÷ a quantidade">PM Ajustado</th>' +
+      // [1.0.0.18] CUSTO COBERTO (mistral's roadmap ask — the payback
+      // read): os proventos acumulados que a posição recebeu ÷ o custo
+      // dela — “quanto do custo o dividendo já pagou de volta”. O
+      // tooltip conta o outro meio: no ritmo dos últimos 12 meses,
+      // quantos anos até o dividendo pagar a posição INTEIRA.
+      '<th class="th-num val-sortable" title="Proventos acumulados recebidos pela posição (JCP líquido de IRRF 15%) ÷ o custo dela — quanto do custo o dividendo já pagou de volta (o tooltip estima os anos até pagar a posição inteira)">Custo Coberto</th>' +
       '<th class="th-num val-sortable">Valor Hoje</th>' +
       '<th class="th-num val-sortable">Qtd</th>' +
       '<th class="th-num val-sortable">Total Original</th>' +
@@ -1910,6 +1916,33 @@ function initCarteiraPage() {
             ' — proventos recebidos pelos lotes ÷ (custo deles − o que receberam)') + '" ' +
             'data-sort-value="' + esc(String(r.pm_adj_raw)) + '">' +
             valNumHtml(r.pm_adj) + '</span>';
+      // [1.0.0.18] THE PAYBACK CELL — the covered % the user reads,
+      // the years-to-payback the tooltip tells (the same per-lot
+      // walk's own numbers: recv_net ÷ cost, and the remaining ÷ the
+      // 12m pace).
+      var covTip;
+      if (r.covered_br == null) {
+        covTip = 'Sem base por lote' +
+          (r.mixed ? ' consolidável (posição mista)' : '') +
+          ' — o custo coberto precisa do mesmo histórico do PM ajustado.';
+      } else if (r.payback_years != null && r.payback_years <= 0) {
+        covTip = 'Proventos recebidos: ' + (r.recv_total_br || '—') +
+          ' · Custo: já pago — os dividendos cobriram a posição INTEIRA.';
+      } else if (r.payback_years_br) {
+        covTip = 'Proventos recebidos: ' + (r.recv_total_br || '—') +
+          ' · No ritmo dos últimos 12 meses (' +
+          (r.received_12m_br || 'sem recebimentos') + '), faltam ~' +
+          r.payback_years_br + ' até o dividendo pagar a posição inteira.';
+      } else {
+        covTip = 'Proventos recebidos: ' + (r.recv_total_br || '—') +
+          ' · sem recebimentos nos últimos 12 meses para estimar os ' +
+          'anos até o pagamento inteiro.';
+      }
+      var covCell = r.covered_br == null
+        ? '<span class="muted" title="' + valEsc(covTip) + '">—</span>'
+        : '<span class="val-cov" title="' + valEsc(covTip) + '"' +
+            ' data-sort-value="' + esc(String(r.covered)) + '">' +
+            esc(r.covered_br) + '</span>';
       // [v1.22.3] Illiquid paper: the quote is from an OLDER session —
       // say so next to the price ("cotação de 21/11").
       var staleFlag = r.stale_quote && r.quote_date
@@ -1944,6 +1977,7 @@ function initCarteiraPage() {
         '<td class="cart-sector" title="' + esc(r.sector) + '">' + esc(r.sector) + '</td>' +
         '<td class="val-val">' + pmCell + '</td>' +
         '<td class="val-val">' + pmAdjCell + '</td>' +
+        '<td class="val-val">' + covCell + '</td>' +
         '<td class="val-val">' + priceCell + '</td>' +
         '<td class="val-val">' + qtyCell + '</td>' +
         '<td class="val-val">' + valNumHtml(r.cost) + '</td>' +
@@ -1973,7 +2007,7 @@ function initCarteiraPage() {
 
     var t = d.totals || {};
     var foot = '<tr class="cart-total">' +
-      '<td colspan="8">Total</td>' +
+      '<td colspan="9">Total</td>' +
       '<td class="val-val">' + valNumHtml(t.value) + '</td>' +
       '<td class="val-val">' + signedHtml(t.profit) + '</td>' +
       '<td class="val-val">' + signedHtml(t.profit_pct) + '</td>' +

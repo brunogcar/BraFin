@@ -586,6 +586,55 @@ def test_accent_css_palettes():
                 assert var in block.group(0)
 
 
+def test_the_three_new_themes_join_the_registry_complete():
+    """[1.0.0.18] THE ROADMAP'S "MULTIPLE THEMES" — the theme system
+    already loads any webui/themes/*.json (it lists itself); the
+    palettes were the work. The three new ids (solarized · midnight ·
+    high-contrast) join the registry, each carrying the FULL token
+    set the loader maps 1:1 to CSS vars (a missing token leaves the
+    var undefined — no fallback — so completeness is the contract),
+    a distinct _name for the Tema dropdown, and its own
+    color-scheme rule so the UA-native surfaces ride the theme."""
+    import json
+    from webui.theme import available_themes, render_theme_css, reset_cache
+    from webui.services.settings import SettingsService as SC, _SCHEMA_BY_KEY
+
+    reset_cache()
+    ids = {t["id"] for t in available_themes()}
+    for tid in ("solarized", "midnight", "high-contrast"):
+        assert tid in ids, f"{tid} missing from webui/themes/"
+    names = {t["id"]: t["name"] for t in available_themes()}
+    assert names["solarized"] == "Solarized"
+    assert names["midnight"] == "Meia-noite"
+    assert names["high-contrast"] == "Alto contraste"
+
+    # every theme carries the SAME complete token set dark.json owns
+    base = json.loads((REPO / "webui" / "themes" / "dark.json")
+                      .read_text(encoding="utf-8"))["tokens"]
+    for tid in ("solarized", "midnight", "high-contrast"):
+        data = json.loads((REPO / "webui" / "themes" / f"{tid}.json")
+                          .read_text(encoding="utf-8"))
+        assert set(data["tokens"]) == set(base), tid
+        # each new palette is its OWN look (not a dark.json copy)
+        assert data["tokens"] != base, tid
+        # the loader maps every token to a CSS var under the id
+        css = render_theme_css(tid)
+        assert f':root[data-theme="{tid}"]' in css
+        for tok in base:
+            assert f"--{tok}:" in css, (tid, tok)
+        # the UA-native surfaces ride the theme (color-scheme)
+        assert re.search(
+            rf':root\[data-theme="{re.escape(tid)}"\]\s*'
+            r"\{\s*color-scheme:\s*dark;\s*\}", _CSS), tid
+
+    # and the Tema dropdown lists the registry (a dropped-in theme
+    # joins with no schema edit)
+    spec = _SCHEMA_BY_KEY["ui.theme"]
+    values = [o["value"] for o in spec["options"]]
+    for tid in ("solarized", "midnight", "high-contrast"):
+        assert tid in values, tid
+
+
 
 # ══════════════════════════════════════════════════════════════════════════
 # FROM test_v2112_round.py
@@ -900,3 +949,30 @@ def test_the_focus_grid_migration_never_overwrites_newer_panes():
     assert ok
     ipca = out["tab-macro-focus_ipca"]
     assert ipca[0]["row"] == 3 and ipca[0]["col"] == 4   # the user's own
+
+
+def test_the_focus_grid_migration_keeps_an_explicitly_empty_pane():
+    """[1.0.0.18] THE NEVER-OVERWRITE CONTRACT'S LAST EDGE (deepseek's
+    review): a stored `tab-macro-focus_ipca: []` is a DELIBERATE empty
+    layout — the user emptied the pane on purpose — but the old
+    normalizer's `if clean:` gate dropped the key, making it
+    indistinguishable from "never placed": the migration then copied
+    the legacy pane's cards over the user's empty. The empty list is a
+    layout too — it survives the coerce, and the migration fills only
+    the panes that were truly never placed."""
+    from webui.services.settings import SettingsService as SC, _SCHEMA_BY_KEY
+    spec = _SCHEMA_BY_KEY["page.grids"]
+    raw = {"tab-macro-focus": [
+        {"id": "ipca-mediana", "row": 0, "col": 0, "width": "medium",
+         "height": 1}],
+        "tab-macro-focus_ipca": []}
+    ok, out = SC._coerce(spec, raw)
+    assert ok, out
+    # the user's own EMPTY pane survives — never the legacy copy
+    assert out["tab-macro-focus_ipca"] == []
+    # the truly never-placed panes still inherit the legacy layout
+    assert [e["id"] for e in out["tab-macro-focus_selic"]] == \
+        ["ipca-mediana"]
+    assert [e["id"] for e in out["tab-macro-focus_cambio"]] == \
+        ["ipca-mediana"]
+    assert "tab-macro-focus" not in out

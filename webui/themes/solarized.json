@@ -1,0 +1,20 @@
+{
+  "_name": "Solarized",
+  "tokens": {
+    "bg": "#002b36",
+    "bg-sec": "#073642",
+    "bg-card": "#0b4051",
+    "text": "#93a1a1",
+    "text-sec": "#586e75",
+    "border": "#37534d",
+    "brand": "#2aa198",
+    "brand-dim": "rgba(42,161,152,0.15)",
+    "accent": "#2aa198",
+    "info": "#268bd2",
+    "success": "#859900",
+    "warning": "#b58900",
+    "danger": "#dc322f",
+    "chart-grid": "rgba(147,161,161,0.08)",
+    "chart-text": "#586e75"
+  }
+}

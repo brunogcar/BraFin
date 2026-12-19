@@ -80,7 +80,7 @@ def test_fin_overview_payload_cache_roundtrip(tmp_path, monkeypatch):
 
     calls = {"n": 0}
 
-    def fake_build(self, tk, view="full"):
+    def fake_build(self, tk, view="full", stage_writer=None):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok",
                 "ttm": {"metrics": {"receita_liquida": 42.0}}}
@@ -145,7 +145,7 @@ def test_fin_overview_swr_too_old_row_builds_synchronously(
 
     calls = {"n": 0}
 
-    def fake_build(self, tk, view="full"):
+    def fake_build(self, tk, view="full", stage_writer=None):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok", "ttm": None}
 
@@ -178,7 +178,7 @@ def test_fin_overview_swr_aged_row_builds_synchronously(
 
     calls = {"n": 0}
 
-    def fake_build(self, tk, view="full"):
+    def fake_build(self, tk, view="full", stage_writer=None):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok", "ttm": None}
 
@@ -219,7 +219,7 @@ def test_fin_overview_swr_single_background_rebuild(
 
     calls = {"n": 0}
 
-    def fake_build(self, tk, view="full"):
+    def fake_build(self, tk, view="full", stage_writer=None):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok", "ttm": None}
 
@@ -247,7 +247,7 @@ def test_fin_overview_no_fingerprint_skips_cache(tmp_path, monkeypatch):
 
     calls = {"n": 0}
 
-    def fake_build(self, tk, view="full"):
+    def fake_build(self, tk, view="full", stage_writer=None):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok", "ttm": None}
 
@@ -276,7 +276,7 @@ def test_fin_overview_cold_miss_answers_building(tmp_path, monkeypatch):
 
     calls = {"n": 0, "fail": False}
 
-    def fake_build(self, tk, view="full"):
+    def fake_build(self, tk, view="full", stage_writer=None):
         calls["n"] += 1
         if calls["fail"]:
             return {"ticker": tk, "_error": "boom"}
@@ -327,6 +327,80 @@ def test_fin_overview_cold_miss_answers_building(tmp_path, monkeypatch):
     assert r7.get("status") == "ok"
 
 
+def test_fin_overview_progressive_answer_stages_the_sections(
+        tmp_path, monkeypatch):
+    """[1.0.0.18] THE PROGRESSIVE ANSWER (the roadmap's
+    progressive-render pick, step 2 — the building poll's successor):
+    the cold-miss kick now rides a STAGED build — the background walk
+    writes its own section groups to the payload cache AS THEY LAND
+    (the KPI row first, the tables next), every 3s poll paints what's
+    ready (building: true + partial + sections_done), the hit path
+    serves the staged row as-is (the ⚡ "pré-calculado" note never lies
+    about a build in flight), and the final row replaces the staged
+    one (building stops, the ⚡ note returns)."""
+    import threading
+    import time as _t
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from data_sources import _cache as _dc
+    from webui.services.financials import FinancialsService
+
+    gate = threading.Event()
+
+    def fake_build(self, tk, view="full", stage_writer=None):
+        assert stage_writer is not None, ("the cold-miss kick now rides "
+                                          "a staged build")
+        stage_writer({"ticker": tk, "ttm": {"metrics": {"x": 1}}},
+                     ["ttm"])
+        gate.wait(5.0)   # hold between stage 1 and the final row — the
+                         # window where the poller reads a staged row
+        return {"ticker": tk, "status": "ok",
+                "ttm": {"metrics": {"x": 1}},
+                "annual": {"status": "ok", "periods": []}}
+
+    monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-A"))
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: "fp-A"))
+    svc = FinancialsService()
+    # the COLD first call — the immediate building answer, no partial
+    r = svc.overview("PETR4", view="main")
+    assert r["building"] is True
+    assert "partial" not in r
+    # …the bg build's STAGE 1 lands — the poller's next read paints it
+    staged = None
+    _t0 = _t.time()
+    while _t.time() - _t0 < 5.0:
+        staged = _dc.get_webui_payload(
+            svc._NS_OVERVIEW_MAIN, "PETR4", "fp-A")
+        if staged is not None:
+            break
+        _t.sleep(0.02)
+    assert staged is not None, "the staged row never landed"
+    assert staged.get("building") is True
+    assert staged["sections_done"] == ["ttm"]
+    assert staged["partial"]["ttm"]["metrics"]["x"] == 1
+    # …and the POLLER reads the staged row through the service itself:
+    # building + partial + NO fake "pré-calculado" note (the hit path
+    # serves the staged row as-is)
+    r2 = svc.overview("PETR4", view="main")
+    assert r2.get("building") is True
+    assert r2["partial"]["ttm"]["metrics"]["x"] == 1
+    assert r2["sections_done"] == ["ttm"]
+    assert not r2.get("cache_note")
+    # …the build finishes — the FINAL row replaces the staged one and
+    # the next read is the ordinary cached answer
+    gate.set()
+    _swr_wait_idle(FinancialsService)
+    r3 = svc.overview("PETR4", view="main")
+    assert "building" not in r3
+    assert r3["status"] == "ok"
+    assert r3["ttm"]["metrics"]["x"] == 1
+    assert r3["annual"]["status"] == "ok"
+    assert "Pré-calculado" in r3["cache_note"]
+
+
 def test_fin_overview_sync_post_build_fp_check(tmp_path, monkeypatch):
     """[v2.2.1.9] openai 2 — THE POST-BUILD RE-CHECK: a fingerprint
     that MOVES during the build skips the store (the mixed-generation
@@ -340,7 +414,7 @@ def test_fin_overview_sync_post_build_fp_check(tmp_path, monkeypatch):
     calls = {"n": 0}
     fps = {"now": "fp-A"}
 
-    def fake_build(self, tk, view="full"):
+    def fake_build(self, tk, view="full", stage_writer=None):
         calls["n"] += 1
         # the sync lands MID-BUILD — the fingerprint moves under us
         fps["now"] = "fp-B"
@@ -2394,7 +2468,7 @@ def test_persistent_payload_cache_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     calls = {"n": 0}
 
-    def fake_build(self, tk, view="full"):
+    def fake_build(self, tk, view="full", stage_writer=None):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok", "sections": [
             {"type": "table", "title": "x", "columns": ["a"],
@@ -2432,7 +2506,7 @@ def test_persistent_payload_cache_no_fingerprint(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     calls = {"n": 0}
 
-    def fake_build(self, tk, view="full"):
+    def fake_build(self, tk, view="full", stage_writer=None):
         calls["n"] += 1
         return {"ticker": tk, "status": "ok", "sections": []}
 
@@ -2738,7 +2812,7 @@ class TestTheV2215ScopedViews:
 
         calls = {}
 
-        def fake_build(self, tk, view="full"):
+        def fake_build(self, tk, view="full", stage_writer=None):
             calls[view] = tk
             return {"ticker": tk, "status": "ok"}
 
@@ -3334,7 +3408,7 @@ def test_swr_kick_thread_start_failure_answers_error(tmp_path, monkeypatch):
     import threading
     from webui.services.financials import FinancialsService
 
-    def fake_build(self, tk, view="full"):
+    def fake_build(self, tk, view="full", stage_writer=None):
         raise AssertionError("the build must never run")
 
     monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)

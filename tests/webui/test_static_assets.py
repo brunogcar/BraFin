@@ -46,21 +46,28 @@ def test_css_and_asset_versions():
     the blurb). [1.0.0.17] the JS family v=203 → v=204 (70-carteira-
     page.js: the LIVE-FIRST Evolução + the Diário - Mensal - Anual
     granularity bar) — app.css stays 194 (the round touched no CSS
-    rule — the ALWAYS bump-what-changed discipline)."""
-    assert "00-bootstrap.js?v=204" in _BASE
-    assert "app.css?v=194" in _BASE
+    rule — the ALWAYS bump-what-changed discipline).
+    [1.0.0.18] the JS family v=204 → v=205 AND app.css v=194 → v=195
+    (the four-surface round: the progressive answer's staged paint in
+    10-flight-charts.js, the cadence's failed-tick staleness marker in
+    40-sim-widgets.js, the macro side-by-side mobile tabs in
+    20-company-charts.js, the Posições' Custo Coberto column in
+    70-carteira-page.js — and app.css's own tab rules + the three new
+    themes' color-scheme rows)."""
+    assert "00-bootstrap.js?v=205" in _BASE
+    assert "app.css?v=195" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot"):
-        assert f"{name}.js?v=204" in _BASE
+        assert f"{name}.js?v=205" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=194" in base
-    assert "00-bootstrap.js?v=204" in base
+    assert "app.css?v=195" in base
+    assert "00-bootstrap.js?v=205" in base
     # the stale versions never ride a live tag
-    assert "app.css?v=193\"" not in base
+    assert "app.css?v=194\"" not in base
     assert "00-bootstrap.js?v=202\"" not in base
     assert "00-bootstrap.js?v=203\"" not in base
 
@@ -73,7 +80,7 @@ def test_the_changed_module_is_explicitly_pinned():
     Evolução + the flipped granularity bar; the whole family rides the
     same bump, the changed one is what the regression must catch
     first)."""
-    assert "70-carteira-page.js?v=204" in _BASE
+    assert "70-carteira-page.js?v=205" in _BASE
     assert "70-carteira-page.js?v=203\"" not in _BASE
 
 

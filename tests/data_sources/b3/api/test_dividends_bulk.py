@@ -987,12 +987,17 @@ def test_the_probe_asks_with_the_liquid_ticker(monkeypatch):
 # ────────────────────────────────────────────────────────────────────────────
 
 def test_a_transient_404_never_zeroes_a_roots_own_counts(monkeypatch):
-    """[1.0.0.17] THE NON-DESTRUCTIVE STAMP (deepseek's P2 — the
-    1.0.0.16 stamp could answer "fresh, 0 rows" over a root that still
-    carries its events): a transient 400/404 on a root that HAS data
-    keeps its counts — only the consultation's own synced_at advances;
-    a row-less root (or a prior 0/0/0 row) gets the empty stamp as
-    before."""
+    """[1.0.0.17 → 1.0.0.18] THE NON-DESTRUCTIVE STAMP (deepseek's P2 —
+    the 1.0.0.16 stamp could answer "fresh, 0 rows" over a root that
+    still carries its events): a transient 400/404 on a root that HAS
+    data keeps its counts. [1.0.0.18] THE NO-DATA FRESHNESS CONTRACT
+    (deepseek's P2 answer): the 400/404 is a FAILED REFRESH, not a
+    consultation — the row now stays COMPLETELY untouched (counts AND
+    synced_at; the old UPDATE advanced the ts and marked stale data
+    fresh for 24h while nothing was refreshed); the next pass retries
+    the root. A valid [] (a 200 answer) still records the
+    consultation: counts stay, only synced_at advances; a row-less
+    root (or a prior 0/0/0 row) gets the empty stamp as before."""
     from datetime import datetime as _dt
     from datetime import timedelta as _td
     old_ts = (_dt.now() - _td(hours=2)).isoformat()
@@ -1020,14 +1025,37 @@ def test_a_transient_404_never_zeroes_a_roots_own_counts(monkeypatch):
         # THE DATA STAYS — never "fresh, 0 rows" over real events
         assert (row["cash_count"], row["stock_count"],
                 row["sub_count"]) == (26, 6, 0)
-        # the consultation's own moment advanced (2h-old ts is gone)
-        assert (row["synced_at"] or "") != old_ts
+        # [1.0.0.18] THE FAILED REFRESH NEVER READS AS FRESH — the
+        # row is completely untouched (the 2h-old ts survives: the
+        # next pass retries this root instead of skipping it 24h)
+        assert (row["synced_at"] or "") == old_ts
+    finally:
+        conn.close()
+
+    # …but a valid [] (a 200 answer — the endpoint speaking
+    # authoritatively) still records the consultation: counts stay,
+    # only synced_at advances
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text="[]",
+                                                  json_value=[]))
+    res2 = se2.sync(ticker="PETR", force=True)
+    assert res2["status"] == "empty"
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at, cash_count FROM sync_state"
+            " WHERE ticker = 'PETR'").fetchone()
+        assert row["cash_count"] == 26          # the counts stay
+        assert (row["synced_at"] or "") != old_ts   # the consult rode
     finally:
         conn.close()
 
     # the row-less root still gets the plain empty stamp (0/0/0)
-    res2 = se2.sync(ticker="ZZZZ", force=True)
-    assert res2["status"] == "empty"
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(status_code=404,
+                                                  raises=True))
+    res3 = se2.sync(ticker="ZZZZ", force=True)
+    assert res3["status"] == "empty"
     conn = se2.connect(read_only=True)
     try:
         row = conn.execute(
@@ -1037,6 +1065,138 @@ def test_a_transient_404_never_zeroes_a_roots_own_counts(monkeypatch):
         assert (row["cash_count"], row["stock_count"],
                 row["sub_count"]) == (0, 0, 0)
         assert (row["synced_at"] or "") != ""
+    finally:
+        conn.close()
+
+
+def test_a_stale_root_never_serves_as_the_canary(tmp_path, monkeypatch):
+    """[1.0.0.18] openai's P1-A — THE STALE-ROOT CANARY: sync_all's
+    prefilter selects a root older than 24h, but sync()'s own skip
+    path answered "skipped" for ANY existing row (age-blind) — the
+    stale root rode the ok bucket WITHOUT a fetch and a walk that
+    verified NOTHING could stamp the source fresh on the ghost. The
+    worker now FORCE-fetches every root the prefilter selected: the
+    fetch happens, and a 404 no-data answer over the data-bearing
+    root leaves the row untouched (the failed-refresh contract) —
+    the stale row's own ts can never serve as the canary (a 404-
+    empty is not healthy evidence either)."""
+    _hermetic(monkeypatch, ["PETR4"])
+    from datetime import datetime as _dt
+    from datetime import timedelta as _td
+    old_ts = (_dt.now() - _td(hours=25)).isoformat()
+    conn = se2.connect(read_only=False)
+    try:
+        se2.ensure_schema(conn)
+        conn.execute(
+            "INSERT INTO sync_state (ticker, synced_at, cash_count,"
+            " stock_count, sub_count) VALUES (?, ?, 26, 6, 0)",
+            ("PETR", old_ts))
+        conn.commit()
+    finally:
+        conn.close()
+
+    asked: list[str] = []
+
+    def _fake_get(url, timeout=None, headers=None):
+        asked.append(url)
+        return _FakeResp(status_code=404, raises=True)
+
+    monkeypatch.setattr(se2.httpx, "get", _fake_get)
+    res = se2.sync_all(force=False)        # the incremental default
+    assert res["total"] == 1               # PETR selected as stale
+    assert len(asked) == 1                 # THE FETCH HAPPENED — no
+                                           # skipped-over-a-stale-row
+    assert res["ok"] == 1                  # the empty still counts ok
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at, cash_count FROM sync_state"
+            " WHERE ticker = 'PETR'").fetchone()
+        # the failed refresh left the stale row untouched
+        assert row["synced_at"] == old_ts
+        assert row["cash_count"] == 26
+        # NO HEALTHY CANARY — a 404-empty never stamps the source
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None and (row["synced_at"] or "") == ""
+    finally:
+        conn.close()
+
+    # …and the recovered answer (a real [] list) both fetches AND
+    # stamps: the healthy canary is a healthy ANSWER, never a ghost
+    # row — the walk re-selects the still-stale PETR, the []
+    # consult advances its ts, and the marker stamps fresh
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _FakeResp(text="[]",
+                                                  json_value=[]))
+    res2 = se2.sync_all(force=False)
+    assert res2["ok"] == 1
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None and (row["synced_at"] or "") != ""
+    finally:
+        conn.close()
+
+
+def test_the_slow_probe_keeps_the_identity_and_purges_the_stragglers(
+        tmp_path, monkeypatch):
+    """[1.0.0.18] z.ai's P1 + P2 — THE PRODUCTION-SHAPED BREAKER: the
+    probe is a real GET with a 4s timeout, and the futures completing
+    DURING that window are done() at _abort's split — the old drain
+    only iterated done_futs, so those futures' fetches ran and their
+    results counted NOWHERE (z.ai's stress: a 50ms probe broke the
+    identity in 149/150 runs), and the old in-pool purge never saw
+    their roots (n=40 → 5 surviving junk stamps). Pinned with a
+    deliberately SLOW probe (the instant monkeypatched probes the
+    other pins ride structurally cannot catch this shape): the
+    abort-time snapshot + the final drain keep the identity whole,
+    and the pool-exit purge over drained ∪ straggler roots leaves
+    ZERO 0/0/0 stamps behind."""
+    issuers = [f"T{i:03d}" for i in range(40)]
+    monkeypatch.setattr(se2, "_tracked_tickers", lambda: issuers)
+    monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_etf_roots", lambda: [])
+
+    def _slow_probe():
+        time.sleep(0.05)       # the production shape: a real GET window
+        return (False, "sonda PETR4: HTTP 404")
+
+    monkeypatch.setattr(se2, "_probe_source_alive", _slow_probe)
+
+    def _all_404(ticker="", force=False, trace_id=""):
+        time.sleep(0.005)
+        return {"status": "empty", "ticker": ticker, "http_status": 404}
+
+    monkeypatch.setattr(se2, "sync", _all_404)
+    res = se2.sync_all(force=True)
+    assert "breaker" in res
+    # THE IDENTITY — completed + in-flight + not-started == everyone,
+    # under the probe's own latency (the done-at-split futures drained)
+    assert (res["breaker_completed"] + res["breaker_inflight"]
+            + res["breaker"]) == 40
+    assert res["breaker_completed"] >= se2._BREAKER_LIMIT
+    # and no healthy canary answered — the poison row stays
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None and (row["synced_at"] or "") == ""
+        # THE STRAGGLER PURGE — every 0/0/0 stamp of this run is gone
+        # (drained ledger ∪ the never-drained stragglers' roots)
+        roots = conn.execute(
+            "SELECT ticker FROM sync_state"
+            " WHERE ticker != ?", (se2._BULK_MARKER,)).fetchall()
+        assert roots == []
     finally:
         conn.close()
 

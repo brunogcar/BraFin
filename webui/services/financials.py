@@ -540,6 +540,37 @@ class FinancialsService:
             del payload["_cached_at"]
         return ts
 
+    @classmethod
+    def _staged_payload_writer(cls, ns: str, tk: str, fp: str | None,
+                              view: str):
+        """[1.0.0.18] THE PROGRESSIVE ANSWER'S OWN PEN — the writer the
+        background build's section groups call as they land. Each
+        staged row (same ns/key/fp as the final one) carries the
+        body-so-far under ``partial`` + the ``sections_done`` list, with
+        ``building: True`` so every consumer (the 3s poller's hit path
+        above, the SWR re-check below) knows it is a PARTIAL answer,
+        never the final one. The final ``set_webui_payload`` from the
+        kick's own store replaces it under the same fingerprint — a
+        staged row never outlives its build (and a crashed build's
+        staged row is re-built by the next kick: the re-check below
+        treats a building row as a miss). Never raises — a stage write
+        is a UX nicety, never a build's own failure."""
+        if not fp:
+            return None
+
+        def _write(body: dict, done: list) -> None:
+            try:
+                from data_sources import _cache as _dc
+                _dc.set_webui_payload(
+                    ns, tk, fp,
+                    {"ticker": tk, "view": view, "building": True,
+                     "partial": body, "sections_done": list(done),
+                     "cache_note": None})
+            except Exception:
+                pass
+
+        return _write
+
     def _swr_kick(self, ns: str, tk: str, view: str, fp: str, *,
                   key: str | None = None, lock_key: str | None = None,
                   fp_fn=None, build=None) -> bool:
@@ -613,6 +644,14 @@ class FinancialsService:
                             from data_sources import _cache as _dc
                             fresh = _dc.get_webui_payload(ns, key, fp_now)
                         except Exception:
+                            fresh = None
+                        # [1.0.0.18] THE PROGRESSIVE ANSWER — a STAGED
+                        # row (building: True) is NOT a landed answer:
+                        # a crashed build's staged partial must not
+                        # satisfy the re-check (the poller would spin on
+                        # a partial forever). Only a FINAL row counts.
+                        if (fresh is not None and isinstance(fresh, dict)
+                                and fresh.get("building")):
                             fresh = None
                         if fresh is not None:
                             return    # landed while we waited
@@ -764,8 +803,15 @@ class FinancialsService:
             except Exception:
                 cached = None
             if cached is not None:
-                note = self._cache_note(
-                    self._strip_cached_at(cached))
+                _ts = self._strip_cached_at(cached)
+                # [1.0.0.18] THE PROGRESSIVE ANSWER — a STAGED row (a
+                # background build's section-by-section write) serves
+                # as-is: the ⚡ "pré-calculado" note would LIE about a
+                # build in flight, and the poller paints partial +
+                # keeps polling until the final row replaces it.
+                if cached.get("building"):
+                    return cached
+                note = self._cache_note(_ts)
                 if note:
                     cached["cache_note"] = note
                 return cached
@@ -822,7 +868,21 @@ class FinancialsService:
                 # on a build that never existed): the kick records the
                 # start failure and answers False — the honest answer
                 # is the pane's own _error, now.
-                if not self._swr_kick(ns, tk, view, fp):
+                # [1.0.0.18] THE PER-SECTION STREAM — the kick now rides
+                # a STAGED build: the background walk writes its own
+                # section groups to the payload cache AS THEY LAND
+                # (the KPI row first, the tables next, the ratios walk
+                # last), and every 3s poll paints what's ready instead
+                # of waiting for the whole view (the roadmap's
+                # progressive-render pick, step 2 — the building poll's
+                # own successor). The final row replaces the staged one
+                # under the same fingerprint.
+                stage_writer = self._staged_payload_writer(ns, tk, fp,
+                                                            view)
+                build = (lambda: self._build_overview(
+                    tk, view=view, stage_writer=stage_writer)) \
+                    if stage_writer else None
+                if not self._swr_kick(ns, tk, view, fp, build=build):
                     return {"ticker": tk, "_error":
                             "O cálculo falhou: a reconstrução em segundo "
                             "plano não pôde ser iniciada (recursos de "
@@ -890,7 +950,8 @@ class FinancialsService:
               f"{_time.perf_counter() - _t0:.1f}s", file=sys.stderr)
         return result
 
-    def _build_overview(self, tk: str, view: str = "full") -> dict[str, Any]:
+    def _build_overview(self, tk: str, view: str = "full",
+                        stage_writer=None) -> dict[str, Any]:
         """The build — see _build_overview_body for the sections.
 
         [v2.2.1.16] ITEM 3 — ONE engine_cache_scope for the WHOLE build:
@@ -899,12 +960,34 @@ class FinancialsService:
         re-entrant no-ops) AND one write-behind flush at exit (ITEM 1 —
         one set_cached_batch for every engine row the build computed
         instead of one connect+commit per miss).
+
+        [1.0.0.18] THE STAGED BUILD — ``stage_writer`` (the cold-miss
+        kick's own pen, see _staged_payload_writer) receives the
+        body-so-far at each section-group boundary; None (the default)
+        reproduces the old one-shot build byte-for-byte — the
+        synchronous paths never stage.
         """
         from skills._base import engine_cache_scope
         with engine_cache_scope():
-            return self._build_overview_body(tk, view=view)
+            return self._build_overview_body(tk, view=view,
+                                              stage_writer=stage_writer)
 
-    def _build_overview_body(self, tk: str, view: str = "full") -> dict[str, Any]:
+    @staticmethod
+    def _stage(stage_writer, result: dict, *done: str) -> None:
+        """[1.0.0.18] One section-group boundary — a COPY of the
+        body-so-far rides the staged payload (the bg build keeps
+        mutating `result`; a copy can never race a later stage). Never
+        raises (a stage write is a nicety, never the build's own
+        failure)."""
+        if stage_writer is None:
+            return
+        try:
+            stage_writer(dict(result), list(done))
+        except Exception:
+            pass
+
+    def _build_overview_body(self, tk: str, view: str = "full",
+                             stage_writer=None) -> dict[str, Any]:
         result: dict[str, Any] = {"ticker": tk}
 
         # [v2.2.1.5] the view's own section set — a section not in the
@@ -1034,6 +1117,13 @@ class FinancialsService:
                 result["ttm"] = None
                 result["ttm_error"] = str(e)
 
+        # [1.0.0.18] STAGE 1 — THE KPI ROW: the TTM table's own data is
+        # the first thing the pane paints (the fetches + the TTM compute
+        # ARE the cold wait; the staged row lets the 3s poll paint this
+        # much while the tables and the ratios walk keep grinding).
+        if sec["ttm"]:
+            self._stage(stage_writer, result, "ttm")
+
         # ── 2. Annual summary (10 years — Trajetória from 2016) ──
         # [v2.2.1.16] ITEM 3 — derived from the SINGLE DFP pass (the
         # reshape), falling back to the annual mode's own pass only when
@@ -1081,6 +1171,14 @@ class FinancialsService:
             except Exception as e:
                 result["quarterly"] = None
                 result["quarterly_error"] = str(e)
+
+        # [1.0.0.18] STAGE 2 — THE TABLES: the annual/quarterly
+        # reshapes over the shared pass's own data (cheap after the
+        # fetches — this is the stage a Trajetória pane paints first)
+        if any(sec[s] for s in ("ttm", "annual", "quarterly")):
+            self._stage(stage_writer, result,
+                        *[s for s in ("ttm", "annual", "quarterly")
+                          if sec[s]])
 
         # ── 4. Ratios (WACC / DuPont / Altman — point-in-time) ──
         # [v2.2.1.7] THE SCOPED WALK (the user's "not having to compute
@@ -1181,6 +1279,14 @@ class FinancialsService:
                 result["margin_chips"] = {"roe": None, "roa": None, "roic": None}
                 print(f"[webui] financials.overview margin_chips({tk}) failed: {e}",
                       file=sys.stderr)
+
+        # [1.0.0.18] STAGE 3 — THE RATIOS + CHIPS: the 79-engine walk's
+        # own numbers (the risco view's WHOLE wait — this stage is its
+        # first paint; the main view's Margens chips land here too).
+        if sec["ratios"] or sec["chips"]:
+            self._stage(stage_writer, result,
+                        *[s for s in ("ttm", "annual", "quarterly",
+                                      "ratios", "chips") if sec[s]])
 
         # ── 5. Year-end prices for the Trajetória overlay ──
         # {year: close} — Dec-31 (or closest prior trading day) close.

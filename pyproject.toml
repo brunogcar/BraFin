@@ -19,7 +19,7 @@ name = "brafin"
 # [1.0.0.7] THE ONE STAMP — kept in sync with core/version.py (the
 # importable source) by tests/webui/test_version_agreement.py; the
 # 1.0.0.5→.6 reviews' drift finding died with that pin.
-version = "1.0.0.17"
+version = "1.0.0.18"
 description = "BraFin — the Brazilian financial data WebUI (the agent repo's WebUI, spun off)"
 requires-python = ">=3.11"
 dependencies = [

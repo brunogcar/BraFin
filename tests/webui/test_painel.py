@@ -594,3 +594,41 @@ def test_the_live_read_skips_the_heatmap_walk(tmp_path, monkeypatch):
     out = svc.live_payload()
     assert out["status"] == "ok"
     assert seen["include_heatmap"] is False    # the live economy pinned
+
+
+# ── [1.0.0.18] the painel's own last line ────────────────────────────────────
+
+def test_the_painel_footer_slots_left_and_the_banner_carries_the_sources(
+        client, tmp_path, monkeypatch):
+    """[1.0.0.18] THE FOOTER CLEANUP (the user's ask: "remove from
+    below the grid" the 💼 Minhas Carteiras line and the Fonte dos dados
+    box — but the box's one live check, how many DBs read atualizada,
+    moves INTO the Diagnóstico line above): the dashboard template no
+    longer carries #home-portfolio (loadPortfolioWidget short-circuits
+    on the missing slot — no fetch, no render) nor the sync-box slot,
+    and the preflight banner answers the X de Y atualizadas badge over
+    the same _status_rows walk the Sincronização page serves."""
+    from pathlib import Path
+    dash = (Path(__file__).resolve().parents[2] / "webui" / "templates"
+            / "pages" / "dashboard.html").read_text(encoding="utf-8")
+    # the two bottom slots are GONE from the painel
+    assert 'id="home-portfolio"' not in dash
+    assert "sync-box-slot" not in dash
+    assert 'hx-get="/api/webui/sync/box"' not in dash
+    # the Diagnóstico banner stays — now the page's own last line
+    assert 'hx-get="/api/webui/preflight/banner"' in dash
+
+    # …and the banner carries the sources-freshness badge (the Fonte
+    # dos dados box's one live check, moved in): the same badge
+    # vocabulary (badge-fresh/badge-stale · "X de Y atualizada(s)")
+    res = client.get("/api/webui/preflight/banner")
+    assert res.status_code == 200
+    body = res.text
+    assert "atualizada" in body
+    assert "badge-fresh" in body or "badge-stale" in body
+    # the counts are honest: the badge names the SAME row count the
+    # sync page's own status walk serves
+    from webui.routes.sync import _status_rows
+    total = len(_status_rows())
+    assert total > 0
+    assert f"de {total} atualizada" in body

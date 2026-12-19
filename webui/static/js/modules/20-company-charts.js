@@ -1987,6 +1987,15 @@ function valSectionsHtml(sections, panel) {
     // IPCA/IGP-M monthly tables "display side by side" instead of one
     // long vertical stack). Two+ in a row → the grid; a lone one
     // renders alone (no behavior change for unmarked payloads).
+    // [1.0.0.18] THE MOBILE TABBED VIEW (qwen's v2.1.13.1 review —
+    // below the phone breakpoint the pair used to STACK vertically,
+    // losing the comparison context entirely): each section rides its
+    // own .val-side-cell + a mobile-only TAB BAR (IPCA | IGP-M ·
+    // Selic | CDI | …) — the desktop grid is untouched (display:
+    // contents on the cells), and ≤640px the tabs swap which cell
+    // shows (one honest read at a time instead of a lost stack). The
+    // tab label is the table's own title stem ("IPCA — mensal" →
+    // "IPCA").
     if (sec && sec.layout === 'side-by-side') {
       var group = [sec];
       while (secs[i + 1] && secs[i + 1].layout === 'side-by-side'
@@ -1994,8 +2003,26 @@ function valSectionsHtml(sections, panel) {
         group.push(secs[++i]);
       }
       if (group.length > 1) {
-        html += '<div class="val-side-grid">' +
-          group.map(valSectionHtml).join('') + '</div>';
+        var tabs = '<div class="val-side-tabs" role="tablist"'
+          + ' aria-label="Tabelas lado a lado">'
+          + group.map(function(g, gi) {
+              var stem = String(g && g.title ? g.title : '')
+                .split(' — ')[0].trim() || ('Tabela ' + (gi + 1));
+              return '<button type="button" class="val-side-tab'
+                + (gi === 0 ? ' is-on' : '')
+                + '" role="tab" aria-selected="'
+                + (gi === 0 ? 'true' : 'false')
+                + '" data-tab-idx="' + gi + '" tabindex="'
+                + (gi === 0 ? '0' : '-1') + '">' + esc(stem)
+                + '</button>';
+            }).join('') + '</div>';
+        var cells = group.map(function(g, gi) {
+            return '<div class="val-side-cell' + (gi === 0 ? ' is-on' : '')
+              + '" data-cell-idx="' + gi + '">' + valSectionHtml(g)
+              + '</div>';
+          }).join('');
+        html += '<div class="val-side-group">' + tabs
+          + '<div class="val-side-grid">' + cells + '</div></div>';
         continue;
       }
     }
@@ -2004,6 +2031,34 @@ function valSectionsHtml(sections, panel) {
   html += flushCharts();
   return html;
 }
+
+// [1.0.0.18] THE SIDE-BY-SIDE TABS' OWN DELEGATED SWITCH — one
+// document-level listener serves every .val-side-tabs bar the
+// renderer above emits (the sections render on every pane load; a
+// per-bar listener would leak). Desktop never sees the bar (CSS
+// hides it >640px); the click answers on any width it can fire on.
+document.addEventListener('click', function(ev) {
+  var t = ev.target && ev.target.closest
+    ? ev.target.closest('.val-side-tab') : null;
+  if (!t) return;
+  var bar = t.closest('.val-side-tabs');
+  var grid = bar && bar.nextElementSibling;
+  if (!grid || !grid.classList ||
+      !grid.classList.contains('val-side-grid')) return;
+  var idx = t.getAttribute('data-tab-idx');
+  var tabs = bar.querySelectorAll('.val-side-tab');
+  for (var j = 0; j < tabs.length; j++) {
+    var on = tabs[j] === t;
+    tabs[j].classList.toggle('is-on', on);
+    tabs[j].setAttribute('aria-selected', on ? 'true' : 'false');
+    tabs[j].setAttribute('tabindex', on ? '0' : '-1');
+  }
+  var cells = grid.querySelectorAll('.val-side-cell');
+  for (var k = 0; k < cells.length; k++) {
+    cells[k].classList.toggle(
+      'is-on', cells[k].getAttribute('data-cell-idx') === idx);
+  }
+});
 
 // [v1.7.2] Range bar for the 5Y history charts (Tudo/10A/5A/1A/6M/3M/1M) —
 // same .range-btn chips as the candlestick bar, scoped per chart card.

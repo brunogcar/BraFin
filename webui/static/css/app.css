@@ -80,6 +80,19 @@
    them used to answer light until now. */
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] { color-scheme: light; }
+/* [1.0.0.18] THE THREE NEW THEMES (the roadmap's "multiple themes":
+   the theme system already loads any webui/themes/*.json — the
+   palettes were the work) are all dark-family: solarized (base03
+   background, the classic Ethan Schoonover palette), midnight (the
+   deep navy the name promises) and high-contrast (pure black +
+   AAA-tier text/border separation). The UA-native surfaces ride the
+   same color-scheme: dark the two base themes own. The accent
+   palettes above stay light/dark-only by design: a dropped-in theme
+   keeps its OWN brand for every accent choice (the roadmap's own
+   rule — the theme IS the palette). */
+:root[data-theme="solarized"]     { color-scheme: dark; }
+:root[data-theme="midnight"]      { color-scheme: dark; }
+:root[data-theme="high-contrast"] { color-scheme: dark; }
 
 /* ── [v2.0.7] THE ACCENT PALETTES (the roadmap's "theme accent color" —
    ui.accent, cookie-backed like ui.theme, <html data-accent>) ──
@@ -2738,7 +2751,13 @@ a.tab-btn, .subtab-nav a.subtab-btn {
    (the user's ask: "make tables display side by side"). Tighter minmax
    than val-pair-grid — these are narrow 2-3 column tables; auto-fit
    collapses to one column on phones. Same numbers of rows, side by
-   side; each keeps its own scroll. */
+   side; each keeps its own scroll.
+   [1.0.0.18] THE MOBILE TABBED VIEW (qwen's v2.1.13.1 review — the
+   phone stack loses the comparison context): each section rides a
+   .val-side-cell that is TRANSPARENT to the desktop grid (display:
+   contents — the .val-section stays the grid item) and a mobile-only
+   tab bar swaps which cell shows at ≤640px — the comparison survives
+   the phone as tabs instead of a lost stack. */
 .val-side-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -2747,8 +2766,38 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   margin-bottom: var(--space-5);
 }
 .val-side-grid .val-section { margin-bottom: 0; }
+.val-side-cell { display: contents; }
+.val-side-tabs { display: none; }
 @media (max-width: 640px) {
   .val-side-grid { grid-template-columns: 1fr; }
+  /* the tabbed mobile read: one table at a time, the user picks */
+  .val-side-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin-bottom: var(--space-2);
+  }
+  .val-side-tab {
+    flex: 1 1 auto;
+    padding: 7px 12px;
+    min-height: 38px;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--color-text-sec);
+    font: inherit;
+    font-size: 0.82rem;
+    line-height: 1.2;
+    cursor: pointer;
+  }
+  .val-side-tab.is-on {
+    background: var(--color-brand-dim);
+    color: var(--color-brand);
+    border-color: var(--color-brand);
+    font-weight: 600;
+  }
+  .val-side-cell { display: none; }
+  .val-side-cell.is-on { display: block; }
 }
 .val-range-bar { display: flex; gap: var(--space-1); flex-wrap: wrap; margin: var(--space-2) 0; }
 

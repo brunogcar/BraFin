@@ -4992,6 +4992,28 @@ class PortfolioService:
             _yoc_adj = (float(_adj["yoc_adj"])
                         if _adj_ok and _adj.get("yoc_adj") is not None
                         else None)
+            # [1.0.0.18] DIVIDEND PAYBACK (mistral's ~85%-reuse ask —
+            # the adjusted-cost walk already owns both halves): the
+            # CUSTO COBERTO read = the accumulated net dividends the
+            # surviving lots received (recv_net — JCP líquido de IRRF
+            # 15%) ÷ the walk's own engine cost basis; the
+            # YEARS-TO-PAYBACK estimate rides the tooltip — the
+            # remaining (adjusted) cost ÷ the trailing-12m receipts
+            # pace ("how many years until the dividends pay the whole
+            # position"). None when the per-lot walk is infeasible
+            # (the PM Ajustado column's own gates); 0,0 anos when the
+            # dividends already ate the whole cost (nothing left).
+            _cov = None
+            _pay = None
+            if _adj_ok:
+                _acost = float(_adj.get("cost") or 0.0)
+                if _acost > 1e-9:
+                    _cov = (float(_adj.get("recv_net") or 0.0)) / _acost
+                    _rem = _acost - float(_adj.get("recv_net") or 0.0)
+                    if _rem <= 1e-9:
+                        _pay = 0.0       # the position is already paid
+                    elif _r12 and float(_r12) > 1e-9:
+                        _pay = _rem / float(_r12)
             row = {
                 "ticker": tk,
                 "name": meta.get("name") or (q.get("name") if q else "") or tk,
@@ -5033,6 +5055,19 @@ class PortfolioService:
                 "yoc_adj": _yoc_adj,
                 "yoc_adj_br": _signed_pct(_yoc_adj),
                 "yoc_adj_chip": _dy_chip(_yoc_adj),
+                # [1.0.0.18] the dividend-payback column's own cells:
+                # the covered fraction (recv_net ÷ cost basis, the
+                # tooltip's own number) and the years-to-payback
+                # estimate (the remaining adjusted cost ÷ the 12m
+                # receipts pace) as the sort key's neighbor — the cell
+                # shows the %, the tooltip tells the years.
+                "covered": _cov,
+                "covered_br": (f"{fmt_num(_cov * 100.0, decimals=1)}%"
+                               if _cov is not None else None),
+                "payback_years": _pay,
+                "payback_years_br": (
+                    f"{fmt_num(_pay, decimals=1)} anos"
+                    if _pay is not None else None),
                 "qty": _qty(m["qty"]),
                 "raw_qty": m["qty"],
                 "short": m["qty"] < -1e-9,

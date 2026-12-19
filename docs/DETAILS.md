@@ -1,4 +1,4 @@
-<- Back to the [WebUI Overview](webui/WEBUI.md) · Up to the [README](../README.md)
+<- Back to the [WebUI Overview](WEBUI.md) · Up to the [README](../README.md)
 
 # 📖 DETAILS.md — operational and development reference
 
@@ -112,8 +112,8 @@ ruff check .                 # the lint truth gate — CI's exact verdict
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (**1369 passed / 3 skipped** — `python -m pytest -q` from
-the repo root on the 1.0.0.16 tree; the 3 skips are the
+fresh clone (**1377 passed / 3 skipped** — `python -m pytest -q` from
+the repo root on the 1.0.0.18 tree; the 3 skips are the
 environment-dependent §16 pins — DB-gated reads that need real synced
 DBs). The suite is also **portable**: the path pins answer each
 platform's own truth (the Windows run is as green as the POSIX one),
