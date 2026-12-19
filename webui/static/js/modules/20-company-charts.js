@@ -1921,47 +1921,77 @@ function valSectionsHtml(sections, panel) {
   var html = '';
   var chartBuf = [];
   var cfgs = panel._valChartCfgs = panel._valChartCfgs || {};
+  // [1.0.0.21] ONE chart card (the config stashed on the panel, the
+  // canvas indexed) — the unit both the side-by-side fin-charts-grid
+  // and the chart+table column below compose.
+  function chartCardHtml(sec) {
+    var idx = Object.keys(cfgs).length;
+    cfgs[idx] = sec.chart_data;
+    var h = '<div class="chart-section fin-chart-card"' +
+         (sec.range_default && sec.range_default !== 'all'
+           ? ' data-range-default="' + valEsc(String(sec.range_default)) + '"' : '') +
+         '><div class="chart-header">' +
+         '<div class="reg-title">' + valEsc(sec.title || '') + '</div></div>';
+    if (sec.description) h += '<div class="val-desc">' + valEsc(sec.description) + '</div>';
+    if (sec.price_range_selector) h += valRangeBarHtml(sec.range_default);
+    // [v2.1.9] the índices drift chart's COMPANY SELECTOR (the user's
+    // ask: "add a box to select which companies i want from each index
+    // to show on the Evolução diária do rank") — every member rides
+    // the chart config (the movers visible, the rest hidden); the box
+    // flips per-member visibility client-side from the stashed chart.
+    if (sec.rank_selector) h += valRankSelHtml(sec.rank_selector);
+    // [v2.2.1.5] the chart-less chart section (the honest empty
+    // state — one session only): the title + description render, the
+    // canvas box does not (nothing to draw, no blank rectangle).
+    if (!sec.chart_data) return h + '</div>';
+    // [v2.0.10] The section's own chart height (px) — a server-side
+    // ask ("increase the height of charts X and Y by 50%") that
+    // rides as data instead of a new CSS rule per chart.
+    var hstyle = (sec.chart_height && isFinite(sec.chart_height))
+      ? ' style="height:' + parseInt(sec.chart_height, 10) + 'px"' : '';
+    return h + '<div class="chart-container"' + hstyle + '><canvas data-val-chart="' + idx + '"' +
+      (sec.price_range_selector ? ' data-val-range="1"' : '') +
+      '></canvas></div></div>';
+  }
   function flushCharts() {
     if (!chartBuf.length) return '';
     var h = '<div class="fin-charts-grid val-charts">';
-    chartBuf.forEach(function(sec) {
-      var idx = Object.keys(cfgs).length;
-      cfgs[idx] = sec.chart_data;
-      h += '<div class="chart-section fin-chart-card"' +
-           (sec.range_default && sec.range_default !== 'all'
-             ? ' data-range-default="' + valEsc(String(sec.range_default)) + '"' : '') +
-           '><div class="chart-header">' +
-           '<div class="reg-title">' + valEsc(sec.title || '') + '</div></div>';
-      if (sec.description) h += '<div class="val-desc">' + valEsc(sec.description) + '</div>';
-      if (sec.price_range_selector) h += valRangeBarHtml(sec.range_default);
-      // [v2.1.9] the índices drift chart's COMPANY SELECTOR (the user's
-      // ask: "add a box to select which companies i want from each index
-      // to show on the Evolução diária do rank") — every member rides
-      // the chart config (the movers visible, the rest hidden); the box
-      // flips per-member visibility client-side from the stashed chart.
-      if (sec.rank_selector) h += valRankSelHtml(sec.rank_selector);
-      // [v2.2.1.5] the chart-less chart section (the honest empty
-      // state — one session only): the title + description render, the
-      // canvas box does not (nothing to draw, no blank rectangle).
-      if (!sec.chart_data) {
-        h += '</div>';
-        return;
-      }
-      // [v2.0.10] The section's own chart height (px) — a server-side
-      // ask ("increase the height of charts X and Y by 50%") that
-      // rides as data instead of a new CSS rule per chart.
-      var hstyle = (sec.chart_height && isFinite(sec.chart_height))
-        ? ' style="height:' + parseInt(sec.chart_height, 10) + 'px"' : '';
-      h += '<div class="chart-container"' + hstyle + '><canvas data-val-chart="' + idx + '"' +
-           (sec.price_range_selector ? ' data-val-range="1"' : '') +
-           '></canvas></div></div>';
-    });
+    chartBuf.forEach(function(sec) { h += chartCardHtml(sec); });
     chartBuf = [];
     return h + '</div>';
   }
   var secs = sections || [];
   for (var i = 0; i < secs.length; i++) {
     var sec = secs[i];
+    var nxt = secs[i + 1];
+    // [1.0.0.21] THE CHART + ITS OWN TABLE IN ONE COLUMN (the user's
+    // ask on 🤝 Empréstimos: "move table Empréstimos de ativos (posições
+    // em aberto) to below chart Empréstimos × Cotação and make side by
+    // side with Empréstimos registrados (contratos e taxas) below
+    // Contratos × Ratio chart"): a chart section carrying
+    // pair_with_next renders with the NEXT (non-chart) section stacked
+    // under it in ONE column (.fin-col-cell); consecutive such pairs
+    // share one .fin-col-grid row — two columns side by side on the
+    // desktop, one stacked column on the phone (auto-fit, the same
+    // minmax the fin-charts-grid owns). Unmarked payloads never reach
+    // this branch (the plain chart buffer below is untouched).
+    if (sec && sec.type === 'chart' && sec.pair_with_next
+        && nxt && nxt.type !== 'chart') {
+      html += flushCharts();
+      var pairs = [[sec, nxt]];
+      i += 1;
+      while (secs[i + 1] && secs[i + 1].type === 'chart'
+             && secs[i + 1].pair_with_next
+             && secs[i + 2] && secs[i + 2].type !== 'chart') {
+        pairs.push([secs[i + 1], secs[i + 2]]);
+        i += 2;
+      }
+      html += '<div class="fin-col-grid">' + pairs.map(function(pr) {
+        return '<div class="fin-col-cell">' + chartCardHtml(pr[0])
+          + valSectionHtml(pr[1]) + '</div>';
+      }).join('') + '</div>';
+      continue;
+    }
     // [v2.1.1 · the trio rework] full_row — a chart that reads BELOW
     // the side-by-side pair (the Sazonalidade's own position on the
     // proventos overview, the DVA's position on Anual): flush whatever
@@ -1975,7 +2005,6 @@ function valSectionsHtml(sections, panel) {
     }
     if (sec && sec.type === 'chart') { chartBuf.push(sec); continue; }
     html += flushCharts();
-    var nxt = secs[i + 1];
     if (sec && sec.pair_with_next && nxt && nxt.type !== 'chart') {
       html += '<div class="val-pair-grid">' + valSectionHtml(sec) + valSectionHtml(nxt) + '</div>';
       i++;  // the paired section is consumed

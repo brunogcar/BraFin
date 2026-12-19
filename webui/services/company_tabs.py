@@ -37,8 +37,12 @@ THE READS (one per tab/subtab — the same fence the pane's own read owns):
                        the Opções tab's Cadeia/Volume/IV subtabs ride)
                        OR [1.0.0.20] the derivatives.db open-positions
                        book (SgmtNm EQUITY CALL/PUT, the Posições/
-                       Evolução read); no chain AND no positions → no
-                       Opções tab at all;
+                       Evolução read; [1.0.0.21] fenced like the pane
+                       itself — TckrSymb LIKE root% + longer-than-root
+                       + the probe-then-filter Asst = root, see
+                       _positions_vote — the GLOB root[0-9]* of
+                       1.0.0.20 matched no real series); no chain AND
+                       no positions → no Opções tab at all;
   has_emprestimos(t) → b3/lending.db lending_open_positions, the page's
                        OWN ticker (the 🤝 tab's own fence — a sibling
                        class PETR3 is PETR3's page's data);
@@ -169,6 +173,79 @@ def _one(db: str, sql: str, params: tuple) -> bool | None:
 
 # ── the main-tab probes ─────────────────────────────────────────────────────
 
+def _positions_vote(root: str) -> bool | None:
+    """The derivatives.db open-positions book's own vote for the issuer
+    root — [1.0.0.21] THE FENCE ALIGNED WITH THE PANE (five reviews on
+    the 1.0.0.20 commit, P1): the 1.0.0.20 vote read
+    ``TckrSymb GLOB root || '[0-9]*'`` (root + a DIGIT), a shape NO real
+    B3 equity option series has — the series are root + a letter-or-digit
+    + the strike digits (PETRG36 · PETRA215 · PETRD271), so
+    ``'PETRG36' GLOB 'PETR[0-9]*'`` answers 0 and the Opções tab kept
+    hiding over a REAL positions book: the very 1.0.0.19 hole the
+    1.0.0.20 round claimed to close. The vote now fences the way the
+    Posições pane's own read does (data_sources/b3/api/query_engine.py
+    open_positions — the same table, the same filters):
+
+      · ``TckrSymb LIKE root || '%' AND length(TckrSymb) > length(root)``
+        — the pane's LIKE discovery plus the "longer than the root" leg
+        (the root itself — the spot stock's own symbol — is never an
+        option series);
+      · ``SgmtNm IN ('EQUITY CALL','EQUITY PUT')`` — the pane's segment
+        filter (a FINANCIAL/forward row is another tab's data);
+      · ``Asst = root`` — ONLY when the derivatives table carries an
+        ``Asst`` column AND a probe finds rows for ``Asst = root`` (the
+        derivatives.db Asst column carries the underlying ROOT, e.g.
+        'PETR' — the same probe-then-filter pattern open_positions and
+        open_positions_history ride, never emptying the book on an Asst
+        that carries something else). A root-carrying Asst is the
+        ownership fence: PETRAB1 (Asst 'PETRAB') never rides PETR4's
+        vote when the root's own rows are there to answer; an Asst the
+        probe can't answer (class-carrying, empty, absent) leaves the
+        LIKE discovery alone — over-show is the fail-open direction, a
+        hide never is.
+
+    ONE connection for the probe AND the vote (the pane's own shape).
+    Answers True (rows), False (a real empty — the chain's real-empty
+    verdict then wins, the 1.0.0.20 composite contract) or None
+    (unknown: no DB, no table, a locked file — fail-closed for the
+    SECONDARY source exactly as before; the primary chain's unknown
+    keeps the tab).
+    """
+    try:
+        from data_sources.b3.api.catalog import connect as _connect
+        conn = _connect("derivatives", read_only=True)
+    except Exception:
+        return None
+    seg = "SgmtNm IN ('EQUITY CALL','EQUITY PUT')"
+    like = root + "%"
+    try:
+        avail = {r[1] for r in conn.execute(
+            "PRAGMA table_info(derivatives)").fetchall()}
+        where = ["TckrSymb LIKE ?", "length(TckrSymb) > length(?)", seg]
+        params: list = [like, root]
+        if "Asst" in avail:
+            # the probe — never empty the book on an Asst that does not
+            # carry the root (query_engine's own rule, [v2.1.14])
+            probe = conn.execute(
+                "SELECT 1 FROM derivatives WHERE TckrSymb LIKE ?"
+                f" AND Asst = ? AND {seg} LIMIT 1",
+                (like, root)).fetchone()
+            if probe is not None:
+                where.append("Asst = ?")
+                params.append(root)
+        hit = conn.execute(
+            "SELECT 1 FROM derivatives WHERE " + " AND ".join(where)
+            + " LIMIT 1", tuple(params)).fetchone()
+        return hit is not None
+    except Exception:
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def has_options(ticker: str) -> bool:
     """The Opções tab — [1.0.0.20] the OR of the tab's TWO data
     sources (openai's review on 1.0.0.19, P2): the cotahist
@@ -186,6 +263,12 @@ def has_options(ticker: str) -> bool:
     positions book's own UNKNOWN does not resurrect the tab (the
     primary's verdict wins; the deep link stays live and the 5-minute
     memo re-answers after a sync) — only REAL positions data does.
+
+    [1.0.0.21] THE POSITIONS VOTE READS THE REAL SERIES SHAPES — see
+    _positions_vote (the 1.0.0.20 GLOB root[0-9]* matched no real B3
+    option ticker; the vote now mirrors the pane's LIKE + segment +
+    probe-then-filter Asst fence). The composite's fail-open /
+    fail-closed semantics and the memo are untouched.
     """
     tk = (ticker or "").strip().upper()
     root = _root_of(tk)
@@ -196,15 +279,9 @@ def has_options(ticker: str) -> bool:
         # unknown chain db (fail-open) or a real chain → the tab lives
         return True
     # the chain is a real-empty: the positions book gets its own vote
-    # (SgmtNm EQUITY CALL/PUT, the issuer root's own series — GLOB
-    # ROOT[0-9]* keeps the ownership fence: PETRAB1 never rides PETR4)
-    pos = _one(
-        "derivatives",
-        "SELECT 1 FROM derivatives WHERE SgmtNm IN"
-        " ('EQUITY CALL','EQUITY PUT')"
-        " AND TckrSymb GLOB ? LIMIT 1",
-        (root + "[0-9]*",))
-    return bool(pos)
+    # (SgmtNm EQUITY CALL/PUT, the issuer root's own series — the
+    # pane-aligned fence in _positions_vote keeps the ownership rule)
+    return bool(_positions_vote(root))
 
 
 def has_emprestimos(ticker: str) -> bool:

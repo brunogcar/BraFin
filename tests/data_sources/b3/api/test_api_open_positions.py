@@ -558,6 +558,68 @@ class TestOpenPositionsHistory:
         assert open_positions_history(
             underlying="PETR4")["underlying"] == "PETR"
 
+    def test_history_strike_join_reads_the_dot_decimal_shape(
+            self, b3_open_pos_hist_db):
+        """[1.0.0.21] THE 90× STRIKE (the user's read on the Evolução
+        chart: "pmc calls and pmc puts are composite average PRICE …
+        should normally be a number over and under cotação" — the KPIs
+        read R$ 3.523,90 over a R$ 39,12 cotação).
+
+        The live instruments.db carries ExrcPric as the DOT-DECIMAL
+        string B3 ships ("211.48"), and the old join parsed it with the
+        PT-BR number parser — which reads that dot as a thousands
+        separator ("211.48" → 21148). Mixed with integer-strike series
+        the composite landed ~90× the cotação. The fixture above seeds
+        the COMMA shape ("36,00" — the legacy CSV export), which the
+        PT-BR parser reads right — exactly why the suite never saw it:
+        this test rewrites the same strikes in the DOT shapes the live
+        BDI table carries and pins the math on the workbook's numbers.
+        """
+        import sqlite3 as _sq
+        from data_sources.b3.api.catalog import B3_TABLES
+        from data_sources.b3.api.query_engine import (
+            _strike_float, open_positions_history,
+        )
+        # the parser itself — the four shapes + the two thousands edges
+        assert _strike_float("211.48") == 211.48
+        assert _strike_float("211,48") == 211.48
+        assert _strike_float("1.582,35") == 1582.35
+        assert _strike_float("40") == 40.0
+        assert _strike_float("1.234") == 1234.0      # 3-dot thousands
+        assert _strike_float("0.017") == 0.017       # a leading zero stays decimal
+        assert _strike_float("") is None
+        assert _strike_float("abc") is None
+        assert _strike_float(26.0) == 26.0
+        # the join — rewrite the fixture's strikes as the live shapes
+        # (dot-decimal · bare integer · the comma twin kept as control)
+        ipath = (b3_open_pos_hist_db
+                 / B3_TABLES["instruments"]["db_file"])
+        conn = _sq.connect(str(ipath))
+        conn.execute("UPDATE instruments SET ExrcPric = '36.00' "
+                     "WHERE ExrcPric = '36,00'")
+        conn.execute("UPDATE instruments SET ExrcPric = '38.50' "
+                     "WHERE ExrcPric = '38,00'")
+        conn.execute("UPDATE instruments SET ExrcPric = '40' "
+                     "WHERE ExrcPric = '40,00'")
+        conn.commit()
+        conn.close()
+        days = open_positions_history(underlying="PETR")["days"]
+        d2 = days[1]
+        # (36·12k + 38.5·30k + 40·50k + 42·20k)/112k = 4 427 000/112 000
+        assert d2["joined_call"] == 4
+        assert d2["call_pmc"] == pytest.approx(4_427_000 / 112_000, abs=1e-4)
+        # (36·8k + 38.5·22k + 40·38k + 42·15k)/83k = 3 285 000/83 000
+        assert d2["put_pmc"] == pytest.approx(3_285_000 / 83_000, abs=1e-4)
+        # the chain read (open_positions) rides the SAME parser — the
+        # strike it enriches each series with is the price, never ×100
+        from data_sources.b3.api.query_engine import open_positions
+        chain = open_positions(underlying="PETR4")
+        assert chain["status"] == "ok"
+        strikes = {p["ticker"]: p["strike"] for p in chain["detail"]
+                   if p.get("strike") is not None}
+        assert strikes, "the chain should enrich strikes"
+        assert max(strikes.values()) < 100, strikes
+
     def test_history_not_synced(self, tmp_path, monkeypatch):
         from data_sources.b3.api.query_engine import open_positions_history
 

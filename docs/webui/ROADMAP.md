@@ -30,6 +30,38 @@
 > The prune now runs verified: an item only leaves or stays on code
 > evidence.
 >
+> **[1.0.0.21] THE LAYOUT + STRIKE PRUNE** (the user's own list +
+> the FIVE 1.0.0.20 reviews — claude 1 · claude 2 · openai · deepseek
+> · z.ai — every finding answered on code): (1) **the 90× strike** —
+> the Evolução's PMC lines/KPIs read ~R$ 3.500 over a R$ 39 cotação
+> because query_engine's instruments join parsed B3's dot-decimal
+> ExrcPric ("211.48") with the PT-BR parser (21148): the format-aware
+> `_strike_float` now owns BOTH join sites (the chain strike + the
+> PMC) — PETR4 reads 44,49/40,04 again, the right axis comes back to
+> the price range and the cotação line is visible (the real cause
+> behind the 1.0.0.20 "can't see the line" report); (2) **the 🤝
+> Empréstimos layout** — Empresa leaves both tables, Ticker rides
+> before Pregão on the registrations table, and each chart pairs with
+> its own table in one column (`pair_with_next` on a chart section →
+> the renderer's fin-col-grid: the positions table under "Empréstimos
+> × Cotação", the registrations table under "Contratos × Ratio", side
+> by side on the desktop, stacked on the phone); (3) **the Painel
+> proventos links** — every row of 💰/📅 links to its own company's
+> Proventos page (the per-item href); (4) **the ranking row's ticker
+> slot** — 90px + a rigid pill: the ⭐ never shrinks the ticker or
+> overprints the name again; (5) **the reviews** — the nested
+> `BraFin/` copy removed (+ tests/test_repo_hygiene.py keeps the tree
+> flat), the backfill's shared 600s budget + 3-silent-pregões breaker
+> + honest landed count + recent-window early exit (sync_engine.py),
+> the `has_options` root fence (company_tabs.py — PETRG36/PETRA215
+> vote; the `ROOT[0-9]*` GLOB never matched a real series), the
+> orphaned staged-row re-kick + `_staged_at` TTL (financials.py), the
+> PageGrids identity-fenced catalog reset (50-grid-system.js), the
+> unhashable select value's 400 (settings.py), and the CI-gates pins
+> joining the pytest collection (pytest.ini). The 1.0.0.20 docs' stale
+> 1523 was reconciled to the tree's real 1528. No OPEN item left on
+> this code — the round was the user's fresh list + the reviews.
+>
 > **[1.0.0.20] THE HISTORICAL-BACKFILL PRUNE** (the user's question
 > — "doenst bdi have historical data to fill the tables and
 > specially the db?" — answered in the engine, plus the four 1.0.0.19

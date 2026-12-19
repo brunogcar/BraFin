@@ -398,10 +398,16 @@ def test_the_options_tab_lives_on_positions_alone(client):
     from webui.services import company_tabs
     # the chain db exists and answers a REAL empty for the roots
     _mk_cotahist_deriv([])
-    # the positions book: PETR4's root has open CALL series, a foreign
-    # root's drift (PETRAB1 — GLOB ROOT[0-9]* never matches it) doesn't
+    # the positions book: PETR4's root has open CALL series; the Asst
+    # column here carries the CLASS ('PETR4' — the shape the query
+    # engine's own comment names for live data), so the root probe
+    # finds nothing and the LIKE discovery answers alone ([1.0.0.21]);
+    # a foreign root's drift (PETRAB1, Asst 'PETRAB') rides along in
+    # this shape ONLY as the fail-open direction (over-show, never a
+    # hide) — the root-carrying Asst fence is pinned by the
+    # [1.0.0.21] tests below
     _mk_db("derivatives", DERIV_COLS, [
-        ("PETR415", "PETR4", "2026-12-16", "1200", "800", "0",
+        ("PETRG36", "PETR4", "2026-12-16", "1200", "800", "0",
          "EQUITY CALL"),
         ("PETRAB1", "PETRAB", "2026-12-16", "10", "9", "0",
          "EQUITY PUT"),
@@ -429,3 +435,101 @@ def test_the_options_tab_hides_when_both_sources_read_real_empty(client):
     # ZZZZ: the chain db is readable-empty for the root and the
     # positions book carries no ZZZZ equity series → hidden
     assert company_tabs.has_options("ZZZZ4") is False
+
+
+# ── [1.0.0.21] the Opções vote reads the REAL series shapes ─────────────────
+# Five reviews on the 1.0.0.20 commit (P1): the positions vote read
+# TckrSymb GLOB root||'[0-9]*' — root + a DIGIT — and no real B3 equity
+# option series has that shape (root + a letter-or-digit + the strike
+# digits: PETRG36 · PETRA215 · PETRD271). The vote matches none of them,
+# so the Opções tab STILL hid over a real positions book — the 1.0.0.19
+# hole the 1.0.0.20 round claimed to close. The fence now mirrors the
+# Posições pane's own read (TckrSymb LIKE root% + longer-than-root +
+# SgmtNm EQUITY CALL/PUT + the probe-then-filter Asst = root).
+
+def test_the_old_glob_never_matched_a_real_option_series():
+    """The review's reproduction, pinned in SQLite itself: the
+    1.0.0.20 GLOB pattern answers 0 for every real series shape, while
+    the pane's LIKE discovery sees each one (and never the bare root)."""
+    c = sqlite3.connect(":memory:")
+    try:
+        for sym in ("PETRG36", "PETRA215", "PETRD271"):
+            assert c.execute("SELECT ? GLOB 'PETR[0-9]*'",
+                             (sym,)).fetchone()[0] == 0, sym
+            assert c.execute("SELECT ? LIKE 'PETR%'",
+                             (sym,)).fetchone()[0] == 1, sym
+            assert c.execute("SELECT length(?) > length('PETR')",
+                             (sym,)).fetchone()[0] == 1, sym
+        # the bare root (the spot stock's own symbol) is never a series
+        assert c.execute(
+            "SELECT length('PETR') > length('PETR')").fetchone()[0] == 0
+    finally:
+        c.close()
+
+
+def test_the_options_tab_lives_on_real_option_series(database_root):
+    """PETRG36 + PETRA215 under EQUITY CALL with Asst = the underlying
+    ROOT ('PETR') over a readable EMPTY chain → has_options("PETR4") is
+    True (and the issuer's sibling class PETR3 reads the same root);
+    a VALE series alone never lights PETR4's tab (the LIKE root fence)
+    while it lights VALE4's own."""
+    from webui.services import company_tabs
+    _mk_cotahist_deriv([])                     # readable, REAL empty
+    # a VALE-only book: PETR4 hides (no chain, no PETR series), VALE4
+    # lives on its own series
+    _mk_db("derivatives", DERIV_COLS, [
+        ("VALEG34", "VALE", "2026-12-16", "500", "300", "0", "EQUITY CALL"),
+    ])
+    assert company_tabs.has_options("PETR4") is False
+    assert company_tabs.has_options("VALE4") is True
+    # PETR's real series land (the root-carrying Asst shape) → the
+    # issuer's pages light, the sibling class included (one root)
+    _mk_db("derivatives", DERIV_COLS, [
+        ("PETRG36", "PETR", "2026-12-16", "1200", "800", "0", "EQUITY CALL"),
+        ("PETRA215", "PETR", "2026-12-16", "10", "9", "0", "EQUITY CALL"),
+    ])
+    assert company_tabs.has_options("PETR4") is True
+    assert company_tabs.has_options("PETR3") is True
+    # …and a root with neither source still hides (the OR never
+    # over-shows on honest empties)
+    assert company_tabs.has_options("ZZZZ4") is False
+
+
+def test_the_options_vote_ignores_other_segments_and_the_bare_root(database_root):
+    """The pane's segment fence: a FINANCIAL row (the 📈 Stock Future
+    family) and an EQUITY FORWARD row (the 🧮 Termo pane) for the root
+    never light the Opções tab — they are other panes' data; a bare
+    root symbol is never a series either."""
+    from webui.services import company_tabs
+    _mk_cotahist_deriv([])
+    _mk_db("derivatives", DERIV_COLS, [
+        ("PETRF38", "PETR", "2026-12-16", "500", "0", "0", "FINANCIAL"),
+        ("PETR4T", "PETR", "2026-12-10", "100", "1000", "11500",
+         "EQUITY FORWARD"),
+        ("PETR", "PETR", "2026-12-16", "1", "1", "0", "EQUITY CALL"),
+    ])
+    assert company_tabs.has_options("PETR4") is False
+    # the first real series lights it
+    _mk_db("derivatives", DERIV_COLS, [
+        ("PETRD271", "PETR", "2026-12-16", "7", "5", "0", "EQUITY PUT"),
+    ])
+    assert company_tabs.has_options("PETR4") is True
+
+
+def test_the_options_vote_rides_the_pane_aligned_fence():
+    """The house's own string-pin style: the vote's SQL legs in order —
+    the LIKE discovery, the longer-than-root leg, the EQUITY CALL/PUT
+    segment — plus the probe-then-filter Asst = root branch (the
+    query_engine pattern: never empty the book on an Asst that carries
+    something else). The old GLOB root[0-9]* is gone for good."""
+    src = _read("webui/services/company_tabs.py")
+    assert 'where = ["TckrSymb LIKE ?", "length(TckrSymb) > length(?)", seg]' in src
+    assert 'seg = "SgmtNm IN (\'EQUITY CALL\',\'EQUITY PUT\')"' in src
+    assert '" AND Asst = ? AND {seg} LIMIT 1",' in src
+    assert 'where.append("Asst = ?")' in src
+    assert 'if "Asst" in avail:' in src
+    # the old vote's executable shape is gone (the docstring may still
+    # NAME the finding — the SQL never carries it again)
+    assert " GLOB ?" not in src
+    assert 'root + "[0-9]*"' not in src
+    assert "return bool(_positions_vote(root))" in src

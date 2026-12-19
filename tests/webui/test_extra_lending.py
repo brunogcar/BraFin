@@ -134,14 +134,23 @@ def test_the_honest_three_kpis_and_the_flat_half():
     # tables — the user's 1.0.0.13 ask).
     assert out["counts"] == {"lending": 2, "lending_balance": 0}
     # the FLAT half — the table section the generic renderer draws
-    assert out["sections"] and out["sections"][0]["type"] == "table"
-    sec = out["sections"][0]
-    assert sec["columns"] == ["Ticker", "Empresa", "Pregão", "Tipo",
+    # ([1.0.0.21] the chart rides FIRST now: the positions table sits
+    # under the "Empréstimos × Cotação" chart, the pair_with_next
+    # column the renderer stacks — so the table is the SECOND section)
+    assert out["sections"] and out["sections"][0]["type"] == "chart"
+    assert out["sections"][0].get("pair_with_next") is True
+    sec = out["sections"][1]
+    assert sec["type"] == "table"
+    assert sec.get("layout") == "side-by-side"
+    # [1.0.0.21] the Empresa column LEFT (the user's ask: "dont need
+    # colum Empresa") — Ticker · Pregão · Tipo · Mercado · Qtd · PM · Saldo
+    assert sec["columns"] == ["Ticker", "Pregão", "Tipo",
                               "Mercado", "Qtd (ações)", "Preço médio",
                               "Saldo (R$)"]
     assert len(sec["rows"]) == 2
-    assert sec["rows"][0][5] == "108.000"            # Qtd (ações)
-    assert sec["rows"][0][7] == "3.834.000,00"       # Saldo (R$)
+    assert sec["rows"][0][4] == "108.000"            # Qtd (ações)
+    assert sec["rows"][0][6] == "3.834.000,00"       # Saldo (R$)
+    assert "Empresa" not in sec["columns"]
     assert sec.get("sortable") is True
     assert "lending.db" in sec["note"]
 
@@ -347,14 +356,18 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     # méd. = the TkrAvrgRate simple mean), and PETR3's rows never ride.
     lb = out["sections"][-1]
     assert lb["rows"] and len(lb["rows"]) == 2      # one per pregão
-    assert lb["columns"] == ["Pregão", "Empresa", "Contratos",
+    # [1.0.0.21] THE TICKER COLUMN before Pregão (the user's ask:
+    # "add ticker to column before pregão") and the Empresa column
+    # gone — Ticker · Pregão · Contratos · Qtd/valor · taxas
+    assert lb["columns"] == ["Ticker", "Pregão", "Contratos",
                              "Qtd/valor (contratos)",
                              "Taxa doador (méd.)",
                              "Taxa doador (máx.)",
                              "Taxa tomador (méd.)"]
     assert all("PETR3" not in str(r) for r in lb["rows"])
     r16 = lb["rows"][0]                                # newest first
-    assert r16[0] == {"text": "16/12/2026",
+    assert "PETR4" in str(r16[0])                      # the page's pill
+    assert r16[1] == {"text": "16/12/2026",
                       "tooltip": "O pregão do registro (RptDt)."}
     assert r16[2] == "2.352"
     assert r16[3] == "18.642.856"
@@ -401,6 +414,10 @@ def test_the_users_own_three_market_session_the_2716_fixture():
     r = lb["rows"][0]
     assert r[2] == "2.716"                          # 1.119 + 3 + 1.594
     assert r[3] == "23.729.089"              # 16.955.882+33.500+6.739.707
+    # [1.0.0.21] the ticker pill rides the first cell, the pregão second
+    assert "PETR4" in str(r[0])
+    assert r[1] == {"text": "16/12/2026",
+                    "tooltip": "O pregão do registro (RptDt)."}
     # the twin chart's bars read the SAME sums (the bar series spans
     # every date on the chart's labels — 15/16 carry no loan_balance
     # rows in this seed, so the honest None gaps ride)
@@ -539,7 +556,7 @@ def test_an_incomplete_component_set_reads_the_total_ratio():
     # (openai's 1.0.0.12 P3: a table mixing complete and incomplete
     # sessions must disclose each line's own verdict)
     sec = out["sections"][0]
-    assert sec["rows"][0][6] == {
+    assert sec["rows"][0][5] == {
         "text": "36,67",
         "tooltip": ("O preço médio do pregão — o TOTAL do BDI ÷ qtd "
                     "(componentes incompletos no pregão). A linha "
@@ -684,23 +701,23 @@ def test_the_table_shows_only_the_total_rows_with_the_computed_pm():
     _mk_db("lending", LEND_COLS, TOT_ROWS)
     from webui.services.extra import ExtraService
     out = ExtraService().lending("PETR4")
-    sec = out["sections"][0]
+    sec = out["sections"][0]     # one session → no charts, table first
     # ONE row (the two-session TOT_ROWS carry only 16/12) — the
     # component rows (D+0/D+1/Registro) never ride the table
     assert len(sec["rows"]) == 1
     r = sec["rows"][0]
-    assert r[4] == "TOTAL"                       # Mercado cell
-    assert r[5] == "108.000"                      # Qtd (ações)
+    assert r[3] == "TOTAL"                       # Mercado cell
+    assert r[4] == "108.000"                      # Qtd (ações)
     # [1.0.0.13] the PM cell is a {text, tooltip} naming the session's
     # own rule (openai's 1.0.0.12 P3 — the mixed table discloses per
     # line)
-    assert r[6] == {"text": "35,56",
+    assert r[5] == {"text": "35,56",
                     "tooltip": ("O preço médio do pregão — a média "
                                 "ponderada de Neg. Eletrônica D+0 · D+1 · "
                                 "Registro pelo qtd (ações). A linha Total "
                                 "do BDI traz o AvgPric vazio, o preço é "
                                 "calculado.")}
-    assert r[7] == "3.839.000,00"                 # Saldo (R$)
+    assert r[6] == "3.839.000,00"                 # Saldo (R$)
     # a separate ticker's no-Total session (the seed db APPENDS — a
     # second scenario rides its own rows): VALE3's 16/12 components
     # only, no BDI Total row.
@@ -715,16 +732,16 @@ def test_the_table_shows_only_the_total_rows_with_the_computed_pm():
     sec2 = out2["sections"][0]
     assert len(sec2["rows"]) == 1                 # one session row
     r2 = sec2["rows"][0]
-    assert r2[4] == "TOTAL (soma)"                 # the fallback marker
-    assert r2[5] == "1.500"                        # 1000 + 500
+    assert r2[3] == "TOTAL (soma)"                 # the fallback marker
+    assert r2[4] == "1.500"                        # 1000 + 500
     # [1.0.0.13] the PM cell — a {text, tooltip} naming the partial
     # rule (the no-Total session's own honest degrade)
-    assert r2[6] == {"text": "60,67",
+    assert r2[5] == {"text": "60,67",
                      "tooltip": ("O preço médio do pregão — a média parcial "
                                  "das linhas presentes. A linha Total do BDI "
                                  "traz o AvgPric vazio, o preço é "
                                  "calculado.")}
-    assert r2[7] == "91.000,00"                    # 60000 + 31000
+    assert r2[6] == "91.000,00"                    # 60000 + 31000
 
 
 def test_the_market_pane_reads_the_same_resolved_total():
@@ -774,3 +791,69 @@ def test_identical_duplicate_total_rows_across_types_collapse():
             ExtraService().lending("PETR4")["kpis"]}
     assert kpis["Quantidade (ações)"] == "108.000"   # collapsed
     assert kpis["Saldo (R$)"] == "3.839.000,00"      # never doubled
+
+
+def test_the_two_column_layout_pairs_each_chart_with_its_table(
+        tmp_path, monkeypatch):
+    """[1.0.0.21] THE LAYOUT (the user's ask: "move table Empréstimos de
+    ativos (posições em aberto) to below chart Empréstimos × Cotação
+    and make side by side with Empréstimos registrados (contratos e
+    taxas) below Contratos × Ratio chart").
+
+    The payload answers the placement in ORDER: chart A · positions
+    table · chart B · registrations table — each chart carrying
+    pair_with_next so the generic renderer stacks the pair in ONE
+    column (.fin-col-cell) and the two columns share one .fin-col-grid
+    row. The tables ride layout=side-by-side so a single-session
+    payload (no charts) still lands the two tables side by side."""
+    _mk_db("lending", LEND_COLS, LEND_ROWS)
+    _mk_db("lending_balance", LB_COLS, LB_ROWS)
+    from webui.services.extra import ExtraService
+    out = ExtraService().lending("PETR4")
+    secs = out["sections"]
+    kinds = [s["type"] for s in secs]
+    assert kinds == ["chart", "table", "chart", "table"], kinds
+    titles = [s["title"] for s in secs]
+    assert titles == [
+        "Empréstimos × Cotação",
+        "Empréstimos de ativos (posições em aberto)",
+        "Contratos × Ratio",
+        "Empréstimos registrados (contratos e taxas)",
+    ]
+    # each chart pairs with the table that FOLLOWS it
+    assert secs[0].get("pair_with_next") is True
+    assert secs[2].get("pair_with_next") is True
+    # the tables carry the side-by-side layout for the no-chart case
+    assert secs[1].get("layout") == "side-by-side"
+    assert secs[3].get("layout") == "side-by-side"
+    # the single-session case (one pregão — no charts): the tables
+    # still ride side by side, the positions table first
+    # (_mk_db APPENDS — the earlier seeds still hold both dates, so the
+    # older pregão leaves through a direct delete on both tables)
+    from data_sources.b3.api.catalog import connect
+    for source, table in (("lending", "lending_open_positions"),
+                          ("lending_balance", "loan_balances")):
+        conn = connect(source, read_only=False)
+        try:
+            conn.execute(f"DELETE FROM {table} WHERE RptDt != ?",
+                         (LEND_ROWS[0][0],))
+            conn.commit()
+        finally:
+            conn.close()
+    out1 = ExtraService().lending("PETR4")
+    assert [s["type"] for s in out1["sections"]] == ["table", "table"]
+    assert all(s.get("layout") == "side-by-side"
+               for s in out1["sections"])
+    # ── the renderer + the CSS own the other half (source pins — the
+    #    repo owns no JS runtime harness; the pins quote the contract)
+    from pathlib import Path
+    repo = Path(__file__).resolve().parents[2]
+    js = (repo / "webui/static/js/modules/20-company-charts.js"
+          ).read_text(encoding="utf-8")
+    assert "sec.type === 'chart' && sec.pair_with_next" in js
+    assert "'<div class=\"fin-col-grid\">'" in js
+    assert "'<div class=\"fin-col-cell\">'" in js
+    css = (repo / "webui/static/css/app.css").read_text(encoding="utf-8")
+    assert ".fin-col-grid {" in css and ".fin-col-cell {" in css
+    # the plain side-by-side chart grid is untouched by the branch
+    assert "'<div class=\"fin-charts-grid val-charts\">'" in js

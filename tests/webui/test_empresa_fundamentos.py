@@ -544,6 +544,240 @@ def test_fin_overview_stale_serve_never_answers_a_staged_row(
         FinancialsService._SWR_FAILED.pop(guard, None)
 
 
+# ════════════════════════════════════════════════════════════════════════════
+# [1.0.0.21] THE ORPHANED STAGED-ROW WEDGE (five reviews on the 1.0.0.20
+# commit, P1) — the cached-building HIT asks the registry WHO owns the
+# build; a row no worker owns (or whose _staged_at stamp outlived
+# _SWR_STAGED_TTL_S) is tombstoned and re-kicked, never served.
+# ════════════════════════════════════════════════════════════════════════════
+
+def _orphan_fixture(monkeypatch):
+    """The wedge's own stage: a gated fake build (the worker holds
+    BEFORE any stage write, so the orphan's row is the only one in the
+    cache for as long as the test polls) + the fp-A fingerprint pair."""
+    import threading
+    from webui.services.financials import FinancialsService
+
+    gate = threading.Event()
+    calls = {"n": 0}
+
+    def fake_build(self, tk, view="full", stage_writer=None):
+        calls["n"] += 1
+        gate.wait(5.0)
+        return {"ticker": tk, "status": "ok",
+                "ttm": {"metrics": {"x": 2}}}
+
+    monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-A"))
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: "fp-A"))
+    return gate, calls
+
+
+def _wait_until(pred, timeout: float = 5.0, what: str = "condition") -> None:
+    import time as _t
+    _t0 = _t.time()
+    while not pred():
+        if _t.time() - _t0 > timeout:
+            raise AssertionError(f"timed out waiting for {what}")
+        _t.sleep(0.02)
+
+
+def test_fin_overview_orphaned_staged_row_is_a_miss_not_a_wedge(
+        tmp_path, monkeypatch):
+    """[1.0.0.21] THE REVIEW'S REPRODUCTION: a staged building row, the
+    inflight + failure registries cleared (what a process restart
+    does — both are process memory), three overview() calls → the old
+    hit path answered building: true + the ORPHANED partial every time
+    with ZERO kicks: the cached-building branch returned the row
+    unconditionally and nothing checked whether any worker still owned
+    the build (a process that dies never runs the "failed build
+    invalidates its row" path). The hit now asks the registry: no
+    inflight worker → the row is tombstoned and read as the MISS it
+    always was — ONE build starts (on the FIRST call; the later calls
+    dedupe on the inflight registry) and NO answer carries the dead
+    partial. The rebuild lands → the ordinary cached answer."""
+    import time as _t
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from data_sources import _cache as _dc
+    from webui.services.financials import FinancialsService
+
+    gate, calls = _orphan_fixture(monkeypatch)
+    # the orphan: a staged row from a build whose process died mid-walk
+    _dc.set_webui_payload(
+        "financials_overview_main_v1", "PETR4", "fp-A",
+        {"ticker": "PETR4", "view": "main", "building": True,
+         "partial": {"ttm": {"metrics": {"x": 1}}},
+         "sections_done": ["ttm"], "_staged_at": _t.time(),
+         "cache_note": None})
+    svc = FinancialsService()
+    guard = f"{svc._NS_OVERVIEW_MAIN}|PETR4"
+    # the restart: both registries are empty again
+    FinancialsService._SWR_INFLIGHT.discard(guard)
+    FinancialsService._SWR_FAILED.pop(guard, None)
+    try:
+        r1 = svc.overview("PETR4", view="main")
+        # the FIRST call kicked — the registry owns the build before
+        # the answer returns (the kick registers before Thread.start)
+        assert guard in FinancialsService._SWR_INFLIGHT
+        r2 = svc.overview("PETR4", view="main")
+        r3 = svc.overview("PETR4", view="main")
+        for r in (r1, r2, r3):
+            assert r.get("building") is True
+            assert "partial" not in r          # never the dead partial
+            assert "_staged_at" not in r       # the stamp is internal
+            assert not r.get("cache_note")     # no fake ⚡/stale note
+            assert "_error" not in r
+        # exactly ONE build for the three calls (the later kicks dedupe
+        # on the inflight registry — no second thread, no second walk)
+        _wait_until(lambda: calls["n"] >= 1, what="the kicked build")
+        assert calls["n"] == 1
+        # the dead row is TOMBSTONED (the 1.0.0.19 sentinel): the fp hit
+        # misses from now on, so the next polls walk the cold-miss path
+        # (dedupe + the plain building answer) until the build lands
+        assert _dc.get_webui_payload(
+            svc._NS_OVERVIEW_MAIN, "PETR4", "fp-A") is None
+        tomb = _dc.get_webui_payload_stale(svc._NS_OVERVIEW_MAIN, "PETR4")
+        assert tomb is not None
+        assert tomb["fingerprint"] == FinancialsService._STAGED_DEAD_FP
+        assert tomb["payload"].get("building") is True
+        # the rebuild lands → the ordinary cached answer replaces the
+        # tombstone, and no further build ran
+        gate.set()
+        _swr_wait_idle(FinancialsService)
+        r4 = svc.overview("PETR4", view="main")
+        assert "building" not in r4
+        assert r4["status"] == "ok"
+        assert r4["ttm"]["metrics"]["x"] == 2
+        assert "Pré-calculado" in r4["cache_note"]
+        assert calls["n"] == 1
+    finally:
+        gate.set()
+        _swr_wait_idle(FinancialsService)
+        FinancialsService._SWR_FAILED.pop(guard, None)
+
+
+def test_fin_overview_live_staged_row_still_serves_without_a_kick(
+        tmp_path, monkeypatch):
+    """[1.0.0.21] THE HEALTHY TWIN: a staged row whose build IS inflight
+    (and whose _staged_at stamp is young) still answers the hit as-is
+    — building + the progressive partial, no kick, no second build —
+    with the internal stamp stripped from the served answer."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from data_sources import _cache as _dc
+    from webui.services.financials import FinancialsService
+
+    gate, calls = _orphan_fixture(monkeypatch)
+    svc = FinancialsService()
+    guard = f"{svc._NS_OVERVIEW_MAIN}|PETR4"
+    FinancialsService._SWR_FAILED.pop(guard, None)
+    try:
+        # the cold miss kicks the build; the worker stages ONE section
+        # group — write it from the test's side, exactly as the staged
+        # writer would (the gated fake build stages nothing itself)
+        r = svc.overview("PETR4", view="main")
+        assert r.get("building") is True
+        assert guard in FinancialsService._SWR_INFLIGHT
+        _wait_until(lambda: calls["n"] >= 1, what="the kicked build")
+        writer = svc._staged_payload_writer(
+            svc._NS_OVERVIEW_MAIN, "PETR4", "fp-A", "main")
+        writer({"ticker": "PETR4", "ttm": {"metrics": {"x": 1}}}, ["ttm"])
+        staged = _dc.get_webui_payload(svc._NS_OVERVIEW_MAIN, "PETR4", "fp-A")
+        assert staged is not None and staged.get("building") is True
+        assert isinstance(staged.get("_staged_at"), float)
+        # the poller's hit: the LIVE partial serves as-is — no kick
+        r2 = svc.overview("PETR4", view="main")
+        assert r2.get("building") is True
+        assert r2["partial"]["ttm"]["metrics"]["x"] == 1
+        assert r2["sections_done"] == ["ttm"]
+        assert "_staged_at" not in r2           # internal — never served
+        assert not r2.get("cache_note")
+        assert calls["n"] == 1                  # no second build
+        assert _dc.get_webui_payload(
+            svc._NS_OVERVIEW_MAIN, "PETR4", "fp-A") is not None   # no tombstone
+        # the build lands → the final row replaces the staged one
+        gate.set()
+        _swr_wait_idle(FinancialsService)
+        r3 = svc.overview("PETR4", view="main")
+        assert "building" not in r3
+        assert r3["status"] == "ok"
+        assert calls["n"] == 1
+    finally:
+        gate.set()
+        _swr_wait_idle(FinancialsService)
+        FinancialsService._SWR_FAILED.pop(guard, None)
+
+
+def test_fin_overview_ttl_dead_staged_row_dies_even_when_inflight(
+        tmp_path, monkeypatch):
+    """[1.0.0.21] DEFENCE IN DEPTH: a staged row stamped older than
+    _SWR_STAGED_TTL_S (600s) is dead EVEN WHEN the registry claims a
+    worker — a worker that lost its build never advances the stamp
+    again, and its stale partial must not live forever. The row is
+    tombstoned, the answer is the plain building state (no partial) and
+    the kick DEDUPES on the inflight registry (no second thread for a
+    worker the registry says is live — the next real stage write
+    re-stamps the row and the progressive partial returns)."""
+    import time as _t
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from data_sources import _cache as _dc
+    from webui.services.financials import FinancialsService
+
+    assert FinancialsService._SWR_STAGED_TTL_S == 600
+    gate, calls = _orphan_fixture(monkeypatch)
+    stale = _t.time() - (FinancialsService._SWR_STAGED_TTL_S + 60)
+    _dc.set_webui_payload(
+        "financials_overview_main_v1", "PETR4", "fp-A",
+        {"ticker": "PETR4", "view": "main", "building": True,
+         "partial": {"ttm": {"metrics": {"x": 1}}},
+         "sections_done": ["ttm"], "_staged_at": stale,
+         "cache_note": None})
+    svc = FinancialsService()
+    guard = f"{svc._NS_OVERVIEW_MAIN}|PETR4"
+    FinancialsService._SWR_FAILED.pop(guard, None)
+    # the registry CLAIMS a live worker for this build
+    FinancialsService._SWR_INFLIGHT.add(guard)
+    try:
+        r = svc.overview("PETR4", view="main")
+        assert r.get("building") is True
+        assert "partial" not in r
+        assert "_staged_at" not in r
+        assert not r.get("cache_note")
+        assert calls["n"] == 0                  # the kick deduped — no thread
+        tomb = _dc.get_webui_payload_stale(svc._NS_OVERVIEW_MAIN, "PETR4")
+        assert tomb["fingerprint"] == FinancialsService._STAGED_DEAD_FP
+        assert _dc.get_webui_payload(
+            svc._NS_OVERVIEW_MAIN, "PETR4", "fp-A") is None
+        # a stamp in the FUTURE (a clock that moved back) reads as dead
+        # too — the same rule the SWR stale age owns (openai 6)
+        _dc.set_webui_payload(
+            "financials_overview_main_v1", "PETR4", "fp-A",
+            {"ticker": "PETR4", "view": "main", "building": True,
+             "partial": {}, "sections_done": [],
+             "_staged_at": _t.time() + 3600, "cache_note": None})
+        r2 = svc.overview("PETR4", view="main")
+        assert "partial" not in r2 and r2.get("building") is True
+        # an UNSTAMPED row (a pre-1.0.0.21 build's partial) leaves the
+        # registry alone to answer — the live worker's row serves
+        _dc.set_webui_payload(
+            "financials_overview_main_v1", "PETR4", "fp-A",
+            {"ticker": "PETR4", "view": "main", "building": True,
+             "partial": {"ttm": {"metrics": {"x": 1}}},
+             "sections_done": ["ttm"], "cache_note": None})
+        r3 = svc.overview("PETR4", view="main")
+        assert r3.get("building") is True
+        assert r3["partial"]["ttm"]["metrics"]["x"] == 1
+        assert calls["n"] == 0
+    finally:
+        gate.set()
+        FinancialsService._SWR_INFLIGHT.discard(guard)
+        FinancialsService._SWR_FAILED.pop(guard, None)
+
+
 def test_fin_overview_sync_post_build_fp_check(tmp_path, monkeypatch):
     """[v2.2.1.9] openai 2 — THE POST-BUILD RE-CHECK: a fingerprint
     that MOVES during the build skips the store (the mixed-generation

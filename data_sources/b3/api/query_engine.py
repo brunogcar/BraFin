@@ -6,6 +6,7 @@ and other B3 tables stored in local SQLite DBs.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from typing import Any
 
@@ -188,6 +189,69 @@ def _to_float(value) -> float | None:
         from data_sources.ddm._parsers import parse_br_number
         return parse_br_number(str(value))
     except Exception:
+        return None
+
+
+# [1.0.0.21] THE STRIKE PARSER — format-aware, numeric-first.
+# THE BUG (the user's read on the Evolução chart: "pmc calls and pmc
+# puts are composite average PRICE, not the number of contracts …
+# should normally be a number over and under cotação"): the KPIs read
+# "Strike médio Calls R$ 3.523,90" over a R$ 39,12 cotação — a ~90×
+# strike. The instruments.db ExrcPric rides the DOT-DECIMAL B3 shape
+# ("211.48"), and the PT-BR parser above reads that dot as a thousands
+# separator: parse_br_number("211.48") == 21148.0 (its own docstring
+# warns: 'a US-format number like "1.5" will be misinterpreted as
+# "15"'). Mixed with the integer-strike series ("40" → 40) the
+# composite average landed at 3.523,90 — the PMC lines dragged the
+# right axis to 4.000 and the cotação line (39) went flat at the
+# bottom, which is ALSO why the line "couldn't be seen" in 1.0.0.20
+# (the color was never the problem). The webui layer already owns the
+# format-aware rule (extra.py's _br_float — deepseek's v2.2.1.1
+# "a plain 26.00 read 2600" finding); the engine's strike join never
+# got it. THE RULE: a number is itself; a string with BOTH separators
+# is PT-BR (dots thousands, comma decimal); comma-only is decimal
+# comma; dot-only is a decimal point when 1–2 digits follow the last
+# dot ("211.48" → 211.48 — B3 prices carry two decimals) and a
+# thousands separator when exactly three follow a NON-ZERO integer
+# part ("1.234" → 1234, the index-strike shape; "0.017" stays a
+# decimal — the same guard the webui's _br_float owns). Used for the
+# ExrcPric join at BOTH read sites (open_positions' chain strike +
+# open_positions_history's PMC).
+_STRIKE_BOTH = re.compile(r"^\s*-?[\d.]+,\d+\s*$")
+_STRIKE_COMMA = re.compile(r"^\s*-?\d+,\d*\s*$")
+_STRIKE_DOT = re.compile(r"^\s*(-?)(\d+)(?:\.(\d+))?\s*$")
+_STRIKE_DOT3 = re.compile(r"^\s*(-?)(\d+)\.(\d{3})\s*$")
+
+
+def _strike_float(value) -> float | None:
+    """Format-aware strike parse (numeric-first; PT-BR and dot-decimal
+    strings both land on the same float). None for empty/invalid."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip()
+    if not s or s in ("--", "-"):
+        return None
+    sign = -1.0 if s.startswith("-") else 1.0
+    s = s.lstrip("+-").strip()
+    if _STRIKE_BOTH.match(s):
+        return sign * float(s.replace(".", "").replace(",", "."))
+    if _STRIKE_COMMA.match(s):
+        return sign * float(s.replace(",", "."))
+    m3 = _STRIKE_DOT3.match(s)
+    if m3 and int(m3.group(2)) > 0:
+        # "1.234" — three digits after the dot with a NON-ZERO integer
+        # part: a thousands separator (1234), never 1.234 (the same
+        # guard the webui's _br_float owns — "0.017" stays a decimal)
+        return sign * float(m3.group(2) + m3.group(3))
+    m = _STRIKE_DOT.match(s)
+    if m:
+        whole, frac = m.group(2), m.group(3)
+        return sign * (float(whole + "." + frac) if frac else float(whole))
+    try:
+        return float(s)
+    except ValueError:
         return None
 
 
@@ -432,7 +496,7 @@ def open_positions(underlying: str = "") -> dict:
             if instr_index is not None:
                 instr = instr_index.get(ticker)
                 if instr:
-                    strike = _to_float(instr.get("ExrcPric"))
+                    strike = _strike_float(instr.get("ExrcPric"))
                     expiration = (instr.get("XprtnDt") or "").strip()
                     optn_style = (instr.get("OptnStyle") or "").strip()
                     crpn_nm = (instr.get("CrpnNm") or "").strip()
@@ -658,7 +722,7 @@ def open_positions_history(underlying: str = "") -> dict:
             a["n"] += 1
             if instr_index is not None:
                 instr = instr_index.get((r["TckrSymb"] or "").strip().upper())
-                strike = _to_float(instr.get("ExrcPric")) if instr else None
+                strike = _strike_float(instr.get("ExrcPric")) if instr else None
                 if strike is not None and strike > 0:
                     a["joined"] += 1
                     a["w"] += strike * ttl

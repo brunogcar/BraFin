@@ -3555,9 +3555,13 @@ class ExtraService:
                                  "leitura da fonte. " + db_note)],
                     "sections": [table_section(
                         "Empréstimos de ativos (posições em aberto)",
-                        ["Ticker", "Empresa", "Pregão", "Tipo", "Mercado",
+                        # [1.0.0.21] the Empresa column left (the user's
+                        # ask: "dont need colum Empresa" — the page header
+                        # already names the company; every row is the
+                        # page's own ticker)
+                        ["Ticker", "Pregão", "Tipo", "Mercado",
                          "Qtd (ações)", "Preço médio", "Saldo (R$)"],
-                        [], sortable=True,
+                        [], sortable=True, layout="side-by-side",
                         note="Nenhuma posição em aberto no capítulo "
                              "'Empréstimos de ativos' (BDI — "
                              "BTBLendingOpenPosition) para " + tk + " — "
@@ -3744,8 +3748,6 @@ class ExtraService:
                 _pill(tk, _suffix_color(tk),
                       "A classe com posição de empréstimo em aberto (a "
                       "paleta por sufixo pinta quando é conhecida)."),
-                (comps[0]["name"] if comps else
-                 (trow["name"] if trow else "—")),
                 {"text": _iso2br(d),
                  "tooltip": "O pregão da leitura (RptDt)."},
                 (comps[0]["type"] if comps else
@@ -3759,12 +3761,20 @@ class ExtraService:
                              "vazio, o preço é calculado.")},
                 _fmt_num(val, decimals=2) if val is not None else "—",
             ])
-        sections.append(table_section(
+        # [1.0.0.21] THE LAYOUT (the user's ask: "move table Empréstimos
+        # de ativos (posições em aberto) to below chart Empréstimos ×
+        # Cotação and make side by side with Empréstimos registrados
+        # (contratos e taxas) below Contratos × Ratio chart"): the two
+        # tables are built here and assembled AFTER the charts — each
+        # chart carries pair_with_next so the generic renderer stacks
+        # the chart + its own table in ONE column, the two columns side
+        # by side (fin-col-grid); with a single session (no charts)
+        # the tables ride the side-by-side layout grid themselves.
+        tbl_pos = table_section(
             "Empréstimos de ativos (posições em aberto)",
-            ["Ticker", "Empresa", "Pregão", "Tipo", "Mercado",
+            ["Ticker", "Pregão", "Tipo", "Mercado",
              "Qtd (ações)", "Preço médio", "Saldo (R$)"],
-            trows, sortable=True,
-            note="As posições de empréstimos de ativos em aberto do "
+            trows, sortable=True, layout="side-by-side",            note="As posições de empréstimos de ativos em aberto do "
                  "ticker da página (" + tk + ") — apenas as linhas "
                  "TOTAL por pregão; o preço médio é a média ponderada "
                  "das linhas Neg. Eletrônica D+0 · D+1 · Registro pelo "
@@ -3772,7 +3782,7 @@ class ExtraService:
                  "do BDI ÷ qtd quando não traz — verificado ao vivo: o "
                  "TOTAL é a soma das três); a linha TOTAL do BDI não "
                  "publica preço próprio. " + (total_note + " ")
-                 + db_note))
+                 + db_note)
 
         # ── [1.0.0.9 → 1.0.0.11] THE CHART — the user's own
         #    emprestimo.png: Cotação + PM on the R$ right axis, Qtd
@@ -3947,7 +3957,8 @@ class ExtraService:
                 ),
             )
             sec["chart_height"] = 375
-            sections.append(sec)
+            # [1.0.0.21] the chart + the positions table share ONE column
+            sec["pair_with_next"] = True
             # [1.0.0.14 → 1.0.0.17] THE TWIN — born "Contratos × Taxa"
             # ("make for emprestimo similar chart like from … PETR4T —
             # Contratos × Ratio … side by side with the existing one"),
@@ -4033,7 +4044,9 @@ class ExtraService:
                     ),
                 )
                 sec_b["chart_height"] = 375
-                sections.append(sec_b)
+                # [1.0.0.21] the twin + the registrations table share
+                # the SECOND column
+                sec_b["pair_with_next"] = True
 
         # ── [1.0.0.9 → 1.0.0.13] THE CONTRACTS/TAXA TABLE — ONE LINE
         #    PER PREGÃO (the user's ask: "no need to have 3 lines for
@@ -4065,9 +4078,13 @@ class ExtraService:
                 tkr_rates = [r["tkr_rate"] for r in sess
                              if r["tkr_rate"] is not None]
                 lbrows.append([
+                    # [1.0.0.21] THE TICKER COLUMN (the user's ask: "add
+                    # ticker to column before pregão") — the page's own
+                    # ticker pill, the same one the positions table rides
+                    _pill(tk, _suffix_color(tk),
+                          "O ticker da página — o registro é dele."),
                     {"text": _iso2br(d),
                      "tooltip": "O pregão do registro (RptDt)."},
-                    name,
                     _fmt_num(contracts, decimals=0)
                     if contracts else "—",
                     _fmt_num(value, decimals=0)
@@ -4081,12 +4098,13 @@ class ExtraService:
                              decimals=2) + "%"
                     if tkr_rates else "—",
                 ])
-            sections.append(table_section(
+            tbl_lb = table_section(
                 "Empréstimos registrados (contratos e taxas)",
-                ["Pregão", "Empresa", "Contratos",
+                # [1.0.0.21] Ticker before Pregão, the Empresa column gone
+                ["Ticker", "Pregão", "Contratos",
                  "Qtd/valor (contratos)", "Taxa doador (méd.)",
                  "Taxa doador (máx.)", "Taxa tomador (méd.)"],
-                lbrows, sortable=True,
+                lbrows, sortable=True, layout="side-by-side",
                 note="Os contratos registrados no dia e as taxas "
                      "doador/tomador — UMA linha por pregão: a soma "
                      "dos contratos e do qtd/valor dos mercados "
@@ -4094,7 +4112,23 @@ class ExtraService:
                      "méd. são a média simples dos mercados do dia; a "
                      "máx. é a maior) — BTBLoanBalance, o 'Empréstimos "
                      "registrados' do capítulo BDI (fonte "
-                     "b3-api-lending-balance)."))
+                     "b3-api-lending-balance).")
+
+        # ── [1.0.0.21] THE ASSEMBLY — chart + table per column, the two
+        #    columns side by side (the user's own placement); the
+        #    registration table joins even when the twin chart has no
+        #    contracts to draw (an honest table never depends on a chart)
+        if len(dates) > 1 and sec.get("chart_data"):
+            if lb_rows and "sec_b" in dir():
+                sections.extend([sec, tbl_pos, sec_b, tbl_lb])
+            else:
+                sections.extend([sec, tbl_pos])
+                if lb_rows:
+                    sections.append(tbl_lb)
+        else:
+            sections.append(tbl_pos)
+            if lb_rows:
+                sections.append(tbl_lb)
 
         # ── [1.0.0.13] THE TAPE TABLES LEFT (the user's ask: "we
         #    dont need tables Negócios de empréstimo do pregão

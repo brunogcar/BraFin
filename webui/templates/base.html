@@ -1,6 +1,8 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
-[1.0.0.19] the JS family bump ?v=207 + app.css ?v=196: THE GRID ROUND +
+[1.0.0.21] the JS family bump ?v=208 + app.css ?v=198: THE LAYOUT
+ROUND (the chart+table column grid · the ranking row's ticker
+slot · the grid init fence) — the [1.0.0.19] bump was ?v=207 + ?v=196: THE GRID ROUND +
 THE SIM TWIN — (a) 50-grid-system.js: the company pages' 1×1 widget
 default, the manager's EAGER catalog registration (the 🧩 lists every
 view's cards, mounted or not), the drag's own-claim fix (left moves),
@@ -1075,7 +1077,7 @@ options opening tabs" round):
   <!-- [1.0.0.13] THE CACHE-BUST REPAIR — the 1.0.0.12 round changed
        app.css without the bump (the tabs' air never reached the
        browsers); 194 refetches it + the partial-verdict amber. -->
-  <link rel="stylesheet" href="/static/css/app.css?v=197">
+  <link rel="stylesheet" href="/static/css/app.css?v=198">
 </head>
 <body>
   <div class="app-shell">
@@ -1925,14 +1927,14 @@ options opening tabs" round):
      loads it — base.html's script order). The next installments split
      the two remaining giants (20-company-charts 6.7k · 70-carteira-page
      9.4k — initCarteiraPage is the single biggest construct). ── #}
-  <script src="/static/js/modules/00-bootstrap.js?v=207"></script>
-  <script src="/static/js/modules/10-flight-charts.js?v=207"></script>
-  <script src="/static/js/modules/20-company-charts.js?v=207"></script>
-  <script src="/static/js/modules/30-ticker-tools.js?v=207"></script>
-  <script src="/static/js/modules/40-sim-widgets.js?v=207"></script>
-  <script src="/static/js/modules/50-grid-system.js?v=207"></script>
-  <script src="/static/js/modules/60-alerts-global.js?v=207"></script>
-  <script src="/static/js/modules/70-carteira-page.js?v=207"></script>
-  <script src="/static/js/modules/80-settings-boot.js?v=207"></script>
+  <script src="/static/js/modules/00-bootstrap.js?v=208"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=208"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=208"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=208"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=208"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=208"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=208"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=208"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=208"></script>
 </body>
 </html>

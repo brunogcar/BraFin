@@ -3228,7 +3228,13 @@ class HomeService:
                 # user's ask: "apply company color scheme and DPA to
                 # company names and proventos") — the client paints the
                 # R$ as the same salmon → blues chip the tables wear.
+                # [1.0.0.21] THE ROW LINKS TO ITS OWN COMPANY'S PROVENTOS
+                # PAGE (the user's ask: "instead of linking to carteira,
+                # link to each company, proventos page like
+                # /webui/company/PETR4/proventos") — the per-item href
+                # the client's home-alert renderer already honors.
                 "ticker": tk,
+                "href": f"/webui/company/{tk}/proventos",
                 "type_key": tkey,
                 "type_label": tlabel,
                 "value_br": f"R$ {dpa}",
@@ -3451,6 +3457,10 @@ class HomeService:
             if tab_key == "all":
                 rows = [{
                     "ticker": r["ticker"],
+                    # [1.0.0.21] the TODOS rows link to their own
+                    # company's Proventos page too (the same per-item
+                    # href the MINHA CARTEIRA rows carry)
+                    "href": f"/webui/company/{r['ticker']}/proventos",
                     "type_key": r["type_key"],
                     "type_label": HomeService._PROV_SHORT_TYPE.get(
                         r["type_key"], "OUTROS"),
@@ -3572,6 +3582,13 @@ class HomeService:
             tlabel = HomeService._PROV_SHORT_TYPE.get(tkey, "OUTROS")
             return {
                 "ticker": tk,
+                # [1.0.0.21] THE ROW LINKS TO ITS OWN COMPANY'S PROVENTOS
+                # PAGE (the user's ask: "instead of linking to carteira,
+                # link to each company, proventos page like
+                # /webui/company/PETR4/proventos") — the per-item href
+                # the client's home-alert renderer already honors (the
+                # insider cluster rows ride the same override).
+                "href": f"/webui/company/{tk}/proventos",
                 "type_key": tkey,
                 "type_label": tlabel,
                 "value_br": "R$ " + fmt_num(
@@ -3743,6 +3760,9 @@ class HomeService:
                                        r["ticker"])):
             tab_all.append({
                 "ticker": r["ticker"],
+                # [1.0.0.21] the TODOS rows link to their own company's
+                # Proventos page (the same per-item href as the mine rows)
+                "href": f"/webui/company/{r['ticker']}/proventos",
                 "type_key": r["type_key"],
                 "type_label": HomeService._PROV_SHORT_TYPE.get(
                     r["type_key"], "OUTROS"),

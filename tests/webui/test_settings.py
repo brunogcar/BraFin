@@ -1042,3 +1042,63 @@ def test_the_real_theme_separator_value_is_refused_end_to_end():
     spec = _SCHEMA_BY_KEY["ui.theme"]
     ok, msg = SettingsService._coerce(spec, "")
     assert not ok, "the separator must never validate as a theme"
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [1.0.0.21] THE SELECT VALIDATOR'S UNHASHABLE VALUE
+# ════════════════════════════════════════════════════════════════════════════
+
+def test_the_select_validator_never_raises_on_unhashable_values():
+    """[1.0.0.21] Five reviews on the 1.0.0.20 commit (P3): the select
+    branch's `value in opts` is a SET membership test — it hashes the
+    value — so a crafted ``PUT {"ui.theme": []}`` (or {}) raised
+    ``TypeError: unhashable type`` inside _coerce: a 500 from the
+    route, where every other invalid value answers the 400 the
+    invalid-option path owns (the 1.0.0.20 fence covered the
+    separator's empty STRING only). The real ui.theme spec must answer
+    the ordinary invalid-option verdict for every non-str shape — a
+    list, a dict, None, numbers, bools — and keep passing its real
+    options."""
+    from webui.services.settings import SettingsService, _SCHEMA_BY_KEY
+    spec = _SCHEMA_BY_KEY["ui.theme"]
+    for junk in ([], {}, ["light"], {"value": "light"}, None, 0, 1, 3.5,
+                 True, False):
+        assert SettingsService._coerce(spec, junk) == (False, "Opção inválida."), \
+            repr(junk)
+    # the real options still pass, byte-for-byte
+    for real in ("light", "dark"):
+        assert SettingsService._coerce(spec, real) == (True, real)
+    # …and the other select specs ride the same guard
+    for key in ("ui.accent", "ui.locale", "logs.level"):
+        s = _SCHEMA_BY_KEY[key]
+        assert SettingsService._coerce(s, []) == (False, "Opção inválida."), key
+        assert SettingsService._coerce(s, {}) == (False, "Opção inválida."), key
+        assert SettingsService._coerce(s, s["default"]) == (True, s["default"])
+
+
+def test_the_unhashable_theme_update_is_a_400_and_persists_nothing(
+        tmp_path, monkeypatch):
+    """[1.0.0.21] END TO END through the same update() the PUT route
+    rides: ``{"ui.theme": []}`` answers ``{"ok": False, "errors":
+    {"ui.theme": "Opção inválida."}}`` — no exception, no partial
+    save: the previously saved theme is still the stored and the
+    served value, and the file on disk never changed."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from webui.services.settings import _settings_path, settings_service
+    svc = settings_service()
+    # a REAL save first — the store the junk must not touch
+    res = svc.update({"ui.theme": "light"})
+    assert res["ok"], res.get("errors")
+    path = _settings_path()
+    before = path.read_text(encoding="utf-8")
+    for junk in ([], {}, None, 7, True):
+        res = svc.update({"ui.theme": junk})
+        assert res == {"ok": False,
+                       "errors": {"ui.theme": "Opção inválida."}}, repr(junk)
+        assert path.read_text(encoding="utf-8") == before, repr(junk)
+    assert svc.get("ui.theme") == "light"
+    assert svc.values()["ui.theme"] == "light"
+    # the valid option still saves after the junk (no latch, no poison)
+    res = svc.update({"ui.theme": "dark"})
+    assert res["ok"] and svc.get("ui.theme") == "dark"

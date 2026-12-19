@@ -8,6 +8,7 @@ Run:  python -m pytest tests/webui/test_painel.py -q"""
 
 from __future__ import annotations
 
+import inspect
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -423,6 +424,62 @@ def test_prov_last_orders_by_data_ex_newest_first(
     assert items[1]["due_br"] == "03/12/2026"
     assert all("pago" not in i["due_br"] and "com " not in i["due_br"]
                for i in items)
+
+
+def test_prov_cards_link_each_row_to_its_company_proventos_page(
+        tmp_path, monkeypatch):
+    """[1.0.0.21] THE ROW LINK (the user's ask: "painel > 💰 Últimos
+    proventos and 📅 Próximos proventos — instead of linking to
+    carteira, link to each company, proventos page like
+    /webui/company/PETR4/proventos"): every row of both cards carries
+    the per-item href the client's home-alert renderer already honors
+    (it.href || card.href) — the row goes to ITS OWN company's
+    Proventos page, on both tabs (MINHA CARTEIRA and TODOS)."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                        staticmethod(lambda: {"PETR4", "VALE5"}),
+                        raising=False)
+
+    def _card(builder, events):
+        class _FakeSvc:
+            def events_for(self, tk, offline=False):
+                return events
+
+        monkeypatch.setattr(homemod, "_proventos_service",
+                            lambda: _FakeSvc())
+        return builder()
+
+    want = {"/webui/company/PETR4/proventos",
+            "/webui/company/VALE5/proventos"}
+    # 📅 Próximos: the upcoming filter reads the REAL Brasília clock
+    _today = date.today()
+    upcoming = [{"rate": 1.0,
+                 "ex_date": (_today + timedelta(days=3)).isoformat(),
+                 "data_ex": (_today + timedelta(days=2)).isoformat(),
+                 "pay_date": (_today + timedelta(days=20)).isoformat(),
+                 "type_key": "div"}]
+    card = _card(homemod.HomeService._prov_alert_card, upcoming)
+    assert card["key"] == "prov"
+    mine = [t for t in card["tabs"] if t["key"] == "mine"][0]
+    assert {i["href"] for i in mine["items"]} == want
+    # 💰 Últimos: the 30-day payment window (the fixed clock the
+    # sibling test pins)
+    recent = [{"rate": 1.0, "ex_date": "2026-11-23",
+               "data_ex": "2026-11-23", "pay_date": "2026-12-08",
+               "type_key": "div"}]
+    card = _card(homemod.HomeService._prov_last_card, recent)
+    assert card["key"] == "prov_last"
+    mine = [t for t in card["tabs"] if t["key"] == "mine"][0]
+    assert {i["href"] for i in mine["items"]} == want
+    # the TODOS tab rows carry the same per-item href (the B3 agenda
+    # read is stubbed at the dividends connect — an honest empty source
+    # leaves the tab empty, so the pin rides the mine rows above and
+    # the source contract below: the builder never emits a carteira href)
+    for builder in (homemod.HomeService._prov_alert_card,
+                    homemod.HomeService._prov_last_card):
+        src = inspect.getsource(builder)
+        assert '"href": f"/webui/company/{tk}/proventos"' in src
+        assert '"/webui/company/{r[\'ticker\']}/proventos"' in src
 
 
 # ═════════════════════════════════════════════════════════════════════════════

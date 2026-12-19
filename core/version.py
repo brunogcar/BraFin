@@ -1,4 +1,4 @@
-"""core/version.py — [1.0.0.20] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.21] THE ONE VERSION STAMP.
 
 [1.0.0.20] THE HISTORICAL-BACKFILL + PAINEL-POLISH ROUND (the user's
 own list + the four LLM reviews of 1.0.0.19 answered): (1) **THE BDI
@@ -53,9 +53,67 @@ repo's commits land directly on main, so CI NEVER RAN; the trigger
 matches [main] again and the pytest fresh-clone suite joined CI as
 its own job).
 
-Tests: 1523 passed / 6 skipped on a fresh clone. ruff: all checks
+Tests: 1528 passed / 6 skipped on a fresh clone (the 1.0.0.20 docs
+said 1523 — five tests early; the count was reconciled by the
+1.0.0.21 reviews: openai · deepseek · z.ai). ruff: all checks
 passed (with the two new rule pairs). Statics: JS ?v=207 /
 app.css ?v=197.
+
+
+[1.0.0.21] THE LAYOUT + THE STRIKE ROUND (the user's own list + the
+five LLM reviews of 1.0.0.20 answered — claude 1 · claude 2 · openai
+· deepseek · z.ai): (1) **THE 90× STRIKE** (the user's read on the
+Evolução chart: "pmc calls and pmc puts are composite average PRICE,
+not the number of contracts … should normally be a number over and
+under cotação") — the KPIs read "Strike médio Calls R$ 3.523,90" over
+a R$ 39,12 cotação because the engine's instruments join parsed the
+DOT-DECIMAL ExrcPric B3 ships ("211.48") with the PT-BR number parser,
+which reads that dot as a thousands separator (21148); mixed with
+integer-strike series the composite landed ~90× the price, the PMC
+lines dragged the right axis to 4.000 and the cotação line went flat
+at the bottom (the real reason the line "couldn't be seen" in
+1.0.0.20 — the color was never the problem). query_engine gains the
+format-aware `_strike_float` (numeric-first · both-separators PT-BR ·
+comma decimal · dot decimal · the 3-dot thousands guard) at BOTH
+join sites (the chain's strike + the evolução's PMC): PETR4 reads
+R$ 44,49 calls / R$ 40,04 puts over the cotação again; (2) **THE 🤝
+EMPRÉSTIMOS LAYOUT** (the user's placement): the Empresa column
+leaves both tables, the registrations table gains the Ticker column
+before Pregão, and the positions table moves UNDER the "Empréstimos ×
+Cotação" chart — each chart pairs with its own table in ONE column
+(`pair_with_next` on a chart section → the renderer's fin-col-grid:
+chart · table per column, the two columns side by side on the
+desktop, stacked on the phone); (3) **THE PAINEL LINKS** — every row
+of 💰 Últimos proventos and 📅 Próximos proventos links to ITS OWN
+company's Proventos page (/webui/company/PETR4/proventos — the
+per-item href the client renderer already honors), never the carteira
+(the user's ask); (4) **THE RANKING ROW'S TICKER SLOT** — the ⭐
+badge (1.0.0.20) rides after the pill on a 74px column sized for
+dot + pill, so the inline-flex SHRANK the pill ("VA...", "PET...") and
+the star overprinted the company name: the ticker slot widens to 90px
+(the name starts a little further right — the user's own suggestion)
+and the pill refuses to shrink (flex: 0 0 auto); (5) **THE 1.0.0.20
+REVIEWS ANSWERED** — the nested `BraFin/` copy (33 files, all five
+reviews' shared P1) is `git rm`'d and two repo-shape pins keep the
+tree flat; the BDI backfill gains ONE shared wall-clock budget
+(600s), a cross-date circuit breaker (3 silent pregões), an honest
+landed count (only a successful landing counts — a failed one stops
+the walk), the recent-window early exit (21 OLD dates never satisfy
+the "last 21 pregões" contract again), the prefix per-date delete and
+the answered-date guard; the `has_options` positions vote fences on
+the underlying root (LIKE root% + the Asst probe + the EQUITY
+segment — real series like PETRG36/PETRA215 never matched the old
+`ROOT[0-9]*` GLOB); the orphaned staged-row wedge dies (a building hit
+with no worker in `_SWR_INFLIGHT` is a MISS — one kick, no orphaned
+partial; `_staged_at` + a 600s TTL); the PageGrids manager keeps its
+registrations across ordinary HTMX settles (the catalog resets only
+when the page identity changes); the select validator never hashes an
+unhashable value; the CI-gates pins join the pytest collection; (6)
+the stale 1.0.0.20 test count (1523 → 1528) is reconciled in
+README/DETAILS/this stamp.
+
+Tests: 1557 passed / 6 skipped on a fresh clone. ruff: all checks
+passed. Statics: JS ?v=208 / app.css ?v=198.
 
 
 [1.0.0.19] THE CHART VOCABULARY + THE GRIDS + THE BDI MARKET-SIZE
@@ -372,4 +430,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.20"
+__version__ = "1.0.0.21"

@@ -1035,7 +1035,18 @@ class SettingsService:
             # does (a value the UI can never pick can never persist).
             opts = {o["value"] for o in spec.get("options", [])
                     if not o.get("disabled")}
-            if value in opts:
+            # [1.0.0.21] THE UNHASHABLE VALUE (five reviews on the 1.0.0.20
+            # commit, P3): `value in opts` is a SET membership test — it
+            # HASHES the value — so a crafted PUT {"ui.theme": []} or {}
+            # raised `TypeError: unhashable type` INSIDE the validator (a
+            # 500 from the route, not the 400 the invalid-option path
+            # answers; the 1.0.0.20 fence only covered the separator's
+            # empty STRING). A select value is a string by construction —
+            # every option value the schema carries is one (ui.theme,
+            # ui.accent, ui.locale, logs.level) — so anything that is not
+            # a str (a list, a dict, None, a number, a bool) takes the
+            # ordinary invalid-option exit BEFORE the set is ever probed.
+            if isinstance(value, str) and value in opts:
                 return True, value
             return False, "Opção inválida."
         if t == "string":

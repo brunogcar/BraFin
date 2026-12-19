@@ -234,3 +234,161 @@ def test_the_injected_rptdt_tables_backfill_their_dates(monkeypatch):
     # every day's row carries ITS OWN date (the injection per day)
     for rptdt, tid in rows:
         assert tid == f"T{str(rptdt)[:10]}"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# [1.0.0.21] THE WALK'S OWN FENCES — the five 1.0.0.20 reviews answered
+# (the wall-clock budget · the cross-date breaker · the honest landed
+# count · the window-scoped gate · the two cheap guards).
+
+@pytest.mark.parametrize("mode", ["none", "raise"])
+def test_the_breaker_stops_after_three_silent_pregoes(monkeypatch, mode):
+    """A portal that never answers (None, or a raising transport) ends
+    the walk after _BDI_BACKFILL_MAX_MISS attempts — never the 44
+    business days of the calendar cap (the per-call ladder streak
+    resets with max_back=1, so the walk must count itself)."""
+    _mk_lending(None, [_lend_row("2026-12-18")])
+    from data_sources.b3.api.catalog import connect
+    conn = connect("lending", read_only=False)
+    calls: list[str] = []
+
+    def _fake(table_name, date_str, max_back=5, on_progress=None):
+        calls.append(date_str)
+        if mode == "raise":
+            raise TimeoutError("portal hung")
+        return None
+
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated", _fake)
+    landed = se._bdi_history_backfill(conn, "lending", "2026-12-18")
+    conn.close()
+    assert landed == 0
+    assert len(calls) == se._BDI_BACKFILL_MAX_MISS
+
+
+def test_the_shared_budget_stops_the_walk(monkeypatch):
+    """One monotonic budget for the WHOLE walk: a clock that advances
+    past the budget on the first attempt stops it before the calendar
+    cap — the remaining dates resume on the next sync."""
+    _mk_lending(None, [_lend_row("2026-12-18")])
+    from data_sources.b3.api.catalog import connect
+    conn = connect("lending", read_only=False)
+    calls: list[str] = []
+    clock = {"t": 1000.0}
+
+    def _fake(table_name, date_str, max_back=5, on_progress=None):
+        calls.append(date_str)
+        clock["t"] += se._BDI_BACKFILL_BUDGET_S + 1.0
+        return (date_str, list(LEND_COLS), [list(_lend_row(date_str))])
+
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated", _fake)
+    import time as _time
+    monkeypatch.setattr(_time, "monotonic", lambda: clock["t"])
+    landed = se._bdi_history_backfill(conn, "lending", "2026-12-18")
+    conn.close()
+    assert landed == 1 and len(calls) == 1   # budget gone after attempt 1
+
+
+def test_a_failed_landing_stops_the_walk_and_never_counts(monkeypatch):
+    """claude 2's P2: the old loop discarded _upsert_table's result and
+    still counted the date. A failing landing on the 2nd date leaves
+    the count at 1, the failed date out of the table, and the walk
+    stopped (the failure line in the progress log)."""
+    _mk_lending(None, [_lend_row("2026-12-18")])
+    from data_sources.b3.api.catalog import connect
+    conn = connect("lending", read_only=False)
+    calls: list[str] = []
+    lines: list[str] = []
+    real_upsert = se._upsert_table
+
+    def _fake(table_name, date_str, max_back=5, on_progress=None):
+        calls.append(date_str)
+        return (date_str, list(LEND_COLS), [list(_lend_row(date_str))])
+
+    def _upsert(conn_, table, columns, rows, actual):
+        if len(calls) >= 2:
+            return {"status": "error", "error": "disk full"}
+        return real_upsert(conn_, table, columns, rows, actual)
+
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated", _fake)
+    monkeypatch.setattr(se, "_upsert_table", _upsert)
+    monkeypatch.setattr(se, "_progress", lambda m: lines.append(m), raising=False)
+    landed = se._bdi_history_backfill(conn, "lending", "2026-12-18")
+    conn.close()
+    assert landed == 1
+    assert len(calls) == 2            # the walk stopped at the failure
+    assert any("falhou na gravação" in ln for ln in lines)
+    from data_sources.b3.api.catalog import connect as _c
+    c2 = _c("lending", read_only=True)
+    dates = {str(r[0])[:10] for r in c2.execute(
+        "SELECT DISTINCT RptDt FROM lending_open_positions").fetchall()}
+    c2.close()
+    assert calls[1] not in dates      # the failed date never landed
+
+
+def test_the_early_exit_counts_only_the_walk_window(monkeypatch):
+    """deepseek's P3: a table holding 21 OLD dates (older than the
+    60-day window) never satisfies the recent-pregões contract — the
+    walk still runs; the same target of RECENT dates exits for free."""
+    old = [_lend_row((date(2026, 12, 18) - timedelta(days=90 + i)).isoformat())
+           for i in range(21)]
+    _mk_lending(None, [_lend_row("2026-12-18")] + old)
+    from data_sources.b3.api.catalog import connect
+    conn = connect("lending", read_only=False)
+    calls: list[str] = []
+
+    def _fake(table_name, date_str, max_back=5, on_progress=None):
+        calls.append(date_str)
+        return (date_str, list(LEND_COLS), [list(_lend_row(date_str))])
+
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated", _fake)
+    landed = se._bdi_history_backfill(conn, "lending", "2026-12-18")
+    conn.close()
+    assert landed >= 18 and len(calls) >= 18   # the old dates never counted
+    # the recent-full table exits with ZERO fetches
+    recent = [_lend_row((date(2026, 12, 18) - timedelta(days=i)).isoformat())
+              for i in range(1, 30)]
+    _mk_lending(None, [_lend_row("2026-12-18")] + recent)
+    conn = connect("lending", read_only=False)
+    calls.clear()
+    assert se._bdi_history_backfill(conn, "lending", "2026-12-18") == 0
+    conn.close()
+    assert calls == []
+
+
+def test_the_cheap_guards_hold_the_per_date_contract(monkeypatch):
+    """(a) the prefix delete replaces a datetime-shaped native RptDt
+    seed (the row of the asked date is gone after the re-land); (b) a
+    native-RptDt answer carrying another date's rows drops them."""
+    _mk_lending(None, [])
+    from data_sources.b3.api.catalog import connect
+    conn = connect("lending", read_only=False)
+    cols = list(LEND_COLS)
+    # a datetime-shaped native RptDt (the BDI mixed representation)
+    conn.execute(
+        f"INSERT INTO lending_open_positions ({', '.join(cols)}) VALUES ("
+        + ", ".join(["?"] * len(cols)) + ")",
+        ["2026-12-17T00:00:00"] + list(_lend_row("2026-12-17"))[1:])
+    conn.commit()
+    lines: list[str] = []
+
+    def _fake(table_name, date_str, max_back=5, on_progress=None):
+        rows = [list(_lend_row(date_str))]
+        if date_str == "2026-12-16":
+            # a stray row from another date rides the answer
+            rows.append(list(_lend_row("2026-12-15")))
+        return (date_str, list(LEND_COLS), rows)
+
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated", _fake)
+    monkeypatch.setattr(se, "_progress", lambda m: lines.append(m), raising=False)
+    landed = se._bdi_history_backfill(conn, "lending", "2026-12-18")
+    n17 = conn.execute(
+        "SELECT COUNT(*) FROM lending_open_positions WHERE RptDt LIKE "
+        "'2026-12-17%'").fetchone()[0]
+    n15 = conn.execute(
+        "SELECT COUNT(*) FROM lending_open_positions WHERE RptDt LIKE "
+        "'2026-12-15%'").fetchone()[0]
+    conn.close()
+    assert landed >= 1
+    assert n17 == 1                     # replaced by the prefix delete
+    assert n15 in (0, 1)                # only its own date's fetch lands it
+    assert any("RptDt de outra data descartadas" in ln for ln in lines)

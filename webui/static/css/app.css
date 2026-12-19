@@ -1841,7 +1841,18 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
      volume/peso/negócios slot takes what's left (minmax(0, 1fr)),
      what doesn't fit ellipsizes, and the tooltip carries the full
      value ("volume — R$ 1,87 bi"). */
-  grid-template-columns: 74px minmax(0, 1fr) 84px 64px;
+  /* [1.0.0.21] THE TICKER SLOT HOLDS DOT + PILL + ⭐ (the user's read:
+     "🃏 ranking rows carry the ⭐ but its cutting ticker name, its just
+     displaying for instance ● RAI... you can push company name a
+     little bit to the right"): the 74px column was sized for dot +
+     pill; the ⭐ badge (1.0.0.20) rides AFTER the pill on the same
+     nowrap flex line, so a starred row needed ~86px (dot 7 + 6 margin
+     · a 6-char pill ≈ 58 · the 11px ⭐ ≈ 15) — the inline-flex then
+     SHRANK the pill (flex-shrink 1 → "VA..." / "PET...") and the star
+     overprinted the company name's first letters. The column widens to
+     90px (the name starts a little further right on every row) and
+     the pill itself refuses to shrink (.v-pill flex: 0 0 auto below). */
+  grid-template-columns: 90px minmax(0, 1fr) 84px 64px;
   gap: var(--space-2);
   align-items: center;
   padding: 7px var(--space-4);
@@ -1877,6 +1888,12 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    (the 🃏 ranking rows and the ⭐ carteiras rows ride the same
    .ticker-row slot). */
 .ticker-row .tk .live-dot { margin-right: 6px; }
+/* [1.0.0.21] the pill is a RIGID flex item — a starred row must never
+   ellipsize its own ticker to make room for the ⭐ (the 90px column
+   above is sized for the trio; this guard keeps the pill whole even
+   on a 7-char BDR edge, where the overflow lands in the gap instead
+   of eating the ticker). */
+.ticker-row .tk .v-pill { flex: 0 0 auto; }
 /* [1.0.0.20] THE ⭐ CARTEIRAS BADGE — the ranking row's own mark: the
    paper is held in one of the user's ⭐ accounts (the tooltip says
    it; the emoji rides its own line-height so the row's metrics never
@@ -1925,14 +1942,15 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 .home-card, .home-tk-card { container-type: inline-size; }
 @container (max-width: 269px) {
   .ticker-row {
-    grid-template-columns: 60px minmax(0, 1fr) 64px 52px;
+    /* [1.0.0.21] dot + pill + ⭐ fit here too (60 → 72px) */
+    grid-template-columns: 72px minmax(0, 1fr) 64px 52px;
     gap: 4px;
     padding: 7px var(--space-3);
   }
 }
 @container (max-width: 209px) {
   .ticker-row {
-    grid-template-columns: 60px minmax(0, 1fr) 54px;
+    grid-template-columns: 72px minmax(0, 1fr) 54px;
   }
   .ticker-row .tk-info { display: none; }
   .home-alert-item {
@@ -2005,7 +2023,7 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   }
   .home-painel-grid .kpi-card { min-height: 92px !important; }
   .page-dashboard { --home-cols: 2; }
-  .ticker-row { grid-template-columns: 66px minmax(0, 1fr) 78px 56px; }
+  .ticker-row { grid-template-columns: 84px minmax(0, 1fr) 78px 56px; }
   .home-tk-stack { gap: var(--space-2); padding: var(--space-3); }
   /* [v2.0.18] the Painel drag grips stay VISIBLE on touch (no hover
      to reveal them) and grow to a 26px touch target.
@@ -2336,6 +2354,33 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 }
 .fin-charts-grid .chart-section { padding: var(--space-3) var(--space-4); }
 .fin-charts-grid .chart-container { height: 250px; }
+
+/* [1.0.0.21] THE CHART + TABLE COLUMN GRID (the user's 🤝 Empréstimos
+   layout: "move table Empréstimos de ativos (posições em aberto) to
+   below chart Empréstimos × Cotação and make side by side with
+   Empréstimos registrados (contratos e taxas) below Contratos × Ratio
+   chart"): a chart section carrying pair_with_next renders with its
+   table stacked under it in ONE .fin-col-cell; the cells share one
+   auto-fit grid row (the SAME minmax the fin-charts-grid owns — two
+   equal columns on the desktop, one stacked column on the phone, so
+   the table always sits under ITS OWN chart). The section margins the
+   stacked layout owns are zeroed inside the cell (the cell's gap is
+   the only vertical rhythm). */
+.fin-col-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+  margin-bottom: var(--space-4);
+}
+.fin-col-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.fin-col-cell .chart-section { padding: var(--space-3) var(--space-4); margin-bottom: 0; }
+.fin-col-cell .val-section { margin-bottom: 0; }
 
 /* ── [v1.7.1] DRE waterfall card (Financeiro > Visão Geral) ──
    Reuses .prov-pill for the Anual/Trimestral toggle (self-contained chip,
@@ -3752,7 +3797,8 @@ td[title], .kpi-card[title] { cursor: help; }
    the muted mono read (negócios for the trade cards, R$ for the
    volume card), and the main value wears the shared price pill. */
 .tk-rank-card .ticker-row {
-  grid-template-columns: 74px minmax(0, 1fr) 88px 92px 64px;
+  /* [1.0.0.21] the same dot + pill + ⭐ room the Painel row owns */
+  grid-template-columns: 90px minmax(0, 1fr) 88px 92px 64px;
 }
 .tk-rank-card .ticker-row .tk-extra-col {
   font-family: var(--font-mono);
@@ -3771,13 +3817,13 @@ td[title], .kpi-card[title] { cursor: help; }
 @container (max-width: 300px) {
   .tk-rank-card .ticker-row .tk-extra-col { display: none; }
   .tk-rank-card .ticker-row {
-    grid-template-columns: 74px minmax(0, 1fr) 84px 64px;
+    grid-template-columns: 90px minmax(0, 1fr) 84px 64px;
   }
 }
 @container (max-width: 236px) {
   .tk-rank-card .ticker-row .tk-info { display: none; }
   .tk-rank-card .ticker-row {
-    grid-template-columns: 74px minmax(0, 1fr) 84px 64px;
+    grid-template-columns: 90px minmax(0, 1fr) 84px 64px;
   }
 }
 .tk-rank-scroll::-webkit-scrollbar { width: 8px; }

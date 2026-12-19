@@ -268,6 +268,37 @@ class FinancialsService:
     # outlives the next build (the next kick's staged write or landed
     # final row REPLACES it — INSERT OR REPLACE on (namespace, key)).
     _STAGED_DEAD_FP = "__swr_staged_dead__"
+    # [1.0.0.21] the tombstone's "any staged row" default (see
+    # _invalidate_staged_row's expect_staged_at) — a sentinel, because
+    # None is a REAL stamp value (an unstamped pre-1.0.0.21 row).
+    _STAGED_ANY = object()
+    # [1.0.0.21] THE STAGED ROW'S OWN LIFETIME — the orphaned-row wedge
+    # (five reviews on the 1.0.0.20 commit, P1): a staged row (building:
+    # True + partial) is written by a background build and REPLACED by
+    # that build's final row, or tombstoned by its failure — but a
+    # process that DIES mid-build runs neither exit, and after the
+    # restart (_SWR_INFLIGHT and _SWR_FAILED are process memory — both
+    # empty again) the payload-cache HIT answered the orphaned partial
+    # as a healthy "building" forever: every poll got building: true +
+    # the dead partial with ZERO kicks (the cached-building branch
+    # returned before any path able to rebuild — the review's
+    # reproduction: three overview() calls, three building answers, no
+    # worker ever started). The staged row now carries its own
+    # wall-clock stamp (``_staged_at`` — see _staged_payload_writer;
+    # wall-clock, not monotonic: the row outlives the process whose
+    # monotonic clock stamped it) and the hit path asks the registry WHO
+    # owns the build (_staged_row_dead): no inflight worker → the row is
+    # an ORPHAN, read as the miss it always was (ONE kick through the
+    # cold-miss helper, the honest building answer WITHOUT the dead
+    # partial); a row whose stamp is older than this TTL is dead EVEN
+    # WHEN a worker claims the build (defence in depth: a worker that
+    # lost its build — the stamp never advances again — cannot keep a
+    # stale partial alive; the kick dedupes on the inflight registry, so
+    # a genuinely running long build gets no second thread — only a
+    # plain building answer until its next stage write re-stamps the
+    # row). 600s — ten minutes between stage writes is no live build
+    # (the staged writer stamps at every section-group boundary).
+    _SWR_STAGED_TTL_S = 600.0
 
     class _PinnedLock:
         """A handed-out lock + its unpin (the waiter count drops when
@@ -597,25 +628,35 @@ class FinancialsService:
         payload-cache HIT and the next poll reads the _error — the
         pre-1.0.0.19 bug left the hit serving building: true forever,
         with the cold-miss path's _swr_failure sitting below a hit
-        that never missed."""
+        that never missed."
+
+        [1.0.0.21] THE STAMP — every staged write carries ``_staged_at``
+        (wall-clock seconds): the hit path reads it to tell a LIVE
+        build's partial from a dead one (see _SWR_STAGED_TTL_S — the
+        orphaned-row wedge). The stamp rides the payload, never the
+        row's computed_at (the tombstone's own re-stamp would make a
+        dead row read fresh); the underscore key is internal — the
+        healthy hit strips it before serving (see overview)."""
         if not fp:
             return None
 
         def _write(body: dict, done: list) -> None:
             try:
+                import time as _t
                 from data_sources import _cache as _dc
                 _dc.set_webui_payload(
                     ns, tk, fp,
                     {"ticker": tk, "view": view, "building": True,
                      "partial": body, "sections_done": list(done),
-                     "cache_note": None})
+                     "_staged_at": _t.time(), "cache_note": None})
             except Exception:
                 pass
 
         return _write
 
     @classmethod
-    def _invalidate_staged_row(cls, ns: str, key: str) -> None:
+    def _invalidate_staged_row(cls, ns: str, key: str,
+                               expect_staged_at: object = _STAGED_ANY) -> None:
         """[1.0.0.19] THE FAILED BUILD'S STAGED-ROW TOMBSTONE (openai
         P1 — the staged row's failure path): the 1.0.0.18 progressive
         answer staged its section groups under the SAME (namespace,
@@ -636,7 +677,17 @@ class FinancialsService:
         keeps serving (a thread-start failure never staged anything —
         its kick's callers still read the SWR stale row they always
         did). Never raises — an invalidation that fails degrades to
-        the marker alone (the pre-1.0.0.19 behavior, never worse)."""
+        the marker alone (the pre-1.0.0.19 behavior, never worse).
+
+        [1.0.0.21] ``expect_staged_at`` — the hit path's orphaned/dead
+        row passes the stamp it JUDGED dead, so the tombstone lands only
+        on the row it read: a worker that staged a FRESH row in the
+        microseconds between the registry check and this write keeps
+        its row (a re-stamp of the wrong generation would turn the next
+        polls into plain building answers until the worker's next stage
+        write — self-healing, but needlessly lossy). The failure path
+        keeps the default (ANY staged row — its own build's row is the
+        only one that can be there)."""
         try:
             from data_sources import _cache as _dc
             row = _dc.get_webui_payload_stale(ns, key)
@@ -647,6 +698,9 @@ class FinancialsService:
         payload = row.get("payload")
         if not isinstance(payload, dict) or not payload.get("building"):
             return    # a landed FINAL row — never touched
+        if (expect_staged_at is not cls._STAGED_ANY
+                and payload.get("_staged_at") != expect_staged_at):
+            return    # [1.0.0.21] a different (fresher) staged row owns the key now
         payload.pop("_cached_at", None)   # the stale read's own rider
         try:
             from data_sources import _cache as _dc
@@ -832,6 +886,72 @@ class FinancialsService:
             return None
         return (ts, msg or "o cálculo falhou")
 
+    def _staged_row_dead(self, ns: str, tk: str,
+                         staged_at: object) -> str | None:
+        """[1.0.0.21] WHY a staged (building) row must not answer the
+        payload-cache HIT — None (a live worker owns the build and the
+        row's stamp is young: serve the progressive partial as-is),
+        ``"orphan"`` (no worker in _SWR_INFLIGHT owns the build — the
+        process died mid-build and restarted, or the kick's thread
+        never started: nothing will ever replace this row) or
+        ``"ttl"`` (the stamp is older than _SWR_STAGED_TTL_S — or in
+        the future, a clock that moved — even though a worker claims
+        the build: defence in depth against a worker that lost its
+        build). An UNSTAMPED row (a pre-1.0.0.21 build's partial)
+        leaves the registry alone to answer — the stamp is the second
+        fence, never a reason to kill a row a live worker owns."""
+        import time as _time
+        with self._SWR_INFLIGHT_GUARD:
+            inflight = f"{ns}|{tk}" in self._SWR_INFLIGHT
+        if not inflight:
+            return "orphan"
+        if staged_at is None:
+            return None
+        try:
+            age = _time.time() - float(staged_at)
+        except (TypeError, ValueError):
+            return None    # an unreadable stamp is no stamp — the registry answers
+        if age < 0 or age > self._SWR_STAGED_TTL_S:
+            return "ttl"
+        return None
+
+    def _cold_miss_kick(self, ns: str, tk: str, view: str, fp: str,
+                        why: str = "cold miss") -> dict[str, Any]:
+        """[1.0.0.21] THE ONE COLD-MISS KICK — the immediate
+        {building: true} answer + the background rebuild, shared by the
+        cold-miss path (no row at all) and the orphaned-staged-row hit
+        (see _SWR_STAGED_TTL_S): one helper, so the two paths can never
+        drift apart on the kick, the staged writer or the start-failure
+        answer again. ``why`` only names the log line."""
+        print(f"[webui] financials.overview({tk},{view}) {why} — "
+              f"answering building:true + kicking the bg rebuild",
+              file=sys.stderr)
+        # [1.0.0.18] THE PER-SECTION STREAM — the kick rides a STAGED
+        # build: the background walk writes its own section groups to
+        # the payload cache AS THEY LAND (the KPI row first, the tables
+        # next, the ratios walk last), and every 3s poll paints what's
+        # ready instead of waiting for the whole view (the roadmap's
+        # progressive-render pick, step 2 — the building poll's own
+        # successor). The final row replaces the staged one under the
+        # same fingerprint.
+        stage_writer = self._staged_payload_writer(ns, tk, fp, view)
+        build = (lambda: self._build_overview(
+            tk, view=view, stage_writer=stage_writer)) \
+            if stage_writer else None
+        # [v2.2.1.10] openai 1 — a kick whose thread NEVER STARTED
+        # (thread exhaustion) must not answer building:true (the pane
+        # would poll its whole budget on a build that never existed):
+        # the kick records the start failure and answers False — the
+        # honest answer is the pane's own _error, now.
+        if not self._swr_kick(ns, tk, view, fp, build=build):
+            return {"ticker": tk, "_error":
+                    "O cálculo falhou: a reconstrução em segundo "
+                    "plano não pôde ser iniciada (recursos de "
+                    "thread esgotados no servidor) — tente "
+                    "novamente"}
+        return {"ticker": tk, "view": view, "building": True,
+                "cache_note": None}
+
     def overview(self, ticker: str, view: str = "full",
                  force: bool = False) -> dict[str, Any]:
         """Overview data — TTM + annual + quarterly summaries + risk metrics.
@@ -849,6 +969,13 @@ class FinancialsService:
         one-payload contract). Each view caches under its own namespace
         and builds ONLY its sections — the default landing subtab no
         longer pays for the 79-ratio walk it doesn't render.
+
+        [1.0.0.21] THE STAGED HIT ASKS WHO OWNS THE BUILD — a cached
+        building row serves as-is only while a worker is inflight for
+        its (namespace, ticker) and its ``_staged_at`` stamp is young
+        (see _SWR_STAGED_TTL_S); an orphaned (process died mid-build)
+        or TTL-dead row is tombstoned and re-kicked through the ONE
+        cold-miss helper — never the dead partial again.
 
         Returns the data needed for:
           - Resultado TTM table (real trailing-twelve-months, latest quarter)
@@ -903,11 +1030,46 @@ class FinancialsService:
                 # build in flight, and the poller paints partial +
                 # keeps polling until the final row replaces it.
                 if cached.get("building"):
+                    # [1.0.0.21] THE ORPHANED STAGED ROW (five reviews on
+                    # the 1.0.0.20 commit, P1 — the wedge): the branch
+                    # used to return the staged partial UNCONDITIONALLY,
+                    # and a process that died mid-build (or whose kick
+                    # thread never started) left exactly such a row
+                    # behind with NO worker to replace it — after the
+                    # restart every poll answered building: true + the
+                    # dead partial, forever, with zero kicks. The hit now
+                    # asks the registry who owns the build
+                    # (_staged_row_dead): a LIVE build's partial still
+                    # serves as-is; an orphan or a TTL-dead row reads as
+                    # the MISS it always was — tombstoned under the
+                    # 1.0.0.19 sentinel (so the NEXT polls miss too until
+                    # the new build stages or lands — never the dead
+                    # partial again), ONE kick through the cold-miss
+                    # helper (deduped on the inflight registry) and the
+                    # honest building answer WITHOUT the dead partial.
+                    # The ``_staged_at`` stamp is internal — never served
+                    # (the cache layer returns a fresh copy per read, so
+                    # the pop reaches this answer only).
+                    _staged_at = cached.pop("_staged_at", None)
+                    dead = self._staged_row_dead(ns, tk, _staged_at)
+                    if dead is None:
+                        return cached
+                    self._invalidate_staged_row(ns, tk,
+                                                expect_staged_at=_staged_at)
+                    if view != "full":
+                        return self._cold_miss_kick(
+                            ns, tk, view, fp,
+                            why="staged row dead"
+                            f" ({dead}) — treating the hit as a miss")
+                    # the legacy ``full`` view keeps its synchronous
+                    # contract: the dead row is a miss, the build below
+                    # runs inline (the stale path rejects building rows
+                    # too — see _swr_serve)
+                else:
+                    note = self._cache_note(_ts)
+                    if note:
+                        cached["cache_note"] = note
                     return cached
-                note = self._cache_note(_ts)
-                if note:
-                    cached["cache_note"] = note
-                return cached
             # [v2.2.1.8] STALE-WHILE-REVALIDATE — a fingerprint change
             # no longer costs the user a minutes-long synchronous
             # rebuild: a recent row from a PREVIOUS fingerprint serves
@@ -952,37 +1114,10 @@ class FinancialsService:
                                 f"O cálculo falhou: {fail[1]}"}
                     with self._SWR_FAILED_GUARD:
                         self._SWR_FAILED.pop(f"{ns}|{tk}", None)
-                print(f"[webui] financials.overview({tk},{view}) cold "
-                      f"miss — answering building:true + kicking the bg "
-                      f"rebuild", file=sys.stderr)
-                # [v2.2.1.10] openai 1 — a kick whose thread NEVER
-                # STARTED (thread exhaustion) must not answer
-                # building:true (the pane would poll its whole budget
-                # on a build that never existed): the kick records the
-                # start failure and answers False — the honest answer
-                # is the pane's own _error, now.
-                # [1.0.0.18] THE PER-SECTION STREAM — the kick now rides
-                # a STAGED build: the background walk writes its own
-                # section groups to the payload cache AS THEY LAND
-                # (the KPI row first, the tables next, the ratios walk
-                # last), and every 3s poll paints what's ready instead
-                # of waiting for the whole view (the roadmap's
-                # progressive-render pick, step 2 — the building poll's
-                # own successor). The final row replaces the staged one
-                # under the same fingerprint.
-                stage_writer = self._staged_payload_writer(ns, tk, fp,
-                                                            view)
-                build = (lambda: self._build_overview(
-                    tk, view=view, stage_writer=stage_writer)) \
-                    if stage_writer else None
-                if not self._swr_kick(ns, tk, view, fp, build=build):
-                    return {"ticker": tk, "_error":
-                            "O cálculo falhou: a reconstrução em segundo "
-                            "plano não pôde ser iniciada (recursos de "
-                            "thread esgotados no servidor) — tente "
-                            "novamente"}
-                return {"ticker": tk, "view": view, "building": True,
-                        "cache_note": None}
+                # [1.0.0.21] the kick itself lives in _cold_miss_kick —
+                # the orphaned-staged-row hit (above) rides the SAME
+                # helper (one staged writer, one start-failure answer)
+                return self._cold_miss_kick(ns, tk, view, fp)
 
         # [WebUI v2.2.1.4] single-flight — see _BUILD_LOCKS. Late
         # arrivals re-check the payload cache once the builder's

@@ -258,3 +258,74 @@ class TestThe10020LifecycleFence:
     def test_the_boot_reset_owns_both_lists(self):
         assert "_pageKeys = [];" in JS
         assert "_views = {};" in JS
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [1.0.0.21] H — THE PAGE-IDENTITY GUARD ON THE CATALOG RESET
+# ═════════════════════════════════════════════════════════════════════════════
+
+class TestThePageIdentityGuard:
+    """[1.0.0.21] Five reviews on the 1.0.0.20 commit (P2): init() is
+    called on the DIRECT load AND inside the htmx:afterSettle boot
+    handler (80-settings-boot.js), and the 1.0.0.20 reset wiped
+    _pageKeys/_views UNCONDITIONALLY before the `_mo` early return — so
+    every settle after the first emptied both registration collections
+    and returned without rebuilding (the observer already existed): the
+    manager lost the company's registered views after an ordinary HTMX
+    subtab/panel transition. The reset is page-scoped now: the page
+    identity (pageTag()) is computed once per init and the catalog
+    resets ONLY when it changed since the last init (_lastPageTag); the
+    observer creation stays once, where it was. Source pins only (the
+    repo owns no JS runtime harness — see the module header)."""
+
+    def test_the_last_page_tag_state_rides_the_other_state_vars(self):
+        assert "  var _lastPageTag = null;" in JS
+        # next to the registration collections it guards
+        head = JS.split("function init()")[0]
+        assert head.index("var _views = {};") < head.index("var _lastPageTag = null;")
+        assert head.index("var _lastPageTag = null;") < head.index("var _mo = null;")
+
+    def test_the_reset_is_guarded_by_the_page_identity_in_order(self):
+        """The guarded reset lines, in order: the identity computed
+        once, compared to the last init's, stored, THEN both lists
+        cleared — all inside the one guard."""
+        guarded = ("    var tag = pageTag();\n"
+                   "    if (tag !== _lastPageTag) {\n"
+                   "      _lastPageTag = tag;\n"
+                   "      _pageKeys = [];\n"
+                   "      _views = {};\n"
+                   "    }\n")
+        assert guarded in JS
+        # the init body carries exactly ONE reset of each list now
+        body = JS.split("  function init() {")[1].split("  var _pgMuts = [];")[0]
+        assert body.count("_pageKeys = [];") == 1
+        assert body.count("_views = {};") == 1
+        assert body.index("var tag = pageTag();") < body.index("_pageKeys = [];")
+
+    def test_the_old_unconditional_wipe_is_gone(self):
+        """The 1.0.0.20 shape — both wipes THEN the observer guard —
+        must never come back: that ordering is what emptied the catalog
+        on every settle."""
+        assert ("    _pageKeys = [];\n"
+                "    _views = {};\n"
+                "    if (_mo) return;") not in JS
+        assert JS.count("if (_mo) return;") == 1
+
+    def test_the_observer_guard_stays_right_after_the_reset(self):
+        """The observer is created exactly once, exactly where it was —
+        the early return follows the guarded reset and precedes the
+        MutationObserver construction."""
+        seq = ("    if (_mo) return;\n"
+               "    if (typeof MutationObserver !== 'undefined') {\n"
+               "      _mo = new MutationObserver(")
+        assert seq in JS
+        assert JS.count("_mo = new MutationObserver(") == 1
+
+    def test_the_identity_guard_rides_the_company_ticker_tag(self):
+        """The guard compares the SAME pageTag() the registration
+        (page: pageTag()) and the manager's walk (v.page !== page)
+        read — one identity for the three readers."""
+        assert "_views[key] = { cards: reg, page: pageTag() };" in JS
+        assert "var page = pageTag();" in JS
+        assert "if (v.page !== page) return;" in JS
+        assert "return 'company:' + (seg || '');" in JS

@@ -338,8 +338,13 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
         conn.execute(f"DELETE FROM {db_table}")
     else:
         date_col = "RptDt" if "RptDt" in columns else columns[0]
+        # [1.0.0.21] THE PREFIX DELETE (claude 1's P3): every RptDt shape
+        # these tables carry STARTS with the ISO date (the injected
+        # column = the bare date; the native BDI = ISO date or ISO
+        # datetime; the legacy CSV = ISO date), so the per-date delete
+        # matches the PREFIX — a leading '%' could never use an index.
         conn.execute(f"DELETE FROM {db_table} WHERE {date_col} LIKE ?",
-                     (f"%{actual_date}%",))
+                     (f"{actual_date}%",))
 
     # Bulk insert in the SAME transaction as the DELETE above (the
     # [v2.2.1.2] atomic replace — one commit for both).
@@ -593,6 +598,22 @@ def _bdi_fallback_sync(conn: sqlite3.Connection, table: str,
 # _upsert_table (the per-date delete makes every re-land idempotent).
 
 _BDI_BACKFILL_CAL_CAP = 60   # calendar days walked back at most
+# [1.0.0.21] THE WALK'S OWN FENCES (the five 1.0.0.20 reviews — the
+# wall-clock finding was shared by claude 1 · claude 2 · openai ·
+# deepseek · z.ai): the calendar cap bounds DATES, not time. Each
+# per-date _fetch_catalog_dated(max_back=1) call owns a fresh 600s
+# ladder budget and a fresh export-failure streak, so a hung portal
+# could pin the sync for hours (44 business days × up to 420s). The
+# walk now carries ONE shared monotonic budget and a cross-date
+# breaker: three consecutive unanswered attempts stop it (a holiday
+# answers once and skips — never trips; the next sync resumes free
+# through the have-gate). _fetch_catalog_dated cannot tell an
+# answered-empty date from a transport failure (the _BDI_ANSWERED_EMPTY
+# sentinel is internal to the ladder and escapes as None), so the
+# streak counts both — three silent BUSINESS days in a row is an
+# outage in practice.
+_BDI_BACKFILL_BUDGET_S = 600.0   # one wall-clock budget for the whole walk
+_BDI_BACKFILL_MAX_MISS = 3       # consecutive silent attempts → breaker
 
 
 def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
@@ -625,47 +646,99 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
             f"SELECT DISTINCT RptDt FROM {db_table}").fetchall()}
     except Exception:
         return 0          # unknown table shape — never a wedge
-    if len(have) >= target:
-        return 0          # the history is already there — the cheap exit
-    from data_sources.b3.api import instruments_bdi as bdi
-    _progress(f"[b3_sync] BDI backfill {bdi_name}: {len(have)}/{target} "
-              f"pregões na tabela — buscando o histórico")
     try:
         d = datetime.strptime(str(actual)[:10], "%Y-%m-%d")
     except ValueError:
         return 0
     deadline = d - timedelta(days=_BDI_BACKFILL_CAL_CAP)
+    # [1.0.0.21] THE WINDOW-SCOPED GATE (deepseek's P3): 21 OLD dates
+    # anywhere in the table never satisfy "the last 21 pregões" — only
+    # the dates inside the walk window count, for the cheap exit AND
+    # for the loop's own stop.
+    cutoff = deadline.strftime("%Y-%m-%d")
+
+    def _recent() -> int:
+        return sum(1 for x in have if x >= cutoff)
+
+    recent = _recent()
+    if recent >= target:
+        return 0          # the recent history is already there — cheap exit
+    from data_sources.b3.api import instruments_bdi as bdi
+    _progress(f"[b3_sync] BDI backfill {bdi_name}: {recent}/{target} "
+              f"pregões na janela — buscando o histórico")
     landed = 0
+    misses = 0
+    import time as _time
+    stop_at = _time.monotonic() + _BDI_BACKFILL_BUDGET_S
     try:
-        while d > deadline and len(have) < target:
+        while d > deadline and recent < target:
             d -= timedelta(days=1)
             if d.weekday() >= 5:
                 continue        # Sat/Sun — the B3 never publishes
             ds = d.strftime("%Y-%m-%d")
             if ds in have:
                 continue
+            # [1.0.0.21] THE SHARED BUDGET — checked before every
+            # attempt; the remaining dates resume on the next sync.
+            if _time.monotonic() >= stop_at:
+                _progress(f"[b3_sync] BDI backfill {bdi_name}: orçamento "
+                          f"de {int(_BDI_BACKFILL_BUDGET_S)}s esgotado — "
+                          f"{landed}/{target} pregões, retoma na próxima "
+                          f"sync")
+                break
             try:
                 got = bdi._fetch_catalog_dated(bdi_name, ds, 1)
             except Exception:
-                continue
+                got = None
             if got is None:
+                # [1.0.0.21] THE CROSS-DATE BREAKER: the ladder's own
+                # two-failure streak resets per call (max_back=1), so
+                # the walk counts the silent business days itself.
+                misses += 1
+                if misses >= _BDI_BACKFILL_MAX_MISS:
+                    _progress(f"[b3_sync] BDI backfill {bdi_name}: portal "
+                              f"sem resposta em {misses} pregões seguidos — "
+                              f"parando (retoma na próxima sync)")
+                    break
                 continue        # holiday / not published — next date
+            misses = 0
             a2, columns, rows = got
+            native_rptdt = any((c or "").upper() == "RPTDT" for c in columns)
+            if native_rptdt and rows:
+                # [1.0.0.21] THE ANSWERED-DATE GUARD: a native-RptDt
+                # answer only lands the rows of the date asked.
+                keep = [r for r in rows
+                        if str(r[0] if not isinstance(r, dict) else
+                               r.get("RptDt", ""))[:10] == str(a2)[:10]]
+                if len(keep) != len(rows):
+                    _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} — "
+                              f"{len(rows) - len(keep)} linhas com RptDt de "
+                              f"outra data descartadas")
+                    rows = keep
             columns, rows = _bdi_inject_rptdt(table, columns, rows, a2)
             if not rows:
                 continue
-            _upsert_table(conn, table, columns, rows, a2)
+            # [1.0.0.21] THE HONEST COUNT (claude 2's P2): only a
+            # successful landing counts; the first failure stops the
+            # walk for this table (the date stays out of have).
+            res = _upsert_table(conn, table, columns, rows, a2)
+            if not (isinstance(res, dict) and res.get("status") == "ok"):
+                _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} falhou "
+                          f"na gravação "
+                          f"{(res or {}).get('error', (res or {}).get('status')) if isinstance(res, dict) else res} "
+                          f"— parando o histórico (retoma na próxima sync)")
+                break
             have.add(a2)
+            recent = _recent()
             landed += 1
             _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} → "
-                      f"{len(rows):,} rows ({len(have)}/{target} "
-                      f"pregões)")
+                      f"{len(rows):,} rows ({recent}/{target} pregões)")
     except Exception as e:      # pragma: no cover — the safety net
         _progress(f"[b3_sync] BDI backfill {bdi_name}: parou "
                   f"({type(e).__name__}: {e}) — o próximo sync segue")
     if landed:
         _progress(f"[b3_sync] BDI backfill {bdi_name}: {landed} pregões "
-                  f"preenchidos ({len(have)}/{target})")
+                  f"preenchidos ({recent}/{target})")
     return landed
 
 

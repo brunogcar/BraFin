@@ -1260,6 +1260,11 @@ var PageGrids = (function() {
                                // commit/cancel only answers its OWN gesture.
   var _views = {};            // key → {cards: [{id,label,html?}], page}
   var _pageKeys = [];         // views seen (registration order)
+  // [1.0.0.21] THE PAGE IDENTITY THE CATALOG RESET RIDES (see init): the
+  // page tag the LAST init() saw — null before the first boot, so the
+  // first init always resets (a fresh process starts from an empty
+  // catalog exactly as before).
+  var _lastPageTag = null;
   var _mo = null;
   var _saveT = null;
   // [v2.2.0.9] G4 — saves SERIALIZE on a chain behind a generation
@@ -2483,8 +2488,25 @@ var PageGrids = (function() {
     // re-evaluates the module — the edge is unreachable — but the boot
     // reset now owns BOTH lists: a future swap-style navigation can
     // never inherit another company's manager catalog).
-    _pageKeys = [];
-    _views = {};
+    // [1.0.0.21] THE RESET IS PAGE-SCOPED NOW (five reviews on the
+    // 1.0.0.20 commit, P2): init() runs on the DIRECT load AND inside
+    // the htmx:afterSettle boot handler (80-settings-boot.js), and the
+    // 1.0.0.20 wipe ran UNCONDITIONALLY before the `_mo` early return —
+    // so every settle after the first emptied BOTH registration
+    // collections and returned without rebuilding them (the observer
+    // already existed): after an ordinary HTMX subtab/panel transition
+    // the manager lost every company view the page had registered (the
+    // 🧩 list went empty until the panes re-built). The page identity
+    // is computed ONCE per init and the catalog resets ONLY when it
+    // CHANGED since the last init (a real navigation); the SAME page's
+    // view catalog survives every settle. The observer creation stays
+    // exactly where it was — once.
+    var tag = pageTag();
+    if (tag !== _lastPageTag) {
+      _lastPageTag = tag;
+      _pageKeys = [];
+      _views = {};
+    }
     if (_mo) return;
     if (typeof MutationObserver !== 'undefined') {
       _mo = new MutationObserver(function(muts) {
