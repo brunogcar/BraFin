@@ -1,4 +1,76 @@
-"""core/version.py — [1.0.0.18] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.19] THE ONE VERSION STAMP.
+
+[1.0.0.19] THE CHART VOCABULARY + THE GRIDS + THE BDI MARKET-SIZE
+ROUND (the user's list, the four LLM reviews of 1.0.0.18 answered,
+and the BDI picks): (1) **THE CHART VOCABULARY** — the Contratos ×
+Ratio twins rename their ratio line to "Razão (ações ÷ contratos)"
+and their bars to "Contratos (qtd)" (the dia/OI pair), the termo
+tables' "OI (contratos)" columns become "Contratos (qtd)", and the
+Ações × Cotação × PM charts on both pages render Ações (qtd) as
+SEMI-TRANSPARENT BARS behind the price lines (the lines own the lower
+orders — the 1.0.0.13 draw-order contract); (2) **THE OPÇÕES PAGE
+RETIRES THE JARGON** — the ticker suffix leaves every title
+("Interesse Aberto por Strike — PETR" → "Contratos em Aberto por
+Strike"), the legends read plain "Calls"/"Puts", and OI vocabulary
+becomes contratos everywhere (KPIs "Contratos em aberto", columns
+"Contratos (qtd)", prose "contratos em aberto" — the cadeia and the
+posições surfaces follow); (3) **THE COMPANY GRIDS** — every company
+page's widgets default 1 col × 1 row (saved layouts untouched — ♻️
+owns the path), the 🧩 Gerenciar Grid lists EVERY view's cards (the
+eager catalog registration — the intermittent missing cards die), the
+drag's own-claim fix makes LEFT moves work, and the manager's card
+rows ride ONE line (the dead .pg-manage-body CSS block comes alive);
+the transactional reset lands its two open edges (the parked saves
+ride the restore + the ownership generations fence concurrent
+resets' refreshes); (4) **THE MENU + THE THEME SELECTOR** — the
+global a:hover underline leak dies on the drawer/tab links and the
+ACTIVE tab's hover reads a bit darker on every theme (color-mix over
+the brand), while 🎨 Tema opens with the Claro/Escuro pair + a
+disabled -------- separator line before the rest; (5) **THE HIDE OF
+THE EMPTY TABS** — a company with no options/empréstimos data hides
+the tab, and each empty Extra subtab hides its own button (the
+deep-link URLs stay truthful — the panes render their honest empty
+states); (6) **THE BDI MARKET-SIZE TRIO** — SharesInvesVolum lands as
+the Mercado page's Investidores family (the market-wide volume by
+investor type — a dado NO other fonte had) and DerivativesMtM +
+DailyAverageDerivatives2 land as the "Tamanho do mercado" context on
+the Termo and Opções pages (the régua that says gota or oceano),
+with the Ticker page's 🌙 After Hours pane gaining the per-paper
+reading (the after-market the cotahist never separated — and the
+live proof caught BOTH after-hours readers SELECTing the legacy
+15-column route's LastPric/OscnPctg on the 8-column table the BDI
+rescue writes today: the SCHEMA SNIFF now reads the shape the db
+carries and maps the row accordingly — the BDI half rides the
+average price + qty + volume, None for the columns its table never
+had; the company subtab's own read rides the same sniff) — 32 → 35
+fontes; (7) **THE ROADMAP PICKS** — the Bank/FII/BDR valuation
+policies (a bank's page stops showing EV/EBITDA as a category error;
+a FII answers its own question set; a BDR never runs BR DFP
+formulas), the instrument-family registry (every real SctyCtgyNm
+family's home surface + fence + reader in ONE place — 20 entries
+over the 22 live values, TERM registered, RENDA FIXA and FX/forward
+as the named gaps), the simulator's SHORT-COVERING breakdown (a
+covering buy reads as the close it is — "fechou X de Y · abriu W")
+and the DATE-AWARE prices (the provenance badge ao vivo · último
+fechamento · informado beside every sim price input); (8) **THE
+1.0.0.18 REVIEWS ANSWERED** — the payback years ride the walk's own
+NET SURVIVING-lot 12m pace (partial sells and the JCP withholding
+stop inflating the estimate ~10×), a failed financials build
+INVALIDATES its staged row (the poller surfaces the _error instead
+of spinning on building:true — and _swr_serve never serves a
+building row as final stale), the sim panel's stale note replays
+when the section opens (with the scope-checked clear), the
+prefilter's verified-fresh skips seed the healthy canary, the
+http-empty alive-branch resets every streak, the fluxo poison row
+carries the TABLE's own count, the DDM snapshot dir keys by the
+RESOLVED root, ?mark_visit=true parses as a bool, and the
+deepseek-unverified purge order/staged-door claims are
+verified-disclosed.
+
+Tests: 1506 passed / 6 skipped on a fresh clone (1512 with the
+synced DBs). ruff: all checks passed. Statics: JS ?v=206 /
+app.css ?v=196.
+
 
 [1.0.0.18] THE USER'S-PICKS ROUND + THE 1.0.0.17 REVIEWS ANSWERED
 (the user's own "lets do" list — six roadmap items, all shipped and
@@ -242,4 +314,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.18"
+__version__ = "1.0.0.19"

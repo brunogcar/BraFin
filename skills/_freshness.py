@@ -260,7 +260,21 @@ def get_freshness() -> dict[str, str]:
                             ("lending_trades",
                              "b3-api-lending-trades"),
                             ("lending_renewals",
-                             "b3-api-lending-renewals")):
+                             "b3-api-lending-renewals"),
+                            # [1.0.0.19] THE BDI MARKET-SIZE EXPANSION
+                            # — SharesInvesVolum (its own
+                            # investor_volume.db) + DerivativesMtM and
+                            # DailyAverageDerivatives2 (both riding
+                            # derivatives_summary.db — the SAME
+                            # (database, table_name) key the lending
+                            # pair needed: the file's newest row must
+                            # never answer for the sibling table).
+                            ("investor_volume",
+                             "b3-api-investor-volume"),
+                            ("derivatives_mtm",
+                             "b3-api-derivatives-mtm"),
+                            ("derivatives_daily_average",
+                             "b3-api-derivatives-daily-average")):
             try:
                 result[_key] = _check_db_freshness(
                     _b3_api_db(_tbl), table_name=_tbl)
@@ -274,7 +288,11 @@ def get_freshness() -> dict[str, str]:
                      "b3-api-lending",
                      "b3-api-lending-balance",
                      "b3-api-lending-trades",
-                     "b3-api-lending-renewals"):
+                     "b3-api-lending-renewals",
+                     # [1.0.0.19] the BDI market-size trio
+                     "b3-api-investor-volume",
+                     "b3-api-derivatives-mtm",
+                     "b3-api-derivatives-daily-average"):
             result.setdefault(_key, "")
 
     # b3-index — the IBOV/SMLL constituents db (the Painel's Top 10

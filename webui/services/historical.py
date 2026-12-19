@@ -36,6 +36,21 @@ favorable — P/L, P/VPA, EV/EBITDA, leverage, beta, COE) or 'high'
 growth). Valuation metrics keep the Barata/Cara language; the rest read
 Abaixo/Na/Acima da faixa with the color encoding favorability.
 
+[1.0.0.19] THE VALUATION 5A BANK FENCE — the issuer-policy round's
+historical follow-up: the six Valuation surfaces (webui/services/
+valuation.py) fenced the corporate EV/EBITDA · EV/EBIT · EV · net-debt
+family via webui/services/issuer_policy.py, but the Histórico tab's
+Valuation 5A section still drew a bank's EV/EBITDA history series. Now
+valuation() asks the registry what the ticker's class reads BEFORE
+slicing the roster (one lookup, memoized, never raises): a bank's
+EV/EBITDA 5A chart + Tendência row are a category error and drop with
+the honest note riding FIRST as its own section ("não se aplica a
+bancos" — the six surfaces' own note style), while P/L and P/VPA stay
+— they are legitimate bank reads. FII/BDR/corporate: the fence is
+empty, today's payload byte-for-byte + the issuer_policy provenance
+field (the fail-open default — an unknown issuer never loses the
+series it reads today).
+
 Performance — the static dashboard mode re-fetched everything per run
 (~400s pre-optimization). Here ONE build inside a single
 engine_cache_scope collects summary + quartiles + monthly-downsampled
@@ -874,25 +889,120 @@ class HistoricalService:
         [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
         [WebUI v2.0.4] Namespace bumped (historical_valuation_v1 → _v2):
         the Tendência table's Atual column gained its ladder chips.
+        [1.0.0.19] Bumped again (_v3 → _v4): the issuer-classification
+        policy gate — the Valuation 5A bank fence. A pre-bump cached
+        bank row would keep serving the EV/EBITDA chart + Tendência row
+        the fence drops (and a corporate row lacks the issuer_policy
+        provenance field the gate adds).
         """
         return self._cached_payload(
-            "historical_valuation_v3", ticker,
+            "historical_valuation_v4", ticker,
             lambda: self._build_valuation(ticker))
 
+    # ── [1.0.0.19] THE ISSUER-POLICY GATE (the Valuation 5A fence) ──
+    # The issuer-policy round (webui/services/issuer_policy.py) fenced
+    # the corporate EV/EBITDA · EV/EBIT · EV · net-debt family on the SIX
+    # Valuation surfaces (valuation.py's gate); this is the HISTÓRICO
+    # follow-up — the Valuation 5A section still showed a bank's
+    # EV/EBITDA history row/series. Same gate, same contract: ONE
+    # registry lookup (memoized, never raises), the fence reads the
+    # registry's OWN vocabulary (fenced_labels — never a re-listed key
+    # set here), bank → the fenced labels drop from BOTH the chart
+    # roster and the Tendência table with the honest note riding FIRST;
+    # FII/BDR/corporate → the fence is empty, today's payload
+    # byte-for-byte + the issuer_policy provenance field (fail-open —
+    # an unknown issuer never loses the series it reads today).
+
+    @staticmethod
+    def _issuer_policy(tk: str) -> dict[str, Any]:
+        """The policy read — NEVER raises (valuation.py's own belt under
+        the registry's corporate floor, for an import-time failure)."""
+        try:
+            from webui.services.issuer_policy import issuer_policy_for
+            return issuer_policy_for(tk)
+        except Exception:
+            return {"class": "corporate", "label": "Empresa",
+                    "source": "fail-open:unknown",
+                    "question_set": [], "fenced": [], "note": ""}
+
+    def _fence_note_section(self, data: dict[str, Any],
+                            pol: dict[str, Any],
+                            fence: frozenset[str]) -> dict[str, Any]:
+        """The honest one-line note AS a section — the six surfaces' own
+        note style (valuation.py's _policy_note_section), the Histórico
+        cut: the readings that STAY ride first with their current value
+        from the same build (P/L · P/VPA — the legitimate bank reads),
+        then the fenced 5A series reads "— Não aplicável" with the
+        registry's own why. Renders with the generic table renderer,
+        zero client work."""
+        rows: list[list[Any]] = []
+        for name in _VALUATION_CHARTS:
+            label = _METRICS_BY_NAME[name][1]
+            if label in fence:
+                continue
+            unit = _METRICS_BY_NAME[name][2]
+            cur, _spec = self._current_of(name, data.get(name) or {})
+            rows.append([
+                {"text": f"{label} — 5A",
+                 "tooltip": "Leitura legítima para a classe do emissor "
+                            "— a série histórica fica."},
+                self._fmt(cur, "pct" if unit == "pct" else "num"),
+                "Leitura legítima de banco — a série fica",
+            ])
+        for name in _VALUATION_CHARTS:
+            label = _METRICS_BY_NAME[name][1]
+            if label not in fence:
+                continue
+            why = next((f.get("why", "") for f in pol.get("fenced") or []
+                        if f.get("label") == label),
+                       "não se aplica à classe do emissor")
+            rows.append([
+                {"text": f"{label} — 5A", "tooltip": why},
+                "— Não aplicável", why,
+            ])
+        return {
+            "type": "table",
+            "title": f"Política de avaliação — {pol.get('label', '')}",
+            "description": pol.get("note") or "",
+            "columns": ["Leitura", "Valor", "Fonte / Por quê"],
+            "rows": rows,
+        }
+
     def _build_valuation(self, ticker: str) -> dict[str, Any]:
-        """The valuation build (charts + trend table)."""
+        """The valuation build (charts + trend table).
+
+        [1.0.0.19] THE BANK FENCE — a bank's valuation history reads
+        P/L · P/VPA; the EV/EBITDA series is a category error (the bank
+        balance sheet does not separate operational debt) and drops
+        from the chart roster AND the Tendência table, the honest note
+        riding FIRST. FII/BDR/corporate: the fence is empty, nothing
+        moves — today's sections byte-for-byte + the policy provenance.
+        """
         tk = ticker.upper()
         try:
             data = self._build(tk)
         except Exception as e:
             return {"ticker": tk, "_error": str(e)}
-        sections = self._charts(data, _VALUATION_CHARTS)
+        # [1.0.0.19] THE POLICY GATE — one lookup (never raises); the
+        # roster keeps only the metrics whose PT-BR label survives the
+        # registry's fence (EV/EBITDA drops for a bank — the chart AND
+        # the Tendência row below read the SAME roster).
+        pol = self._issuer_policy(tk)
+        from webui.services.issuer_policy import fenced_labels as _fl
+        fence = _fl(pol)
+        roster = ([n for n in _VALUATION_CHARTS
+                   if _METRICS_BY_NAME[n][1] not in fence]
+                  if fence else _VALUATION_CHARTS)
+        sections = self._charts(data, roster)
         if not sections:
             return {"ticker": tk, "_error":
                     "sem séries históricas de valuation "
                     f"para {tk} (sincronize COTAHIST + DFP/ITR/FRE)"}
-        sections.append(self._trend_section(data, _VALUATION_CHARTS))
-        return {"ticker": tk, "status": "ok", "sections": sections}
+        sections.append(self._trend_section(data, roster))
+        if fence:
+            sections.insert(0, self._fence_note_section(data, pol, fence))
+        return {"ticker": tk, "status": "ok", "sections": sections,
+                "issuer_policy": pol}
 
     # ── subtab 3: Rentabilidade e Crescimento ───────────────────────────
 

@@ -53,23 +53,34 @@ def test_css_and_asset_versions():
     40-sim-widgets.js, the macro side-by-side mobile tabs in
     20-company-charts.js, the Posições' Custo Coberto column in
     70-carteira-page.js — and app.css's own tab rules + the three new
-    themes' color-scheme rows)."""
-    assert "00-bootstrap.js?v=205" in _BASE
-    assert "app.css?v=195" in _BASE
+    themes' color-scheme rows).
+    [1.0.0.19] the JS family v=205 → v=206 AND app.css v=195 → v=196
+    (the grid round + the sim twin: the company 1×1 default + the
+    manager's eager catalog + the drag's own claim + the one-line
+    rows + the transactional reset in 50-grid-system.js; the covering
+    legs + the provenance badges + the deferred stale note in
+    40-sim-widgets.js and 70-carteira-page.js; the After Hours
+    per-paper read + the Contratos (qtd) vocabulary in
+    30-ticker-tools.js; the select separator + the mercado day picker
+    in 20-company-charts.js — and app.css's own one-line manager rows
+    + the menu hover round)."""
+    assert "00-bootstrap.js?v=206" in _BASE
+    assert "app.css?v=196" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
-                 "50-grid-system", "80-settings-boot"):
-        assert f"{name}.js?v=205" in _BASE
+                 "50-grid-system", "80-settings-boot",
+                 "20-company-charts", "00-bootstrap"):
+        assert f"{name}.js?v=206" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=195" in base
-    assert "00-bootstrap.js?v=205" in base
+    assert "app.css?v=196" in base
+    assert "00-bootstrap.js?v=206" in base
     # the stale versions never ride a live tag
-    assert "app.css?v=194\"" not in base
-    assert "00-bootstrap.js?v=202\"" not in base
-    assert "00-bootstrap.js?v=203\"" not in base
+    assert "app.css?v=195\"" not in base
+    assert "00-bootstrap.js?v=204\"" not in base
+    assert "00-bootstrap.js?v=205\"" not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
@@ -79,9 +90,13 @@ def test_the_changed_module_is_explicitly_pinned():
     its own named pin (this round: 70-carteira-page.js — the LIVE-FIRST
     Evolução + the flipped granularity bar; the whole family rides the
     same bump, the changed one is what the regression must catch
-    first)."""
-    assert "70-carteira-page.js?v=205" in _BASE
-    assert "70-carteira-page.js?v=203\"" not in _BASE
+    first). [1.0.0.19] the changed set is the grid/sim/ticker one —
+    50-grid-system.js carries the round's headline (the manager's
+    eager catalog + the 1×1 default + the drag's own claim)."""
+    assert "50-grid-system.js?v=206" in _BASE
+    assert "50-grid-system.js?v=205\"" not in _BASE
+    assert "70-carteira-page.js?v=206" in _BASE
+    assert "70-carteira-page.js?v=205\"" not in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

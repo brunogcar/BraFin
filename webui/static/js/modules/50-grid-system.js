@@ -1282,9 +1282,35 @@ var PageGrids = (function() {
   // REFUSED until the reset's own refresh GET lands (the openai
   // review: a mutation between the reset's PUT and its GET wrote the
   // OLD `_layouts` snapshot back, resurrecting the reset layouts).
-  var _resetting = false;
+  // [1.0.0.19] F — THE OWNERSHIP GENERATION (openai P1, the half-shipped
+  // G4): `_resetting` was a BOOLEAN, so two CONCURRENT resets shared it
+  // — reset-A's refresh landing cleared the window while reset-B's PUT
+  // was still in flight (B's fence died early: mutations wrote into a
+  // half-reset store), and reset-A's catch restored A's snapshot over
+  // B's live window. The state is a GENERATION COUNTER now (0 = idle):
+  // every reset takes `++_resetGen` as its own token, ONLY the reset
+  // whose token is still the live counter may publish (its refresh GET
+  // carries the token — a reset-A refresh can never publish into a
+  // reset-B window) or recover (A's failure restore no-ops when B owns
+  // the state), and the window closes only when the OWNING reset's
+  // refresh GET lands (or its failure path runs).
+  var _resetGen = 0;
 
   var ROW_H = 38, GAP = 16;   // the pitch (re-read per grid from computed style)
+  // [1.0.0.19] A — THE COMPANY PAGES' 1×1 DEFAULT (the user's ask:
+  // "all the widgets in the company pages should have size 1 col x 1
+  // row by default"): every NEVER-SAVED card enters a page grid at
+  // EXACTLY 1 col × 1 row — 'small' IS 1 column in spanFor's own
+  // vocabulary and height 1 IS the one 92px row in tracksFor's. A
+  // SAVED layout keeps its saved sizes verbatim (entriesFor reads
+  // them back untouched — the L·3 contract the v2.2.0.12 round set:
+  // the default is for NEW layouts; the carteira/ticker RICH cards'
+  // caller-passed defaults ride this same door untouched) and the
+  // per-view ♻️ Restaurar padrão owns the one-step path that walks a
+  // view back to this 1×1 default. The constants pin the contract at
+  // the ONE door every default walks through (kpis · entriesFor · the
+  // manager's re-add), so a future edit can't drift it silently.
+  var DEF_W = 'small', DEF_H = 1;
 
   function slug(s) {
     return String(s || '').toLowerCase().normalize('NFD')
@@ -1311,7 +1337,24 @@ var PageGrids = (function() {
   // The generic packer (0-based rows/cols; the RENDER boundary adds the
   // +1 CSS lines need): pass 1 honors saved row/col when free; pass 2
   // flows the rest first-fit row-major.
-  function pack(entries, cols) {
+  // [1.0.0.19] C — THE GESTURE'S OWN CLAIM (the user's report: "moving
+  // cards on the grid on company pages isnt smooth as on painel, i can
+  // move to the right but not to the left"): pass 1 used to resolve
+  // collisions in FLAT (registration) order, and the flat order is the
+  // reading order the first pack built — so a card dragged LEFT onto an
+  // EARLIER-registered card lost the cell (the earlier card was placed
+  // first, the dragged card's target read "not free" and pass 2 flew it
+  // back to the first free footprint — usually its own origin: the
+  // move simply didn't happen), while a drag RIGHT onto a
+  // LATER-registered card won. The Painel never had the asymmetry
+  // because painelPlaceAt is evict-and-place (the dragged card ALWAYS
+  // lands at the pointer; the covered widgets flow). The packer now
+  // takes an optional `firstId` — the live gesture's own card claims
+  // its cell FIRST in pass 1 (the resized card rides the same claim,
+  // the painel resize's own contract) and the covered cards flow
+  // around it. Pass 2 keeps the original flat order (the flow is
+  // reading-order, never gesture-order).
+  function pack(entries, cols, firstId) {
     var occ = {};
     function _free(r, c, span, rs) {
       if (c + span > cols) return false;
@@ -1322,7 +1365,18 @@ var PageGrids = (function() {
     }
     var out = [];
     entries.forEach(function(e) { e._placed = false; });
-    entries.forEach(function(e) {
+    var order = entries;
+    if (firstId != null) {
+      var head = null;
+      for (var hi = 0; hi < entries.length; hi++) {
+        if (entries[hi] && entries[hi].id === firstId) { head = entries[hi]; break; }
+      }
+      if (head) {
+        order = [head];
+        entries.forEach(function(e) { if (e !== head) order.push(e); });
+      }
+    }
+    order.forEach(function(e) {
       if (e.row == null || e.col == null || e.row < 0 || e.col < 0) return;
       var span = spanFor(e, cols), rs = tracksFor(e);
       if (!_free(e.row, e.col, span, rs)) return;
@@ -1361,9 +1415,9 @@ var PageGrids = (function() {
   // The commit now writes the packer's OWN placement back into every
   // entry: what the screen shows is what persists, and pass-1 keeps
   // every card where it visually sits.
-  function packInto(entries, cols) {
+  function packInto(entries, cols, firstId) {
     var visible = entries.filter(function(e) { return !e.hidden; });
-    var placed = pack(visible, cols);
+    var placed = pack(visible, cols, firstId || null);
     var by = {};
     placed.forEach(function(p) { by[p.id] = p; });
     entries.forEach(function(e) {
@@ -1384,7 +1438,7 @@ var PageGrids = (function() {
     // [v2.2.0.10] G4 — during an authoritative reset the PENDING map
     // answers (mutations park there while the reset PUT is in flight),
     // never the transient empty `_layouts`.
-    var saved = (((_resetting ? _pending : (_layouts || _pending))[key]) || []);
+    var saved = (((_resetGen ? _pending : (_layouts || _pending))[key]) || []);
     var alive = {};
     cards.forEach(function(c) { alive[c.id] = true; });
     var out = saved.filter(function(e) { return alive[e.id]; });
@@ -1392,8 +1446,8 @@ var PageGrids = (function() {
     out.forEach(function(e) { seen[e.id] = true; });
     cards.forEach(function(c) {
       if (!seen[c.id]) out.push({ id: c.id,
-                                  width: c.defWidth || 'small',
-                                  height: c.defHeight || 1 });
+                                  width: c.defWidth || DEF_W,
+                                  height: c.defHeight || DEF_H });
     });
     return out;
   }
@@ -1465,8 +1519,8 @@ var PageGrids = (function() {
       used[id] = true;
       reg.push({ id: id, label: c.label || (c.id || ''),
                  html: c.html || null,
-                 defWidth: c.width || 'small',
-                 defHeight: c.height || 1 });
+                 defWidth: c.width || DEF_W,
+                 defHeight: c.height || DEF_H });
     });
     if (_pageKeys.indexOf(key) < 0) _pageKeys.push(key);
     _views[key] = { cards: reg, page: pageTag() };
@@ -1510,7 +1564,10 @@ var PageGrids = (function() {
     grid.style.setProperty('--pg-cols', String(cols));
     var entries = entriesFor(key, cards);
     var visible = entries.filter(function(e) { return !e.hidden; });
-    var placed = pack(visible, cols);
+    // [1.0.0.19] C — the LIVE gesture's card claims its cell first
+    // (the preview must land where the drop will commit)
+    var placed = pack(visible, cols,
+      (_live && _live.key === key && _live.dragId) ? _live.dragId : null);
     var byPos = {};
     placed.forEach(function(p) { byPos[p.id] = p; });
     var hiddenIds = {};
@@ -1598,7 +1655,7 @@ var PageGrids = (function() {
     // authoritative again — never an infinite spin (a reset that
     // never settles leaves the parked edits un-saved exactly as
     // before, after `_resetRearms` gives up).
-    if (_resetting) {
+    if (_resetGen) {
       if (_resetRearms < 25) {   // ~10s at the 400ms cadence
         _resetRearms++;
         _saveT = setTimeout(saveNow, 400);
@@ -1698,8 +1755,8 @@ var PageGrids = (function() {
     if (grid.clientWidth) return colsOf(grid);
     return grid._pgCols || 6;
   }
-  function setEntries(key, entries, dirtyIds, whole, grid) {
-    if (_layouts == null || _resetting) {
+  function setEntries(key, entries, dirtyIds, whole, grid, firstId) {
+    if (_layouts == null || _resetGen) {
       _pending[key] = entries;
       if (whole || _dirty[key] === null) {
         _dirty[key] = null;
@@ -1719,7 +1776,10 @@ var PageGrids = (function() {
     // LIVE width at commit time — never the first querySelector match
     // (a hidden pane's 2-col fallback) and never a stale cached count.
     var g = _pgGridFor(key, grid);
-    if (g) packInto(entries, _pgColsFor(g));
+    // [1.0.0.19] C — the caller's own card claims its cell first in
+    // the writeback pack (the drop, the resize release and the
+    // manager's edit: the TOUCHED card wins, the covered ones flow).
+    if (g) packInto(entries, _pgColsFor(g), firstId || null);
     _layouts[key] = entries;
     scheduleSave();
   }
@@ -1806,8 +1866,17 @@ var PageGrids = (function() {
         if (en.id === _drag.id) me = en;
       });
       if (me) {
-        me.row = t.row; me.col = t.col;
-        _live = { key: _drag.key, entries: entries, gid: _drag.gid };
+        me.row = t.row;
+        // [1.0.0.19] C — the FOOTPRINT clamps to the live columns (a
+        // span-3 card pointed at the right edge reads flush right,
+        // never a pass-2 reflow to some far-off first-free cell — the
+        // painel's painelPlaceAt contract, mirrored; the company grids'
+        // narrower column counts made the unclamped edge bite there).
+        var _dcols = _drag.grid._pgCols || 6;
+        var _dspan = spanFor(me, _dcols);
+        me.col = Math.max(0, Math.min(t.col, _dcols - _dspan));
+        _live = { key: _drag.key, entries: entries, gid: _drag.gid,
+                  dragId: _drag.id };
         applyGrid(_drag.grid);
       }
     });
@@ -1828,7 +1897,7 @@ var PageGrids = (function() {
         ? _live.entries : null;
       _live = null;
       if (entries) {
-        setEntries(d.key, entries, [d.id], false, d.grid);
+        setEntries(d.key, entries, [d.id], false, d.grid, d.id);
         applyGrid(d.grid);
         refreshManager();
       }
@@ -1928,7 +1997,8 @@ var PageGrids = (function() {
       var h = Math.max(1, Math.min(10, Math.round(((_rs.h + dh) * 2)) / 2));
       _rs.entry.width = span >= cols ? 'full' : String(span);
       _rs.entry.height = h;
-      _live = { key: _rs.key, entries: _rs.entries, gid: _rs.gid };
+      _live = { key: _rs.key, entries: _rs.entries, gid: _rs.gid,
+                dragId: _rs.entry.id };
       applyGrid(grid);
     });
     function _rsEnd(cancel, pid) {
@@ -1946,7 +2016,7 @@ var PageGrids = (function() {
         // [v2.2.1.16] openai 3 — the resize's OWN grid drives the
         // writeback (never a hidden twin pane's column count).
         setEntries(_rs.key, _rs.entries, [_rs.entry.id], false,
-                  _rs.grid);
+                  _rs.grid, _rs.entry.id);
         refreshManager();
       }
       _live = null;
@@ -1984,23 +2054,28 @@ var PageGrids = (function() {
   }
 
   function visibleViews() {
-    // [v2.2.0.10] THE CATALOG IS PAGE-SCOPED, not pane-visibility-scoped
-    // (deepseek #9 — "the manager can only manage the active family's
-    // grid"): a view whose grid EXISTS in the DOM — even inside a
-    // hidden pane (the ticker page's four family panes, the carteira's
-    // view panes) — belongs to the current page and must be manageable
-    // without first navigating to it. The old offsetParent test listed
-    // only the visible pane, so the ETF cards could not be rearranged
-    // from the Ações tab. A registered view with NO grid node (its
-    // pane never rendered here) stays off the list.
+    // [1.0.0.19] B — THE CATALOG IS THE REGISTRATION (eager), never
+    // the DOM (the user's report: "company > 🧩 Gerenciar Grid doesnt
+    // display some of cards in company pages, sometimes it does,
+    // sometimes it doesnt"). A view registers the moment its pane's
+    // HTML is BUILT (kpis() — the card catalog, label + id, exists
+    // BEFORE the grid mounts), but the company page's TAB swaps
+    // replace #tab-content whole, so the previous tab's .pg-grid nodes
+    // LEAVE the document while their views stay registered — the old
+    // DOM-presence gate made the manager list only the panes of the
+    // CURRENT tab that had already opened, and cards appeared and
+    // vanished with every tab switch. Every view REGISTERED for the
+    // current page answers now, mounted or not — the carteira's lazy
+    // 🪙 Proventos / 🥧 Alocação panes get the same eager listing
+    // (the roadmap's "the account-level grids manager rides the
+    // ACTIVE view only" closes here). A pane that has never opened
+    // still isn't listed: its cards are payload-bound and register
+    // when the pane builds.
     var page = pageTag();
     var out = [];
     _pageKeys.forEach(function(key) {
       var v = _views[key] || {};
       if (v.page !== page) return;
-      var grids = document.querySelectorAll(
-        '.pg-grid[data-pg-key="' + key + '"]');
-      if (!grids.length) return;
       out.push(key);
     });
     return out;
@@ -2047,17 +2122,30 @@ var PageGrids = (function() {
   }
 
   function managerHtml() {
+    // [1.0.0.19] D — THE MANAGER'S BODY WRAPS ITSELF IN .pg-manage-body:
+    // the compact row rules in app.css target that class and it never
+    // rode the DOM before (the manager renders straight into
+    // #sp-grids-body), so every one of them was dead and the rows fell
+    // to .settings-select's width:100% — the col/row controls stacked
+    // on TWO lines (the user's report: "when it does display the
+    // options in 2 lines like in tab val overview, tab val red flags").
+    // The wrapper revives the CSS and gives every view's rows the SAME
+    // compact one-line layout (company pages + painel — one builder).
     var keys = visibleViews();
     if (_loadFailed) {
-      return '<div class="error">Falha ao carregar os layouts salvos — ' +
-        'tentar de novo antes de editar evita sobrescrever.</div>' +
+      return '<div class="pg-manage-body"><div class="error">Falha ao ' +
+        'carregar os layouts salvos — tentar de novo antes de editar ' +
+        'evita sobrescrever.</div>' +
         '<button type="button" class="settings-btn sp-retry-btn" ' +
-        'data-pg-retry>Tentar novamente</button>';
+        'data-pg-retry>Tentar novamente</button></div>';
     }
     if (!keys.length) {
-      return '<div class="cart-empty"><h3>🧩 Gerenciar Grid</h3>' +
-        '<p>Nenhum KPI visível nesta página ainda — os grids chegam ' +
-        'junto com os KPIs que as páginas exibirem.</p></div>';
+      return '<div class="pg-manage-body"><div class="cart-empty">' +
+        '<h3>🧩 Gerenciar Grid</h3>' +
+        '<p>Nenhuma visão registrada nesta página ainda — cada painel ' +
+        'entra no gerenciador junto com os KPIs que ele exibe (abrir ' +
+        'a aba/visão basta; ficar montado não é mais preciso).</p>' +
+        '</div></div>';
     }
     var h = '';
     keys.forEach(function(key) {
@@ -2071,15 +2159,19 @@ var PageGrids = (function() {
       cards.forEach(function(c) {
         var e = inL[c.id];
         var visible = !!e && !e.hidden;   // U2 — the checkbox reads hidden
-        var w = widthValOf(e ? e.width : 'small');
-        var hh = e ? (parseFloat(e.height) || 1) : 1;
-        h += '<li><label class="hm-row">' +
+        var w = widthValOf(e ? e.width : DEF_W);
+        var hh = e ? (parseFloat(e.height) || DEF_H) : DEF_H;
+        var label = c.label || c.id;
+        // [1.0.0.19] D — ONE compact line per card: the label ellipsizes
+        // (.hm-row-label) and the col + row selects ALWAYS sit on the
+        // same line to its right (.hm-row-ctl, never width:100%).
+        h += '<li><label class="hm-row" title="' + esc(label) + '">' +
           '<input type="checkbox" data-pgm-vis="' + esc(key) + '|' +
           esc(c.id) + '"' + (visible ? ' checked' : '') + '> ' +
-          esc(c.label || c.id) + '</label>' +
+          '<span class="hm-row-label">' + esc(label) + '</span></label>' +
           '<span class="hm-row-ctl">' +
           '<select class="settings-select" data-pgm-size="' + esc(key) +
-          '|' + esc(c.id) + '">';
+          '|' + esc(c.id) + '" title="Colunas" aria-label="Colunas">';
         var W_OPTS = [['1', 'S · 1 col'], ['2', 'M · 2 cols'],
                       ['3', 'L · 3 cols'], ['4', '4 cols'],
                       ['5', '5 cols'], ['6', '6 cols'],
@@ -2091,7 +2183,7 @@ var PageGrids = (function() {
         });
         h += '</select>' +
           '<select class="settings-select" data-pgm-h="' + esc(key) + '|' +
-          esc(c.id) + '">';
+          esc(c.id) + '" title="Linhas" aria-label="Linhas">';
         // [1.0.0.4] the ten-line widget — the settings page's own
         // height select tops at 10 too (the ⚙️ modal's twin loop in
         // 80-settings-boot answers the same range).
@@ -2106,7 +2198,7 @@ var PageGrids = (function() {
         '<button type="button" class="settings-btn" data-pgm-reset="' +
         esc(key) + '">♻️ Restaurar padrão</button></section>';
     });
-    return h;
+    return '<div class="pg-manage-body">' + h + '</div>';
   }
 
   function managerBind() {
@@ -2127,7 +2219,8 @@ var PageGrids = (function() {
       entries.forEach(function(en) { if (en.id === id) hit = en; });
       if (vis) {
         if (t.checked && !hit) {
-          entries.push({ id: id, width: 'small', height: 1 });
+          // [1.0.0.19] A — the re-added card rides the same 1×1 door
+          entries.push({ id: id, width: DEF_W, height: DEF_H });
         } else if (hit) {
           hit.hidden = !t.checked;
         }
@@ -2141,7 +2234,8 @@ var PageGrids = (function() {
       // next sweep repaints (this write changes entries, not views)
       // [v2.2.1.16] openai 3 — the manager's edit resolves the view's
       // LIVE grid (the first VISIBLE pane — never the first DOM match).
-      setEntries(key, entries, [id], false, null);
+      // [1.0.0.19] C — the EDITED card claims its cell first too.
+      setEntries(key, entries, [id], false, null, id);
       invalidate(key);
       if (vis) { host.innerHTML = managerHtml(); _mgrKeys = null; }
     });
@@ -2171,13 +2265,61 @@ var PageGrids = (function() {
     });
   }
 
-  function loadSettings(cb) {
+  // [1.0.0.19] E — THE ONE PENDING MERGE (the G2 per-card contract,
+  // extracted from loadSettings' own body so the FAILED reset's
+  // transactional restore rides the SAME door): the parked mutations
+  // (`_pending`, keyed by their `_dirty` sets — null = whole-view
+  // replace) fold into a base map and the merged map returns. The
+  // callers own clearing `_pending`/`_dirty` once the merge consumed
+  // them — the reset's failure path rides the identical semantics the
+  // settings load owns, never a second, drifting merge.
+  function _mergePendingInto(base) {
+    var out = {};
+    for (var bk in base) {
+      if (Object.prototype.hasOwnProperty.call(base, bk)) out[bk] = base[bk];
+    }
+    Object.keys(_pending).forEach(function(k) {
+      var dirty = _dirty[k];
+      if (!dirty) {
+        out[k] = _pending[k];
+        return;
+      }
+      var saved = out[k] || [];
+      var reg = {};
+      var cards = ((_views[k] || {}).cards) || [];
+      if (cards.length) {
+        cards.forEach(function(c) { reg[c.id] = true; });
+      }
+      var by = {};
+      saved.forEach(function(e) { by[e.id] = e; });
+      _pending[k].forEach(function(e) {
+        if (dirty[e.id] && (!cards.length || reg[e.id])) by[e.id] = e;
+      });
+      var savedIds = {};
+      saved.forEach(function(e) { savedIds[e.id] = true; });
+      out[k] = saved.map(function(e) { return by[e.id] || e; })
+        .concat(_pending[k].filter(function(e) {
+          return dirty[e.id] && !savedIds[e.id]
+            && (!cards.length || reg[e.id]);
+        }));
+    });
+    return out;
+  }
+
+  function loadSettings(cb, resetToken) {
     // [v2.2.0.10] G4 — THE LOAD FENCE: every load captures its own
     // generation; a stale GET (one that started before a reset bumped
     // the generation) renders NOTHING — the old take let a pre-reset
     // GET that resolved late publish its pre-reset `_layouts` over
     // the reset's fresh state (the openai review's "old settings GET
     // completes after the reset GET" race).
+    // [1.0.0.19] F — THE TOKEN FENCE: a reset's refresh GET carries
+    // the reset's OWN generation, and it may publish only while that
+    // reset still owns the window — a reset-A refresh that resolves
+    // inside reset-B's window renders NOTHING (A's token went stale
+    // the moment B bumped the counter). A PLAIN load (no token)
+    // never publishes over a live reset either: the reset's own
+    // refresh owns the store until the window closes.
     var myGen = ++_loadGen;
     fetch('/api/webui/settings')
       .then(function(r) {
@@ -2186,6 +2328,7 @@ var PageGrids = (function() {
       })
       .then(function(j) {
         if (myGen !== _loadGen) return;   // a newer load (or a reset) owns the state
+        if (_resetGen !== 0 && resetToken !== _resetGen) return;
         _layouts = loadedMap(j);
         // U3/[v2.2.0.8] U2 — the pre-load mutations merge PER-CARD into
         // the loaded view: the pending entry list was built off the
@@ -2193,46 +2336,24 @@ var PageGrids = (function() {
         // and the old whole-view assignment _layouts[k] = _pending[k]
         // threw the user's saved arrangement away when a hide/resize
         // happened before the GET landed.
-        // [v2.2.0.9] G2 — the merge now keys on the DIRTY SET: the
-        // pending edit wins only for the cards the caller TOUCHED;
-        // every other card keeps its saved placement (the old merge
-        // took every pending entry — and the pending list carried
-        // EVERY card, so one pre-load edit flattened the whole saved
-        // view back to defaults). A NULL dirty record (the manager's
-        // ♻️ per-view reset) replaces the whole view — the reset case.
-        // [v2.2.0.10] G2 — NO ORPHANS (the openai review): a dirty
-        // card that vanished from the current registration (a
-        // conditional card whose data stopped shipping) must not be
-        // persisted as a zombie entry — it would sit invisible until
-        // its id someday returns. The dirty append now intersects
+        // [v2.2.0.9] G2 — the merge now keys on the DIRTY SET (the
+        // one pending merge — _mergePendingInto above): the pending
+        // edit wins only for the cards the caller TOUCHED; every
+        // other card keeps its saved placement. A NULL dirty record
+        // (the manager's ♻️ per-view reset) replaces the whole view.
+        // [v2.2.0.10] G2 — NO ORPHANS: the dirty append intersects
         // with the view's REGISTERED card ids (unknown views keep
         // every pending entry — their registration hasn't happened
         // yet, and dropping would lose the edit).
-        Object.keys(_pending).forEach(function(k) {
-          var dirty = _dirty[k];
-          if (!dirty) {
-            _layouts[k] = _pending[k];
-            return;
-          }
-          var saved = _layouts[k] || [];
-          var reg = {};
-          var cards = ((_views[k] || {}).cards) || [];
-          if (cards.length) {
-            cards.forEach(function(c) { reg[c.id] = true; });
-          }
-          var by = {};
-          saved.forEach(function(e) { by[e.id] = e; });
-          _pending[k].forEach(function(e) {
-            if (dirty[e.id] && (!cards.length || reg[e.id])) by[e.id] = e;
-          });
-          var savedIds = {};
-          saved.forEach(function(e) { savedIds[e.id] = true; });
-          _layouts[k] = saved.map(function(e) { return by[e.id] || e; })
-            .concat(_pending[k].filter(function(e) {
-              return dirty[e.id] && !savedIds[e.id]
-                && (!cards.length || reg[e.id]);
-            }));
-        });
+        var _mergedKeys = Object.keys(_pending);
+        _layouts = _mergePendingInto(_layouts);
+        _pending = {};
+        _dirty = {};
+        _loadFailed = false;
+        // the OWNING reset's refresh closes the window (a plain load
+        // never reaches this line while a reset is live — the token
+        // fence above returned first)
+        if (resetToken != null && resetToken === _resetGen) _resetGen = 0;
         // [v2.2.1.16] openai 4 — THE PRE-LOAD MUTATIONS RIDE THE
         // WRITEBACK TOO: a drop/resize/hide committed while the settings
         // GET was still in flight parked in _pending (setEntries' early
@@ -2244,11 +2365,6 @@ var PageGrids = (function() {
         // the key — applyGrid below has just refreshed its columns) and
         // the whole merged state saves: the pre-load edit is the
         // persisted truth on its own, never a passenger.
-        var _mergedKeys = Object.keys(_pending);
-        _pending = {};
-        _dirty = {};
-        _loadFailed = false;
-        _resetting = false;   // the load that lands clears the reset state (the reset's own refresh GET arrives here)
         Array.prototype.forEach.call(
           document.querySelectorAll('.pg-grid'), function(g) {
             applyGrid(g);
@@ -2264,10 +2380,14 @@ var PageGrids = (function() {
       })
       .catch(function() {
         if (myGen !== _loadGen) return;   // a newer load owns the state
+        // [1.0.0.19] F — only the OWNING reset's refresh may close its
+        // window on the failure path too (a plain load failing while a
+        // reset is in flight leaves the window open — the reset's own
+        // refresh owns the store; its retry re-reads).
+        if (resetToken != null && resetToken === _resetGen) _resetGen = 0;
         // the layouts are UNKNOWN (not empty) — mutations keep queuing,
         // nothing saves, the manager offers the retry
         _loadFailed = true;
-        _resetting = false;
         if (cb) cb();
       });
   }
@@ -2382,9 +2502,9 @@ var PageGrids = (function() {
   // just wiped. The reset now (a) drops `_layouts` to a transient
   // empty state, (b) raises the load generation so in-flight GETs
   // from before the reset can never publish, and (c) parks the
-  // system in `_resetting` — mutations queue in _pending, saves are
-  // refused — until the reset's own refresh GET lands and owns the
-  // new state.
+  // system in the reset generation — mutations queue in _pending,
+  // saves are refused — until the reset's own refresh GET lands and
+  // owns the new state.
   function cancelPendingSave() {
     _saveGen++;
     _loadGen++;          // in-flight settings GETs are dead the moment the reset starts
@@ -2402,9 +2522,21 @@ var PageGrids = (function() {
   // in-flight save, so an older write can never complete after it
   // (the old handler fired its PUT in parallel and lost the race).
   // [v2.2.0.10] G4 — and the MEMORY is wiped too (see
-  // cancelPendingSave): `_resetting` refuses saves + queues mutations
-  // until the refresh GET repopulates `_layouts` from the server's
-  // now-authoritative (empty) store.
+  // cancelPendingSave): the reset generation refuses saves + queues
+  // mutations until the refresh GET repopulates `_layouts` from the
+  // server's now-authoritative (empty) store.
+  // [1.0.0.19] E+F — THE TRANSACTIONAL RESET (openai P1, G4's
+  // extension + the ownership generations): the failed reset's
+  // restore is a real ROLLBACK now — the pre-reset snapshot comes
+  // back WITH the parked saves folded in (the old catch restored
+  // `_layouts` but left `_pending`/`_dirty` parked and invisible:
+  // entriesFor prefers `_layouts`, so the parked edits never surfaced
+  // until some later load merged them); a reset whose settings GET
+  // had not completed (`_preReset` null) returns the store to
+  // UNKNOWN — `_layouts = null` + a recovery GET — instead of leaving
+  // the wiped `{}` masquerading as an authoritative snapshot; and the
+  // whole recovery is owned by the reset's GENERATION (a superseded
+  // reset's catch no-ops: the newer reset owns the store).
   function resetLayouts(done, fail) {
     // [v2.2.0.11] G4 — THE FAILURE SNAPSHOT (the openai review's P1:
     // a failed reset left `_layouts = {}` — the wipe had already run,
@@ -2422,7 +2554,10 @@ var PageGrids = (function() {
       }
     }
     cancelPendingSave();
-    _resetting = true;
+    // [1.0.0.19] F — THIS reset's own token: the latest click owns the
+    // window (a concurrent older reset's refresh/recovery is fenced
+    // out by the token comparisons in loadSettings and below).
+    var myReset = ++_resetGen;
     _layouts = {};       // the stale snapshot dies with the reset — no resurrection window
     Array.prototype.forEach.call(
       document.querySelectorAll('.pg-grid'), function(g) {
@@ -2436,20 +2571,48 @@ var PageGrids = (function() {
       }).then(function(r) { return r.ok ? r.json() : null; });
     }).then(function(ok) {
       if (!ok) throw new Error('save failed');
+      // [1.0.0.19] F — the refresh GET carries the token: it publishes
+      // only while THIS reset still owns the generation.
       loadSettings(function() {
         refreshManager();
         if (done) done();
-      });
+      }, myReset);
     }).catch(function() {
       // the PUT failed — the reset never became authoritative. The
       // pre-reset snapshot comes BACK (the empty-map hole the review
-      // named): the grids re-apply, the parked mutations (queued in
-      // _pending during the window) stay queued, and later edits
-      // save against the restored state instead of persisting a
-      // destructive empty layout.
-      _resetting = false;
+      // named) and the grids re-apply; later edits save against the
+      // restored state instead of persisting a destructive empty
+      // layout.
+      // [1.0.0.19] F — OWNERSHIP FIRST: a NEWER reset owns the window,
+      // and this failure is not authoritative — no restore (it would
+      // clobber the newer reset's live state), no fail message (the
+      // newer reset's own done/fail owns the talk).
+      if (myReset !== _resetGen) return;
+      _resetGen = 0;
+      // [1.0.0.19] E — THE PARKED SAVES RIDE THE RESTORE: the
+      // mutations parked in _pending during the window fold into the
+      // restored map through the ONE pending merge (per the dirty
+      // sets — the same semantics the settings load owns), so they
+      // surface in the restored grid immediately AND the flush save
+      // persists them on their own (the openai-4 contract: the parked
+      // edit is the persisted truth, never a passenger).
+      var _parked = Object.keys(_pending).length > 0;
       if (_preReset) {
-        _layouts = _preReset;
+        _layouts = _mergePendingInto(_preReset);
+        _pending = {};
+        _dirty = {};
+        if (_parked) scheduleSave();
+      } else {
+        // [1.0.0.19] E — THE COLD-LOAD CASE: the settings GET had not
+        // completed when the reset started, so there is NO snapshot to
+        // restore — the wiped `{}` must not masquerade as an
+        // authoritative map (a later save would persist a destructive
+        // partial reset). The store returns to UNKNOWN (`_layouts =
+        // null`): entriesFor falls back to _pending, mutations keep
+        // queuing, saves stay refused, and a recovery GET owns the
+        // merge when the server answers.
+        _layouts = null;
+        loadSettings(function() { refreshManager(); });
       }
       Array.prototype.forEach.call(
         document.querySelectorAll('.pg-grid'), function(g) {

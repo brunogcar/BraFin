@@ -791,16 +791,29 @@ function tkExtraSrcRender(data, body, rows) {
   // owns the SEGMENTO (the termo's own SgmtNm); the categoria/mercado
   // read the class symbol's own instruments row (PETR4T → PETR4).
   var isOpt = data.sub === 'options';
+  // [1.0.0.19] THE PAPER MODE — the 🌙 After Hours pane's own
+  // per-paper "depois do pregão" reading (?sub=after_hours:PETR4): the
+  // payload's "sub" stays the bare id (the dispatch gate never
+  // learns the suffix); "paper" names the papel whose recent sessions
+  // the pane renders instead of the market-wide table.
+  var paper = (data.paper || '').toUpperCase();
+  var isPaper = !isTermo && !isOpt && !isLend && !!paper;
+  // [1.0.0.19] THE VOCABULARY TWIN — the termo column reads "Contratos
+  // (qtd)" now (the old open-interest acronym header; the same
+  // OpnIntrst count, the same vocabulary the company Extra tables and
+  // this round's charts own) and the options pane drops the acronym
+  // too ("Contratos calls" · "Contratos puts" · "Contratos total" —
+  // the mercado round's own retirement of the jargon).
   var headCols = isTermo
     ? ['Termo', 'Empresa', 'Classe', 'Segmento', 'Categoria', 'Mercado',
-       'Pregão', 'OI (contratos)', 'Qtd (ações)', 'Valor (R$)',
+       'Pregão', 'Contratos (qtd)', 'Qtd (ações)', 'Valor (R$)',
        'Preço/ação']
     : (isOpt
       // [1.0.0.10] THE OPTIONS COLUMNS — one row per UNDERLYING: the
       // day's series count, the CALL/PUT open interest totals, the
       // P/C ratio and the covered share.
-      ? ['Ativo', 'Empresa', 'Séries', 'OI calls', 'OI puts',
-         'OI total', 'P/C', 'Cobertas']
+      ? ['Ativo', 'Empresa', 'Séries', 'Contratos calls',
+         'Contratos puts', 'Contratos total', 'P/C', 'Cobertas']
       : (isLend
         // [1.0.0.8 → 1.0.0.10] THE LENDING COLUMNS — the market-wide
         // pane's aggregate: one row per TICKER (the session's total
@@ -814,8 +827,102 @@ function tkExtraSrcRender(data, body, rows) {
   var headNum = isTermo ? [6, 7, 8, 9, 10]
     : (isOpt ? [2, 3, 4, 5, 6, 7]
     : (isLend ? [3, 4, 5] : [2, 3, 4, 5, 6, 7, 8, 9]));
+  // [1.0.0.19] THE PAPER DOOR — the after-hours pane's own "depois do
+  // pregão" lookup (only the 🌙 sub carries it): the input names the
+  // papel (ex.: PETR4) and the submit rides the ?sub=after_hours:PAPER
+  // deep link (initTickerExtra's delegated submit listener owns the
+  // pushState + the pane's own loader). The inline flex keeps the
+  // door self-contained (no new CSS — the pane re-renders wholesale).
+  var isAh = !isTermo && !isOpt && !isLend;
+  var paperForm = isAh
+    ? '<form id="tk-ah-paper-form" autocomplete="off" style="display:' +
+      'flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 14px">' +
+      '<label for="tk-ah-paper" style="font-weight:600">' +
+        'Depois do pregão — o papel:</label>' +
+      '<input type="text" id="tk-ah-paper" class="settings-input"' +
+        ' maxlength="12" placeholder="ex.: PETR4" value="' +
+        valEsc(paper) + '" aria-label="Ticker do papel"' +
+        ' style="width:150px;max-width:60vw">' +
+      '<button type="submit" class="cart-btn">🌙 ver</button>' +
+      (isPaper
+        ? '<a class="cart-btn" href="/webui/ticker/extra?sub=after_hours"' +
+          ' title="A tabela de TODO o mercado na última sessão' +
+          ' pós-pregão">← o mercado</a>'
+        : '') +
+      '</form>'
+    : '';
+  // [1.0.0.19] THE PAPER READING — one row per RECENT SESSION of the
+  // paper (the market table's own column family minus Ticker/Empresa —
+  // the paper owns the pane): Pregão · Último · Osc. · Mín · Máx ·
+  // Preço médio · Qtd · Vol. (R$), the Pregão cell carrying the ISO
+  // session on data-sort-value (dd/mm/yyyy never sorts as a string).
+  if (isPaper) {
+    if (!rows.length) {
+      body.innerHTML = paperForm +
+        '<div class="cart-empty"><h3>Nenhum negócio depois do pregão ' +
+        'para ' + valEsc(paper) + '</h3><p>' +
+        (data.db_missing
+          ? 'A fonte (after_hours.db — b3-api-after-hours) não foi ' +
+            'encontrada — sincronize a fonte correspondente na página ' +
+            '<a href="/webui/sync">Sincronização</a>.'
+          : 'Sem after-market para o papel — o after-market é um ' +
+            'leilão de baixa liquidez; a maioria dos papéis não ' +
+            'negocia. Sincronize a fonte b3-api-after-hours na página ' +
+            '<a href="/webui/sync">Sincronização</a> se faltar dados.') +
+        '</p></div>';
+      return;
+    }
+    var paperCols = ['Pregão', 'Último', 'Osc.', 'Mín', 'Máx',
+                     'Preço médio', 'Qtd', 'Vol. (R$)'];
+    var paperNum = [1, 2, 3, 4, 5, 6, 7];
+    var ph = '<div class="cart-sec-head"><h3>🌙 After Hours — ' +
+      '<a href="/webui/company/' + encodeURIComponent(paper) + '">' +
+      valEsc(paper) + '</a> · depois do pregão <span class="muted">(' +
+      rows.length + ' sessão' + (rows.length === 1 ? '' : 'ões') +
+      ' · pregão mais recente ' + valEsc(rows[0].d_br || '—') +
+      ')</span></h3></div>' +
+      '<div class="cart-table-wrap"><table class="val-table cart-table">' +
+      '<thead><tr>' + paperCols.map(function(c, i) {
+        return '<th class="' + (paperNum.indexOf(i) >= 0 ? 'th-num ' : '') +
+          'val-sortable">' + valEsc(c) +
+          '<span class="th-arrow"></span></th>';
+      }).join('') + '</tr></thead><tbody>' +
+      rows.map(function(r) {
+        var oc = r.osc_dir === 1 ? 'val-pos' :
+                 (r.osc_dir === -1 ? 'val-neg' : '');
+        return '<tr>' +
+          '<td class="val-val" data-sort-value="' + valEsc(r.d || '') +
+            '">' + valEsc(r.d_br || '—') + '</td>' +
+          '<td class="val-val"' + (r.last != null
+              ? ' data-sort-value="' + r.last + '"' : '') + '>' +
+            (r.last_pill ? homePricePill(r.last_pill, r.last_br)
+                         : '<span class="muted">—</span>') + '</td>' +
+          '<td class="val-val"' + (oc ? ' style="font-weight:600"' : '') +
+            (r.osc != null ? ' data-sort-value="' + r.osc + '"' : '') +
+            '>' + (oc ? '<span class="' + oc + '">' +
+              valEsc(r.osc_br) + '</span>'
+                      : '<span class="muted">—</span>') + '</td>' +
+          '<td class="val-val"' + (r.min != null
+              ? ' data-sort-value="' + r.min + '"' : '') + '>' +
+            valEsc(r.min_br || '—') + '</td>' +
+          '<td class="val-val"' + (r.max != null
+              ? ' data-sort-value="' + r.max + '"' : '') + '>' +
+            valEsc(r.max_br || '—') + '</td>' +
+          '<td class="val-val"' + (r.avg != null
+              ? ' data-sort-value="' + r.avg + '"' : '') + '>' +
+            valEsc(r.avg_br || '—') + '</td>' +
+          '<td class="val-val" data-sort-value="' + (r.qty || 0) + '">' +
+            valEsc(r.qty_br || '—') + '</td>' +
+          '<td class="val-val" data-sort-value="' + (r.vol || 0) + '">' +
+            valEsc(r.vol_br || '—') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<p class="fin-source-note">' + valEsc(data.src_note || '') +
+      ' · as últimas sessões pós-pregão sincronizadas do papel</p>';
+    body.innerHTML = paperForm + ph;
+    return;
+  }
   if (!rows.length) {
-    body.innerHTML = '<div class="cart-empty"><h3>Nenhum ' +
+    body.innerHTML = paperForm + '<div class="cart-empty"><h3>Nenhum ' +
       valEsc(_TK_EXTRA_NAMES[data.sub]) + '</h3><p>' +
       (data.db_missing
         ? 'A fonte (' +
@@ -836,7 +943,8 @@ function tkExtraSrcRender(data, body, rows) {
     companiesShown[r.name || r.ticker] = true;
   });
   var nCompanies = Object.keys(companiesShown).length;
-  var h = '<div class="cart-sec-head"><h3>' + valEsc(data.label || '') +
+  var h = paperForm +
+    '<div class="cart-sec-head"><h3>' + valEsc(data.label || '') +
     ' — ' + rows.length + ' registro' + (rows.length === 1 ? '' : 's') +
     ' · ' + nCompanies + ' empresa' + (nCompanies === 1 ? '' : 's') +
     (data.session_br
@@ -1046,15 +1154,15 @@ function tkExtraRender(data) {
       });
   }
   // [v2.2.1.4] THE SOURCE-DB SUBS — 🧮 Termo (derivatives.db) and 🌙
-  // After Hours (after_hours.db) carry their own column families (OI ·
-  // Qtd · Valor · Preço/ação; Último · Mín · Máx · Médio …) — never the
-  // catalog's Exercício/Vencimento/ISIN set. The dedicated renderer
-  // owns them (the same pill/ticker-link vocabulary the generic table
-  // rides) and its own empty state (a missing/empty source DB is not a
-  // "catálogo" miss). [1.0.0.8] 🤝 Empréstimos (lending.db — the BDI
-  // 'Empréstimos de ativos' chapter) joins the same gate.
-  // [1.0.0.10] 🎛️ Opções (derivatives.db aggregated per underlying)
-  // joins too.
+  // After Hours (after_hours.db) carry their own column families
+  // (Contratos · Qtd · Valor · Preço/ação; Último · Mín · Máx · Médio
+  // …) — never the catalog's Exercício/Vencimento/ISIN set. The
+  // dedicated renderer owns them (the same pill/ticker-link vocabulary
+  // the generic table rides) and its own empty state (a missing/empty
+  // source DB is not a "catálogo" miss). [1.0.0.8] 🤝 Empréstimos
+  // (lending.db — the BDI 'Empréstimos de ativos' chapter) joins the
+  // same gate. [1.0.0.10] 🎛️ Opções (derivatives.db aggregated per
+  // underlying) joins too.
   if (data.sub === 'termo' || data.sub === 'after_hours' ||
       data.sub === 'options' || data.sub === 'lending') {
     tkExtraSrcRender(data, body, rows);
@@ -1315,8 +1423,14 @@ function loadTickerExtra(sub) {
   var want = sub || body.getAttribute('data-sub') || 'stock_futures';
   body.setAttribute('data-sub', want);
   var gen = ++_tkExtraGen;
+  // [1.0.0.19] THE PAPER SUFFIX rides the loader untouched — the
+  // label reads the BASE sub (the pill's own vocabulary) and names
+  // the papel beside it when the deep link carries one.
+  var _bits = want.split(':');
+  var _lbl = _TK_EXTRA_LABELS[_bits[0]] || '';
+  if (_bits[1]) _lbl += ' — ' + _bits[1].toUpperCase();
   body.innerHTML = '<span class="loading">⏳ Carregando ' +
-    valEsc(_TK_EXTRA_LABELS[want] || '') + '…</span>';
+    valEsc(_lbl) + '…</span>';
   fetch('/api/webui/ticker/section/extra?sub=' + encodeURIComponent(want) +
         '&_t=' + Date.now())
     .then(function(r) { return r.json(); })
@@ -1369,13 +1483,46 @@ function initTickerExtra() {
         } catch (err) { /* noop */ }
         Array.prototype.forEach.call(
           nav.querySelectorAll('a[data-extra-sub]'), function(b) {
+            // [1.0.0.19] the BASE sub owns the pill's active state (a
+            // ?sub=after_hours:PETR4 deep link keeps the 🌙 pill lit).
             b.classList.toggle('active',
-              b.getAttribute('data-extra-sub') === sub);
+              (b.getAttribute('data-extra-sub') || '') ===
+              sub.split(':')[0]);
           });
         loadTickerExtra(sub);
       }
     });
   }
+  // [1.0.0.19] THE PAPER FORM'S DELEGATED SUBMIT — the body node
+  // SURVIVES every pane re-render (only its innerHTML swaps), so ONE
+  // listener on the body owns the door; the submit rides the
+  // ?sub=after_hours:PAPER deep link (pushState + the pane's own
+  // loader — the pill click's own pattern, the 🌙 pill staying lit).
+  body.addEventListener('submit', function(e) {
+    var f = e.target && e.target.closest
+      ? e.target.closest('#tk-ah-paper-form') : null;
+    if (!f) return;
+    e.preventDefault();
+    var inp = document.getElementById('tk-ah-paper');
+    var tk = ((inp && inp.value) || '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{4,12}$/.test(tk)) {
+      if (inp) { try { inp.focus(); } catch (err) { /* noop */ } }
+      return;
+    }
+    try {
+      history.pushState({ webuiNav: 'self' }, '',
+        '/webui/ticker/extra?sub=after_hours:' + encodeURIComponent(tk));
+    } catch (err) { /* noop */ }
+    var pnav = document.getElementById('ticker-extra-subs');
+    if (pnav) {
+      Array.prototype.forEach.call(
+        pnav.querySelectorAll('a[data-extra-sub]'), function(b) {
+          b.classList.toggle('active',
+            b.getAttribute('data-extra-sub') === 'after_hours');
+        });
+    }
+    loadTickerExtra('after_hours:' + tk);
+  });
   loadTickerExtra(body.getAttribute('data-sub') || 'stock_futures');
 }
 

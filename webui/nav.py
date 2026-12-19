@@ -354,6 +354,24 @@ MERCADO_FAMILIES: list[dict] = [
          {"id": "empresas", "slug": "por-empresa", "label": "Por Empresa"},
          {"id": "calendario", "slug": "calendario", "label": "Calendário"},
      ]},
+    # [1.0.0.19] THE BDI MARKET-SIZE FAMILY — the SharesInvesVolum
+    # surface, the user's BDI pick ("a participação por investidor no
+    # Mercado … o volume por tipo de investidor — um dado que NENHUMA
+    # fonte atual do repo tem"): 5 rows per pregão, one per tipo de
+    # investidor (Institucionais · Instituições Financeiras ·
+    # Investidor Estrangeiro · Investidores Individuais · Outros). The
+    # ninth family, closing the bar after the eight DDM-scrape ones —
+    # the BDI market-size newcomer (data_sources/b3/api, the fonte
+    # b3-api-investor-volume). The investor-type PAIR rides one pill
+    # earlier: Fluxo reads the same five types as the NET flow
+    # (compras − vendas); this family reads the portal's own per-day
+    # snapshot as the SHARE (a fatia de cada tipo no volume do
+    # pregão). Single-sub family — the DAY is the view (the
+    # "Pregões sincronizados" menu + ?date= pick the pregão).
+    {"id": "investidores", "slug": "investidores", "label": "Investidores",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+     ]},
 ]
 
 # [v2.2.0.9] Ticker page families (ticker.html) — a plain id list: the

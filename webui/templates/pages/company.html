@@ -127,9 +127,19 @@ slug segment). #}
        RECEIPTS, RIGHTS, WARRANT from SctyCtgyNm + Block Trading from
        the 'Equity Block Trading Lot' SgmtNm). The user's ask: "i want
        to add an Extra tab page, for non common situations have
-       subtabs" — five subtabs, each driven by the B3 instruments
-       catalog; the tab only renders when the company HAS any of them
-       (the capabilities probe — has_extra). #}
+       subtabs" — seven subtabs, each driven by its own data source
+       (the B3 instruments catalog + derivatives.db termo +
+       after_hours.db); the tab only renders when the company HAS data
+       in any of them (the capabilities probe — has_extra).
+       [1.0.0.19] THE EMPTY-TAB HIDES (the user's ask: "if a company
+       doesnt have entries on option or emprestimos, or each of the
+       individual subtabs on company > extra — hide that tab or
+       subtab") — has_extra now reads webui/services/company_tabs.py's
+       batched probe: the tab lights when ANY of its SEVEN subtabs
+       owns data (the lending probe no longer lights it — the 🤝
+       Empréstimos tab is lending's own door), and each subtab BUTTON
+       inside tab_extra.html gates on its own bucket (the deep links
+       stay live either way). #}
     {% if has_extra %}
     <a href="/webui/company/{{ ticker }}/extra"
        class="tab-btn{{ ' active' if active_tab == 'extra' else '' }}" role="tab" aria-selected="{{ 'true' if active_tab == 'extra' else 'false' }}"

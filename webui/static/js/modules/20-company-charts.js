@@ -5576,8 +5576,15 @@ function _settingsControlHtml(s, values) {
            (s.unit ? '<span class="set-unit">' + esc(s.unit) + '</span>' : '');
   }
   if (s.type === 'select') {
+    // [1.0.0.19] THE SEPARATOR ENTRY — an option may carry
+    // `disabled: true` (the ui.theme list's -------- line between
+    // the Claro/Escuro pair and the rest): the browser renders it
+    // grayed and unselectable — a visual divider that can never
+    // become a value (the pair above it owns the defaults).
     var opts = (s.options || []).map(function(o) {
-      return '<option value="' + esc(o.value) + '"' + (o.value === v ? ' selected' : '') + '>' +
+      return '<option value="' + esc(o.value) + '"' +
+             (o.value === v ? ' selected' : '') +
+             (o.disabled ? ' disabled' : '') + '>' +
              esc(o.label) + '</option>';
     }).join('');
     return '<select class="set-select" data-key="' + s.key + '">' + opts + '</select>';
@@ -6522,8 +6529,17 @@ function mercadoLoader(family) {
     if (!panel || panel._loaded || panel._loading) return;
     panel._loading = true;
     var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
+    // [1.0.0.19] the pane's own deep-link param: a panel carrying
+    // data-sec-date (the Investidores day picker — the "Pregões
+    // sincronizados" menu links /webui/mercado/investidores?date=…
+    // and the page route re-renders it onto the pane) forwards the
+    // pregão to the endpoint's ?date= (only the investidores:overview
+    // adapter reads it; every other family's pane carries no attr and
+    // the fetch stays exactly as before).
+    var secDate = panel.getAttribute('data-sec-date') || '';
     fetch('/api/webui/mercado/sections/' + family + ':' +
-          encodeURIComponent(sub) + '?_t=' + Date.now())
+          encodeURIComponent(sub) + '?_t=' + Date.now() +
+          (secDate ? '&date=' + encodeURIComponent(secDate) : ''))
       .then(function(r) { return r.json(); })
       .then(function(data) {
         panel._loading = false;

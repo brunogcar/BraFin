@@ -7,11 +7,14 @@ skills/b3/options/modes/dashboard.py). Same data layer (cotahist_derivatives
 organized around the questions an options investor asks, not around the
 six flat tabs of the static report:
 
-  overview   → "where does the options market stand?"  (KPIs + P/C chart)
+  overview   → "where does the options market stand?"  (KPIs + P/C chart
+                + [1.0.0.19] the market-size régua — the market-wide
+                derivatives daily averages, the scale the page's own
+                position reads read against)
   chain      → "what's quoted?"   (maturity pills + Calls|Puts side by side)
   activity   → "what's trading / being exercised?"
   iv         → "what does the market price?"  (smile + term structure)
-  positions  → "who's positioned where?"  (OI walls + coverage)
+  positions  → "who's positioned where?"  (contratos walls + coverage)
 
 Every method returns the v1.7 FLAT contract payload
 (``{"ticker", "status": "ok", "kpis"?, "sections", "maturities"?,
@@ -20,8 +23,9 @@ the contract validator ignores — the client (renderOptSubtab) reads them
 to draw the maturity pill bar and refetch with ``?maturity=YYYY-MM-DD``.
 
 Graceful degradation mirrors the skill's contract: a missing DB drops just
-the sections that need it (open_positions KPIs become "-", the OI columns
-show "-"); total failure (no cotahist_derivatives at all) returns the
+the sections that need it (open_positions KPIs become "-", the
+Contratos (qtd) columns show "-"); total failure (no cotahist_derivatives
+at all) returns the
 canonical ``_error`` payload telling the user which source to sync.
 """
 from __future__ import annotations
@@ -50,6 +54,19 @@ from data_sources.b3.api.query_engine import open_positions as _open_positions
 # workbook's daily row: one composite-medium snapshot per reporting date).
 from data_sources.b3.api.query_engine import (
     open_positions_history as _open_positions_history,
+)
+# [1.0.0.19] THE DERIVATIVES MARKET-SIZE CONTEXT (the user's BDI pick:
+# "o MtM diário das famílias de derivativos + as médias diárias dão o
+# 'tamanho do mercado' que falta ao lado dos seus reads de posição em
+# aberto — a régua que diz se o seu termo/opção é gota ou oceano") —
+# DerivativesMtM + DailyAverageDerivatives2, the derivatives_summary.db
+# chapter. The reader doors ride THIS module (the spin-off boundary's
+# one licensed home for query_engine); the 🧮 Termo payload in extra.py
+# borrows the two builders below through the cross-service import —
+# ONE home, no forked copies.
+from data_sources.b3.api.query_engine import (
+    derivatives_daily_average as _derivatives_daily_average,
+    derivatives_mtm as _derivatives_mtm,
 )
 from skills.b3.options.helpers import (
     format_brl,
@@ -206,6 +223,96 @@ def _err_section(title: str, message: str) -> dict[str, Any]:
     section with the message as description (the contract has no error
     section type; an empty-looking render hides problems, this doesn't)."""
     return table_section(title, ["—"], [["—"]], description=message)
+
+
+# ── [1.0.0.19] THE DERIVATIVES MARKET-SIZE CONTEXT — the shared ────────
+# "Tamanho do mercado" builders (the user's BDI pick: the daily MtM of
+# the derivatives curve + the daily averages give the market size
+# "que falta ao lado dos seus reads de posição em aberto"). Both ride
+# the 🧩 Opções overview AND the 🧮 Termo payload (extra.py borrows
+# them) — one home, no forked copies.
+
+def derivatives_market_size_section(
+        subject: str = "a sua posição") -> dict[str, Any]:
+    """[1.0.0.19] The "Tamanho do mercado" table — the market-WIDE
+    derivatives daily averages by period (DailyAverageDerivatives2,
+    derivatives_summary.db): one row per período (Dia · Mês · … · Ano
+    anterior), totals com/sem minis, R$ formatted, the portal's own
+    ColOrder — 9 rows by nature, no top-N machinery. ONE reader call
+    per build (the newest day's snapshot).
+
+    The description owns the honest disclosure: this is the WHOLE B3
+    derivatives market (never the page's own company book) — the
+    régua that says whether ``subject`` (the caller's own read — "o
+    termo da página" / "o book de opções da página") é gota ou oceano.
+    The honest empty state names the fontes when the chapter db has
+    not landed.
+    """
+    res = _safe(_derivatives_daily_average)
+    ok = res.get("status") == "ok" and bool(res.get("rows"))
+    rows: list[list[Any]] = []
+    if ok:
+        for r in res["rows"]:
+            # TckrSymb carries the PERIOD (the portal reuses the column
+            # name for it — the reader's own docstring owns the oddity)
+            rows.append([r.get("TckrSymb") or "-",
+                         _num2(r.get("TotalWithMinis")),
+                         _num2(r.get("TotalNoMinis"))])
+        note = ("Fonte derivatives_summary.db (B3 API — "
+                "DailyAverageDerivatives2, as médias diárias do mercado "
+                "de derivativos por período; DerivativesMtM, o "
+                "mark-to-market diário da curva), pregão de "
+                + _fmt_date(res.get("date")) + ".")
+    else:
+        status = res.get("status")
+        why = ("a fonte ainda não foi sincronizada"
+               if status == "not_synced" else
+               "nenhum pregão encontrado na fonte"
+               if status == "not_found" else
+               "a fonte respondeu um erro")
+        note = ("Tamanho do mercado indisponível (" + why + ") — "
+                "sincronize as fontes b3-api-derivatives-mtm e "
+                "b3-api-derivatives-daily-average (derivatives_summary"
+                ".db: o mark-to-market diário da curva de derivativos e "
+                "as médias diárias por período, com e sem minis).")
+    return table_section(
+        "Tamanho do mercado — Derivativos",
+        ["Período", "Total com minis (R$)", "Total sem minis (R$)"],
+        rows, sortable=True,
+        description=(
+            "As médias diárias do mercado de derivativos da B3 como um "
+            "todo (R$; com e sem minis), por período — o tamanho do "
+            "mercado que falta ao lado dos seus reads de posição em "
+            "aberto: a régua que diz se " + subject + " é gota ou "
+            "oceano."),
+        note=note)
+
+
+def derivatives_mtm_kpi() -> dict[str, Any]:
+    """[1.0.0.19] The MtM curve's one-line headline — Σ Valor de
+    mercado (MktVal) of the day's DerivativesMtM read (the SCS futures
+    family's own curve, 5 rows by nature), the honest "—" when the
+    chapter db has not landed. The 🧮 Termo payload's KPI row owns it:
+    the curve itself never gets a second table (the section pattern
+    stays compact — the daily-averages table carries the régua).
+    """
+    res = _safe(_derivatives_mtm)
+    rows = (res.get("rows") or []) if res.get("status") == "ok" else []
+    vals = [r["MktVal"] for r in rows if r.get("MktVal") is not None]
+    if vals:
+        return kpi(
+            "MtM da curva (R$)", _num2(sum(vals)),
+            "Σ Valor de mercado (MktVal) da curva de derivativos (a "
+            "família SCS; fonte DerivativesMtM, derivatives_summary.db) "
+            "no pregão de " + _fmt_date(res.get("date")) + " — o "
+            "mark-to-market diário do mercado de derivativos.")
+    return kpi(
+        "MtM da curva (R$)", "—",
+        "Mark-to-market da curva de derivativos indisponível — "
+        "sincronize a fonte b3-api-derivatives-mtm (derivatives_summary"
+        ".db: o MtM diário da curva — vencimento · prazo em dias "
+        "corridos · taxa · fator de desconto · valor de mercado por "
+        "série).")
 
 
 # ── [v2.2.0.1] THE SPREADSHEET HEATMAP RAMP ─────────────────────────────
@@ -513,9 +620,10 @@ class OptionsService:
     def overview(self, ticker: str) -> dict[str, Any]:
         """The empty-KPI-grid fix: the market's state on one screen.
 
-        6 KPI cards (Spot / Próx. Vencimento / OI Total / P/C hoje /
-        Call-Put OI / Cobertura) + the 90-pregões P/C chart (range bar) +
-        Últimas Observações paired with Resumo CALL vs PUT.
+        6 KPI cards (Spot / Próx. Vencimento / P/C Ratio (volume) /
+        Contratos em aberto / P/C Ratio (contratos) / Cobertura) + the
+        90-pregões P/C chart (range bar) + Últimas Observações paired
+        with Resumo CALL vs PUT.
         """
         tk = (ticker or "").upper()
         u = _underlying(tk)
@@ -536,7 +644,8 @@ class OptionsService:
         pc_ok = pc.get("status") == "ok" and pc.get("observations")
         obs = (pc.get("observations") or []) if pc_ok else []
 
-        # Open positions (derivatives.db) — OI KPIs + CALL vs PUT resumo.
+        # Open positions (derivatives.db) — the contracts KPIs + CALL vs
+        # PUT resumo.
         op = _safe(_open_positions, underlying=tk)
         op_ok = op.get("status") == "ok"
         summary = op.get("summary", {}) if op_ok else {}
@@ -582,18 +691,27 @@ class OptionsService:
                 format_value(obs[-1].get("ratio"), "ratio") if obs else "-",
                 "Volume de puts / volume de calls no último pregão. "
                 "> 1 = bearish (mais puts); < 1 = bullish (mais calls)."),
-            kpi("OI Total",
+            # [1.0.0.19] THE OI JARGON RETIRES (the user: "i dont get
+            # the OI stuff ... just calling the items on the legend
+            # Calls and puts. or like in the text that i guess can be
+            # replaced with contracts") — "OI Total" reads "Contratos
+            # em aberto" and "Put/Call OI" rides its volume sibling's
+            # own shape, "P/C Ratio (contratos)".
+            kpi("Contratos em aberto",
                 format_int(total_oi) if op_ok else "-",
-                "Interesse aberto somado (calls + puts), do derivatives.db "
+                "Soma dos contratos em aberto (calls + puts), do "
+                "derivatives.db "
                 f"(ref: {_fmt_date(op_ref)})."),
             # [v2.1.14] openai P1 — RENAMED: the value IS put/call
             # (put_oi / call_oi); the old "Call/Put OI" label read the
             # ratio backwards (a >1 read as call-heavy when it meant
-            # put-heavy).
-            kpi("Put/Call OI",
+            # put-heavy). [1.0.0.19] the OI acronym left the label with
+            # the jargon round (the ratio itself is untouched).
+            kpi("P/C Ratio (contratos)",
                 format_value(cp_oi, "ratio") if cp_oi is not None else "-",
-                "OI de puts / OI de calls. > 1 = mais posições em puts "
-                "(bearish); < 1 = mais em calls (bullish)."),
+                "Contratos em aberto de puts / de calls. > 1 = mais "
+                "posições em puts (bearish); < 1 = mais em calls "
+                "(bullish)."),
             kpi("Cobertura",
                 format_pct(cov_pct / 100.0) if cov_pct is not None else "-",
                 "Posições cobertas (com lastro em ação) / total de posições."),
@@ -601,8 +719,12 @@ class OptionsService:
 
         # ── P/C chart + últimas observações ───────────────────────────
         if obs:
+            # [1.0.0.19] THE TICKER SUFFIX RETIRES from every options
+            # title (the user: "remove for exemple — PETR sufix from
+            # all tables and charts") — the page's own context already
+            # names the underlying; the suffix carried no information.
             sections.append(chart_section(
-                f"Put/Call Ratio — {u}",
+                "Put/Call Ratio",
                 self._pc_chart(obs),
                 description=(
                     "Volume de calls (verde) + puts (vermelho) no eixo "
@@ -643,7 +765,7 @@ class OptionsService:
                         r[i] = (format_int(r[i])
                                 if isinstance(r[i], (int, float)) else "-")
             obs_sec = table_section(
-                f"Últimas Observações — {u}",
+                "Últimas Observações",
                 ["Data", "Vol. Calls (R$)", "Vol. Puts (R$)", "P/C Ratio"],
                 obs_rows,
                 description="Últimas 15 observações diárias (mais recente "
@@ -670,7 +792,7 @@ class OptionsService:
                 for ot in ("CALL", "PUT")
             ]
             sections.append(table_section(
-                f"Resumo CALL vs PUT — {u}",
+                "Resumo CALL vs PUT",
                 ["Tipo", "Coberta", "Travada", "Descoberta", "Total",
                  "Titulares", "Lançadores"],
                 resumo_rows,
@@ -684,27 +806,31 @@ class OptionsService:
             ))
         elif obs:
             sections.append(_err_section(
-                f"Posições em Aberto — {u}",
+                "Posições em Aberto",
                 "derivatives.db indisponível — sincronize a fonte "
-                "b3_derivatives para ver o resumo de posições (OIs, "
-                "cobertura, titulares/lançadores)."))
+                "b3_derivatives para ver o resumo de posições (contratos "
+                "em aberto, cobertura, titulares/lançadores)."))
 
-        # OI walls chart — the single most useful positions visual, cheap
-        # to add here and it belongs on the overview.
+        # The contratos walls chart — the single most useful positions
+        # visual, cheap to add here and it belongs on the overview.
+        # [1.0.0.19] the walls read gets BOTH asks: the "— PETR" suffix
+        # leaves the title and the OI jargon retires (one name per
+        # concept — the KPI's own "Contratos em Aberto por Strike";
+        # the legends say plain Calls / Puts, as the user asked).
         if by_strike:
             sections.append(chart_section(
-                f"Interesse Aberto por Strike — {u}",
+                "Contratos em Aberto por Strike",
                 {
                     "type": "bar",
                     "data": {
                         "labels": [format_brl(s.get("strike"))
                                    for s in by_strike],
                         "datasets": [
-                            {"label": "OI Calls", "data":
+                            {"label": "Calls", "data":
                              [s.get("call_oi", 0) for s in by_strike],
                              "backgroundColor": _COLOR_CALL,
                              "borderWidth": 0},
-                            {"label": "OI Puts", "data":
+                            {"label": "Puts", "data":
                              [s.get("put_oi", 0) for s in by_strike],
                              "backgroundColor": _COLOR_PUT,
                              "borderWidth": 0},
@@ -714,15 +840,26 @@ class OptionsService:
                         "x": {"ticks": {"maxTicksLimit": 25}},
                         "y": {"beginAtZero": True, "title": {
                             "display": True,
-                            "text": "Open Interest (contratos)"}},
+                            "text": "Contratos em aberto"}},
                     }},
                 },
                 description=(
-                    f"Open Interest por strike (ref: {_fmt_date(op_ref)}). Barras verdes "
-                    "= calls; vermelhas = puts. Concentrações de OI indicam "
-                    "'paredões' de suporte (puts) ou resistência (calls)."
+                    f"Contratos em aberto por strike (ref: {_fmt_date(op_ref)}). "
+                    "Barras verdes = calls; vermelhas = puts. Concentrações de "
+                    "contratos em aberto indicam 'paredões' de suporte "
+                    "(puts) ou resistência (calls)."
                 ),
             ))
+
+        # ── [1.0.0.19] the market-size context — the régua ────────────
+        # The derivatives market's OWN size rides LAST, after the page's
+        # position reads it sizes (the user's BDI pick: "a régua que diz
+        # se o seu termo/opção é gota ou oceano" — the market-wide daily
+        # averages give the Contratos em aberto wall above its true
+        # scale). ONE reader call per build; the honest empty state
+        # names the fontes inside the builder.
+        sections.append(derivatives_market_size_section(
+            "o book de opções da página"))
 
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}
@@ -761,7 +898,8 @@ class OptionsService:
         refdate = res.get("refdate", "-")
         mat_str = res.get("maturity", active or "-")
 
-        # OI enrichment (graceful — derivatives.db is optional here).
+        # Position enrichment (graceful — derivatives.db is optional
+        # here; it fills the Contratos (qtd)/Coberta/Descoberta cells).
         pos_map: dict[str, dict] = {}
         op = _safe(_open_positions, underlying=tk)
         if op.get("status") == "ok":
@@ -820,10 +958,13 @@ class OptionsService:
                 rows.append(row)
             return rows
 
+        # [1.0.0.19] THE OI JARGON RETIRES — the quantity column reads
+        # "Contratos (qtd)" (the same vocabulary the quantity columns
+        # wear across the page set), not the exchange acronym.
         columns = (["Cart."] if held_syms else []) + [
             "Papel", "Exercício", "Vencimento", "Último",
             "Volume financeiro (R$)",
-            "Bid", "Ask", "OI", "Coberta", "Descoberta"]
+            "Bid", "Ask", "Contratos (qtd)", "Coberta", "Descoberta"]
         sections: list[dict[str, Any]] = []
 
         for label, key in (("Calls", "CALL"), ("Puts", "PUT")):
@@ -878,12 +1019,14 @@ class OptionsService:
                          names=("vermelho claro 1", "amarelo",
                                 "verde claro 1"),
                          fmt=format_brl)
+            # [1.0.0.19] the "— PETR" suffix retires from the side
+            # tables' titles too (the ask's own example surface).
             sec = table_section(
-                f"{label} — {u} ({self._fmt_mat(mat_str)})",
+                f"{label} ({self._fmt_mat(mat_str)})",
                 columns, rows,
                 description=(
                     f"{total} {label.lower()} para o vencimento {_fmt_date(mat_str)} "
-                    f"(ref: {_fmt_date(refdate)}). Colunas OI/Coberta/Descoberta vêm "
+                    f"(ref: {_fmt_date(refdate)}). Colunas Contratos (qtd)/Coberta/Descoberta vêm "
                     "do derivatives.db (B3 API CSV bulk download) quando "
                     "disponível. Volume financeiro em R$ (COTAHIST) com o "
                     "heatmap claro da planilha: vermelho claro 1 = menor "
@@ -938,8 +1081,9 @@ class OptionsService:
             strikes = vbs["strikes"]
             v_ref, v_mat = vbs.get("refdate", "-"), vbs.get("maturity", "-")
             labels = [format_brl(s.get("strike")) for s in strikes]
+            # [1.0.0.19] the ticker suffix retires here too.
             sections.append(chart_section(
-                f"Volume por Strike — {u} ({self._fmt_mat(v_mat)})",
+                f"Volume por Strike ({self._fmt_mat(v_mat)})",
                 {
                     "type": "bar",
                     "data": {
@@ -993,7 +1137,7 @@ class OptionsService:
             any_ok = True
             ex_obs = ex["observations"]
             sections.append(chart_section(
-                f"Exercícios de Opções — {u}",
+                "Exercícios de Opções",
                 {
                     "type": "bar",
                     "data": {
@@ -1110,7 +1254,9 @@ class OptionsService:
         smile_labels = ([format_brl(o.get("strike_parsed")) for o in calls]
                         or [format_brl(o.get("strike_parsed")) for o in puts])
         smile = chart_section(
-            f"IV Smile — {u} ({self._fmt_mat(mat_str)})",
+            # [1.0.0.19] the ticker suffix retires (the maturity stays
+            # — it is the pane's own selector, not the underlying).
+            f"IV Smile ({self._fmt_mat(mat_str)})",
             {
                 "type": "line",
                 "data": {
@@ -1178,7 +1324,7 @@ class OptionsService:
                     format_pct(iv) if iv is not None else "-",
                 ])
             _iv_sec = table_section(
-                f"Volatilidade Implícita — {_lbl} — {u} "
+                f"Volatilidade Implícita — {_lbl} "
                 f"({self._fmt_mat(mat_str)})",
                 iv_columns, _side_rows,
                 description=_iv_desc,
@@ -1238,7 +1384,7 @@ class OptionsService:
                     heat_rows.append(row)
                 from webui.adapters.contract import heatmap_section
                 sections.append(heatmap_section(
-                    f"Estrutura a Termo de IV — {u}",
+                    "Estrutura a Termo de IV",
                     ["Strike"] + [self._fmt_mat(m) for m in heat_mats],
                     heat_rows,
                     description=(
@@ -1258,8 +1404,9 @@ class OptionsService:
     # ── 5/5: Posições ─────────────────────────────────────────────────────
 
     def positions(self, ticker: str) -> dict[str, Any]:
-        """Who's positioned where — OI walls + coverage + the per-option
-        breakdown (CALL and PUT tables split, top 50 by OI each)."""
+        """Who's positioned where — the open-contracts walls + coverage
+        + the per-option breakdown (CALL and PUT tables split, top 50 by
+        open contracts each)."""
         tk = (ticker or "").upper()
         u = _underlying(tk)
 
@@ -1288,9 +1435,13 @@ class OptionsService:
         unc_pct = (unc / ttl * 100.0) if ttl > 0 else None
 
         kpis = [
-            kpi("OI Total", format_int(total_oi),
-                f"Interesse aberto somado (calls + puts) em {_fmt_date(refdate)}."),
-            kpi("Put/Call OI", format_value(cp_oi, "ratio")
+            # [1.0.0.19] the OI jargon retires here too — the same two
+            # labels the overview wears (one name per concept across
+            # the whole subtab family).
+            kpi("Contratos em aberto", format_int(total_oi),
+                f"Soma dos contratos em aberto (calls + puts) em "
+                f"{_fmt_date(refdate)}."),
+            kpi("P/C Ratio (contratos)", format_value(cp_oi, "ratio")
                 if cp_oi is not None else "-",
                 "> 1 = mais posições em puts (bearish); < 1 = mais em "
                 "calls (bullish)."),
@@ -1312,20 +1463,23 @@ class OptionsService:
 
         sections: list[dict[str, Any]] = []
 
-        # OI walls chart.
+        # The contratos walls chart.
         if by_strike:
+            # [1.0.0.19] the same two asks as the overview's walls
+            # read: no "— PETR" suffix, no OI jargon (the title wears
+            # the KPI's own concept name; the legends say Calls/Puts).
             sections.append(chart_section(
-                f"Interesse Aberto por Strike — {u}",
+                "Contratos em Aberto por Strike",
                 {
                     "type": "bar",
                     "data": {
                         "labels": [format_brl(s.get("strike"))
                                    for s in by_strike],
                         "datasets": [
-                            {"label": "OI Calls", "data":
+                            {"label": "Calls", "data":
                              [s.get("call_oi", 0) for s in by_strike],
                              "backgroundColor": _COLOR_CALL, "borderWidth": 0},
-                            {"label": "OI Puts", "data":
+                            {"label": "Puts", "data":
                              [s.get("put_oi", 0) for s in by_strike],
                              "backgroundColor": _COLOR_PUT, "borderWidth": 0},
                         ],
@@ -1334,14 +1488,15 @@ class OptionsService:
                         "x": {"ticks": {"maxTicksLimit": 25}},
                         "y": {"beginAtZero": True, "title": {
                             "display": True,
-                            "text": "Open Interest (contratos)"}},
+                            "text": "Contratos em aberto"}},
                     }},
                 },
                 description=(
-                    f"Open Interest por strike (ref: {_fmt_date(refdate)}). "
-                    "Concentrações de OI indicam 'paredões' de suporte "
-                    "(puts) ou resistência (calls) — níveis onde muitos "
-                    "traders têm posições abertas e podem defender o preço."
+                    f"Contratos em aberto por strike (ref: {_fmt_date(refdate)}). "
+                    "Concentrações de contratos em aberto indicam 'paredões' "
+                    "de suporte (puts) ou resistência (calls) — níveis onde "
+                    "muitos traders têm posições abertas e podem defender o "
+                    "preço."
                     # [v2.1.15] mistral F3 — the class disclosure reaches
                     # this surface too (it lived only on overview/chain).
                     + _class_note(res, u)
@@ -1360,7 +1515,7 @@ class OptionsService:
             for ot in ("CALL", "PUT")
         ]
         sections.append(table_section(
-            f"Resumo CALL vs PUT — {u}",
+            "Resumo CALL vs PUT",
             ["Tipo", "Coberta", "Travada", "Descoberta", "Total",
              "Titulares", "Lançadores"],
             resumo_rows,
@@ -1372,10 +1527,14 @@ class OptionsService:
             ),
         ))
 
-        # Per-option breakdown — CALL and PUT split, top-N by OI each.
+        # Per-option breakdown — CALL and PUT split, top-N by open
+        # contracts each.
+        # [1.0.0.19] "OI"/"Var OI" retire: the quantity column reads
+        # "Contratos (qtd)" (the one name the cadeia's own column
+        # wears) and its daily variation "Var. contratos".
         detail_columns = ["Ticker", "Tipo", "Strike", "Vencimento", "Dias",
-                          "OI", "Var OI", "Coberta", "Descoberta",
-                          "Titulares", "Lançadores"]
+                          "Contratos (qtd)", "Var. contratos", "Coberta",
+                          "Descoberta", "Titulares", "Lançadores"]
 
         def _detail_rows(rows: list[dict]) -> list[list]:
             out = []
@@ -1415,7 +1574,8 @@ class OptionsService:
                             else 0)[:_POS_CAP]
             capped.sort(key=lambda d: float(d.get("strike") or 0)
                         if isinstance(d.get("strike"), (int, float)) else 0)
-            note = (f"Mostrando {len(capped)} de {total} — top por OI. "
+            note = (f"Mostrando {len(capped)} de {total} — top por "
+                    "contratos em aberto. "
                     "Clique nos cabeçalhos para reordenar."
                     if total > _POS_CAP else "")
             drows = _detail_rows(capped)
@@ -1434,18 +1594,21 @@ class OptionsService:
             # [v2.2.0.3] THE OI HEATMAP (the user's ask — the LIGHT
             # ramp: min → light red 1 #F4CCCC, p50 → yellow #FFD966,
             # máx → light green 1 #D9EAD3).
-            _heat_column(drows, [d.get("oi") for d in capped], 5, "OI",
+            _heat_column(drows, [d.get("oi") for d in capped], 5,
+                         "Contratos (qtd)",
                          ramp=(_HEAT_L_MIN, _HEAT_L_MED, _HEAT_L_MAX),
                          names=("vermelho claro 1", "amarelo",
                                 "verde claro 1"))
+            # [1.0.0.19] the suffix leaves this table's title too.
             sec = table_section(
-                f"Posições — {label} — {u}",
+                f"Posições — {label}",
                 detail_columns, drows,
                 description=(
                     f"{total} {label.lower()}s com posição aberta (ref: "
                     f"{_fmt_date(refdate)}). Join com instruments.db quando disponível "
-                    "(strike + vencimento + estilo preenchidos). Var OI = "
-                    "variação diária do interesse aberto. OI leva o heatmap "
+                    "(strike + vencimento + estilo preenchidos). Var. "
+                    "contratos = variação diária dos contratos em aberto. "
+                    "A coluna Contratos (qtd) leva o heatmap "
                     "claro (vermelho claro 1 = menor, amarelo = mediana, "
                     "verde claro 1 = maior); Dias segue a escala do "
                     "dias.png (vermelho = vencendo, amarelo = meio, "
@@ -1600,7 +1763,7 @@ class OptionsService:
             kpi("Strike médio Calls",
                 format_brl(last["call_pmc"]) if last["call_pmc"] else "-",
                 "COMPOSTO das calls: Σ(strike × posições) / Σ(posições) — "
-                "cada série pesada pelo seu interesse aberto (ref: "
+                "cada série pesada pelos seus contratos em aberto (ref: "
                 + _fmt_date(last["date"]) + ")."),
             kpi("Strike médio Puts",
                 format_brl(last["put_pmc"]) if last["put_pmc"] else "-",
@@ -1689,7 +1852,7 @@ class OptionsService:
         #    statistics alive; the chart reads clean.
         labels = [r["date"] for r in rows]
         sec1 = chart_section(
-            f"Strike médio composto × Cotação — {u}",
+            "Strike médio composto × Cotação",
             {
                 "type": "bar",
                 "data": {"labels": labels, "datasets": [
@@ -1761,7 +1924,7 @@ class OptionsService:
         #    for). The count split still drives the color (a 1:1 day
         #    reads yellow).
         sections.append(chart_section(
-            f"Razão Call/Put — {u}",
+            "Razão Call/Put",
             {
                 "type": "bar",
                 "data": {"labels": labels, "datasets": [
@@ -1855,7 +2018,7 @@ class OptionsService:
                 if r["ub"] is not None else "-",
             ])
         tbl = table_section(
-            f"Histórico — snapshots por data — {u}",
+            "Histórico — snapshots por data",
             ["Data", "Cotação", "Nº Calls", "Strike Calls (C)",
              "Nº Puts", "Strike Puts (C)", "Razão séries",
              "Diff composto", "Banda ±2σ (R$)"],

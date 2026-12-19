@@ -1,5 +1,27 @@
 """webui/services/tickers.py — Ticker page data service (DDM/B3, EOD only).
 
+[1.0.0.19] THE INSTRUMENT-FAMILY REGISTRY CONSULT (the roadmap item —
+"the instrument-family registry [tickers] … a routing table for every
+SctyCtgyNm family … one registry entry per family naming its home
+surface, its fence and its reader … a new family lands in one place
+with its data source and its honest empty state — no per-page
+improvisation"). The page's Extra family resolution now consults the
+REGISTRY FIRST — webui/services/instrument_families.py, the one
+routing table over the REAL 22-value SctyCtgyNm set (read from the
+synced instruments.db: 13 equities values + 9 derivatives values —
+STOCK FUTURE rides the derivatives catalog, the same family the
+legacy equities CSV carried) + the non-catalog families
+(TERM/BDI-26 — the v2.2.1.9 subtab already owns it; AFTER HOURS;
+EMPRÉSTIMOS; RENDA FIXA — the future aba, honestly named; the
+uncategorized bucket). extra_section's sub resolution rides
+resolve_ticker_extra_sub (the registry's metas first, _EXTRA_SUBS the
+safety net — the consistency test in test_instrument_families.py
+pins the NINE registry metas to the local literals, so the two can
+never drift); the ctgy/sgmt predicates and the src markers follow the
+resolved meta as they always did. A new family lands in ONE place
+now: the registry entry carries the label, the predicate and the src
+marker — this page resolves it without knowing it.
+
 [v2.2.1.14] The file's header dates its LAST round (the repo's own
 rule). The round's change (openai's review on v2.2.1.13): the Extra
 catalog COUNTS are NULL-SAFE — each bucket counts COUNT(*) over
@@ -182,6 +204,15 @@ _EOD_NOTE = ("Cotações do último pregão (EOD) — sem cotações ao vivo "
 # read per window (market_snapshot() walks the last sessions' CTE, so a
 # per-request rebuild would 4× the same walk for one page load).
 _SECTION_TTL = 30.0
+
+# [1.0.0.19] THE 🌙 AFTER-HOURS PAPER WINDOW — the "depois do pregão"
+# read (the BDI pick ConsolidatedTradesRVAfter — o after-market que o
+# cotahist não separa) answers the newest _AH_SESSIONS pregões of the
+# paper, through an indexed own-root LIKE capped at _AH_ROW_CAP rows
+# (the cheap-by-contract read: after_hours.db is a ~630-row/day
+# market-wide table, the cap only fences a runaway source).
+_AH_SESSIONS = 12
+_AH_ROW_CAP = 120
 
 
 def _data_root_key() -> str:
@@ -721,12 +752,38 @@ class TickersService:
             _FUT_SHAPE, _iso2br, _money_br, _norm_root, _root_color,
             _trading_end, _trading_start, _trades_latest,
         )
-        sub_id = sub if sub in self._EXTRA_SUBS else "stock_futures"
-        meta = self._EXTRA_SUBS[sub_id]
+        # [1.0.0.19] THE REGISTRY CONSULT — the instrument-family
+        # registry routes FIRST (the one home: a family that lands in
+        # webui/services/instrument_families.py answers HERE with its
+        # own meta — label, ctgy/sgmt predicate, src marker — no
+        # per-page improvisation); the local _EXTRA_SUBS stays the
+        # safety net (a sub the page knows that the registry has not
+        # met keeps today's behavior), and the honest default is the
+        # same stock_futures fail-open as before. The registry's NINE
+        # metas are the local literals (the consistency pin in
+        # test_instrument_families.py — no drift by construction).
+        from webui.services.instrument_families import \
+            resolve_ticker_extra_sub as _resolve_sub
+        # [1.0.0.19] THE PAPER SUFFIX — the 🌙 After Hours sub's own
+        # per-paper deep link (?sub=after_hours:PETR4): the BASE rides
+        # the registry consult unchanged (the payload's own "sub" stays
+        # the bare id — the client's dispatch gate and the pill bar
+        # never learn the suffix), and the :PAPER suffix picks the
+        # pane's per-paper "depois do pregão" reading. Any other sub
+        # silently drops the suffix (the paper read is after_hours's
+        # own door).
+        base, _sep, paper = sub.partition(":")
+        sub_id, meta = _resolve_sub(base, self._EXTRA_SUBS)
+        paper = paper.strip().upper()[:12]
+        # [1.0.0.19] the counts bar carries the resolved sub's own key
+        # too (a registry-only sub the local table has not met still
+        # paints its own pill — the never-raise contract).
+        _counts0: dict[str, Any] = {k: 0 for k in self._EXTRA_SUBS}
+        _counts0.setdefault(sub_id, 0)
         out: dict[str, Any] = {"status": "ok", "sub": sub_id,
                                "label": meta["label"], "rows": [],
                                "total": 0, "companies": 0, "shown": 0,
-                               "counts": {k: 0 for k in self._EXTRA_SUBS}}
+                               "counts": _counts0}
         # [WebUI v2.2.1.4] the SOURCE-DB subs (termo · after_hours) do
         # not need the instruments catalog to ANSWER — the counts come
         # from their own DBs, and a missing catalog just leaves the
@@ -784,15 +841,28 @@ class TickersService:
                     # the lent quantity + the financial balance).
                     self._extra_lending_rows(out, name_by_root,
                                              mains_by_root)
+                elif paper and meta["src"] == "after_hours":
+                    # [1.0.0.19] THE PER-PAPER READ — the "depois do
+                    # pregão" reading of ONE paper (the :PAPER deep
+                    # link); the market-wide table above answers the
+                    # bare sub.
+                    self._extra_after_hours_paper_rows(out, paper)
                 else:
                     self._extra_after_hours_rows(out, name_by_root,
                                                 mains_by_root)
-                out["total"] = out["counts"].get(sub_id, 0) or len(
-                    out["rows"])
-                out["shown"] = len(out["rows"])
-                out["companies"] = len(
-                    {(r.get("name") or r.get("ticker"))
-                     for r in out["rows"]})
+                if out.get("paper"):
+                    # [1.0.0.19] the paper read owns its own header
+                    # counts — N sessions of ONE paper (the market
+                    # badge stays the pill bar's own).
+                    out["total"] = out["shown"] = len(out["rows"])
+                    out["companies"] = 1 if out["rows"] else 0
+                else:
+                    out["total"] = out["counts"].get(sub_id, 0) or len(
+                        out["rows"])
+                    out["shown"] = len(out["rows"])
+                    out["companies"] = len(
+                        {(r.get("name") or r.get("ticker"))
+                         for r in out["rows"]})
                 out["quoted"] = out["shown"]
                 return out
             finally:
@@ -841,7 +911,7 @@ class TickersService:
             # catalog — their own DBs answer; fail-open 0 like every
             # other Extra read).
             out["counts"].update(self._extra_src_counts())
-            out["total"] = out["counts"][sub_id]
+            out["total"] = out["counts"].get(sub_id, 0)
 
             # [v2.2.1.2] the row read's own COMPOSITE GROUP KEY (the
             # same TckrSymb+SgmtNm+MktNm triple the shared counts
@@ -1450,7 +1520,12 @@ class TickersService:
                     out["chart"] = {
                         "type": "line",
                         "data": {"labels": dts, "datasets": [
-                            {"label": "Contratos (Σ OI)",
+                            # [1.0.0.19] THE VOCABULARY TWIN — the
+                            # market chart reads like the tables now:
+                            # "Contratos (Σ qtd)" (was "Contratos
+                            # (Σ OI)" — the same OpnIntrst count, the
+                            # Σ marks the market-wide sum).
+                            {"label": "Contratos (Σ qtd)",
                              "data": [round(by_date[d2]["oi"], 0)
                                       for d2 in dts],
                              "borderColor": "#e8c33a", "borderWidth": 1.5,
@@ -1471,7 +1546,7 @@ class TickersService:
                         "sincronizado — Σ contratos em aberto (área "
                         "amarela, eixo esq.) e Σ valor financeiro em R$ "
                         "(eixo dir.), as classes deduplicadas por "
-                        "pregão (o maior (OI, qtd, valor) de cada "
+                        "pregão (o maior (contratos, qtd, valor) de cada "
                         "(símbolo, pregão)).")
             except Exception:
                 out.pop("chart", None)
@@ -1579,6 +1654,125 @@ class TickersService:
                     "last_pill": _pill(last),
                 })
             rows.sort(key=lambda d: (-(d["vol"] or 0.0), d["ticker"]))
+            out["rows"] = rows
+        except Exception:
+            out["rows"] = []
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _extra_after_hours_paper_rows(self, out: dict[str, Any],
+                                      paper: str) -> None:
+        """[1.0.0.19] 🌙 After Hours — O DEPOIS DO PREGÃO DO PAPEL (the
+        BDI pick "ConsolidatedTradesRVAfter — o after-market que o
+        cotahist não separa"): after_hours.db per PAPER, ONE row per
+        RECENT SESSION (the pane's ?sub=after_hours:PETR4 deep link —
+        the market-wide table above answers the bare sub).
+
+        The fence is the company read's own ([v2.2.1.11]): the LIKE
+        rides the issuer ROOT (PETR% — the indexed own-ticker query)
+        and the row's ticker must BE the page's paper (PETR3 is
+        PETR3's reading; a termo PETR4T or an option PETR4L260 never
+        rides either). The session key normalizes [:10] at the source
+        (the v2.2.1.13 rule) and the (ticker × session) dedup keeps
+        ONE row per session — the largest financial volume, TradQty
+        as the tie-break (the same winner rule the market read
+        owns). Cheap by contract: the indexed LIKE + LIMIT never
+        scans the table, and the window caps the answer at the newest
+        _AH_SESSIONS pregões; a paper without after-market prints
+        answers the honest EMPTY (the pane's own state, "sem
+        after-market para o papel").
+        """
+        from webui.services.extra import _br_float, _norm_root
+        out["paper"] = paper
+        out["src_note"] = (
+            "Fonte after_hours.db (B3 API — TradeInformationConsolidated"
+            "AfterHours, o resgate BDI ConsolidatedTradesRVAfter — o "
+            "after-market que o cotahist não separa; a sessão "
+            "pós-pregão). Sincronize a fonte b3-api-after-hours na "
+            "página Sincronização se faltar dados.")
+        root = _norm_root(paper)
+        rest = paper[len(root):] if root else ""
+        # the share-class shape (ROOT+digits): a malformed drift
+        # (PETRAT · PETR4T · PETR4L260) answers the honest empty,
+        # never a reading it does not own.
+        if not (root and len(root) >= 3 and rest.isdigit()):
+            out["rows"] = []
+            return
+        conn = self._src_connect("after_hours")
+        if conn is None:
+            out["db_missing"] = True
+            out["rows"] = []
+            return
+        try:
+            # [1.0.0.19] THE SCHEMA SNIFF (extra.py's own helper) —
+            # after_hours.db wears two shapes (the legacy OHLC route
+            # vs the BDI rescue's avg-only); the per-paper read rides
+            # the shape the db carries instead of throwing on the
+            # columns the rescue table never had.
+            from webui.services.extra import _ah_read_columns, _ah_row
+            _cols = _ah_read_columns(conn)
+            if _cols is None:
+                _cols = ["TckrSymb", "RptDt", "TradAvrgPric",
+                         "FinInstrmQty", "NtlFinVol"]
+            _best: dict[str, tuple[tuple[float, float],
+                                   tuple[Any, ...]]] = {}
+            for r in conn.execute(
+                "SELECT " + ", ".join(_cols) +
+                " FROM after_hours WHERE TckrSymb LIKE ?"
+                " ORDER BY RptDt DESC LIMIT ?",
+                (root + "%", _AH_ROW_CAP),
+            ).fetchall():
+                t = str(r[0] or "").strip().upper()
+                # [v2.2.1.11] THE OWN-TICKER FENCE — the reading is the
+                # PAPER's own (a sibling class is its own page's data).
+                if t != paper:
+                    continue
+                d = str(r[1] or "")[:10]
+                if not d:
+                    continue
+                _m = _ah_row(_cols, r)
+                _rk = (_m["vol"] or 0.0, _m["qty"] or 0.0)
+                cur = _best.get(d)
+                if cur is None or _rk > cur[0]:
+                    _best[d] = (_rk, _m)
+            sessions = sorted(_best, reverse=True)[:_AH_SESSIONS]
+            rows: list[dict[str, Any]] = []
+            for d in sessions:
+                # [1.0.0.19] the row is the SHAPE-MAPPED dict (the raw
+                # tuple's indices differ per schema — the legacy OHLC
+                # vs the BDI avg-only).
+                r = _best[d][1]
+                last, osc, vol = r["last"], r["osc"], r["vol"]
+                rows.append({
+                    "d": d, "d_br": _fmt_date(d),
+                    "last": last,
+                    "last_br": (_fmt_num(last, decimals=2)
+                                if last is not None else "—"),
+                    "last_pill": _pill(last),
+                    "osc": osc,
+                    "osc_br": (_fmt_num(osc, decimals=2) + "%"
+                               if osc is not None else "—"),
+                    "osc_dir": (1 if (osc or 0) > 0 else
+                                (-1 if (osc or 0) < 0 else 0)),
+                    "min": r["min"], "max": r["max"],
+                    "avg": r["avg"],
+                    "qty": r["qty"], "vol": vol,
+                    "min_br": (_fmt_num(r["min"], decimals=2)
+                               if r["min"] is not None else "—"),
+                    "max_br": (_fmt_num(r["max"], decimals=2)
+                               if r["max"] is not None else "—"),
+                    "avg_br": (_fmt_num(r["avg"], decimals=2)
+                               if r["avg"] is not None else "—"),
+                    "qty_br": (_fmt_num(r["qty"], decimals=0)
+                               if r["qty"] is not None else "—"),
+                    "vol_br": (_fmt_num(vol, decimals=2)
+                               if vol is not None else "—"),
+                })
+            if rows:
+                out["session_br"] = rows[0]["d_br"]
             out["rows"] = rows
         except Exception:
             out["rows"] = []

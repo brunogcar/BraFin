@@ -101,6 +101,18 @@ INVENTORY: dict[str, set[str]] = {
                                     # must re-probe immediately, not
                                     # after the 5-minute TTL).
                                     "webui.routes.pages",
+                                    # [1.0.0.19] THE EMPTY-TAB HIDES —
+                                    # company_tabs' own memo root
+                                    # signature (the batched Extra-
+                                    # subtab probe rides the same
+                                    # re-probe-immediately contract).
+                                    "webui.services.company_tabs",
+                                    # [1.0.0.19] THE ISSUER POLICIES —
+                                    # issuer_policy's own memo root
+                                    # signature (the Bank/FII/BDR
+                                    # classification rides the same
+                                    # re-probe-immediately contract).
+                                    "webui.services.issuer_policy",
                                     # [1.0.0.5] the casca's own builder set
                                     # (the /api/v1 + MCP shell's
                                     # health_payload answers the resolved
@@ -115,7 +127,11 @@ INVENTORY: dict[str, set[str]] = {
     # resolution, in-process cached). SPINOFF.md's table row needs the
     # docs owner's twin update; the inventory here is the gate.
     "data_sources._cache": {"webui.services.home"},
-    "data_sources.b3.api.query_engine": {"webui.services.options"},
+    # [1.0.0.19] webui.services.investidores joins (the Mercado page's
+    # Investidores family — the SharesInvesVolum surface reads the BDI
+    # reader investor_volume, the same engine the options service rides).
+    "data_sources.b3.api.query_engine": {"webui.services.options",
+                                         "webui.services.investidores"},
     # [v2.2.0.9] the 🏷️ Ticker page's 🔍 Busca pane — the instruments
     # catalog's own connect() (mode=ro, FileNotFoundError when the DB
     # is missing — the same contract the options engine rides).
@@ -124,7 +140,19 @@ INVENTORY: dict[str, set[str]] = {
     # read: stock futures / receipts / rights / warrants / block
     # trading).
     "data_sources.b3.api.catalog": {"webui.services.tickers",
-                                    "webui.services.extra"},
+                                    "webui.services.extra",
+                                    # [1.0.0.19] THE ISSUER POLICIES —
+                                    # issuer_policy's instruments read
+                                    # (the SctyCtgyNm classification
+                                    # consults the catalog's own
+                                    # read-only connect).
+                                    "webui.services.issuer_policy",
+                                    # [1.0.0.19] the empty-tab hides' own
+                                    # batched existence probes (the same
+                                    # read-only connects the panes' own
+                                    # reads ride: instruments · derivatives
+                                    # · after_hours · lending).
+                                    "webui.services.company_tabs"},
     # [v2.1.9] home's b3.api.catalog import left with the demonstrações
     # cards it fed (the proventos pair now reads through
     # ProventosService's own ddm/b3 dividends catalogs — the offline +
@@ -136,6 +164,11 @@ INVENTORY: dict[str, set[str]] = {
                                               "webui.services.indexes",
                                               "webui.services.options",
                                               "webui.services.portfolio",
+                                              # [1.0.0.19] THE ISSUER
+                                              # POLICIES — issuer_policy's
+                                              # cotahist BDI lane
+                                              # (FII=12 · BDR=34/35/36).
+                                              "webui.services.issuer_policy",
                                               # [v2.2.0.9] the 🏷️ Ticker
                                               # page's category rankings
                                               # + listings (market_snapshot,
@@ -159,21 +192,28 @@ INVENTORY: dict[str, set[str]] = {
     # [v2.2.1.10] webui.services.extra joined the consumers — the
     # company Extra 🧮 Termo charts' Cotação series (cotahist.db's
     # à-vista closes per class, market_type 10).
+    # [1.0.0.19] THE EMPTY-TAB HIDES — the Opções chain probe moved to
+    # webui/services/company_tabs.py (the ONE batched home; pages.py
+    # keeps its own memo but reads through the module now).
     "data_sources.b3.cotahist.catalog": {"webui.services.correlacao",
                                          "webui.services.portfolio_views",
-                                         "webui.routes.pages",
-                                         "webui.services.extra"},
+                                         "webui.services.extra",
+                                         "webui.services.company_tabs"},
     # [v2.2.1.0] webui.services.extra (the Extra tab's RIGHTS subtab
     # reads the subscriptions history) + webui.routes.pages (the
     # Proventos link's own visibility probe) joined the dividends
     # catalog's consumers.
+    # [1.0.0.19] company_tabs joined — the Rights subtab's SECOND
+    # source probe (the subscriptions history lights the subtab even
+    # with zero catalog rights).
     "data_sources.b3.dividends.catalog": {
                                           "webui.services.dividendos",
                                           "webui.services.extra",
                                           "webui.services.home",
                                           "webui.services.proventos",
                                           "webui.services.screener",
-                                          "webui.routes.pages"},
+                                          "webui.routes.pages",
+                                          "webui.services.company_tabs"},
     # [v2.1.14] + webui.services.dividendos (the BDRs subtab's BDRX seed
     # disclosure — roadmap) + webui.routes.sync (the sync status page's
     # live seed line under the b3_dividends row). Both read the OFFLINE
@@ -407,6 +447,10 @@ INVENTORY: dict[str, set[str]] = {
                           # [v2.1.15] mistral F2 — the Índices freshness
                           # line (the 8th and last Mercado family)
                           "webui.services.indexes",
+                          # [1.0.0.19] the Investidores family's own
+                          # 🛰️ freshness line (the 9th Mercado family —
+                          # the SharesInvesVolum surface).
+                          "webui.services.investidores",
                           "webui.services.inflation",
                           "webui.services.juros",
                           # [v2.1.13.1] the macro freshness line (mistral
@@ -446,7 +490,11 @@ INVENTORY: dict[str, set[str]] = {
     # value, and the snapshot is the ONE-home source for it. A CONSCIOUS
     # new coupling, recorded here (the SPINOFF.md §4.7-style decision —
     # the casca's builders ride the engines' canonical seams only).
-    "skills.cvm.calculations.snapshot": {"webui.services.public_api"},
+    # [1.0.0.19] valuation joined — the FII question set's NAV lane
+    # (the issuer-policy round: the FII's own question set reads the
+    # canonical snapshot's shareholders/equity seams).
+    "skills.cvm.calculations.snapshot": {"webui.services.public_api",
+                                         "webui.services.valuation"},
     "skills.cvm.calculations.engines.dre.earnings":
         {"webui.services.proventos"},
     # [v2.2.1.16] THE PROVENTOS × DPA UNIFICATION (the roadmap's P1 —
@@ -460,8 +508,12 @@ INVENTORY: dict[str, set[str]] = {
     # painel cards' agenda twins resolve their TRUE data-ex through
     # the engine's ONE _resolve_data_ex (the canonical model's own
     # resolver — the ONE-home rule; the round's +1 internal edge).
+    # [1.0.0.19] valuation joined — the FII question set's own DY read
+    # (the issuer-policy round: a FII's Valuation answers P/VP · DY ·
+    # NAV · vacância, and the DY lane reads the dividends engine).
     "skills.cvm.calculations.engines.dividends":
-        {"webui.services.home", "webui.services.proventos"},
+        {"webui.services.home", "webui.services.proventos",
+         "webui.services.valuation"},
     "skills.cvm.calculations.engines.price":
         {"webui.services.backtest", "webui.services.company",
          "webui.services.comparison", "webui.services.financials",
@@ -535,7 +587,12 @@ INVENTORY: dict[str, set[str]] = {
                                      # [v2.2.0.9] the 🏷️ Ticker page's BDR
                                      # universe cut (the shared suffix
                                      # predicate — home.py's own rule).
-                                     "webui.services.tickers"},
+                                     "webui.services.tickers",
+                                     # [1.0.0.19] THE ISSUER POLICIES —
+                                     # issuer_policy rides the same
+                                     # shared BDR suffix predicate
+                                     # (the bdr classification lane).
+                                     "webui.services.issuer_policy"},
     "skills.ddm.fluxo.helpers": {"webui.services.fluxo"},
     "skills.ddm.focus.helpers": {"webui.services.focus"},
     "skills.ddm.inflation.helpers": {"webui.services.inflation",

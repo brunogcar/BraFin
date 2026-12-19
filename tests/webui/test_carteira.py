@@ -1135,6 +1135,86 @@ def test_positions_dividend_payback_column(svc, monkeypatch):
     assert row2["payback_years_br"] is None
 
 
+def test_positions_payback_pace_partial_sale(svc, monkeypatch):
+    """[1.0.0.19] THE PACE'S OWN WALK (openai P1): the years estimate
+    rode _r12 — the GROSS, all-lots 12m map — so a partial sale kept
+    counting the cash the SOLD shares had received: buy 100, receive
+    R$ 1/share inside 12m, sell 90 → the covered numerator correctly
+    kept R$ 10, but the pace still read R$ 100 → the estimate ~10×
+    too optimistic (0,9 ano instead of the honest 9,0). The pace now
+    rides the SAME per-lot walk the numerator does (surviving-lot
+    attribution, FIFO removal): 10 survivors × R$ 10 of remaining
+    cost ÷ the surviving R$ 10/ano pace = 9,0 anos."""
+    import webui.services.portfolio_provents as pp
+    from datetime import date as _d, timedelta as _td
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2024-01-05")
+    recent = (_d.today() - _td(days=10)).isoformat()
+    sold = (_d.today() - _td(days=5)).isoformat()
+    from tests.webui.conftest import _fake_events
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": recent, "pay_date": recent, "rate": 1.0,
+         "type": "Dividendo"},          # R$ 100 paid — then 90 leave
+    ]})
+    # the sell lands AFTER the ex-date (the event paid all 100 first)
+    _tx(svc, aid, type="sell", quantity=90, price=12.0, date=sold)
+    svc._test_quotes["PETR4"] = 11.0
+    pp._RECV12_CACHE.clear()
+    pp._ADJ_CACHE.clear()
+    rep = svc.positions("all")
+    row = next(r for r in rep["positions"] if r["ticker"] == "PETR4")
+    # the walk's own surviving numbers: 10 shares, R$ 10 received
+    assert row["recv_total"] == pytest.approx(10.0, abs=0.01)
+    assert row["covered"] == pytest.approx(0.10, abs=0.001)
+    # THE PACE IS THE WALK'S OWN — R$ 10 (the survivors' 12m cash),
+    # never the R$ 100 the sold shares took with them
+    assert row["recv_net_12m"] == pytest.approx(10.0, abs=0.01)
+    assert row["recv_net_12m_br"] == "R$ 10,00"
+    # payback = (100 − 10) ÷ 10/ano = 9,0 anos (the old gross-all-lots
+    # pace read 90 ÷ 100 = 0,9 — the ~10× optimism of the openai P1)
+    assert row["payback_years"] == pytest.approx(9.0, abs=0.01)
+    assert row["payback_years_br"] == "9,0 anos"
+    # the YOC 12m column keeps its OWN gross all-lots map (100 shares
+    # were alive at the ex — the column's own pinned semantics)
+    assert row["received_12m"] == pytest.approx(100.0, abs=0.01)
+
+
+def test_positions_payback_pace_jcp_net(svc, monkeypatch):
+    """[1.0.0.19] THE PACE'S IRRF (the same P1's second half): a JCP
+    event made the covered numerator read NET (×0,85 — the 15% IRRF
+    the cash ledger books) while the pace stayed GROSS — a net
+    numerator over a gross denominator. The pace now rides the walk's
+    own NET leg: 100 shares × R$ 1 gross of JCP inside 12m = R$ 85
+    líquidos; the remaining (1.000 − 85) ÷ 85 = ~10,8 anos (the old
+    gross pace read 9,2 — optimistic by exactly the 15% it never saw)."""
+    import webui.services.portfolio_provents as pp
+    from datetime import date as _d, timedelta as _td
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2024-01-05")
+    recent = (_d.today() - _td(days=10)).isoformat()
+    from tests.webui.conftest import _fake_events
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": recent, "pay_date": recent, "rate": 1.0,
+         "type": "JCP", "type_key": "jcp"},   # gross 1,00 → net 0,85
+    ]})
+    svc._test_quotes["PETR4"] = 11.0
+    pp._RECV12_CACHE.clear()
+    pp._ADJ_CACHE.clear()
+    rep = svc.positions("all")
+    row = next(r for r in rep["positions"] if r["ticker"] == "PETR4")
+    # the covered numerator's own family: NET of the 15% IRRF
+    assert row["recv_total"] == pytest.approx(85.0, abs=0.01)
+    assert row["covered"] == pytest.approx(0.085, abs=0.001)
+    # the pace rides the same NET leg — R$ 85, never the gross 100
+    assert row["recv_net_12m"] == pytest.approx(85.0, abs=0.01)
+    # payback = (1.000 − 85) ÷ 85/ano ≈ 10,8 anos
+    assert row["payback_years"] == pytest.approx(915.0 / 85.0, abs=0.01)
+    assert row["payback_years_br"] == "10,8 anos"
+    # the YOC 12m column keeps its own GROSS map (R$ 100) — netting is
+    # the walk's semantics, not the book-level column's
+    assert row["received_12m"] == pytest.approx(100.0, abs=0.01)
+
+
 def test_overview_watch_rows_carry_raws_and_currency(svc, monkeypatch):
     """[v2.0.20] The ⭐ rows ship a RAW numeric per sortable column (the
     click-sort reads numbers — sorting the PT-BR strings was the

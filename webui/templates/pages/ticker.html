@@ -150,9 +150,12 @@ rankings/listing, instruments.db for the search). #}
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'block_trading' else '' }}" data-extra-sub="block_trading" href="/webui/ticker/extra?sub=block_trading">🧊 Block Trading</a>
       {# [v2.2.1.4] the two SOURCE-DB subs (the user's ask: "you didnt
          add after and term like the other extras") — derivatives.db and
-         after_hours.db, the same sources the company Extra tab reads. #}
+         after_hours.db, the same sources the company Extra tab reads.
+         [1.0.0.19] the after-hours pill stays lit on the sub's own
+         per-paper deep link too (?sub=after_hours:PETR4 — o "depois
+         do pregão" do papel; the BASE sub owns the active state). #}
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'termo' else '' }}" data-extra-sub="termo" href="/webui/ticker/extra?sub=termo">🧮 Termo</a>
-      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'after_hours' else '' }}" data-extra-sub="after_hours" href="/webui/ticker/extra?sub=after_hours">🌙 After Hours</a>
+      <a class="subtab-btn{{ ' active' if (ticker_extra_sub or '').startswith('after_hours') else '' }}" data-extra-sub="after_hours" href="/webui/ticker/extra?sub=after_hours">🌙 After Hours</a>
       {# [1.0.0.10] THE USER'S ASK ("lets add 🎛️ Opções here as well
          just before emprestimo on the subtab") — the market-wide
          options pane (derivatives.db EQUITY CALL/PUT per underlying),

@@ -159,6 +159,28 @@ def _db_inventory() -> list[dict[str, Any]]:
              rows_table="derivatives",
              date_table="derivatives", date_col="RptDt",
              state_key="derivatives"),
+        # [1.0.0.19] THE BDI MARKET-SIZE EXPANSION — the Mercado
+        # Investidores family's own fonte (SharesInvesVolum: the
+        # market-wide volume by investor type, 5 rows per pregão).
+        dict(domain="b3", file="investor_volume.db",
+             source="b3-api-investor-volume",
+             label="BDI — participação por investidor (Mercado)",
+             tables=["investor_volume", "sync_state"],
+             rows_table="investor_volume",
+             date_table="investor_volume", date_col="RptDt",
+             state_key="investor_volume"),
+        # [1.0.0.19] the derivatives context duo (DerivativesMtM +
+        # DailyAverageDerivatives2, both riding derivatives_summary.db
+        # — the lending.db pattern: ONE file entry, the sibling
+        # table's own freshness key lives in the fontes registry).
+        dict(domain="b3", file="derivatives_summary.db",
+             source="b3-api-derivatives-mtm",
+             label="BDI — derivativos (MtM · médias diárias)",
+             tables=["derivatives_mtm", "derivatives_daily_average",
+                     "sync_state"],
+             rows_table="derivatives_mtm",
+             date_table="derivatives_mtm", date_col="RptDt",
+             state_key="derivatives_mtm"),
         dict(domain="b3", file="lending.db", source="b3-api-lending",
              label="B3 API — empréstimos de ativos",
              tables=["lending_open_positions", "sync_state"],

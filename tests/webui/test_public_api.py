@@ -49,7 +49,7 @@ def test_health_answers_the_machine_state(client):
     data = res.json()
     assert data["status"] == "ok"
     assert data["app"] == "BraFin"
-    assert data["version"] == "1.0.0.18"    # core/version.py — the one stamp (bumped per round)
+    assert data["version"] == "1.0.0.19"    # core/version.py — the one stamp (bumped per round)
     assert isinstance(data["data_root"], str) and data["data_root"]
     db = data["database"]
     assert db["status"] in ("ok", "warn", "fail")
@@ -295,6 +295,44 @@ def test_the_painel_door_is_read_only_by_default(client, monkeypatch):
     assert res2.status_code == 200
     stamp = svc.get("painel.last_visit")
     assert stamp and stamp != "2026-12-01T08:00"
+
+
+def test_the_painel_mark_visit_param_takes_the_bool_spellings(
+        client, monkeypatch):
+    """[1.0.0.19] claude 2's 1.0.0.18 P3 — the door declared mark_visit
+    as int, so the documented ?mark_visit=true spelling answered the
+    boundary's own 422 (only the integer forms parsed — and worse,
+    ?mark_visit=2 wore a truthy int as a visit). The repo's own
+    query-param convention (webui/routes/sync.py's `force: bool =
+    False`) owns the gate now: true/false (case-insensitive) and 1/0
+    all parse; a value that is not a boolean spelling keeps the 422;
+    the no-param default stays the read-only observation."""
+    _no_net(monkeypatch)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+
+    def _rearm():
+        svc.update({"painel.last_visit": "2026-12-01T08:00"})
+
+    _rearm()
+    # the FALSE spellings never move the stamp (the observation read)
+    for q in ("?mark_visit=false", "?mark_visit=0",
+              "?mark_visit=FALSE", "?mark_visit=False"):
+        res = client.get("/api/v1/painel" + q)
+        assert res.status_code == 200, q
+        assert svc.get("painel.last_visit") == "2026-12-01T08:00", q
+
+    # the TRUE spellings opt into the visitor's stamping read
+    for q in ("?mark_visit=true", "?mark_visit=TRUE", "?mark_visit=1"):
+        res = client.get("/api/v1/painel" + q)
+        assert res.status_code == 200, q
+        assert svc.get("painel.last_visit") != "2026-12-01T08:00", q
+        _rearm()
+
+    # a value that is not a boolean spelling keeps the boundary's 422
+    for q in ("?mark_visit=2", "?mark_visit=sim"):
+        res = client.get("/api/v1/painel" + q)
+        assert res.status_code == 422, q
 
 
 # ── emprestimos ──────────────────────────────────────────────────────────────

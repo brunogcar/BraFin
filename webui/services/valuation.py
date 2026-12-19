@@ -27,6 +27,17 @@ the mode restores the true per-share values that compute_all_ratios
 overwrites (lpa→P/E, vpa→P/VPA, dpa→DY, rps→P/S) and adds the manual
 market ratios (P/L, P/VPA, EV, PSR, market_cap, dividend_yield,
 divida_liquida_ebitda).
+
+[1.0.0.19] THE ISSUER-CLASSIFICATION POLICY GATE — the roadmap's
+"Bank/FII/BDR valuation policies" round: every build above asks
+webui/services/issuer_policy.py what the ticker's class reads. A bank
+gets the corporate EV/EBITDA · EV/EBIT · EV · net-debt multiples FENCED
+with the honest note (P/VP · ROE · NIM · cost-to-income read); a FII or
+BDR answers its OWN question set on every subtab (the corporate DFP
+ratios walk never runs on it — a FII files via FNET, a BDR's issuer is
+foreign); a corporate keeps today's full set byte-unchanged (the
+fail-open default). Every payload carries the ``issuer_policy`` field
+(class · source · question_set · fenced · note — honest provenance).
 """
 from __future__ import annotations
 
@@ -98,6 +109,317 @@ class ValuationService:
             err = self._pt_price_error(err)
             return {"_error": err}
         return r
+
+    # ── [1.0.0.19] THE ISSUER-CLASSIFICATION POLICY GATE ─────────────────────
+    # The roadmap's "Bank/FII/BDR valuation policies" round: the
+    # corporate DFP question set ran over EVERY issuer — a bank wore an
+    # EV/EBITDA that is a category error (the bank balance sheet does
+    # not separate operational debt), a FII got the DFP walk it never
+    # files (FIIs report via FNET, not DFP/ITR), and a BDR got BR DFP
+    # formulas over a foreign issuer. The registry lives in
+    # webui/services/issuer_policy.py (ONE home); this gate is the
+    # Valuation side of it:
+    #   · bank       → the corporate EV/EBITDA · EV/EBIT · EV · net-debt
+    #                  multiples are FENCED with the honest note (P/VP ·
+    #                  ROE · NIM · cost-to-income read);
+    #   · fii · bdr  → the class's OWN question set answers every
+    #                  subtab (the BR DFP ratios walk never runs);
+    #   · corporate  → today's full set, byte-unchanged (the fail-open
+    #                  default — an unknown issuer never loses the
+    #                  ratios it reads today).
+    # Every payload carries the ``issuer_policy`` field (class · source
+    # · question_set · fenced · note — the honest provenance).
+
+    @staticmethod
+    def _issuer_policy(tk: str) -> dict[str, Any]:
+        """The policy read — NEVER raises (the registry's own floor is
+        the corporate fail-open; this is the belt under it for an
+        import-time failure)."""
+        try:
+            from webui.services.issuer_policy import issuer_policy_for
+            return issuer_policy_for(tk)
+        except Exception:
+            return {"class": "corporate", "label": "Empresa",
+                    "source": "fail-open:unknown",
+                    "question_set": [], "fenced": [], "note": ""}
+
+    @staticmethod
+    def _cell_label(cell: Any) -> str:
+        """A table/heatmap first-column cell's label ({"text"} dicts and
+        plain strings — the two col-0 shapes the builders emit)."""
+        if isinstance(cell, dict):
+            return str(cell.get("text") or "")
+        return str(cell or "") if cell is not None else ""
+
+    @classmethod
+    def _fence_chart(cls, sec: dict, fence: frozenset[str]) -> dict:
+        """A chart section's labels + datasets filtered pairwise (the
+        comparativo charts ride the fenced labels as their dataset
+        names — the EV/EBITDA bar drops with the family)."""
+        cd = sec.get("chart_data")
+        if not isinstance(cd, dict):
+            return sec
+        data = cd.get("data")
+        if not isinstance(data, dict):
+            return sec
+        labels, datasets = data.get("labels"), data.get("datasets")
+        if (not isinstance(labels, list) or not isinstance(datasets, list)
+                or len(labels) != len(datasets) or len(labels) < 2):
+            return sec
+        keep = [i for i, lb in enumerate(labels)
+                if cls._cell_label(lb) not in fence]
+        if len(keep) == len(labels):
+            return sec
+        sec = {**sec, "chart_data": {
+            **cd, "data": {
+                **data,
+                "labels": [labels[i] for i in keep],
+                "datasets": [datasets[i] for i in keep],
+            }}}
+        return sec
+
+    @classmethod
+    def _fence_sections(cls, sections: list[dict],
+                        fence: frozenset[str]) -> list[dict]:
+        """The generic fence pass over one section list — table rows,
+        heatmap rows, ratio_grid items, two_column rows and chart
+        labels/datasets each drop their fenced entries (a fenced
+        section that empties out disappears whole)."""
+        out: list[dict] = []
+        for sec in sections:
+            t = sec.get("type")
+            if t in ("table", "heatmap") and isinstance(
+                    sec.get("rows"), list):
+                rows = [r for r in sec["rows"]
+                        if not (isinstance(r, list) and r
+                                and cls._cell_label(r[0]) in fence)]
+                if len(rows) != len(sec["rows"]):
+                    sec = {**sec, "rows": rows}
+            elif t == "ratio_grid" and isinstance(
+                    sec.get("categories"), list):
+                cats = []
+                for cat in sec["categories"]:
+                    items = (cat.get("items") or []) if isinstance(
+                        cat, dict) else []
+                    kept = [it for it in items
+                            if not (isinstance(it, dict)
+                                    and cls._cell_label(
+                                        it.get("label")) in fence)]
+                    cats.append({**cat, "items": kept}
+                                 if isinstance(cat, dict) else cat)
+                sec = {**sec, "categories": cats}
+            elif t == "two_column":
+                for side in ("left_rows", "right_rows"):
+                    rows = sec.get(side)
+                    if isinstance(rows, list):
+                        kept = [r for r in rows
+                                if not (isinstance(r, dict)
+                                        and cls._cell_label(
+                                            r.get("label")) in fence)]
+                        if len(kept) != len(rows):
+                            sec = {**sec, side: kept}
+            elif t == "chart":
+                sec = cls._fence_chart(sec, fence)
+            out.append(sec)
+        return out
+
+    def _policy_note_section(self, pol: dict[str, Any],
+                             r: dict[str, Any] | None = None) -> dict:
+        """The honest one-line note AS a section — the class's question
+        set (value when computable, fonte when not) + the fenced family
+        ("não se aplica" + the why). Renders with the generic table
+        renderer, zero client work."""
+        rows: list[list[Any]] = []
+        seen: set[str] = set()
+        for q in pol.get("question_set") or []:
+            label, fonte = q.get("label", ""), q.get("fonte", "")
+            raw = (r or {}).get(q.get("key", ""))
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                from skills.cvm.valuation.report._helpers import _fmt
+                spec = "pct" if q.get("key") == "roe" else "num"
+                cell: Any = _fmt(raw, spec)
+            else:
+                cell = "—"
+            rows.append([{"text": label, "tooltip": "Fonte: " + fonte},
+                         cell, fonte])
+            seen.add(label)
+        for f in pol.get("fenced") or []:
+            if f.get("label") in seen:
+                continue   # one row per displayed family label
+            seen.add(f["label"])
+            rows.append([{"text": f.get("label", ""),
+                          "tooltip": f.get("why", "")},
+                         "— Não aplicável", f.get("why", "")])
+        return {
+            "type": "table",
+            "title": f"Política de avaliação — {pol.get('label', '')}",
+            "description": pol.get("note") or "",
+            "columns": ["Leitura", "Valor", "Fonte / Por quê"],
+            "rows": rows,
+        }
+
+    # ── [1.0.0.19] the FII/BDR question-set payloads (every subtab
+    # answers the class's OWN set — the corporate DFP ratios walk never
+    # runs on these issuers) ───────────────────────────────────────────────
+    def _class_question_set_payload(self, tk: str, pol: dict[str, Any],
+                                     sub: str) -> dict[str, Any]:
+        """Shape the class question set per subtab renderer: FLAT
+        (kpis + sections) for overview/intrinsic/red_flags, GROUPED for
+        multiples/fundamentals, the metrics variant for all."""
+        if pol["class"] == "fii":
+            kpis, sections = self._fii_question_set(tk, pol)
+        else:
+            kpis, sections = self._bdr_question_set(tk, pol)
+        name = f"O que ler — {pol['label']}"
+        if sub in ("multiples", "fundamentals"):
+            return {"ticker": tk, "status": "ok", "issuer_policy": pol,
+                    "groups": [{"name": name, "sections": sections}]}
+        if sub == "all":
+            metrics = [{"label": k.get("label", ""),
+                        "value": k.get("value", ""),
+                        "tooltip": k.get("tooltip", "")}
+                       for k in kpis]
+            return {"ticker": tk, "status": "ok", "issuer_policy": pol,
+                    "groups": [{"name": name, "metrics": metrics}]}
+        return {"ticker": tk, "status": "ok", "issuer_policy": pol,
+                "kpis": kpis, "sections": sections}
+
+    def _fii_question_set(self, tk: str,
+                          pol: dict[str, Any]) -> tuple[list, list]:
+        """The FII's own reads: P/VP · DY (12M) · NAV · vacância — the two
+        the repo can answer honestly TODAY (cotação + proventos B3) are
+        computed; the FNET-sourced ones render the honest empty naming
+        the fonte (no FNET surface exists in the repo yet — the roadmap
+        wires it when the source lands)."""
+        from skills.cvm.valuation.report._helpers import _fmt
+        price = price_br = dpa = dy = None
+        try:
+            from skills.cvm.calculations.snapshot import resolve_snapshot
+            snap = resolve_snapshot(tk) or {}
+            price = snap.get("price")
+            price_br = snap.get("price_date_br") or None
+        except Exception:
+            price = price_br = None
+        try:
+            from datetime import date as _d
+            from skills.cvm.calculations.engines.dividends import (
+                dividends_at)
+            dpa = dividends_at(tk, _d.today().isoformat())
+        except Exception:
+            dpa = None
+        if isinstance(dpa, (int, float)) and price:
+            dy = dpa / price
+
+        def _v(raw, spec):
+            return _fmt(raw, spec) if raw is not None else "—"
+
+        kpis = [
+            {"label": "Preço", "value": _v(price, "brl_full"),
+             "tooltip": "Cotação do fundo — último fechamento disponível"
+                        + (f" ({price_br})" if price_br else "") + "."},
+            {"label": "Dividend Yield (12M)", "value": _v(dy, "pct"),
+             "tooltip": self._BASIS_TOOLTIPS.get(
+                 "dpa", "Rendimentos 12M ÷ preço — janela ancorada na "
+                        "data com, só renda, ajustada por desdobramentos.")},
+            {"label": "P/VP", "value": "—",
+             "tooltip": "P/VP = Preço ÷ valor patrimonial por cota "
+                        "(NAV). Fonte: relatório gerencial/FNET — ainda "
+                        "não sincronizada no BraFin."},
+        ]
+        sections = [
+            {"type": "table",
+             "title": f"O que se lê em um FII — {tk}",
+             "description": pol.get("note") or "",
+             "columns": ["Leitura", "Valor", "Fonte"],
+             "rows": [
+                 ["P/VP", "—",
+                  "Relatório gerencial/FNET — ainda não sincronizada no "
+                  "BraFin"],
+                 ["Dividend Yield (12M)", _v(dy, "pct"),
+                  "Proventos B3 + cotações"],
+                 ["NAV por cota", "—",
+                  "FNET — ainda não sincronizada no BraFin"],
+                 ["Vacância", "—",
+                  "FNET — ainda não sincronizada no BraFin"],
+             ]},
+            {"type": "table",
+             "title": "Por que não há múltiplos corporativos aqui",
+             "description": (
+                 "O conjunto corporativo (P/L, EV/EBITDA, EV/EBIT, "
+                 "dívida líquida/EBITDA, margens e giros) descreve uma "
+                 "operadora — um fundo imobiliário não publica DFP/ITR, "
+                 "e essas fórmulas nunca rodam sobre ele."),
+             "columns": ["Leitura", "Status"],
+             "rows": [
+                 ["P/L · EV/EBITDA · EV/EBIT · Dív. Líq./EBITDA",
+                  "— Não aplicável a FII"],
+             ]},
+        ]
+        return kpis, sections
+
+    def _bdr_question_set(self, tk: str,
+                          pol: dict[str, Any]) -> tuple[list, list]:
+        """The BDR's own reads: the underlying + sibling classes + the
+        receipt's own quotes/proventos. The BR DFP formulas never run on
+        the foreign issuer (the roadmap's rule) — and the underlying's
+        fundamentals honestly say they are out of the repo's scope."""
+        from skills.cvm.valuation.report._helpers import _fmt
+        price = price_br = None
+        try:
+            from skills.cvm.calculations.snapshot import resolve_snapshot
+            snap = resolve_snapshot(tk) or {}
+            price = snap.get("price")
+            price_br = snap.get("price_date_br") or None
+        except Exception:
+            price = price_br = None
+        und = pol.get("underlying") or "—"
+        corp = pol.get("corp_name") or ""
+        siblings = pol.get("siblings") or []
+        und_txt = f"{corp} ({und})".strip() if corp else und
+
+        def _v(raw, spec):
+            return _fmt(raw, spec) if raw is not None else "—"
+
+        kpis = [
+            {"label": "Subjacente", "value": und_txt,
+             "tooltip": "O ativo estrangeiro que o recibo representa "
+                        "(Cadastro de instrumentos B3)."},
+            {"label": "Classes BDR", "value": str(len(siblings) + 1),
+             "tooltip": "Classes BDR do mesmo subjacente no catálogo "
+                        "da B3 (incluindo esta)."},
+            {"label": "Preço do BDR", "value": _v(price, "brl_full"),
+             "tooltip": "Cotação do recibo — último fechamento "
+                        "disponível"
+                        + (f" ({price_br})" if price_br else "") + "."},
+        ]
+        rows: list[list[Any]] = [
+            ["Ativo subjacente", und_txt,
+             "Cadastro de instrumentos B3 (instruments.db)"],
+            ["Classes BDR do mesmo subjacente", tk + " (esta classe)",
+             "Cadastro de instrumentos B3 (instruments.db)"],
+        ]
+        for sib in siblings:
+            rows.append([
+                "↳ Classe BDR irmã",
+                {"text": sib["ticker"], "link": f"/webui/company/{sib['ticker']}"},
+                sib.get("corp") or "Cadastro de instrumentos B3",
+            ])
+        rows.append(["Cotação do recibo (BDR)", _v(price, "brl_full"),
+                     "Cotações B3"])
+        rows.append(["Proventos pagos ao BDR",
+                     {"text": "Ver aba Proventos",
+                      "link": f"/webui/company/{tk}/proventos"},
+                     "Proventos B3"])
+        rows.append(["Fundamentos do subjacente", "— fora do escopo",
+                     "Sem fonte internacional sincronizada no BraFin"])
+        sections = [
+            {"type": "table",
+             "title": f"O que se lê em um BDR — {tk}",
+             "description": pol.get("note") or "",
+             "columns": ["Leitura", "Valor", "Fonte"],
+             "rows": rows},
+        ]
+        return kpis, sections
 
     # ── [v1.28.9] payload cache (the financials v1.26.1 pattern) ──────────
     # ValuationService had NO payload cache — unlike FinancialsService
@@ -194,12 +516,22 @@ class ValuationService:
         # KPI cards (the .xlsx export's Visão Geral sheet writes NATIVE
         # numeric cells now, the review round's finding — the workbook
         # opened all-text).
-        return self._cached_payload("valuation_overview_v5", ticker,
+        # [1.0.0.19] Bumped again (_v5 → _v6): the issuer-classification
+        # policy gate — every payload carries ``issuer_policy`` and the
+        # bank fence drops the EV/EBITDA-family surfaces (a pre-bump
+        # cached bank row would keep serving the fenced-out cards).
+        return self._cached_payload("valuation_overview_v6", ticker,
                                     lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
         """KPI cards + heatmap + radar + two-column blocks (the build)."""
         tk = ticker.upper()
+        # [1.0.0.19] THE POLICY GATE — a FII/BDR answers its OWN
+        # question set (the corporate DFP ratios walk never runs on it);
+        # a bank gets the fence below; corporate is byte-today.
+        pol = self._issuer_policy(tk)
+        if pol["class"] in ("fii", "bdr"):
+            return self._class_question_set_payload(tk, pol, "overview")
         try:
             from skills._base import engine_cache_scope
             from skills.cvm._shared_report.tooltips import get_tooltip as _gt
@@ -250,7 +582,20 @@ class ValuationService:
         sections = [s for s in (heatmap, radar) if s] + blocks
         if not sections:
             return {"ticker": tk, "_error": "sem dados de valuation"}
-        return {"ticker": tk, "status": "ok", "kpis": kpis, "sections": sections}
+
+        # [1.0.0.19] THE BANK FENCE — the EV/EBITDA-family cards, rows
+        # and heatmap entries drop with the honest note naming what a
+        # bank reads instead (corporate: the fence is empty, nothing
+        # moves — the payload below is byte-today + the policy field).
+        from webui.services.issuer_policy import fenced_labels
+        fence = fenced_labels(pol)
+        if fence:
+            kpis = [k for k in kpis
+                    if k.get("label") not in fence]
+            sections = self._fence_sections(sections, fence)
+            sections.insert(0, self._policy_note_section(pol, r))
+        return {"ticker": tk, "status": "ok", "kpis": kpis,
+                "sections": sections, "issuer_policy": pol}
 
     # ── subtab 2: Múltiplos ─────────────────────────────────────────────────
 
@@ -296,8 +641,12 @@ class ValuationService:
         + EV/FCF rows gained their designed hills + the Per-share
         table's Valor (R$) cells gained the per-share ladders (CGPA the
         p_capital_giro.png hill, the user's reference for the row).
+        [1.0.0.19] Bumped again (_v4 → _v5): the issuer-classification
+        policy gate — ``issuer_policy`` on the payload + the bank fence
+        on the EBIT/EBITDA + EV groups and their rows (a FII/BDR
+        answers its own question set here too).
         """
-        return self._cached_payload("valuation_multiples_v4", ticker,
+        return self._cached_payload("valuation_multiples_v5", ticker,
                                     lambda: self._build_multiples(ticker))
 
     def _build_multiples(self, ticker: str) -> dict[str, Any]:
@@ -320,6 +669,10 @@ class ValuationService:
         the reference dashboard has no such chart).
         """
         tk = ticker.upper()
+        # [1.0.0.19] THE POLICY GATE (see _build_overview).
+        pol = self._issuer_policy(tk)
+        if pol["class"] in ("fii", "bdr"):
+            return self._class_question_set_payload(tk, pol, "multiples")
         try:
             from skills._base import engine_cache_scope
             from skills.cvm.valuation.report.multiples import (
@@ -337,7 +690,27 @@ class ValuationService:
         groups = self._assemble_multiples_groups(sections, per_share, hists)
         if not groups:
             return {"ticker": tk, "_error": "sem dados de múltiplos"}
-        return {"ticker": tk, "status": "ok", "groups": groups}
+
+        # [1.0.0.19] THE BANK FENCE — the whole EBIT/EBITDA and EV
+        # groups drop (a bank's EBITDA is not an operating measure);
+        # the remaining groups' fenced ROWS drop too (the Preço table's
+        # P/EBIT · P/EBITDA rows) and the honest policy note rides
+        # FIRST as its own group. Corporate: nothing moves.
+        from webui.services.issuer_policy import (
+            fenced_groups as _fg, fenced_labels as _fl)
+        fence_groups, fence = _fg(pol), _fl(pol)
+        if fence_groups or fence:
+            groups = [g for g in groups
+                      if g.get("name") not in fence_groups]
+            for g in groups:
+                g["sections"] = self._fence_sections(
+                    g.get("sections") or [], fence)
+            groups = [g for g in groups if g.get("sections")]
+            groups.insert(0, {
+                "name": "Política",
+                "sections": [self._policy_note_section(pol, r)]})
+        return {"ticker": tk, "status": "ok", "groups": groups,
+                "issuer_policy": pol}
 
     # The 6 per-group history builders (skills/cvm/valuation/report/
     # history_charts.py). Each returns None when the company lacks history
@@ -483,13 +856,21 @@ class ValuationService:
         pattern) — see _cached_payload.
         [WebUI 2.0.3] Namespace bumped (valuation_intrinsic → _v2): the
         summary table's P/L · EV/EBITDA rows gained their chips.
+        [1.0.0.19] Bumped again (_v2 → _v3): the issuer-classification
+        policy gate — ``issuer_policy`` on the payload + the bank fence
+        on the summary's EV/EBITDA row (a FII/BDR answers its own
+        question set here too).
         """
-        return self._cached_payload("valuation_intrinsic_v2", ticker,
+        return self._cached_payload("valuation_intrinsic_v3", ticker,
                                     lambda: self._build_intrinsic(ticker))
 
     def _build_intrinsic(self, ticker: str) -> dict[str, Any]:
         """The DCF + TIR build (see intrinsic() for the payload layout)."""
         tk = ticker.upper()
+        # [1.0.0.19] THE POLICY GATE (see _build_overview).
+        pol = self._issuer_policy(tk)
+        if pol["class"] in ("fii", "bdr"):
+            return self._class_question_set_payload(tk, pol, "intrinsic")
         today = date.today().isoformat()
         try:
             from skills._base import engine_cache_scope
@@ -511,7 +892,16 @@ class ValuationService:
         if not sections:
             return {"ticker": tk,
                     "_error": "DCF indisponível (sem FCF/WACC/ações)"}
-        return {"ticker": tk, "status": "ok", "sections": sections}
+
+        # [1.0.0.19] THE BANK FENCE — the summary's EV/EBITDA row drops
+        # with the honest policy note in front. Corporate: nothing moves.
+        from webui.services.issuer_policy import fenced_labels
+        fence = fenced_labels(pol)
+        if fence:
+            sections = self._fence_sections(sections, fence)
+            sections.insert(0, self._policy_note_section(pol, r))
+        return {"ticker": tk, "status": "ok", "sections": sections,
+                "issuer_policy": pol}
 
     def _intrinsic_summary(self, r: dict[str, Any]) -> dict | None:
         """DCF + TIR summary table from the registry's intrinsic metrics."""
@@ -578,8 +968,12 @@ class ValuationService:
         Eficiência table gained their family ladders (the user's round)
         + the Detalhada's Interpretação column now reads the chip's own
         verdict (the old bands contradicted the ladders).
+        [1.0.0.19] Bumped again (_v4 → _v5): the issuer-classification
+        policy gate — ``issuer_policy`` on the payload + the bank fence
+        on the Endividamento grids/charts (a FII/BDR answers its own
+        question set here too).
         """
-        return self._cached_payload("valuation_fundamentals_v4", ticker,
+        return self._cached_payload("valuation_fundamentals_v5", ticker,
                                     lambda: self._build_fundamentals(ticker))
 
     def _build_fundamentals(self, ticker: str) -> dict[str, Any]:
@@ -593,6 +987,10 @@ class ValuationService:
             3M/1A/5A growth evolution charts)
         """
         tk = ticker.upper()
+        # [1.0.0.19] THE POLICY GATE (see _build_overview).
+        pol = self._issuer_policy(tk)
+        if pol["class"] in ("fii", "bdr"):
+            return self._class_question_set_payload(tk, pol, "fundamentals")
         try:
             from skills._base import engine_cache_scope
             from skills.cvm.valuation.report.profitability import (
@@ -658,6 +1056,24 @@ class ValuationService:
         eff_secs, grow_secs = _split_at(eff_grow, "crescimento")
         grow_secs.extend(grow_charts)
 
+        # [1.0.0.19] THE BANK FENCE — the Endividamento subtab's
+        # Dív. Líq./EBITDA · Dív. Líq./EBIT grid items and the Detalhada
+        # table's rows drop with the honest policy note at the head of
+        # the first subsection. Corporate: nothing moves.
+        from webui.services.issuer_policy import fenced_labels
+        fence = fenced_labels(pol)
+        if fence:
+            ret_secs = self._fence_sections(ret_secs, fence)
+            mar_secs = self._fence_sections(mar_secs, fence)
+            liq_secs = self._fence_sections(liq_secs, fence)
+            lev_secs = self._fence_sections(lev_secs, fence)
+            eff_secs = self._fence_sections(eff_secs, fence)
+            grow_secs = self._fence_sections(grow_secs, fence)
+            for secs in (ret_secs, liq_secs, eff_secs):
+                if secs:
+                    secs.insert(0, self._policy_note_section(pol, r))
+                    break
+
         groups: list[dict] = []
         if ret_secs or mar_secs:
             groups.append({"name": "Rentabilidade", "subsections": [
@@ -677,7 +1093,8 @@ class ValuationService:
 
         if not groups:
             return {"ticker": tk, "_error": "sem dados de fundamentos"}
-        return {"ticker": tk, "status": "ok", "groups": groups}
+        return {"ticker": tk, "status": "ok", "groups": groups,
+                "issuer_policy": pol}
 
     # ── subtab 5: Todas as métricas ─────────────────────────────────────────
 
@@ -1037,13 +1454,23 @@ class ValuationService:
         [v2.1.0] Bumped again (_v6 → _v7): the provenance field is
         GONE (the user's call — the ⓘ tooltip already carries the
         formula; the drilldown was its duplicate).
+        [1.0.0.19] Bumped again (_v7 → _v8): the issuer-classification
+        policy gate — ``issuer_policy`` on the payload + the bank
+        fence on the EV/EBITDA-family keys (a FII/BDR answers its own
+        question set here too).
         """
-        return self._cached_payload("valuation_all_v7", ticker,
+        return self._cached_payload("valuation_all_v8", ticker,
                                     lambda: self._build_all_metrics(ticker))
 
     def _build_all_metrics(self, ticker: str) -> dict[str, Any]:
         """The every-ratio build (see all_metrics() for the layout)."""
         tk = ticker.upper()
+        # [1.0.0.19] THE POLICY GATE (see _build_overview).
+        pol = self._issuer_policy(tk)
+        if pol["class"] in ("fii", "bdr"):
+            return self._class_question_set_payload(tk, pol, "all")
+        from webui.services.issuer_policy import fenced_keys
+        fence_keys = fenced_keys(pol)
         try:
             from skills._base import engine_cache_scope
             with engine_cache_scope():
@@ -1057,6 +1484,11 @@ class ValuationService:
                     if key in self._SKIP_KEYS or val is None:
                         continue
                     if not isinstance(val, (int, float)) or isinstance(val, bool):
+                        continue
+                    # [1.0.0.19] THE BANK FENCE — the fenced keys never
+                    # reach the walk's groups (corporate: empty set,
+                    # every ratio rides — byte-today).
+                    if key in fence_keys:
                         continue
                     meta = METRICS.get(key)
                     if meta is not None:
@@ -1107,7 +1539,24 @@ class ValuationService:
                    for g in self._GROUP_ORDER if groups.get(g)]
         if not payload:
             return {"ticker": tk, "_error": "sem métricas disponíveis"}
-        return {"ticker": tk, "status": "ok", "groups": payload}
+        # [1.0.0.19] THE BANK FENCE — the honest policy note rides FIRST
+        # as its own collapsible group (the same Leitura/Valor shape the
+        # metrics rows read). Corporate: no extra group.
+        if fence_keys:
+            note_sec = self._policy_note_section(pol, r)
+            note_metrics = []
+            for row in note_sec["rows"]:
+                note_metrics.append({
+                    "label": self._cell_label(row[0]),
+                    "value": row[1] if isinstance(row[1], str) else str(row[1]),
+                    "tooltip": row[0].get("tooltip", "")
+                    if isinstance(row[0], dict) else note_sec["description"],
+                })
+            payload.insert(0, {"name": "Política de avaliação — "
+                                      + pol.get("label", ""),
+                               "metrics": note_metrics})
+        return {"ticker": tk, "status": "ok", "groups": payload,
+                "issuer_policy": pol}
 
     # ── [v2.0.14] subtab 6: Red Flags ─────────────────────────────────────
     # The user's ask ("possibly create a valuation red flag subtab as well"):
@@ -1140,11 +1589,22 @@ class ValuationService:
         # row) + the payload gained price_date_br/price_source: bump or a
         # user with an unchanged fingerprint keeps the old dead-branch
         # payload forever.
-        return self._cached_payload("valuation_red_flags_v4", ticker,
+        # [1.0.0.19] v5 — the issuer-classification policy gate:
+        # ``issuer_policy`` on the payload + the bank fence (the
+        # EV/EBITDA · Dívida Líq./EBITDA checks read "Não aplicável",
+        # the note rides the section; a FII/BDR answers its own question
+        # set here too).
+        return self._cached_payload("valuation_red_flags_v5", ticker,
                                     lambda: self._build_red_flags(ticker))
 
     def _build_red_flags(self, ticker: str) -> dict[str, Any]:
         tk = ticker.upper()
+        # [1.0.0.19] THE POLICY GATE (see _build_overview).
+        pol = self._issuer_policy(tk)
+        if pol["class"] in ("fii", "bdr"):
+            return self._class_question_set_payload(tk, pol, "red_flags")
+        from webui.services.issuer_policy import fenced_labels
+        fence = fenced_labels(pol)
         try:
             from skills._base import engine_cache_scope
             with engine_cache_scope():
@@ -1539,6 +1999,27 @@ class ValuationService:
         # "✓ OK" left it in the "Sem dado" remainder bucket.
         n_ok = sum(1 for row in rows if str(row[2]).startswith("✓"))
 
+        # [1.0.0.19] THE BANK FENCE — the EV/EBITDA and Dívida líquida/
+        # EBITDA checks are category errors on a bank: each fenced row
+        # reads ONE honest "Não aplicável" verdict (the tri-state ℹ the
+        # v2.1.3 round introduced), the section's description names the
+        # policy. Corporate: the fence is empty, nothing moves.
+        _pol_desc = ""
+        if fence:
+            fenced_rows = [row for row in rows
+                          if isinstance(row[0], str) and row[0] in fence]
+            rows = [row for row in rows
+                    if not (isinstance(row[0], str) and row[0] in fence)]
+            if fenced_rows:
+                rows.append([
+                    "EV/EBITDA · Dívida Líq./EBITDA", "—", "ℹ Não aplicável",
+                    "Não se aplica a bancos — o balanço bancário não separa "
+                    "a dívida operacional (o depósito é matéria-prima do "
+                    "negócio, não dívida corporativa). A leitura de um "
+                    "banco: P/VP, ROE, NIM e eficiência.",
+                ])
+            _pol_desc = (" Política de avaliação — banco: " + pol["note"])
+
         # [v2.0.16] mistral F-O2 (carried from Round F) — the trio did
         # not sum: "— Sem dado"/"— Sem sentido" rows left Com atenção +
         # OK short of Verificações (14 / 3 / 8 with 3 missing read as a
@@ -1587,7 +2068,7 @@ class ValuationService:
                 "abas. ⚠ = atenção (o detalhe explica o porquê); "
                 "— = sem dado para a leitura. Os chips pintam a faixa "
                 "da mesma família que pinta o valor nas outras abas — "
-                "o ⚠ diz quando a faixa em si é um problema."
+                "o ⚠ diz quando a faixa em si é um problema." + _pol_desc
             ),
             "columns": ["Verificação", "Leitura", "Status",
                         "O que significa"],
@@ -1596,7 +2077,10 @@ class ValuationService:
             "note": "Leituras calculadas sobre o último exercício/fechamento "
                     "disponíveis — sincronize CVM (DFP/ITR) e cotações para "
                     "renovar.",
-        }]}
+        }],
+        # [1.0.0.19] the policy field rides the payload (class · source
+        # · question_set · fenced — the honest provenance).
+        "issuer_policy": pol}
 
 
 

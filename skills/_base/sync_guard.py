@@ -262,6 +262,26 @@ _SYNC_REGISTRY: dict[str, tuple[str, str, KwargsFn]] = {
                      lambda cy, py, co, ti: {"table": "lending_trades", "force": True, "trace_id": ti}),
     "b3-api-lending-renewals": ("data_sources.b3.api.sync_engine", "sync",
                      lambda cy, py, co, ti: {"table": "lending_renewals", "force": True, "trace_id": ti}),
+    # [1.0.0.19] THE BDI MARKET-SIZE EXPANSION — three more portal
+    # tables, the user's own picks from the BDI opportunity analysis
+    # (the ROADMAP's enumerated menu): SharesInvesVolum (the session's
+    # volume by INVESTOR TYPE — Institucionais · Instituições
+    # Financeiras · Investidor Estrangeiro · Investidores Individuais ·
+    # Outros; 5 rows/day, its own investor_volume.db, the after_hours
+    # naming pattern), DerivativesMtM (the daily mark-to-market of the
+    # derivatives curve — series/maturity/rate/discount factor/market
+    # value) and DailyAverageDerivatives2 (the market's daily averages
+    # by period — Dia/Mês/Trimestre/…, com e sem minis), the two
+    # derivatives tables sharing the derivatives_summary.db chapter
+    # file (one TABLE per BDI table, the lending.db pattern). Same
+    # engine, same kwargs shape; the bdi_only flag routes them past
+    # the legacy CSV walk.
+    "b3-api-investor-volume": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "investor_volume", "force": True, "trace_id": ti}),
+    "b3-api-derivatives-mtm": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "derivatives_mtm", "force": True, "trace_id": ti}),
+    "b3-api-derivatives-daily-average": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "derivatives_daily_average", "force": True, "trace_id": ti}),
     # [1.0.0.6] INDEX + ISIN — index.db (the IBOV/SMLL constituents
     # the Painel's Top 10 cards and the BDRX seed read) and isin_index
     # .db (the CNPJ-resolution cache the bridge falls back to) sat in

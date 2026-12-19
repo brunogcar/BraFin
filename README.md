@@ -39,7 +39,7 @@ PT-BR dashboard.
 - **Official sources for the data that matters** — CVM
   DFP/ITR/FRE/FCA, B3 cotahist/proventos/índices/opções, the BDI
   portal's instruments + securities-lending chapters, BCB SGS/Focus:
-  32 fontes on one Sincronização page, with a preflight panel that
+  35 fontes on one Sincronização page, with a preflight panel that
   says exactly what's fresh, stale or missing.
 - **A money engine, not a spreadsheet** — deterministic replay of
   your transaction book: preço médio with fee splits and long/short
@@ -137,8 +137,9 @@ The full contracts: [docs/webui/API.md](docs/webui/API.md) ·
   [DETAILS — the data root](docs/DETAILS.md#the-data-root-database).
 - **`.env`** — optional, machine-local, no secrets; every knob in
   [DETAILS — configuration](docs/DETAILS.md#configuration-env).
-- **Tests + lint** — `python -m pytest -q` (1377 passed / 3 skipped on
-  a fresh clone, at 1.0.0.18) and `ruff check .` (the CI twin). The
+- **Tests + lint** — `python -m pytest -q` (1506 passed / 6 skipped
+  on a fresh clone, at 1.0.0.19 — the 6 §16 pins run when the synced
+  DBs exist) and `ruff check .` (the CI twin). The
   portability and isolation discipline:
   [DETAILS — tests](docs/DETAILS.md#tests--the-discipline-in-full).
 

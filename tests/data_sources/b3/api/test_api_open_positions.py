@@ -124,6 +124,14 @@ def b3_open_pos_db(tmp_path, monkeypatch):
     conn.close()
 
     # ── Monkeypatch db_path + connect ─────────────────────────────────────
+    # [1.0.0.19] THE IMPORT-ORDER TRAP (root-caused live in test_api_query):
+    # query_engine binds ``connect``/``db_path`` from catalog AT IMPORT
+    # TIME — patching catalog.connect BEFORE query_engine's first
+    # import bakes the mock in as query_engine's "original", and
+    # monkeypatch's undo then restores the mock forever. Importing
+    # query_engine FIRST keeps the recorded old the TRUE original.
+    import data_sources.b3.api.query_engine  # noqa: F401
+
     def mock_db_path(table_name):
         return b3_dir / B3_TABLES[table_name]["db_file"]
 

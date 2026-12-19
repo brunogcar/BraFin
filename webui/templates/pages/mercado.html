@@ -35,7 +35,16 @@ one level deeper):
   B3 natives + the BDR split + the per-empresa and per-day aggregations);
   v1.23 adds Poupança (the savings-account monthly yield — family key
   "poupanca", placed BETWEEN Juros and Ações: renda fixa, after the
-  rates that drive the caderneta's rule, before the equity families).
+  rates that drive the caderneta's rule, before the equity families);
+  [1.0.0.19] adds Investidores (a participação por tipo de investidor
+  no volume do pregão — the BDI SharesInvesVolum surface, family key
+  "investidores", the NINTH family closing the bar after the eight
+  DDM-scrape ones: the fonte b3-api-investor-volume's own surface — a
+  card é a superfície; 5 rows per pregão, one per tipo: Institucionais
+  · Instituições Financeiras · Investidor Estrangeiro · Investidores
+  Individuais · Outros). The investor-type PAIR rides one pill earlier:
+  Fluxo reads the same five types as the NET flow (compras − vendas);
+  Investidores reads the portal's own per-day snapshot as the SHARE.
 - Focus subtabs (level 2): the static focus_dashboard.html reorganized —
   its 13 flat tabs (Focus overview with 4 year subtabs + 12 per-indicator
   tabs) become 7 question-driven subtabs:
@@ -144,17 +153,32 @@ one level deeper):
     dia com os principais pagadores (a agenda é uma janela móvel — cada
     sync traz o mês corrente).
 
+- Investidores subtabs (level 2, [1.0.0.19]): SINGLE-SUB — the day IS
+  the view (the BDI reader owns the one-snapshot contract: one honest
+  pregão per render, max(RptDt) by default):
+
+  - Visão Geral: o pregão — os volumes (compras e vendas, R$) + a
+    participação de cada lado (%) por tipo de investidor (os CINCO da
+    BDI, na ordem do portal) + o doughnut da fatia no volume total
+    (compras + vendas — a soma das duas participações) + o menu
+    "Pregões sincronizados" (o dates da fonte é o menu; cada dia é um
+    link ?date=; o mais recente é o padrão).
+
 Every subtab loads lazily through the ticker-less generic endpoint
 /api/webui/mercado/sections/<family>:<sub> (loadFocusSubtab /
 loadFluxoSubtab / loadIndicesSubtab / loadInflacaoSubtab /
 loadJurosSubtab / loadPoupancaSubtab / loadAcoesSubtab /
-loadDividendosSubtab in app.js) and renders through the SAME generic
-renderer as every tab since v1.8 (valKpisHtml + valSectionsHtml +
-mountValCharts).
+loadDividendosSubtab in app.js — [1.0.0.19] investidores joins the
+fns table straight from the mercadoLoader factory, no ninth
+window.load* global: the js_bundle top-name pin owns the count) and
+renders through the SAME generic renderer as every tab since v1.8
+(valKpisHtml + valSectionsHtml + mountValCharts).
 Data: DDM focus.db + fluxo.db + inflation.db + juros.db + poupanca.db +
 acoes.db + dividends.db — sincronize as fontes ddm-focus / ddm-fluxo /
 ddm-inflation / ddm-juros / ddm-poupanca / ddm-acoes / ddm-dividends na
-página Sincronização; índices: b3-index (B3 indexProxy).
+página Sincronização; índices: b3-index (B3 indexProxy); investidores:
+b3-api-investor-volume (BDI SharesInvesVolum — a participação por
+investidor no pregão; o ?date= da URL escolhe o pregão).
 #}
 <div class="page-mercado tab-mercado" x-data="{ family: '{{ mercado_family or 'focus' }}', subtab: '{{ mercado_sub or 'overview' }}' }" data-family="{{ mercado_family or 'focus' }}" data-subtab="{{ mercado_sub or 'overview' }}">
   {# [v2.0.7] THE OVERVIEW TEXT, REBALANCED + FULL WIDTH — the user's
@@ -172,7 +196,7 @@ página Sincronização; índices: b3-index (B3 indexProxy).
   <div class="macro-header">
     <h1>📈 {{ t("nav.mercado") }}</h1>
     <p class="macro-subtitle">
-      Dados de mercado em oito famílias — cada uma com sua visão geral,
+      Dados de mercado em nove famílias — cada uma com sua visão geral,
       sub-abas e histórico próprio, todas navegáveis por URL direta.
     </p>
     <ul class="mercado-subtitle-grid">
@@ -198,6 +222,19 @@ página Sincronização; índices: b3-index (B3 indexProxy).
       <li><strong>Proventos</strong> — a agenda de dividendos e JCP das
         ações B3 e dos BDRs, agregada por empresa e por data de
         pagamento.</li>
+      {# [1.0.0.19] THE NINTH BOX — the BDI market-size newcomer. The
+         v2.0.8 grid is pinned at EIGHT equal columns in app.css (the
+         bump-what-changed cache-bust discipline — the css round belongs
+         to base.html's owner); the ninth box spans the FULL row below
+         instead of wrapping as a lone 1/8 orphan: deliberate, not
+         broken — the newest family reads as its own banner row. #}
+      <li style="grid-column: 1 / -1;"><strong>Investidores</strong> — a
+        participação por tipo de investidor no volume do pregão, todo
+        dia: as compras, as vendas e a fatia de cada um — institucionais,
+        instituições financeiras, estrangeiro, individuais e outros —
+        no mercado inteiro (um dado que nenhuma outra família cobre: o
+        FRE da empresa é por companhia; aqui é o pregão). O menu de
+        pregões sincronizados troca o dia.</li>
     </ul>
   </div>
 
@@ -235,6 +272,10 @@ página Sincronização; índices: b3-index (B3 indexProxy).
        data-nav-family="dividendos"
        data-nav-sub="overview"
        href="/webui/mercado/proventos">Proventos</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'investidores' else '' }}"
+       data-nav-family="investidores"
+       data-nav-sub="overview"
+       href="/webui/mercado/investidores">Investidores</a>
   </nav>
 
   {# ── Focus family panel ── #}
@@ -567,6 +608,25 @@ página Sincronização; índices: b3-index (B3 indexProxy).
 
     {# ── Calendário ── #}
     <div x-show="subtab === 'calendario'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'calendario' else '' }} id="tab-dividendos-calendario">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── Investidores family panel [1.0.0.19] — the SharesInvesVolum
+     surface (the fonte b3-api-investor-volume's own card: a card É a
+     superfície). Single-sub family: the DAY is the view — the sub pill
+     doubles as the reset-to-newest link, and the picked pregão rides
+     ?date= (the page route forwards it here as data-sec-date, which
+     the mercadoLoader fetch appends — see the pane div below). #}
+  <div x-show="family === 'investidores'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'investidores' else '' }} id="family-investidores">
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Investidores">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/mercado/investidores">Visão Geral</a>
+    </nav>
+
+    {# ── Visão Geral (o pregão — a participação de cada tipo) ── #}
+    <div x-show="subtab === 'overview'" id="tab-investidores-overview" data-sec-date="{{ mercado_date or '' }}">
       {% include "partials/_pane_loading.html" %}
     </div>
   </div>

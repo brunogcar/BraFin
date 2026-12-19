@@ -140,11 +140,22 @@ def _html_title(html: str) -> str:
 
 def _snapshot_dir() -> Path:
     """[1.0.0.11] The per-source last-good-HTML cache's home —
-    <database_root>/.ddm_cache/ (the data root's own hidden dir; never
-    the repo, never the zip)."""
+    <resolved data root>/.ddm_cache/ (the data root's own hidden dir;
+    never the repo, never the zip).
+
+    [1.0.0.19] THE ROOT READS THE ONE RESOLVER CHAIN (claude 2's
+    1.0.0.18 P2-2): the old body built the dir from cfg.database_root
+    ALONE, so a process walking two WEBUI_DATA_ROOTs shared ONE hidden
+    dir — root B's degraded fallback re-parsed ROOT A's snapshot (a
+    foreign tree's last-good HTML answering as this root's own — the
+    exact fork the chain exists to kill; the docstring's "the data
+    root's own hidden dir" was already the promise). The dir now rides
+    resolve_data_root()[0] — the _ISIN cache's own 1.0.0.13 fix
+    (WEBUI_DATA_ROOT beats DATABASE_ROOT, so every root owns its own
+    cache)."""
     try:
-        from core.config import cfg
-        d = Path(cfg.database_root) / ".ddm_cache"
+        from data_sources._base.catalog import resolve_data_root
+        d = resolve_data_root()[0] / ".ddm_cache"
         d.mkdir(parents=True, exist_ok=True)
         return d
     except Exception:

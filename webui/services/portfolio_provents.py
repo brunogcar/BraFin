@@ -898,11 +898,17 @@ _ADJ_TTL = 60.0
 
 
 def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
-    """{ticker: {ok, qty, cost, recv_net, pm_adj, yoc_adj}} — the
-    per-lot adjusted-cost read (see the block comment above).
+    """{ticker: {ok, qty, cost, recv_net, recv_net_12m, pm_adj,
+    yoc_adj}} — the per-lot adjusted-cost read (see the block comment
+    above).
 
     ``pm_adj``/``yoc_adj`` are None whenever the honest basis can't be
     derived (an infeasible walk, or the proventos ate the whole cost).
+    [1.0.0.19] ``recv_net_12m`` is the SAME walk's trailing-12m NET
+    pace — only the cash the SURVIVING lots were paid inside the
+    window (a partial sale rides the sold shares' 12m cash out with
+    them, JCP reads ×0,85) — the payback-years denominator the
+    covered% numerator already families with.
     """
     import time as _time
     now = _time.monotonic()
@@ -921,6 +927,12 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
     accounts = _scope_accounts(snap, scope)
     out: dict[str, dict[str, Any]] = {}
     today = date.today().isoformat()
+    # [1.0.0.19] the trailing-12m window of the walk's own pace leg —
+    # the SAME pay-date cutoff received_12m_by_ticker rides (paid
+    # inside the window AND landed: the events list is already all-
+    # PAID), so a no-sell/no-JCP book reads the identical number the
+    # old gross map did.
+    cutoff12 = (date.today() - timedelta(days=365)).isoformat()
     if accounts:
         ids = {a["id"] for a in accounts}
         txs = [t for t in snap["txs"] if t.get("account_id") in ids]
@@ -990,8 +1002,18 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                         if str(ev.get("type_key") or "") == "jcp"
                         or ev.get("jcp_gross")
                         else rate)
+                    # [1.0.0.19] the 12m pace leg rides the SAME pay
+                    # (openai P1): the old years-to-payback divided the
+                    # walk's surviving NET numerator by _r12 — a GROSS,
+                    # all-lots map that kept counting the cash the
+                    # SOLD shares took with them. The pace now trails
+                    # only what the survivors were paid inside the
+                    # window, NET of the same IRRF.
+                    in12 = str(ev.get("pay_date") or "") >= cutoff12
                     for lot in lots:
                         lot["r"] += rate_net * lot["q"]
+                        if in12:
+                            lot["r12"] += rate_net * lot["q"]
 
                 for kind, _d, payload in stream:
                     if kind == "ev":
@@ -1015,7 +1037,8 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                         elif action == "rights":
                             q = float(r.get("qty") or 0.0)
                             if q > 0:
-                                lots.append({"q": q, "c": 0.0, "r": 0.0})
+                                lots.append({"q": q, "c": 0.0,
+                                             "r": 0.0, "r12": 0.0})
                         elif f and f > 0 and lots:
                             # split / group / bonus — the engine's own
                             # qty×f · pm÷f transform, per lot (the cash
@@ -1032,7 +1055,8 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                         held = math.fsum(lot["q"] for lot in lots)
                         if held >= -1e-9:
                             unit = ((q * p + fees) / q) if q > 0 else 0.0
-                            lots.append({"q": q, "c": unit, "r": 0.0})
+                            lots.append({"q": q, "c": unit,
+                                         "r": 0.0, "r12": 0.0})
                         else:
                             ok = False      # a buy covering a short
                     elif rtype == "sell":
@@ -1048,21 +1072,27 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                             # the cash the SOLD shares earned rides out
                             # with them (realized payback) — a partial
                             # sell inside a lot removes its proportional
-                            # share of the lot's accumulated cash
+                            # share of the lot's accumulated cash; the
+                            # [1.0.0.19] 12m leg leaves with it too (a
+                            # sold share's recent pace is no pace of
+                            # the SURVIVORS' payback)
                             if lot["q"] > 1e-9:
                                 lot["r"] -= lot["r"] * (take / lot["q"])
+                                lot["r12"] -= (lot["r12"]
+                                               * (take / lot["q"]))
                             lot["q"] -= take
                             rem -= take
                         lots = [lot for lot in lots if lot["q"] > 1e-9]
                 pool.extend(lots)
             if not ok:
                 out[tk] = {"ok": False, "qty": 0.0, "cost": 0.0,
-                           "recv_net": 0.0, "pm_adj": None,
-                           "yoc_adj": None}
+                           "recv_net": 0.0, "recv_net_12m": 0.0,
+                           "pm_adj": None, "yoc_adj": None}
                 continue
             lots = pool
             qty = math.fsum(lot["q"] for lot in lots) if lots else 0.0
             recv = math.fsum(lot["r"] for lot in lots) if lots else 0.0
+            recv12 = math.fsum(lot["r12"] for lot in lots) if lots else 0.0
             # [v2.1.13] claude 2 — the cost basis reads the ENGINE (the
             # average-cost book the PM column itself is), the received
             # cash reads the WALK (the per-lot attribution). The FIFO
@@ -1076,7 +1106,8 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
             out[tk] = {"ok": bool(lots) and eng_qty > 1e-9, "qty": qty,
                        "cost": cost,
                        "recv_net": round(recv, 2), "pm_adj": pm_adj,
-                       "yoc_adj": yoc_adj}
+                       "yoc_adj": yoc_adj,
+                       "recv_net_12m": round(recv12, 2)}
     _ADJ_CACHE[cache_key] = (_time.monotonic(), out)
     return out
 

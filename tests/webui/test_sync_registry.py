@@ -32,8 +32,11 @@ def test_every_registry_entry_dispatches_with_its_own_kwargs():
     # [1.0.0.9] the EXACT count (deepseek P3-5 — the old >= 20 let an
     # unrelated entry drop without failing): 30 sources through
     # 1.0.0.11; [1.0.0.12] the lending chapter's completion adds
-    # b3-api-lending-trades + b3-api-lending-renewals → 32.
-    assert len(_SYNC_REGISTRY) == 32, sorted(_SYNC_REGISTRY)
+    # b3-api-lending-trades + b3-api-lending-renewals → 32;
+    # [1.0.0.19] the BDI market-size trio (SharesInvesVolum →
+    # investor_volume · DerivativesMtM → derivatives_mtm ·
+    # DailyAverageDerivatives2 → derivatives_daily_average) → 35.
+    assert len(_SYNC_REGISTRY) == 35, sorted(_SYNC_REGISTRY)
     for source, entry in sorted(_SYNC_REGISTRY.items()):
         module_path, fn_name, kwargs_fn = entry
         mod = importlib.import_module(module_path)          # imports clean
@@ -67,7 +70,16 @@ def test_the_b3_family_dispatches_the_exact_tables():
                            # BTBTrade (the per-contract tape) + Renewals
                            # (the contract renewals).
                            ("b3-api-lending-trades", "lending_trades"),
-                           ("b3-api-lending-renewals", "lending_renewals")):
+                           ("b3-api-lending-renewals", "lending_renewals"),
+                           # [1.0.0.19] the BDI market-size trio — the
+                           # user's picks from the BDI opportunity
+                           # analysis: SharesInvesVolum (its own
+                           # investor_volume.db) + the two derivatives
+                           # tables sharing derivatives_summary.db.
+                           ("b3-api-investor-volume", "investor_volume"),
+                           ("b3-api-derivatives-mtm", "derivatives_mtm"),
+                           ("b3-api-derivatives-daily-average",
+                            "derivatives_daily_average")):
         entry = _SYNC_REGISTRY.get(source)
         assert entry, source
         _, _, kwargs_fn = entry

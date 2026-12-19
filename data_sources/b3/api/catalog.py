@@ -274,6 +274,68 @@ B3_TABLES = {
         "description": "Securities lending contract renewals (BDI — Empréstimos de ativos): renewed contracts, quantities, values and counterparties",
         "indexes":    ["TckrSymb", "RptDt"],
     },
+    # [1.0.0.19] THE BDI MARKET-SIZE EXPANSION — three more portal
+    # tables, the user's own picks from the BDI opportunity analysis
+    # (docs/webui/ROADMAP.md's enumerated menu). All three verified LIVE
+    # 2026-12-19 (the paged route + the export route, columns AND rows):
+    #
+    #   SharesInvesVolum ("Tipos de investidores" — the session's volume
+    #   by INVESTOR TYPE: Institucionais · Instituições Financeiras ·
+    #   Investidor Estrangeiro · Investidores Individuais · Outros; 5
+    #   cols — TckrSymb/Purchase/Sales/Partmil/PartPer, 5 rows/day, no
+    #   own date column). NOTE the paged DRP route answers this one
+    #   with metadata + ZERO rows on every date probed (the portal's own
+    #   mid-December instability, live-verified again 2026-12-19) while
+    #   the EXPORT route serves the full 5 rows — the ladder's export
+    #   fallback is the winning path, exactly as the big catalogs.
+    #
+    #   DerivativesMtM ("Derivativos - Mark to Market" — the daily MtM
+    #   of the derivatives curve: one row per series, 6 cols — TckrSymb/
+    #   XprtnDt/ClnrDays/AdjstdQtTax/SwpDscntFctr/MktVal; 5 rows on
+    #   2026-12-18, the SCS futures family).
+    #
+    #   DailyAverageDerivatives2 ("Derivativos" — the market's DAILY
+    #   AVERAGES by period: Dia · Mês · Mês anterior · Trimestre · … ·
+    #   Ano anterior; 4 cols — TckrSymb/TotalWithMinis/TotalNoMinis/
+    #   ColOrder; 9 rows, ColOrder is the portal's own ordering).
+    #
+    # None of the three carries a session-date column of its own (the
+    # date lives in the REQUEST, not the payload) → bdi_inject_rptdt
+    # rides the ladder's winning date on every row. SharesInvesVolum is
+    # the equities story → its own db, the after_hours naming pattern;
+    # the two derivatives tables share the market-size chapter file
+    # derivatives_summary.db (one TABLE per BDI table, the lending.db
+    # chapter pattern), each named honestly after its own BDI table.
+    "investor_volume": {
+        "bdi_table":  "SharesInvesVolum",
+        "bdi_only":   True,
+        "bdi_inject_rptdt": True,
+        "db_file":    "investor_volume.db",
+        "table":      "investor_volume",
+        "pk":         None,
+        "description": "Market volume by investor type (BDI — SharesInvesVolum): compras/vendas R$ mil + share % per investor type",
+        "indexes":    ["RptDt"],
+    },
+    "derivatives_mtm": {
+        "bdi_table":  "DerivativesMtM",
+        "bdi_only":   True,
+        "bdi_inject_rptdt": True,
+        "db_file":    "derivatives_summary.db",
+        "table":      "derivatives_mtm",
+        "pk":         None,
+        "description": "Daily mark-to-market of the derivatives curve (BDI — DerivativesMtM): series, maturity, market rate, discount factor, market value",
+        "indexes":    ["RptDt", "TckrSymb"],
+    },
+    "derivatives_daily_average": {
+        "bdi_table":  "DailyAverageDerivatives2",
+        "bdi_only":   True,
+        "bdi_inject_rptdt": True,
+        "db_file":    "derivatives_summary.db",
+        "table":      "derivatives_daily_average",
+        "pk":         None,
+        "description": "Derivatives market daily averages by period (BDI — DailyAverageDerivatives2): totals with and without mini contracts",
+        "indexes":    ["RptDt"],
+    },
 }
 
 # ── DB path ──────────────────────────────────────────────────────────────────

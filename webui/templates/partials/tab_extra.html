@@ -25,55 +25,87 @@ no custom client code beyond loadExtraSubtab in app.js):
                      post-pregão prints, per class)
 
 The tab itself only renders when the company has data in any bucket
-(routes/pages.py's has_extra probe — the termo/after-hours probes ride
-the same capabilities read); each subtab answers its own honest empty
+(routes/pages.py's has_extra — the termo/after-hours probes ride the
+same capabilities read); each subtab answers its own honest empty
 when ITS bucket is empty.
+
+[1.0.0.19] THE EMPTY-SUBTAB HIDES (the user's ask: "if a company doesnt
+have entries on … each of the individual subtabs on company > extra —
+hide that tab or subtab"): routes/api.py passes extra_caps —
+webui/services/company_tabs.py's batched existence probe, one read per
+DB — and every subtab BUTTON renders only when ITS bucket owns data for
+the ticker. The subtab-family DEFAULT boots on the FIRST subtab with
+data (a hidden 📈 Stock Future no longer owns the landing). The PANES
+stay unconditional — a deep link to a hidden subtab keeps rendering its
+honest empty (hiding is a NAV affordance, never a 404).
 #}
-<div class="tab-extra" x-data="{ subtab: '{{ subtab or 'stock_futures' }}' }" data-subtab="{{ subtab or 'stock_futures' }}">
+{% set ec = extra_caps %}
+{% set ns = namespace(first="") %}
+{% for s in ("stock_futures", "receipts", "rights", "warrants", "block_trading", "termo", "after_hours") if ec.get(s, True) %}
+  {% if not ns.first %}{% set ns.first = s %}{% endif %}
+{% endfor %}
+{% set active_sub = subtab or ns.first or "stock_futures" %}
+<div class="tab-extra" x-data="{ subtab: '{{ active_sub }}' }" data-subtab="{{ active_sub }}">
   <nav class="subtab-nav">
-    <a class="subtab-btn{{ ' active' if (subtab or 'stock_futures') == 'stock_futures' else '' }}"
+    {% if ec.stock_futures %}
+    <a class="subtab-btn{{ ' active' if active_sub == 'stock_futures' else '' }}"
        data-nav-sub="stock_futures"
        href="/webui/company/{{ ticker }}/extra/stock-future">📈 Stock Future</a>
-    <a class="subtab-btn{{ ' active' if subtab == 'receipts' else '' }}"
+    {% endif %}
+    {% if ec.receipts %}
+    <a class="subtab-btn{{ ' active' if active_sub == 'receipts' else '' }}"
        data-nav-sub="receipts"
        href="/webui/company/{{ ticker }}/extra/receipts">🧾 Receipts</a>
-    <a class="subtab-btn{{ ' active' if subtab == 'rights' else '' }}"
+    {% endif %}
+    {% if ec.rights %}
+    <a class="subtab-btn{{ ' active' if active_sub == 'rights' else '' }}"
        data-nav-sub="rights"
        href="/webui/company/{{ ticker }}/extra/rights">⚖️ Rights</a>
-    <a class="subtab-btn{{ ' active' if subtab == 'warrants' else '' }}"
+    {% endif %}
+    {% if ec.warrants %}
+    <a class="subtab-btn{{ ' active' if active_sub == 'warrants' else '' }}"
        data-nav-sub="warrants"
        href="/webui/company/{{ ticker }}/extra/warrants">🎟️ Warrants</a>
-    <a class="subtab-btn{{ ' active' if subtab == 'block_trading' else '' }}"
+    {% endif %}
+    {% if ec.block_trading %}
+    <a class="subtab-btn{{ ' active' if active_sub == 'block_trading' else '' }}"
        data-nav-sub="block_trading"
        href="/webui/company/{{ ticker }}/extra/block-trading">🧊 Block Trading</a>
-    <a class="subtab-btn{{ ' active' if subtab == 'termo' else '' }}"
+    {% endif %}
+    {% if ec.termo %}
+    <a class="subtab-btn{{ ' active' if active_sub == 'termo' else '' }}"
        data-nav-sub="termo"
        href="/webui/company/{{ ticker }}/extra/termo">🧮 Termo</a>
-    <a class="subtab-btn{{ ' active' if subtab == 'after_hours' else '' }}"
+    {% endif %}
+    {% if ec.after_hours %}
+    <a class="subtab-btn{{ ' active' if active_sub == 'after_hours' else '' }}"
        data-nav-sub="after_hours"
        href="/webui/company/{{ ticker }}/extra/after-hours">🌙 After Hours</a>
+    {% endif %}
   </nav>
 
-  {# ── the seven lazy panes (only the non-initial one hides) ── #}
-  <div x-show="subtab === 'stock_futures'" id="tab-extra-stock_futures" data-ticker="{{ ticker }}">
+  {# ── the seven lazy panes (only the non-initial one hides — the
+     panes stay UNCONDITIONAL: a deep link to a hidden subtab keeps
+     its pane + its honest empty, [1.0.0.19]'s deep-link contract) ── #}
+  <div x-show="subtab === 'stock_futures'"{{ ' style="display: none;"' if active_sub != 'stock_futures' else '' }} id="tab-extra-stock_futures" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
-  <div x-show="subtab === 'receipts'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'receipts' else '' }} id="tab-extra-receipts" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'receipts'"{{ ' style="display: none;"' if active_sub != 'receipts' else '' }} id="tab-extra-receipts" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
-  <div x-show="subtab === 'rights'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'rights' else '' }} id="tab-extra-rights" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'rights'"{{ ' style="display: none;"' if active_sub != 'rights' else '' }} id="tab-extra-rights" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
-  <div x-show="subtab === 'warrants'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'warrants' else '' }} id="tab-extra-warrants" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'warrants'"{{ ' style="display: none;"' if active_sub != 'warrants' else '' }} id="tab-extra-warrants" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
-  <div x-show="subtab === 'block_trading'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'block_trading' else '' }} id="tab-extra-block_trading" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'block_trading'"{{ ' style="display: none;"' if active_sub != 'block_trading' else '' }} id="tab-extra-block_trading" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
-  <div x-show="subtab === 'termo'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'termo' else '' }} id="tab-extra-termo" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'termo'"{{ ' style="display: none;"' if active_sub != 'termo' else '' }} id="tab-extra-termo" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
-  <div x-show="subtab === 'after_hours'"{{ ' style="display: none;"' if (subtab or 'stock_futures') != 'after_hours' else '' }} id="tab-extra-after_hours" data-ticker="{{ ticker }}">
+  <div x-show="subtab === 'after_hours'"{{ ' style="display: none;"' if active_sub != 'after_hours' else '' }} id="tab-extra-after_hours" data-ticker="{{ ticker }}">
     {% include "partials/_pane_loading.html" %}
   </div>
 </div>

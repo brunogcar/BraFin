@@ -2637,6 +2637,459 @@ class TestCollapsibleTables:
 
 
 # ══════════════════════════════════════════════════════════════════════════
+# [1.0.0.19] THE OPTIONS VOCABULARY ROUND — the user's two asks on the
+# 🧩 Opções surfaces: "remove for exemple — PETR sufix from all tables
+# and charts" and "i dont get the OI stuff ... just calling the items
+# on the legend Calls and puts. or like in the text that i guess can
+# be replaced with contracts".
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestOpcoesVocabularyRound:
+    """[1.0.0.19] The two asks pinned over the WHOLE subtab family:
+    (1) no section title carries the "— PETR" underlying suffix and
+    (2) the OI jargon retires — the quantity concept wears ONE name,
+    "Contratos em aberto" (KPIs/prose) / "Contratos (qtd)" (table
+    columns) / "Var. contratos" (its daily variation), and the walls
+    legends say plain Calls / Puts."""
+
+    @staticmethod
+    def _patch_all_engines(monkeypatch):
+        """The seams every options subtab reads — the collapsible
+        round's own _patch_engines shape, PLUS a populated
+        by_strike/detail (the walls + posições tables ride), a chain,
+        exercises, the evolução history and its closes."""
+        import webui.services.options as optmod
+        obs = [
+            {"ref_date": f"2026-12-0{d}", "call_volume": 1000 * d,
+             "put_volume": 500 * d, "ratio": 0.5 + 0.3 * d}
+            for d in (1, 2, 3)
+        ]
+
+        def _pc(underlying="", days=90):
+            return {"status": "ok", "underlying": "PETR",
+                    "count": len(obs), "observations": obs}
+
+        def _op(underlying=""):
+            call = {"oi": 2_000, "var_oi": 0, "covered": 1_000,
+                    "blocked": 0, "uncovered": 1_000, "total": 2_000,
+                    "holders": 1_200, "writers": 800,
+                    "covered_pct": 50.0, "uncovered_pct": 50.0}
+            put = dict(call, oi=800, covered=400, uncovered=400,
+                       total=800, holders=500, writers=300)
+            # 60 CALLs + 60 PUTs → past _POS_CAP (50), so the top-N
+            # note rides; the walls read three strikes.
+            detail = [
+                {"ticker": f"PETRC{i:02d}40", "type": "CALL",
+                 "strike": 40.0 + i * 0.5, "expiration": "2099-01-15",
+                 "days_to_expiration": 100 + i, "oi": 5_000 - i * 10,
+                 "var_oi": 50, "covered": 10, "uncovered": 20,
+                 "holders": 5, "writers": 3}
+                for i in range(60)
+            ] + [
+                {"ticker": f"PETRM{i:02d}40", "type": "PUT",
+                 "strike": 38.0 - i * 0.5, "expiration": "2099-01-15",
+                 "days_to_expiration": 100 + i, "oi": 4_000 - i * 10,
+                 "var_oi": -30, "covered": 8, "uncovered": 15,
+                 "holders": 4, "writers": 2}
+                for i in range(60)
+            ]
+            return {"status": "ok", "refdate": "2026-12-03",
+                    "summary": {"CALL": call, "PUT": put},
+                    "by_strike": [
+                        {"strike": 40.0, "call_oi": 2_000, "put_oi": 800},
+                        {"strike": 41.0, "call_oi": 1_500, "put_oi": 600},
+                        {"strike": 42.0, "call_oi": 900, "put_oi": 1_100},
+                    ], "detail": detail,
+                    "underlying": "PETR", "underlying_class": "PETR4",
+                    "class_filter": "exact", "instruments_ok": True}
+
+        def _mats(underlying=""):
+            return {"status": "ok", "underlying": "PETR",
+                    "maturities": [{"maturity": "2099-01-15",
+                                    "count": 5}]}
+
+        def _chain(underlying="", maturity=""):
+            return {"status": "ok", "refdate": "2026-12-03",
+                    "maturity": maturity or "2099-01-15",
+                    "underlying": "PETR", "underlying_class": "PETR4",
+                    "class_filter": "exact",
+                    "options": [
+                        {"symbol": "PETRC4I41", "option_type": "CALL",
+                         "strike_parsed": 41.0, "maturity": "2099-01-15",
+                         "close": 1.20, "volume": 9_000.0,
+                         "best_bid": 1.15, "best_ask": 1.25},
+                        {"symbol": "PETRM4I39", "option_type": "PUT",
+                         "strike_parsed": 39.0, "maturity": "2099-01-15",
+                         "close": 0.80, "volume": 4_000.0,
+                         "best_bid": 0.75, "best_ask": 0.85},
+                    ]}
+
+        def _vbs(underlying="", maturity=""):
+            return {"status": "ok", "refdate": "2026-12-03",
+                    "maturity": maturity or "2099-01-15",
+                    "strikes": [
+                        {"strike": 30.0, "call_volume": 1_000.0,
+                         "call_count": 10, "put_volume": 400.0,
+                         "put_count": 4},
+                        {"strike": 35.0, "call_volume": 5_000.0,
+                         "call_count": 50, "put_volume": 2_000.0,
+                         "put_count": 20},
+                        {"strike": 40.0, "call_volume": 9_000.0,
+                         "call_count": 90, "put_volume": 8_000.0,
+                         "put_count": 80},
+                    ]}
+
+        def _ex(underlying="", days=90):
+            return {"status": "ok", "observations": [
+                {"ref_date": f"2026-12-0{d}",
+                 "call_exercise_volume": 100 * d,
+                 "put_exercise_volume": 40 * d, "total": 140 * d}
+                for d in (1, 2, 3)]}
+
+        def _oph(underlying=""):
+            return {"status": "ok", "instruments_ok": True, "days": [
+                {"date": "2026-12-02", "call_count": 10, "put_count": 5,
+                 "call_pmc": 42.0, "put_pmc": 38.0,
+                 "joined_call": 9, "joined_put": 4},
+                {"date": "2026-12-03", "call_count": 12, "put_count": 6,
+                 "call_pmc": 43.0, "put_pmc": 37.5,
+                 "joined_call": 11, "joined_put": 6},
+            ]}
+
+        def _closes(symbols, frm):
+            return {"symbols": {"PETR4": {"2026-11-20": 40.0,
+                                          "2026-12-01": 40.5,
+                                          "2026-12-02": 40.8,
+                                          "2026-12-03": 41.0}}}
+
+        monkeypatch.setattr(optmod, "put_call_ratio", _pc)
+        monkeypatch.setattr(optmod, "_open_positions", _op)
+        monkeypatch.setattr(optmod, "available_maturities", _mats)
+        monkeypatch.setattr(optmod, "volume_by_strike", _vbs)
+        monkeypatch.setattr(optmod, "options_chain", _chain)
+        monkeypatch.setattr(optmod, "exercise_summary", _ex)
+        monkeypatch.setattr(
+            optmod, "_open_positions_history", _oph)
+        monkeypatch.setattr(optmod, "_fetch_spot_price",
+                            lambda u: (41.0, "2026-12-03"))
+        monkeypatch.setattr(optmod, "_fetch_selic_rate", lambda: 0.10)
+        monkeypatch.setattr(optmod, "_compute_iv_for_option",
+                            lambda *a, **k: 0.30)
+        # evolution() imports it LOCALLY, so the module attr is the seam
+        monkeypatch.setattr(
+            "data_sources.b3.cotahist.query_engine.daily_closes", _closes)
+
+    @staticmethod
+    def _visible_strings(payload):
+        """Every user-visible string the payload ships — titles,
+        descriptions, notes, columns, KPI labels/tooltips, chart
+        dataset labels and axis titles."""
+        out = []
+        for k in payload.get("kpis") or []:
+            out += [k.get("label", ""), k.get("tooltip", "")]
+        for s in payload.get("sections") or []:
+            out += [s.get("title", ""), s.get("description", ""),
+                    s.get("note", "") or ""]
+            out += [str(c) for c in (s.get("columns") or [])]
+            cd = s.get("chart_data") or {}
+            for ds in (cd.get("data", {}) or {}).get("datasets", []):
+                out.append(ds.get("label", ""))
+            for ax in ((cd.get("options", {}) or {}).get("scales",
+                                                         {}) or {}).values():
+                t = (ax or {}).get("title") or {}
+                if t.get("text"):
+                    out.append(t["text"])
+        return [s for s in out if s]
+
+    def _all_subtabs(self):
+        from webui.services.options import OptionsService
+        svc = OptionsService()
+        return [svc.overview("PETR4"), svc.chain("PETR4"),
+                svc.activity("PETR4"), svc.iv("PETR4"),
+                svc.positions("PETR4"), svc.evolution("PETR4")]
+
+    def test_the_petr_suffix_retires_from_every_title(self, monkeypatch):
+        """Ask ①: no title/column/legend on any of the six subtabs
+        carries the "— PETR" underlying suffix — and the exact title
+        SETS stay pinned so a regression can't creep back.
+        [1.0.0.19] the market-size context round EXTENDS the overview
+        set: "Tamanho do mercado — Derivativos" joins (the market-wide
+        derivatives daily averages — the BDI pick's régua; the section
+        is market-wide, so it carries no underlying suffix by nature)."""
+        self._patch_all_engines(monkeypatch)
+        want = {
+            "overview": {"Put/Call Ratio", "Últimas Observações",
+                         "Resumo CALL vs PUT",
+                         "Contratos em Aberto por Strike",
+                         "Tamanho do mercado — Derivativos"},
+            "chain": {"Calls (15/01/99)", "Puts (15/01/99)",
+                      "Convenção de Ticker de Opções"},
+            "activity": {"Volume por Strike (15/01/99)",
+                         "Volume por Strike — Detalhe",
+                         "Exercícios de Opções", "Últimos Exercícios"},
+            "iv": {"IV Smile (15/01/99)",
+                   "Volatilidade Implícita — Calls (15/01/99)",
+                   "Volatilidade Implícita — Puts (15/01/99)",
+                   "Estrutura a Termo de IV"},
+            "positions": {"Contratos em Aberto por Strike",
+                          "Resumo CALL vs PUT", "Posições — CALL",
+                          "Posições — PUT"},
+            "evolucao": {"Strike médio composto × Cotação",
+                         "Razão Call/Put",
+                         "Histórico — snapshots por data"},
+        }
+        payloads = dict(zip(want, self._all_subtabs()))
+        for name, payload in payloads.items():
+            assert payload.get("status") == "ok", name
+            strings = self._visible_strings(payload)
+            for s in strings:
+                assert "— PETR" not in s, (name, s)
+            titles = {s.get("title") for s in payload.get("sections") or []}
+            assert titles == want[name], (name, titles)
+
+    def test_the_oi_jargon_retires_from_kpis_legends_and_prose(self,
+                                                               monkeypatch):
+        """Ask ②: "OI Total" → "Contratos em aberto", "Put/Call OI" →
+        "P/C Ratio (contratos)", the walls legends say plain
+        Calls/Puts, the axis drops "Open Interest", and NO visible
+        string on any subtab carries the acronym."""
+        self._patch_all_engines(monkeypatch)
+        payloads = self._all_subtabs()
+        for p in payloads:
+            for s in self._visible_strings(p):
+                assert "OI" not in s, s
+        # the overview + posições KPI grids, exact
+        for p in (payloads[0], payloads[4]):
+            labels = [k["label"] for k in p["kpis"]]
+            assert "Contratos em aberto" in labels
+            assert "P/C Ratio (contratos)" in labels
+            assert "OI Total" not in labels
+            assert "Put/Call OI" not in labels
+        # the two walls charts: plain legends + the contracts axis
+        for p in (payloads[0], payloads[4]):
+            walls = [s for s in p["sections"]
+                     if s.get("title") == "Contratos em Aberto por Strike"]
+            assert walls, "the walls chart must exist"
+            dss = walls[0]["chart_data"]["data"]["datasets"]
+            assert [d["label"] for d in dss] == ["Calls", "Puts"]
+            y = walls[0]["chart_data"]["options"]["scales"]["y"]
+            assert y["title"]["text"] == "Contratos em aberto"
+            assert ("Concentrações de contratos em aberto indicam"
+                    in walls[0]["description"])
+        # the evolução's own prose — the weighting reads contracts
+        assert any("pelos seus contratos em aberto" in k.get("tooltip", "")
+                   for k in payloads[5]["kpis"])
+
+    def test_the_chain_columns_read_contratos(self, monkeypatch):
+        """The cadeia tables: the quantity column is "Contratos (qtd)"
+        (the same vocabulary the posições tables wear) and the
+        description names it — not the exchange acronym."""
+        self._patch_all_engines(monkeypatch)
+        from webui.services.options import OptionsService
+        r = OptionsService().chain("PETR4")
+        sides = [s for s in r["sections"]
+                 if (s.get("title") or "").startswith(("Calls", "Puts"))]
+        assert len(sides) == 2
+        for s in sides:
+            assert s["columns"] == [
+                "Papel", "Exercício", "Vencimento", "Último",
+                "Volume financeiro (R$)", "Bid", "Ask",
+                "Contratos (qtd)", "Coberta", "Descoberta"]
+            assert "OI" not in "".join(s["columns"])
+            assert ("Colunas Contratos (qtd)/Coberta/Descoberta vêm"
+                    in s["description"])
+
+    def test_the_posicoes_table_vocabulary(self, monkeypatch):
+        """The posições breakdown: "Contratos (qtd)" + "Var. contratos"
+        columns, the heatmap description in the contracts vocabulary,
+        the top-N note, and the heat tooltip's own column name."""
+        self._patch_all_engines(monkeypatch)
+        from webui.services.options import OptionsService
+        r = OptionsService().positions("PETR4")
+        want_cols = ["Ticker", "Tipo", "Strike", "Vencimento", "Dias",
+                     "Contratos (qtd)", "Var. contratos", "Coberta",
+                     "Descoberta", "Titulares", "Lançadores"]
+        tbl = [s for s in r["sections"]
+               if s.get("title") == "Posições — CALL"][0]
+        assert tbl["columns"] == want_cols
+        assert ("Var. contratos = variação diária dos contratos em aberto."
+                in tbl["description"])
+        assert "A coluna Contratos (qtd) leva o heatmap" in tbl["description"]
+        assert "top por contratos em aberto" in (tbl.get("note") or "")
+        # the heat cell's own tooltip names the column it paints
+        assert "Faixa da coluna Contratos (qtd)" in tbl["rows"][0][5]["tooltip"]
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [1.0.0.19] THE DERIVATIVES MARKET-SIZE CONTEXT — the user's BDI pick
+# (DerivativesMtM + DailyAverageDerivatives2, the derivatives_summary.db
+# chapter): "o MtM diário das famílias de derivativos + as médias diárias
+# dão o 'tamanho do mercado' que falta ao lado dos seus reads de posição em
+# aberto — a régua que diz se o seu termo/opção é gota ou oceano". The 🧩
+# Opções overview side (the 🧮 Termo twin lives in test_extra_tab.py).
+# ══════════════════════════════════════════════════════════════════════════
+
+_MKT_DAD_COLS = ["TckrSymb", "TotalWithMinis", "TotalNoMinis", "ColOrder"]
+# the 9 periods (the portal's own vocabulary), seeded SHUFFLED — the
+# reader's ColOrder owns the render. The Dia/Mês/Ano trio are the
+# live-verified shapes (the data task's own test_bdi_market_size.py
+# seeds the same values).
+_MKT_DAD_ROWS = [
+    ("Ano anterior", "53304500", "32874012", "9"),
+    ("Dia", "51901504", "35144734", "1"),
+    ("Mês", "44228588.64285714", "23384989", "2"),
+    ("Mês anterior", "46112400", "24900110", "3"),
+    ("Trimestre", "47800300", "27120050", "4"),
+    ("Trimestre anterior", "48990120", "28110060", "5"),
+    ("Semestre", "50100200", "30150025", "6"),
+    ("Semestre anterior", "51220410", "31240015", "7"),
+    ("Ano", "54566831.25311203", "33558926.493775934", "8"),
+]
+
+
+def _seed_market_size_db() -> None:
+    """A synthetic derivatives_summary.db through the REAL catalog
+    machinery (connect + ensure_schema — the same seeding path the
+    data task's tests and test_extra_lending.py's _mk_db ride; all
+    TEXT, exactly what the sync engine inserts, RptDt injected first)."""
+    from data_sources.b3.api.catalog import connect, ensure_schema
+    conn = connect("derivatives_daily_average", read_only=False)
+    try:
+        ensure_schema(conn, "derivatives_daily_average",
+                     ["RptDt"] + _MKT_DAD_COLS)
+        conn.executemany(
+            "INSERT INTO derivatives_daily_average ("
+            + ", ".join(["RptDt"] + _MKT_DAD_COLS) + ", _ingested_at)"
+            " VALUES (" + ", ".join(["?"] * 6) + ")",
+            [("2026-12-18",) + r + ("2026-12-19T06:10:00",)
+             for r in _MKT_DAD_ROWS])
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.fixture()
+def market_size_root(tmp_path, monkeypatch):
+    """An isolated database_root carrying the seeded derivatives_summary
+    chapter (the data task's own _isolated_root pattern — the suite's
+    autouse env guard already cleared WEBUI_DATA_ROOT, so the patched
+    cfg.database_root owns the resolution)."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    _seed_market_size_db()
+    return tmp_path
+
+
+class TestOpcoesMarketSizeContext:
+    """The 🧩 overview's market-size régua: the section rides LAST
+    (after the page's own position reads it sizes), the 9 periods with
+    the seeded numbers R$ formatted, the market-WIDE disclosure, and
+    the honest empty state naming the fontes."""
+
+    @staticmethod
+    def _patch_engines(monkeypatch):
+        """The overview's own seams, minimal (the collapsible round's
+        _patch_engines shape): pc observations, an open-positions
+        summary + wall, one maturity stub, a spot."""
+        import webui.services.options as optmod
+        obs = [
+            {"ref_date": f"2026-12-0{d}", "call_volume": 1000 * d,
+             "put_volume": 500 * d, "ratio": 0.5 + 0.3 * d}
+            for d in (1, 2, 3)
+        ]
+        monkeypatch.setattr(
+            optmod, "put_call_ratio",
+            lambda **kw: {"status": "ok", "underlying": "PETR",
+                          "count": len(obs), "observations": obs})
+        monkeypatch.setattr(
+            optmod, "_open_positions", lambda **kw: {
+                "status": "ok", "refdate": "2026-12-03",
+                "summary": {
+                    "CALL": {"oi": 2_000, "var_oi": 0, "covered": 1_000,
+                             "blocked": 0, "uncovered": 1_000,
+                             "total": 2_000, "holders": 1_200,
+                             "writers": 800},
+                    "PUT": {"oi": 800, "var_oi": 0, "covered": 400,
+                            "blocked": 0, "uncovered": 400, "total": 800,
+                            "holders": 500, "writers": 300}},
+                "by_strike": [{"strike": 40.0, "call_oi": 2_000,
+                               "put_oi": 800}],
+                "detail": [],
+                "underlying": "PETR", "underlying_class": "PETR4",
+                "class_filter": "exact"})
+        monkeypatch.setattr(
+            optmod, "available_maturities",
+            lambda **kw: {"status": "ok", "underlying": "PETR",
+                          "maturities": []})
+        monkeypatch.setattr(optmod, "_fetch_spot_price",
+                            lambda u: (41.0, "2026-12-03"))
+
+    def test_the_overview_carries_the_market_size_ruler(
+            self, monkeypatch, market_size_root):
+        """The BDI pick's own section on the overview: the market-WIDE
+        daily averages table (9 periods, the reader's ColOrder, R$
+        formatted) rides LAST — after the Put/Call chart, the
+        observações, the resumo and the contratos wall it sizes — with
+        the honest market-wide disclosure (the WHOLE B3 derivatives
+        market, never the page's own book) and the fonte note."""
+        self._patch_engines(monkeypatch)
+        from webui.services.options import OptionsService
+        r = OptionsService().overview("PETR4")
+        assert r["status"] == "ok"
+        mkt = [s for s in r["sections"]
+               if s.get("title") == "Tamanho do mercado — Derivativos"]
+        assert mkt, "the market-size section must exist"
+        sec = mkt[0]
+        # rides LAST — after the position reads it sizes
+        assert r["sections"][-1] is sec
+        assert sec["type"] == "table"
+        assert sec["columns"] == ["Período", "Total com minis (R$)",
+                                  "Total sem minis (R$)"]
+        assert sec.get("sortable") is True
+        # the 9 periods, the portal's own order, the seeded numbers
+        assert len(sec["rows"]) == 9
+        assert sec["rows"][0] == ["Dia", "51.901.504,00",
+                                 "35.144.734,00"]
+        assert sec["rows"][1] == ["Mês", "44.228.588,64",
+                                  "23.384.989,00"]
+        assert sec["rows"][-1] == ["Ano anterior", "53.304.500,00",
+                                  "32.874.012,00"]
+        # the honest market-wide disclosure + the régua voice (the
+        # user's own words — gota ou oceano)
+        assert "como um todo" in sec["description"]
+        assert "gota ou oceano" in sec["description"]
+        assert "reads de posição em aberto" in sec["description"]
+        # the fonte note names the chapter + the pregão
+        assert "derivatives_summary.db" in sec["note"]
+        assert "DailyAverageDerivatives2" in sec["note"]
+        assert "DerivativesMtM" in sec["note"]
+        assert "18/12/2026" in sec["note"]
+
+    def test_the_market_size_empty_state_names_the_fontes(
+            self, monkeypatch, tmp_path):
+        """No derivatives_summary.db → the section still renders (the
+        régua is the context the position reads deserve even when the
+        chapter has not landed), with empty rows and the honest note
+        naming BOTH fontes — never a crash, never a silent absence."""
+        from core.config import cfg
+        monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+        monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                            raising=False)
+        self._patch_engines(monkeypatch)
+        from webui.services.options import OptionsService
+        r = OptionsService().overview("PETR4")
+        assert r["status"] == "ok"
+        sec = [s for s in r["sections"]
+               if s.get("title") == "Tamanho do mercado — Derivativos"][0]
+        assert sec["rows"] == []
+        # the honest empty names BOTH fontes (the BDI pick's own rule)
+        assert "b3-api-derivatives-mtm" in sec["note"]
+        assert "b3-api-derivatives-daily-average" in sec["note"]
+        assert "não foi sincronizada" in sec["note"]
+
+
+# ══════════════════════════════════════════════════════════════════════════
 # A③ — fluxo: the 1M default + the 1.5× canvas + the signed tables
 # (the module names carry the _v2203 suffix: this file's OWN
 # _FLUXO_OBS/fluxo_fx pair — the por-investidor fixture above — stays
@@ -2713,3 +3166,336 @@ class TestFluxoAsks:
         row = tbl["rows"][0]
         assert row[1]["cls"] == "val-pos"
         assert row[2]["cls"] == "val-neg"
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [1.0.0.19] THE INVESTIDORES FAMILY — the SharesInvesVolum surface
+# ══════════════════════════════════════════════════════════════════════════
+#
+# The BDI market-size surface (a card É a superfície — the fonte
+# b3-api-investor-volume's own card on the Mercado page): a participação
+# por tipo de investidor no volume do PREGÃO, 5 rows per dia (Institu-
+# cionais · Instituições Financeiras · Investidor Estrangeiro ·
+# Investidores Individuais · Outros). The D-0 seed is the LIVE-VERIFIED
+# 2026-12-18 payload (the data task's own probe, verbatim — all TEXT,
+# exactly what the sync engine inserts); D-1 is a second, distinct
+# pregão so a wrong-day render cannot pass.
+#
+# The ODD NAMING pinned once here (the source's own column ids): the
+# "Sales" column is the participation in COMPRAS (%) and "PartPer" the
+# participation in VENDAS (%) — Purchase/737M ≈ 13,48 and Partmil/737M ≈
+# 12,51 on the verified day (the same total for both sides). The surface
+# renames every column by what it IS.
+
+_SIV_COLS = ["TckrSymb", "Purchase", "Sales", "Partmil", "PartPer"]
+
+# the live-verified 2026-12-18 rows (the data task's probe, verbatim)
+_SIV_D2 = [
+    ["Institucionais", "99393517", "13.48", "92288561", "12.51"],
+    ["Instituições Financeiras", "10743657", "1.46", "7614574", "1.03"],
+    ["Investidor Estrangeiro", "213326984", "28.92", "230585643",
+     "31.26"],
+    ["Investidores Individuais", "41756163", "5.66", "36786138", "4.99"],
+    ["Outros", "3554278", "0.48", "1499682", "0.2"],
+]
+
+# a second, distinct pregão (the picker's target)
+_SIV_D1 = [
+    ["Institucionais", "80000000", "12.00", "75000000", "11.00"],
+    ["Instituições Financeiras", "10000000", "1.50", "9000000", "1.40"],
+    ["Investidor Estrangeiro", "200000000", "30.00", "210000000",
+     "31.00"],
+    ["Investidores Individuais", "40000000", "6.00", "38000000", "5.60"],
+    ["Outros", "3000000", "0.50", "2000000", "0.30"],
+]
+
+
+def _seed_investor_volume_db() -> None:
+    """A synthetic investor_volume.db through the REAL catalog machinery
+    (connect + ensure_schema — the same seeding path the data task's own
+    tests and the sibling market-size fixture ride; RptDt injected
+    first, all TEXT — exactly what the sync engine inserts)."""
+    from data_sources.b3.api.catalog import connect, ensure_schema
+    conn = connect("investor_volume", read_only=False)
+    try:
+        ensure_schema(conn, "investor_volume", ["RptDt"] + _SIV_COLS)
+        conn.executemany(
+            "INSERT INTO investor_volume ("
+            + ", ".join(["RptDt"] + _SIV_COLS)
+            + ", _ingested_at) VALUES (" + ", ".join(["?"] * 7) + ")",
+            [("2026-12-17", *r, "2026-12-19T06:00:00")
+             for r in _SIV_D1]
+            + [("2026-12-18", *r, "2026-12-19T07:00:00")
+               for r in _SIV_D2])
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.fixture()
+def investor_root(tmp_path, monkeypatch):
+    """An isolated database_root carrying the seeded investor_volume.db
+    (two pregões — the data task's own _isolated_root pattern; the
+    suite's autouse env guard already cleared WEBUI_DATA_ROOT, so the
+    patched cfg.database_root owns the resolution)."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    _seed_investor_volume_db()
+    return tmp_path
+
+
+@pytest.fixture()
+def invest_client(tmp_path, monkeypatch):
+    """The app client over the seeded investor_volume.db (the poupança
+    client fixture's own recipe: cfg.database_root isolated to tmp_path,
+    the BDI table seeded underneath — no engine mocks, the pane reads
+    the real reader against the synthetic db)."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    _seed_investor_volume_db()
+    import webui.app as m
+    from fastapi.testclient import TestClient
+    return TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
+
+
+# ── 1. the nav registry pin (the family-count pin) ───────────────────────────
+
+def test_the_ninth_family_is_pinned_in_the_nav():
+    """[1.0.0.19] THE NAV REGISTRY PIN — NINE families on the Mercado
+    page; investidores closes the bar, single-sub (the day IS the view),
+    the deep-link slugs resolve, and an unknown sub redirects (the
+    nearest canonical parent)."""
+    from webui.nav import (MERCADO_FAMILIES, mercado_family_from_slug,
+                           mercado_sub_from_slug)
+    assert [f["id"] for f in MERCADO_FAMILIES] == [
+        "focus", "fluxo", "indices", "inflacao", "juros", "poupanca",
+        "acoes", "dividendos", "investidores"]
+    entry = MERCADO_FAMILIES[-1]
+    assert entry == {"id": "investidores", "slug": "investidores",
+                     "label": "Investidores",
+                     "subs": [{"id": "overview", "slug": "visao-geral",
+                               "label": "Visão Geral"}]}
+    assert mercado_family_from_slug("investidores")["id"] == "investidores"
+    assert mercado_sub_from_slug("investidores",
+                                 "visao-geral")["id"] == "overview"
+    # the legacy underscore form resolves too (the resolvers' contract)
+    assert mercado_sub_from_slug("investidores", "overview")["id"] \
+        == "overview"
+    assert mercado_sub_from_slug("investidores", "inexistente") is None
+
+
+# ── 2. the pane renders the seeded pregão ────────────────────────────────────
+
+def test_overview_renders_the_seeded_pregao(investor_root):
+    """The pane: the NEWEST pregão by default, the five investor types
+    in the portal's own order, the R$ volumes compact with the FULL
+    value in the tooltip, and the [chart, table, picker] shape."""
+    from webui.services.investidores import InvestidoresService
+    r = InvestidoresService().overview()
+    assert r["status"] == "ok"
+    assert [s["type"] for s in r["sections"]] == \
+        ["chart", "table", "table"]
+    # the KPIs (hand-computed over the seeded D-0: compras 368.754.599
+    # · vendas 368.774.598 · total 737,5 mi)
+    kpis = {k["label"]: k["value"] for k in r["kpis"]}
+    assert kpis["Pregão"] == "18/12/2026"
+    assert kpis["Compras (R$)"] == "R$ 368,8 mi"
+    assert kpis["Vendas (R$)"] == "R$ 368,8 mi"
+    assert kpis["Volume total (R$)"] == "R$ 737,5 mi"
+    assert kpis["Maior comprador"] == "Investidor Estrangeiro · 28,92%"
+    # the day's table: the five types, the portal's own order
+    tbl = r["sections"][1]
+    assert tbl["columns"] == ["Investidor", "Compras (R$)",
+                              "Vendas (R$)", "Particip. compras (%)",
+                              "Particip. vendas (%)"]
+    assert [row[0] for row in tbl["rows"]] == [
+        "Institucionais", "Instituições Financeiras",
+        "Investidor Estrangeiro", "Investidores Individuais", "Outros"]
+    # the R$ cells: compact at a glance, full value on hover
+    assert tbl["rows"][0][1] == {"text": "R$ 99,4 mi",
+                                 "tooltip": "R$ 99.393.517,00"}
+    assert tbl["rows"][0][2] == {"text": "R$ 92,3 mi",
+                                 "tooltip": "R$ 92.288.561,00"}
+    # the doughnut: the share in the day's TOTAL turnover — the two
+    # participations summed (Institucionais 13,48 + 12,51 = 25,99)
+    ds = r["sections"][0]["chart_data"]["data"]
+    assert ds["labels"][0] == "Institucionais"
+    assert ds["datasets"][0]["data"][0] == pytest.approx(25.99)
+    # the fluxo palette — the same type wears the same color in BOTH
+    # families (Estrangeiro blue, the Fluxo lines' own)
+    colors = dict(zip(ds["labels"],
+                      ds["datasets"][0]["backgroundColor"]))
+    assert colors["Investidor Estrangeiro"] == "#3b82f6"
+    assert colors["Outros"] == "#8b5cf6"
+    # the freshness line names the family's own source
+    assert "B3 Investidores" in r.get("freshness", "")
+
+
+# ── 3. the % semantics pin (the odd naming, live-verified) ───────────────────
+
+def test_the_percent_semantics_pin(investor_root):
+    """THE % SEMANTICS (live-verified by the data task): the source's
+    'Sales' column is the participation in COMPRAS and 'PartPer' the
+    participation in VENDAS — Purchase/737M ≈ 13,48 and Partmil/737M ≈
+    12,51 (the same total for both sides). The surface renames each
+    column by what it IS; the note pins the odd naming."""
+    from webui.services.investidores import InvestidoresService
+    r = InvestidoresService().overview()
+    tbl = r["sections"][1]
+    inst = tbl["rows"][0]          # Institucionais — the verified row
+    assert inst[3] == "13,48%"     # particip. COMPRAS (source: 'Sales')
+    assert inst[4] == "12,51%"    # particip. VENDAS (source: 'PartPer')
+    # the whole day, both sides — the portal's own numbers verbatim
+    assert [row[3] for row in tbl["rows"]] == [
+        "13,48%", "1,46%", "28,92%", "5,66%", "0,48%"]
+    assert [row[4] for row in tbl["rows"]] == [
+        "12,51%", "1,03%", "31,26%", "4,99%", "0,20%"]
+    # the % IS the volume's share of the total: 99.393.517 /
+    # 737.529.197 (compras 368.754.599 + vendas 368.774.598) ≈ 13,48
+    total = 368_754_599 + 368_774_598
+    assert 100.0 * 99_393_517 / total == pytest.approx(13.48, abs=0.01)
+    assert 100.0 * 92_288_561 / total == pytest.approx(12.51, abs=0.01)
+    # the note names the fonte AND the odd naming
+    assert "b3-api-investor-volume" in tbl["note"]
+    assert "Sales" in tbl["note"]
+
+
+# ── 4. the honest empty states ──────────────────────────────────────────────
+
+def test_the_empty_state_names_the_fonte(tmp_path, monkeypatch):
+    """A root with NO investor_volume.db → the honest _error naming the
+    fonte b3-api-investor-volume exactly as the Sincronização page
+    lists it (no sections ride)."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from webui.services.investidores import InvestidoresService
+    r = InvestidoresService().overview()
+    assert "b3-api-investor-volume" in r.get("_error", "")
+    assert "Sincronização" in r["_error"]
+    assert "sections" not in r
+
+
+def test_a_day_the_fonte_never_retained_answers_honestly(investor_root):
+    """A ?date= the fonte never retained → the honest empty state
+    disclosing the retained span (never a silent fallback to the
+    newest day — the picker's promise is the exact pregão)."""
+    from webui.services.investidores import InvestidoresService
+    r = InvestidoresService().overview(date="2026-12-10")
+    assert "10/12/2026" in r.get("_error", "")
+    assert "17/12/2026" in r["_error"] and "18/12/2026" in r["_error"]
+    assert "sections" not in r
+
+
+# ── 5. the day picker honors a date ──────────────────────────────────────────
+
+def test_the_day_picker_honors_a_date(investor_root):
+    """?date= picks the pregão EXACTLY (the reader's own contract): the
+    D-1 render shows D-1's rows and D-1's title; the picker menu keeps
+    the NEWEST first, the shown day plain, every other day a link to
+    its own deep link."""
+    from webui.services.investidores import InvestidoresService
+    r = InvestidoresService().overview(date="2026-12-17")
+    assert r["status"] == "ok"
+    tbl = r["sections"][1]
+    assert "17/12/2026" in tbl["title"]        # the picked day, not D-0
+    assert tbl["rows"][0][3] == "12,00%"       # D-1's Institucionais
+    assert tbl["rows"][0][1]["text"] == "R$ 80,0 mi"
+    # the picker: NEWEST first; the shown day plain, the others linked
+    picker = r["sections"][2]
+    assert picker["title"] == "Pregões sincronizados (2)"
+    assert picker["collapsed"] is True
+    d18, d17 = picker["rows"]
+    assert d17[0]["text"] == "17/12/2026"
+    assert "link" not in d17[0]                # the pregão exibido
+    assert d17[0]["tooltip"] == "o pregão exibido"
+    assert d18[0]["text"] == "18/12/2026"
+    assert d18[0]["link"] == \
+        "/webui/mercado/investidores?date=2026-12-18"
+
+
+def test_the_default_render_shows_the_newest_pregao(investor_root):
+    """No date → the NEWEST pregão; the picker's OTHER day is the link
+    (the menu's default state)."""
+    from webui.services.investidores import InvestidoresService
+    r = InvestidoresService().overview()
+    picker = r["sections"][2]
+    d18, d17 = picker["rows"]
+    assert "link" not in d18[0]                # the shown day
+    assert d17[0]["link"] == \
+        "/webui/mercado/investidores?date=2026-12-17"
+
+
+# ── 6. HTTP — the endpoint, the page, the deep link ─────────────────────────
+
+def test_http_the_endpoint_serves_the_family(invest_client):
+    r = invest_client.get(
+        "/api/webui/mercado/sections/investidores:overview")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert [s["type"] for s in body["sections"]] == \
+        ["chart", "table", "table"]
+    assert body["kpis"][0]["value"] == "18/12/2026"
+
+
+def test_http_the_day_picker_param_rides_the_endpoint(invest_client):
+    """?date= through the endpoint — the pane's fetch path (the
+    mercadoLoader forwards the pane's data-sec-date)."""
+    r = invest_client.get(
+        "/api/webui/mercado/sections/investidores:overview"
+        "?date=2026-12-17")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "ok"
+    assert "17/12/2026" in body["sections"][1]["title"]
+    assert body["sections"][1]["rows"][0][3] == "12,00%"
+
+
+def test_http_the_page_renders_the_family_and_the_deep_link(invest_client):
+    """/webui/mercado/investidores renders the pill + the pane (with the
+    shared loading placeholder), the sub slug deep link resolves, and
+    ?date= rides into the pane's data-sec-date (the picker's URL half)."""
+    r = invest_client.get("/webui/mercado/investidores")
+    assert r.status_code == 200
+    assert 'id="family-investidores"' in r.text
+    assert 'id="tab-investidores-overview"' in r.text
+    assert 'href="/webui/mercado/investidores">Investidores</a>' in r.text
+    assert 'data-sec-date=""' in r.text
+    # the sub slug deep link resolves (the single Visão Geral)
+    r2 = invest_client.get("/webui/mercado/investidores/visao-geral")
+    assert r2.status_code == 200
+    assert 'id="family-investidores"' in r2.text
+    # the picked pregão rides to the pane
+    r3 = invest_client.get(
+        "/webui/mercado/investidores?date=2026-12-17")
+    assert r3.status_code == 200
+    assert 'data-sec-date="2026-12-17"' in r3.text
+    # the ninth box + the page copy
+    assert "nove famílias" in r.text
+    assert "Investidores" in r.text
+
+
+def test_http_an_unknown_family_still_redirects(invest_client):
+    """A typo family lands somewhere usable, never a 404 (the mercado
+    route's own convention)."""
+    r = invest_client.get("/webui/mercado/não-existe", follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == "/webui/mercado"
+
+
+# ── 7. the client half — the loader wiring (no ninth top-level name) ─────────
+
+def test_the_client_half_boots_the_family():
+    """The client wiring: the family's loader is built from the shared
+    mercadoLoader factory INSIDE bootPageTabs' fns table (no ninth
+    window.load* global — the js_bundle top-name pin owns the count),
+    and mercadoLoader forwards the pane's data-sec-date (the day
+    picker's ?date=) to the endpoint."""
+    js = WEBUI_JS
+    assert "investidores: mercadoLoader('investidores')" in js
+    assert "window.loadInvestidoresSubtab" not in js
+    assert "panel.getAttribute('data-sec-date')" in js
+    assert "'&date=' + encodeURIComponent(secDate)" in js

@@ -337,15 +337,27 @@ function _simCadenceStop(scopeKey) {
 // panel's #cart-sim-msg) — the saved numbers stay, but they read as
 // desatualizadas, never as fresh. A later successful tick clears
 // the note.
+// [1.0.0.19] THE STORED NOTE + THE DEFERRED RENDER (openai P2 — the
+// .18 marker's open tail): a failed tick while the drawer was shut
+// (or on another section) recorded only a stamp nobody read back —
+// the panel's note existed solely as the OPEN-panel write, so the
+// user opening the 🧪 Simular section afterwards read the stale
+// prices as current. The record keeps the WHOLE message now (the
+// observer below replays it when the section shows itself), and both
+// the write and the clear carry the scope fence the visible-tick
+// contract already owned.
 var _simCadenceFailed = {};
 function _simCadenceMarkFailed(scopeKey, why) {
-  _simCadenceFailed[scopeKey] = Date.now();
   var d = new Date();
   var hh = ('0' + d.getHours()).slice(-2);
   var mm = ('0' + d.getMinutes()).slice(-2);
   var msg = '⚠️ Cotações automáticas falharam às ' + hh + ':' + mm
     + ' — ' + (why || 'falha')
     + ' (mostrando o último preço; re-tenta a cada 30s)';
+  // the record rides the WHOLE message — the deferred render (the
+  // section-open observer below) replays exactly what the live write
+  // would have painted.
+  _simCadenceFailed[scopeKey] = { at: Date.now(), msg: msg };
   try {
     var body = document.getElementById('home-sim-body');
     if (body && (_homeSim.scope || 'all') === scopeKey) {
@@ -353,8 +365,15 @@ function _simCadenceMarkFailed(scopeKey, why) {
       if (sp) { sp.textContent = msg; sp.style.display = ''; }
     }
     var cap = document.getElementById('cart-sim-msg');
+    // [1.0.0.19] THE SCOPE FENCE ON THE PANEL WRITE TOO — the .18
+    // write checked only open + section, so a failure on ANY scope
+    // painted the note on whatever scope the panel happened to show.
+    // The carteira's own scope must match the slot that failed (the
+    // same triple _simCadenceVisible reads).
     if (cap && window._sidePanel && window._sidePanel.open
-        && window._sidePanel.sec === 'sim') {
+        && window._sidePanel.sec === 'sim'
+        && typeof window.__cartSimScopeNow === 'function'
+        && window.__cartSimScopeNow() === scopeKey) {
       cap.textContent = msg;
     }
   } catch (e) { /* the marker never breaks the tick */ }
@@ -369,12 +388,117 @@ function _simCadenceClearFailed(scopeKey) {
       if (sp) { sp.textContent = ''; sp.style.display = 'none'; }
     }
     var cap = document.getElementById('cart-sim-msg');
+    // [1.0.0.19] THE SCOPE CHECK ON THE CLEAR (openai P2's tail): the
+    // old clear wiped ANY matching message with no say on whether it
+    // belonged to THIS scope's cadence — a good tick on the
+    // consolidated scope erased the note a per-account failure had
+    // earned. The same open + section + scope triple the write owns
+    // gates the clear now.
     if (cap && cap.textContent
-        && cap.textContent.indexOf('Cotações automáticas') >= 0) {
+        && cap.textContent.indexOf('Cotações automáticas') >= 0
+        && window._sidePanel && window._sidePanel.open
+        && window._sidePanel.sec === 'sim'
+        && typeof window.__cartSimScopeNow === 'function'
+        && window.__cartSimScopeNow() === scopeKey) {
       cap.textContent = '';
     }
   } catch (e) { /* same — the clear never breaks a good tick */ }
 }
+// [1.0.0.19] THE DEFERRED PANEL NOTE — THE OTHER HALF (openai P2): the
+// record above existed, but nothing READ it back; the note only ever
+// landed when the panel was ALREADY open on the 🧪 Simular section.
+// It renders when the section SHOWS ITSELF to the user: one observer
+// on the section's own `hidden` flip (the tab switch IN) and one on
+// the form's body (the carteira boot re-renders it on every arrival —
+// the same-section re-open path that never flips `hidden`). The
+// paint owns the same triple the live write owns (panel open +
+// section sim + the carteira's CURRENT scope) and the same honesty:
+// the scope must still hold a standing result (no read — no stale
+// price to name) and the failure must not be older than the result's
+// own save (a manual re-run after the failure refreshed the prices —
+// its newer save wins, the note describes a dead state).
+(function() {
+  if (typeof MutationObserver !== 'function') return;
+  var _paintStoredFailure = function() {
+    try {
+      if (!(window._sidePanel && window._sidePanel.open
+            && window._sidePanel.sec === 'sim')) return;
+      var sk = (typeof window.__cartSimScopeNow === 'function')
+        ? String(window.__cartSimScopeNow() || 'all') : 'all';
+      var rec = _simCadenceFailed[sk];
+      if (!rec || !rec.msg) return;
+      var slot = _cartSimGet(sk);
+      if (!slot.result) return;   // no standing read — nothing is stale
+      if (Date.parse(slot.savedAt || '') > (rec.at || 0) + 2000) return;
+      var cap = document.getElementById('cart-sim-msg');
+      if (cap) cap.textContent = rec.msg;
+    } catch (e) { /* the deferred paint never breaks the section */ }
+  };
+  var _armSimPanelNote = function() {
+    var sec = document.getElementById('sp-sec-sim');
+    if (!sec) return;
+    new MutationObserver(_paintStoredFailure)
+      .observe(sec, { attributes: true, attributeFilter: ['hidden'] });
+    var form = document.getElementById('cart-sim-form');
+    if (form) new MutationObserver(_paintStoredFailure)
+      .observe(form, { childList: true });
+  };
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', _armSimPanelNote);
+  else _armSimPanelNote();
+})();
+// [1.0.0.19] THE PRICE-PROVENANCE RESOLVER — the roadmap's
+// "date-aware prices" half the silent cadence can ship WITHOUT an
+// engine change: per auto-priced ticker, ONE /price read (today)
+// says which source filled the empty price input — source "cotação"
+// + the live flag = ao vivo (the live overlay answered); anything
+// else (the synced close, a cotahist close, no read at all) = último
+// fechamento. The /price payload rides NO session/refdate (the
+// requested date only), so the EOD label carries none — the honest
+// half first. The cache + launcher live as PROPERTIES on the cadence
+// coordinator (the round adds no new top-level name; the carteira's
+// own form half — another file's round — reads the same cache).
+// A 25s TTL sits under the 30s cadence: every tick re-resolves, a
+// grid re-render inside the window rides the warm cache; a failed
+// read paints NOTHING (never a guessed source) and retries on the
+// next tick.
+_simCadence.prov = {};
+_simCadence.provBusy = {};
+_simCadence.provFor = function(j) {
+  var autos = (j && j.auto_tickers) || [];
+  if (!autos.length) return;
+  var now = Date.now();
+  var _d = new Date();
+  var today = _d.getFullYear() + '-' +
+    ('0' + (_d.getMonth() + 1)).slice(-2) + '-' +
+    ('0' + _d.getDate()).slice(-2);
+  autos.forEach(function(tk) {
+    var hit = _simCadence.prov[tk];
+    if (hit && now - hit.at < 25000) return;   // warm — the tick owns the next
+    if (_simCadence.provBusy[tk]) return;      // already in flight
+    _simCadence.provBusy[tk] = true;
+    fetch('/api/webui/portfolio/price?ticker=' + encodeURIComponent(tk) +
+          '&date=' + today)
+      .then(function(r) { return r.json(); })
+      .then(function(q) {
+        delete _simCadence.provBusy[tk];
+        var live = !!(q && q.ok && q.source === 'cotação' && q.live);
+        _simCadence.prov[tk] = { src: (live ? 'live' : 'eod'),
+                                 at: Date.now() };
+        // the repaint fence — only the paint's OWN result repainted
+        // (a superseded run — a newer tick, a scope switch — owns the
+        // surface now, and its own paint already reads the cache).
+        if (_homeSim.lastRes === j) {
+          var body = document.getElementById('home-sim-body');
+          var resB = body && body.querySelector('[data-hs-results]');
+          if (resB) resB.innerHTML = _homeSimResultsHtml(j);
+        }
+      })
+      .catch(function() {
+        delete _simCadence.provBusy[tk];   // paints nothing — retries
+      });
+  });
+};
 function _simCadenceRun(scopeKey) {
   if (_simCadence.inflight[scopeKey]) return;    // one request per slot
   var slot = _cartSimGet(scopeKey);
@@ -424,6 +548,11 @@ function _simCadenceRun(scopeKey) {
     _cartSimSet(scopeKey, cur.rows, j);
     _simCadenceClearFailed(scopeKey);            // a good tick un-says
                                                   // the staleness
+    _simCadence.provFor(j);                      // [1.0.0.19] the tick
+                                                  // resolves its own auto
+                                                  // prices' provenance —
+                                                  // every surface reads
+                                                  // the same cache
     _simCadence.subs.forEach(function(fn) {
       try { fn(scopeKey, j); } catch (e) { /* one surface's paint never
                                               kills the others */ }
@@ -465,7 +594,8 @@ function _cartSimScopesWithOps() {
   return out;
 }
 
-var _homeSim = { gen: 0, timer: null, scope: null, lastAuto: null };
+var _homeSim = { gen: 0, timer: null, scope: null, lastAuto: null,
+                 lastRes: null };
 (function() {
   // [v2.2.1.1] the selected account rides the SHARED store (the old
   // homeSimScope key migrated above); the widget is READ-ONLY now —
@@ -688,6 +818,22 @@ function homeSimRenderBody(cardData) {
   h += '<div data-hs-results="1"' +
     (slot.stale ? ' data-hs-stale="1"' : '') + '></div>';
   body.innerHTML = h;
+  // [1.0.0.19] THE STORED FAILURE RESTORES WITH THE READ (the .18
+  // marker's widget twin): a failed tick's note painted the status
+  // span, but a grid rebuild re-rendered the widget with the span
+  // hidden — the record still said stale while the widget read
+  // fresh. The stored note paints again on every render, gated the
+  // honest way: the scope owns a standing result AND the failure is
+  // not older than the result's own save (a manual re-run after the
+  // failure refreshed the prices — its newer save wins, the note
+  // describes a dead state).
+  var _failRec = _simCadenceFailed[scopeKey];
+  if (_failRec && _failRec.msg && slot.result
+      && Date.parse(slot.savedAt || '') < (_failRec.at || 0) + 2000) {
+    var _fspan = body.querySelector('[data-hs-savedat]');
+    if (_fspan) { _fspan.textContent = _failRec.msg;
+                  _fspan.style.display = ''; }
+  }
   // the saved result restores (the user's ask: "not only the
   // operations, but the calculations per account are saved kept")
   var resB = body.querySelector('[data-hs-results]');
@@ -840,6 +986,35 @@ function _homeSimRun(cardData, silent) {
 // and tooltip Compra and header Op.") + the price color scheme on
 // Preço (the same {pill, text, range} the Ações Última rides).
 function _homeSimResultsHtml(j) {
+  // [1.0.0.19] THE PRICE-PROVENANCE SUFFIX (the roadmap's "date-aware
+  // prices" — the open half of v2.2.0.13's silent cadence): the
+  // auto-priced inputs were filled with no word about WHERE the
+  // price came from, so a stale EOD close read as a current quote.
+  // Every operation's Preço wears its source now — ao vivo (the live
+  // overlay answered) · último fechamento (the synced close; the
+  // /price payload rides no session date, so the label carries
+  // none) · informado (the price the user typed). The per-ticker
+  // source reads the cadence coordinator's own prov cache (provFor
+  // refreshes it per run); an unanswered source paints NOTHING —
+  // never a guessed label.
+  var autoSet = {};
+  ((j && j.auto_tickers) || []).forEach(function(tk) {
+    autoSet[tk] = true;
+  });
+  var provTxt = function(tk) {
+    if (!autoSet[tk]) return ' <span class="muted">informado</span>';
+    var p = _simCadence.prov[tk];
+    if (p && p.src === 'live')
+      return ' <span class="muted">ao vivo</span>';
+    if (p && p.src === 'eod')
+      return ' <span class="muted">último fechamento</span>';
+    return '';
+  };
+  // the fresh answer the provenance fetch's repaint fence reads (a
+  // superseded run never repaints over a newer paint) + the run's
+  // own provenance resolution (TTL-deduped inside provFor)
+  _homeSim.lastRes = j;
+  _simCadence.provFor(j);
   var h = '<div class="cart-sim-kpis">' +
     (j.kpis || []).map(function(k) {
       return '<div class="cart-sim-kpi"' + (k.tooltip ? ' title="' + esc(k.tooltip) + '"' : '') + '>' +
@@ -889,6 +1064,23 @@ function _homeSimResultsHtml(j) {
   // card keeps the essentials: Ativo · Op. · Qtd · Preço · Lucro
   // realizado (Valor rides the row's tooltip; Qtd após rides the
   // KPIs' after read).
+  // [1.0.0.19] THE COVERING BUY READS AS THE CLOSE IT IS (the
+  // roadmap's "short-covering breakdown" — the row blended the
+  // legs): a BUY over a SHORT splits into the buy-to-close piece
+  // (fechou X de Y — the realized column's own piece: the engine
+  // computes delta_realized exactly on the covered lot) and the
+  // buy-to-open excess (abriu W). The legs derive from the payload's
+  // own before-pair — qty_before < 0 is the short standing when the
+  // buy landed, qty_br is the buy's own size — no engine change.
+  var legBr = function(n) {
+    var v = Math.round(n * 100) / 100;
+    var s = (Math.abs(v - Math.round(v)) < 0.005)
+      ? String(Math.round(v))
+      : v.toFixed(2).replace('.', ',');
+    var parts = s.split(',');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return parts.join(',');
+  };
   h += '<div class="cart-table-wrap home-sim-tblwrap"><table class="val-table cart-table home-sim-tbl"><thead><tr>' +
     '<th>Ativo</th><th title="Operação — ❌ venda · ✅ compra">Op.</th><th class="th-num">Qtd</th>' +
     '<th class="th-num">Preço</th>' +
@@ -898,19 +1090,36 @@ function _homeSimResultsHtml(j) {
     // values (no "+" prefix, red/green by sign).
     '<th class="th-num">Lucro realizado</th></tr></thead><tbody>' +
     (j.trades || []).map(function(t) {
+      var qb = parseFloat(t.qty_before);
+      var legs = '';
+      if (t.type !== 'sell' && isFinite(qb) && qb < -0.001) {
+        var q = _hsParseBr(t.qty_br);
+        if (q !== null && q > 0) {
+          var cov = Math.min(q, -qb);
+          var opn = q - cov;
+          if (cov > 0) {
+            legs = 'fechou ' + legBr(cov) + ' de ' + esc(t.qty_br) +
+              (opn > 0 ? ' · abriu ' + legBr(opn) : '');
+          }
+        }
+      }
       return '<tr title="' + esc(t.ticker) + ' · ' +
           (t.type === 'sell' ? 'venda' : 'compra') +
           ' — valor ' + esc(t.value_br || '—') +
           (t.qty_after_br ? (' · qtd após ' + esc(t.qty_after_br)) : '') +
+          (legs ? (' · ' + legs) : '') +
           '">' +
         '<td class="cart-tk">' + esc(t.ticker) + '</td>' +
         '<td><span class="cart-op-ico" title="' +
-          (t.type === 'sell' ? 'Venda' : 'Compra') + '">' +
+          (t.type === 'sell' ? 'Venda' : (legs
+            ? 'Compra que fecha a position vendida' : 'Compra')) + '">' +
           (t.type === 'sell' ? '❌' : '✅') + '</span></td>' +
-        '<td class="val-val">' + esc(t.qty_br) + '</td>' +
+        '<td class="val-val">' + esc(t.qty_br) +
+          (legs ? '<br><span class="muted">' + legs + '</span>' : '') +
+          '</td>' +
         '<td class="val-val">' + (t.price_color
           ? homePricePill(t.price_color, t.price_br)
-          : esc(t.price_br)) + '</td>' +
+          : esc(t.price_br)) + provTxt(t.ticker) + '</td>' +
         '<td class="val-val">' + _hsDeltaHtml(t.delta_realized_br) + '</td></tr>';
     }).join('') + '</tbody></table></div>';
   // [v2.2.1.4] THE ℹ️ NOTES LEFT THE WIDGET (the user's ask: "doenst

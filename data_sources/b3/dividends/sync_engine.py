@@ -425,6 +425,16 @@ def _stamp_empty_answer(conn, ticker: str, now: str,
     endpoint speaking authoritatively about the issuer) still records
     the consultation: counts stay, only synced_at advances.
 
+    [1.0.0.19] THE BOUNDED RE-FETCH (deepseek's P3 — the contract's
+    own consequence, named): a root that HAS data but keeps answering
+    400/404 is force-refetched on EVERY bulk run — the untouched row
+    stays stale, so sync_all's prefilter re-selects it each pass (one
+    fetch per run, bounded; the walk never hangs on it). The
+    http-empty streak is the only escalation path (15 consecutive
+    http-empties ask the probe whether the endpoint changed for
+    everyone), and an alive probe resets it — a per-issuer 404 never
+    escalates past the walk it rode. Intended behavior, now named.
+
     The row rides the FETCH identity: the bulk flow's 4-character
     issuing root (PETR — the row the incremental skip reads) or the
     per-company flow's full ticker (PETR4 — a 5+ char class row that
@@ -1275,7 +1285,19 @@ def sync_all(
     # prefilter-verified skip, or a valid [] list) proves the SOURCE
     # itself is alive. A walk whose only "ok" answers are 404s is the
     # endpoint-changed shape and keeps the poison row.
-    healthy_ok = 0
+    # [1.0.0.19] THE PREFILTER'S OWN EVIDENCE (openai's P2 — the mixed
+    # run's false negative): the canary is SEEDED with the prefilter's
+    # verified-fresh count. A root the skip judged <24h carries a row
+    # only a prior COMPLETED walk's own healthy answer wrote (an
+    # aborted all-404 run's stamps are purged, never survivors), so it
+    # IS a healthy answer the walk already owns — but the 1.0.0.18
+    # shape counted only the FETCHED answers, so the mixed run (fresh
+    # roots skipped + every attempted stale root degraded — the
+    # permanent-'""' machine's own daily shape) answered healthy_ok ==
+    # 0 and wrote the poison row over evidence the skip itself
+    # verified. The marker's contract keeps its own bar — at least one
+    # healthy answer — now counted from BOTH halves of the walk.
+    healthy_ok = skipped
     http_empty_count = 0
     # [1.0.0.18] THE PURGE FLAG — the abort path only MARKS the
     # purge; the purge itself runs after the pool exits (a purge
@@ -1468,6 +1490,19 @@ def sync_all(
                         f"consecutivos; {note} — emissores sem "
                         "página de proventos, não a fonte: "
                         "continuando o passeio")
+                    # [1.0.0.19] AN ALIVE PROBE RESETS EVERY STREAK
+                    # (deepseek's P2-4 — this branch used to reset only
+                    # the http-empty streak it tripped on, the other
+                    # three riding their construction-time zeros: an
+                    # http-marked empty rides the ok bucket, which
+                    # zeroes errs/degraded/not_ok before this streak
+                    # can even build — harmless by construction, but
+                    # the invariant the sibling branch above honors
+                    # (all four resets) now holds HERE too, structurally
+                    # rather than by accident).
+                    consecutive_errs = 0
+                    consecutive_degraded = 0
+                    consecutive_not_ok = 0
                     consecutive_http_empty = 0
                 else:
                     breaker_note = note

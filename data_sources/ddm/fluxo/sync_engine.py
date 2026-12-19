@@ -27,6 +27,20 @@ logging cadence. [1.0.0.13] this header now tells the truth (z.ai's
 multi-page family (inflation/juros/poupanca) never had the snapshot/
 classify/retry ladder; that contract is the single-page family's own:
 acoes · dividends · focus).
+
+[1.0.0.19] THE HONEST row_count STAMP (claude 1's 1.0.0.18 P3-4):
+the review claimed fluxo's degraded-snapshot fallback could stamp the
+SNAPSHOT's parse count as the sync_state row_count — the verification
+found no such path (fluxo never rides the ladder, per the paragraph
+above; the three engines that DO ride it — acoes · dividends · focus
+— all pass table_name, so the ladder's poison row has read the
+table's real COUNT(*) since 1.0.0.13). But the INVARIANT the review
+hunted (a parse count wearing the row_count slot) was real one level
+down, in fluxo's own incremental flow: the stamp was len(observations)
+— the NEW rows only — so a run landing 2 new rows over a 750-row
+table wrote row_count=2. The stamp now reads the TABLE's own
+COUNT(*) (_table_row_count below — the same fix the focus ladder got
+in 1.0.0.13, wired into fluxo's own flow).
 """
 
 from __future__ import annotations
@@ -102,6 +116,21 @@ def _get_latest_ref_date() -> str:
         conn.close()
 
 
+def _table_row_count(conn) -> int:
+    """[1.0.0.19] The TABLE's own COUNT(*) — the honest row_count the
+    sync_state stamp carries, never a parse count (see the module
+    header's own story: the incremental flow used to stamp
+    len(observations) — the new rows ONLY — understating a populated
+table). Full-refresh keeps the same number in practice (DELETE +
+    INSERT of the whole page); incremental now carries the accumulated
+    truth — the status reporter's synced_rows and the query engine's
+    sync_rows read it."""
+    row = conn.execute(
+        "SELECT COUNT(*) as n FROM fluxo_observations"
+    ).fetchone()
+    return int(row["n"]) if row and row["n"] is not None else 0
+
+
 def sync_all(force: bool = False) -> dict:
     """Sync the /fluxo page into fluxo.db.
 
@@ -175,7 +204,10 @@ def sync_all(force: bool = False) -> dict:
             try:
                 rows = [_row_mapper(obs, now) for obs in observations]
                 conn.executemany(_INSERT_SQL, rows)
-                _SyncEngine._record_sync_state(conn, "fluxo", last_date, len(observations), now)
+                # [1.0.0.19] the table's own count (== len(observations)
+                # here — DELETE + INSERT of the whole page).
+                _SyncEngine._record_sync_state(
+                    conn, "fluxo", last_date, _table_row_count(conn), now)
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -184,7 +216,12 @@ def sync_all(force: bool = False) -> dict:
             # Incremental: INSERT OR REPLACE only new rows (no DELETE).
             rows = [_row_mapper(obs, now) for obs in observations]
             conn.executemany(_INSERT_SQL, rows)
-            _SyncEngine._record_sync_state(conn, "fluxo", last_date, len(observations), now)
+            # [1.0.0.19] the table's own count — the accumulated truth,
+            # never the parse's new-rows count (row_count=2 over a
+            # 750-row table was the understatement the stamp owed no
+            # one; the result dict's `rows` keeps THIS run's count).
+            _SyncEngine._record_sync_state(
+                conn, "fluxo", last_date, _table_row_count(conn), now)
             conn.commit()
     finally:
         conn.close()

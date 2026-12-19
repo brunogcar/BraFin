@@ -643,3 +643,20 @@ def _register_builtins() -> None:
              family="dividendos", label="Mercado — Proventos: Por Empresa")
     register("dividendos:calendario", _bind(DividendosService, "calendario"),
              family="dividendos", label="Mercado — Proventos: Calendário")
+
+    # [1.0.0.19] Mercado — Investidores family (the SharesInvesVolum
+    # surface — the BDI market-size newcomer, the fonte
+    # b3-api-investor-volume; the user's own BDI pick: "a participação
+    # por investidor no Mercado"). Single-sub family: the DAY is the
+    # view — the method reads the (ticker, date) dispatch contract
+    # (market-wide: the ticker slot stays "" and unused, the date is the
+    # day picker's ?date= param the endpoint forwards; the first
+    # mercado-family adapter to take one). Ticker-less FLAT payload
+    # served by the same GET /api/webui/mercado/sections/{key} endpoint
+    # as the other families. Data: b3 investor_volume.db through the
+    # same query engine the skill's own surface would run.
+    from webui.services.investidores import InvestidoresService
+    register("investidores:overview",
+             _bind(InvestidoresService, "overview"),
+             family="investidores",
+             label="Mercado — Investidores: Visão Geral")

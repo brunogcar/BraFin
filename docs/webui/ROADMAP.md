@@ -30,6 +30,28 @@
 > The prune now runs verified: an item only leaves or stays on code
 > evidence.
 >
+> **[1.0.0.19] THE VOCABULARY + GRIDS + BDI PRUNE** (the user's
+> list + the four 1.0.0.18 reviews, all verified in code before
+> leaving): (1) **Bank/FII/BDR valuation policies** — webui/services/
+> issuer_policy.py (the policy registry + the ladder instruments →
+> curated bank roots → cotahist BDI → BDR suffix, fail-open) + the
+> gate on every valuation surface incl. the Histórico 5A; (2) **the
+> instrument-family registry** — webui/services/instrument_families.py
+> (20 entries over the 22 live SctyCtgyNm values; TERM registered,
+> RENDA FIXA + FX/forward as the named gaps; the 🏷️ Ticker consults
+> it); (3) **short-covering breakdown** — the "fechou X de Y · abriu
+> W" legs on BOTH sim surfaces (40-sim-widgets.js + 70-carteira-
+> page.js); (4) **date-aware prices** — the provenance badges (ao
+> vivo · último fechamento · informado) reading _simCadence.prov on
+> both surfaces; (5) **the parked-saves + cold-load reset edge** —
+> 50-grid-system.js's [1.0.0.19] E (the restore carries the parked
+> saves + the _preReset-null case keeps an authoritative snapshot);
+> (6) **the ownership generations** — [1.0.0.19] F (the generation-
+> owned _resetting + the token-fenced refresh GET); (7) **the
+> ACTIVE-view-only manager** — [1.0.0.19] B (the EAGER catalog
+> registration — the 🧩 lists every view's cards, mounted or not).
+> All seven left on cited code.
+>
 > **[1.0.0.18] THE USER'S PICKS PRUNE** (the user's own "lets do"
 > list — six items picked from this file, all shipped this round and
 > all verified in code before leaving): (1) **Dividend payback** —
@@ -132,8 +154,15 @@ Every entry answers the same three questions, always in this order:
 *(v2.2.1.5 closed this family's open items: the cash ledger's implicit-fill drill-down — data × conta × valor, one click deep — and the saldo sparkline beside the movements table. Both shipped.)*
 ## [m[Mercado] — market + company research
 
+- [ ] **The issuer-policy ladder's next rungs** (the 1.0.0.19 round's own follow-ups) `[Mercado]`
+  - **Status (1.0.0.19)**: 🔕 OPEN — three honest gaps the round named.
+
+  - **Where**: webui/services/issuer_policy.py (the ladder) + the bank/FII question sets.
+  - **What changes**: (a) the ETF class — `SctyCtgyNm = ETF *` lands corporate fail-open today (provenance named); an ETF policy would read its own question set (fee? index tracked? none of it is in the repo yet — the honest door is the instruments registry); (b) the bank NIM · cost-to-income reads render "DRE bancária — layout não mapeado no BraFin" (the DFP layout has no mapped engine — a mapping round of its own); (c) the curated bank-roots list (ITUB·BBDC·BBAS·SANB·BPAC·BPAN·BRSR·BIDI·BEES — named as curated) could retire behind a CVM CAD setor rung the day cad.db carries setor data.
+  - **Result**: the ladder's every class answers its own question set — no bank, ETF or FII reads a corporate question again.
+
 - [ ] **% of capital by investor type** (deepseek F4 — CHECKED in v2.1.12 AND re-checked v2.2.0.1: the FRE does NOT carry it) `[m[Mercado]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — source-verified twice (the FRE carries counts only); needs a different source or stays an honest “unknown”.
+  - **Status (1.0.0.19)**: 🔕 OPEN at the company level — the MARKET-wide half shipped (the Mercado page's Investidores family reads BDI SharesInvesVolum: the volume share by investor type for the whole market, every pregão); the per-COMPANY read (who owns THIS float's capital, beside the FRE counts chart) still has no source — the FRE carries counts only.
 
   - **Where**: company → 🏛️ Governança → Acionistas → Free Float (beside the counts chart).
   - **What changes**: the FRE's `distribuicao_capital` table carries only the NUMBER of holders by type (PF/PJ/Institucionais) — the CAPITAL share per type needs a quantity-by-type field the FRE does not have (verified twice against the synced schema). Building it needs a different source (a custody/agent-level dataset) or stays unbuilt — an honest "unknown", never a fabricated split.
@@ -151,12 +180,6 @@ Every entry answers the same three questions, always in this order:
   - **Where**: company → Valuation → Valor Intrínseco (the headline DCF card vs the sensitivity table's Base scenario).
   - **What changes**: make the normalized 5Y-median FCF model the canonical headline AND the sensitivity table's Base (one number), with the TTM-FCF read as a labeled fallback; today the two can legitimately disagree on the same card.
   - **Result**: the headline DCF and the table's Base column agree by construction; the label names which model the number rides.
-- [ ] **Bank/FII/BDR valuation policies** (REVIEW-6 + the v2.2.1.5 review's #5/#6) `[m[Mercado]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
-
-  - **Where**: company → Valuation (every ratio surface), gated by an issuer-classification policy field on the payload.
-  - **What changes**: a policy registry — banks read P/BV · ROE · NIM · cost-to-income (no corporate EV/EBITDA/net-debt); FIIs read P/VP · DY · NAV · vacancy (FNET when synced); BDRs link the underlying + sibling classes and never run BR DFP formulas on a foreign issuer.
-  - **Result**: a bank's page stops showing an EV/EBITDA that is a category error; the FII's page answers its own question set.
 
 - [ ] **Fluxo: per-investor coverage disclosure** (openai's v2.1.13.1 review) `[m[Mercado]`
   - **Status (v2.2.1.15)**: 🔔 PARTIAL — the genuine-zero day + net-basis label shipped (v2.1.14); the per-investor coverage line is open.
@@ -175,6 +198,20 @@ Every entry answers the same three questions, always in this order:
 ## [extra] — the 🧩 Extra tab's instrument families
 ## [tickers] — the 🏷️ Ticker page
 
+- [ ] **The after-hours market-wide table's option-symbol leak** (the 1.0.0.19 round's own find) `[tickers]`
+  - **Status (1.0.0.19)**: 🔕 OPEN — pre-existing, found while building the per-paper reading.
+
+  - **Where**: the 🏷️ Ticker page's 🌙 After Hours market-wide table (the pane's non-paper half).
+  - **What changes**: `_norm_root` strips to `PETR4L` and the remainder reads as pure digits, so an option symbol like PETR4L260 passes the fence and its rows ride the equities after-market table; the per-paper half is already guarded (ROOT+digits shape validation).
+  - **Result**: the market-wide after-market table carries only equities — an option's after-hours tape never reads as the share's.
+
+- [ ] **The instrument-family registry's company-side adoption** (the 1.0.0.19 round's own follow-up) `[tickers]`
+  - **Status (1.0.0.19)**: 🔕 OPEN — the registry landed with ONE choke point wired.
+
+  - **Where**: webui/services/instrument_families.py's consumers — the company Extra tab's buckets (`_EXTRA_BUCKETS`), the badge pass's predicate vocabulary, and the `extra:*` adapter registrations still carry their own literals.
+  - **What changes**: the company-side fences consult the registry the way tickers.py's `extra_section` already does (a thin lookup per surface); the no-drift pin (the registry metas == `_EXTRA_SUBS`) keeps the pair honest meanwhile.
+  - **Result**: a new family lands in ONE place on every surface — the registry's own contract, company pages included.
+
 - [ ] **The Extra family's ranking cards** `[tickers]`
   - **Status (v2.2.1.16)**: 🔔 PARTIAL — the market reads it waited
     on shipped (the roll calendar / volume-OI / basis reads above,
@@ -186,12 +223,6 @@ Every entry answers the same three questions, always in this order:
   - **What changes**: the other families' own shape — próximos vencimentos, maior volume, maior OI — once the market reads land.
   - **Result**: the family's headline answers in three cards, not a table pilgrimage.
 
-- [ ] **The instrument-family registry** `[tickers]`
-  - **Status (v2.2.1.15)**: 🔔 PARTIAL — the Termo/After-Hours subtabs shipped under the contract (v2.2.1.9); the registry itself (every SctyCtgyNm family, TERM/BDI-26 + RENDA FIXA) is open.
-
-  - **Where**: a routing table for every SctyCtgyNm family (22 categories; TERM/BDI-26 and the RENDA FIXA family are the real gaps; OPTION ON INDEX belongs to Opções; FX/forward families belong to a market-wide derivatives area, never a company page).
-  - **What changes**: one registry entry per family naming its home surface, its fence and its reader (the Termo/After-Hours subtabs shipped under this contract).
-  - **Result**: a new family lands in one place with its data source and its honest empty state — no per-page improvisation.
 
 ## [sim] — the 🧪 Simular what-if engine
 
@@ -209,19 +240,7 @@ Every entry answers the same three questions, always in this order:
   - **What changes**: either rename the wealth KPI (Valor das posições) or carry opening cash through the buys/sells (caixa antes → depois, alocação, capital comprometido).
   - **Result**: the KPI names exactly what it measures.
 
-- [ ] **Short-covering breakdown** `[sim]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
 
-  - **Where**: 🧪 Simular's per-trade table (a covering buy over a short).
-  - **What changes**: the row splits qty_closed + realized-on-cover vs qty_opened (the legs exist in the engine; the row blends them today).
-  - **Result**: a covering buy reads as the close it is.
-
-- [ ] **Date-aware prices** `[sim]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — v2.2.0.13 shipped the auto-price SILENT cadence; the provenance label per run is this item's open half.
-
-  - **Where**: 🧪 Simular's price inputs.
-  - **What changes**: a reference date/session per run + the provenance label (ao vivo · último fechamento · informado).
-  - **Result**: a stale EOD price never presents as a current quote.
 
 - [ ] **Per-row notes + the shareable link** `[sim]`
   - **Status (v2.2.1.15)**: 🔕 OPEN.
@@ -261,20 +280,20 @@ lending chapter (BTBTrade + Renewals) already graduated to the
 (what shipped lives THERE, never here — the house rule).
 
 - [ ] **The B3 indices and macro tables** `[dados]`
-  - **Status (1.0.0.12 — LIVE-VERIFIED)**: 🔕 OPEN, with the live read recorded — the portal's composition tables are **EMPTY**: `Previa`, `PreviaQuadrimestral` (carteiras teóricas — the natural first pick, no current source) and `INDEXES` (Evolução dos índices) answer HTTP 200 with a VALID dict and ZERO columns/rows on every date probed (the portal serves the definitions but B3 hasn't populated them). The published-but-unclaimed: `EconomicIndicators` (440 rows/day — the RTD indicator vocabulary), `HistoricalExchange` (3 rows/day), `SharesInvesVolum` (5 rows/day — investor participation), `AverageChart` (13 monthly points).
+  - **Status (1.0.0.19)**: 🔕 OPEN for the composition tables — the live read stands: `Previa`, `PreviaQuadrimestral` (carteiras teóricas — the natural first pick, no current source) and `INDEXES` answer HTTP 200 with a VALID dict and ZERO columns/rows on every date probed (the portal serves the definitions but B3 hasn't populated them). **The claimed-this-round left the unclaimed list**: `SharesInvesVolum` now feeds the Mercado page's Investidores family + its own fonte (b3-api-investor-volume), and `DerivativesMtM`/`DailyAverageDerivatives2` feed the "Tamanho do mercado" context on Termo/Opções (32 → 35 fontes). Still unclaimed: `EconomicIndicators` (440 rows/day — the RTD indicator vocabulary), `HistoricalExchange` (3 rows/day), `AverageChart` (13 monthly points) — all consolidation decisions under the repo's own rule (índices read cotahist, macro reads SGS/Focus; a source only enters with a consumer surface).
   - **Where**: the families the repo already owns from OTHER sources (índices from cotahist, macro from SGS/Focus) — a consolidation decision, not a gap.
   - **What changes**: the composition read (`PreviaQuadrimestral` — índice composition per quadrimester, NO current source at all) waits on B3 to actually publish the table; the others stay per-table decisions under the repo's own rule — no source without a consumer surface (índices read cotahist, macro reads SGS/Focus; `SharesInvesVolum` would need its own surface first).
   - **Result**: fewer forked sources where BDI already answers, plus the composition reads nobody serves today — once the portal serves them.
 
 - [ ] **The equities/derivatives trades families (tick-by-tick and after)** `[dados]`
-  - **Status (1.0.0.9)**: 🔕 OPEN — `ConsolidatedTradesEquities`/`ConsolidatedTradesRVAfter` (rescue-mapped this round) and `ConsolidatedTradesDerivatives`/`ConsolidatedTradesDerivativesAfter` exist; `TickByTickVariableIncome`/`TickByTickDerivatives` (negócio-a-negócio, D-0, 15-minute cadence) are the portal's own high-frequency tier.
+  - **Status (1.0.0.19)**: 🔕 OPEN for tick-by-tick — the consolidated families cover the WebUI's reads, and `ConsolidatedTradesRVAfter` now has its per-paper consumer too (the 🏷️ Ticker page's 🌙 After Hours pane reading `?sub=after_hours:PETR4`); `TickByTickVariableIncome`/`TickByTickDerivatives` (negócio-a-negócio, D-0, 15-minute cadence) remain the portal's own high-frequency tier — its own storage round, a decision not a mystery.
   - **Where**: a future tick store (NOT the current trades.db — the per-tick volume is a different scale).
   - **What changes**: nothing yet, by design — the consolidated families cover the WebUI's reads; tick data is its own storage round.
   - **Result**: named, priced (a decision, not a mystery) — the roadmap's own rule.
 
 - [ ] **The fixed-income + OTC + custody families** `[dados]`
   - **Status (1.0.0.9)**: 🔕 OPEN — the portal also carries: Renda fixa `Register`/`ConsolidatedRecords`/`Stock`/`DebenturesBusiness`/`Repodebenture`/`RepurchaseDealings`/`SaleOff`/`TDA`/`DIover`; COE `COEInventory`/`COERegistration`; Derivativos de balcão `EletronicTerm`/`FlexibleOptions`/`OTCInventoryCCP`/`OTCInventoryWCCP`/`OTCRegistrationCCP`/`OTCRegistrationWCCP`/`SwapFlex`; Clearing e depositária `Custody`/`FugibleCustody`/`DeadlineDepositSecurities`/`ProventionCreditVariable`; Resumo `DailyAverageDerivatives2`/`DerivativesMtM`/`DerivativesOperation2`/`AverageChart`/`DailyAverageStocks`/`ForwardMarket`/`IOPV`/`MarginScenarios`/`NegotiStrategi`/`StocksOperationSummary`; Maiores oscilações (the biggest highs/lows families); Indicadores e informativos (coffee lots + the exchange-rate history above).
-  - **Where**: the repo's own scope decision — the fixed-income REGISTRY already landed (InstrumentRegistration, 1.0.0.8); the rest is new-surface territory (a renda fixa tab, an OTC tab…).
+  - **Where**: the repo's own scope decision — the fixed-income REGISTRY already landed (InstrumentRegistration, 1.0.0.8) and the instrument-family registry now NAMES the home (a futura aba Renda Fixa — the 269k rows are already synced, only the surface is future work); the rest is new-surface territory (the OTC tab…).
   - **What changes**: nothing until the user asks for a surface that needs one (the repo's own rule: no source without a consumer).
   - **Result**: the full menu, enumerated — every future "is there any available related to X?" answers from this list.
 
@@ -311,6 +330,13 @@ lending chapter (BTBTrade + Renewals) already graduated to the
   - **Result**: the label and the data agree — the window named is the window served.
 
 ### The financials pipeline (the v2.2.1.4–1.8 perf line — the spinoff prep)
+- [ ] **The packaging seed's wheel build + clean-environment inspect** (REVIEW-19's open line — lost in the 1.0.0.16 prune, re-registered) `[dados]`
+  - **Status (1.0.0.19)**: 🔕 OPEN — re-added (the prune dropped the prose line, not the work).
+
+  - **Where**: SPINOFF.md §14 (the packaging seed) — the wheel build step.
+  - **What changes**: build the wheel from a CLEAN environment and inspect its contents (the packaged tree vs the repo tree — vendored assets, locales, themes all inside; no stray top-level), the same walk the zip round does but through the python packaging door.
+  - **Result**: a pip-installable BraFin that carries everything the repo tree carries — verified from the outside, not assumed.
+
 - [ ] **The residual wandering carteira flake** (the v2.2.0.5 forensics — narrowed again in v2.2.0.6/0.7) `[dados]`
   - **Status (v2.2.1.15)**: 🔕 OPEN — narrowed through v2.2.0.7; the forked-process bisect is the next step.
 
@@ -345,26 +371,8 @@ lending chapter (BTBTrade + Renewals) already graduated to the
 
 ### PageGrids (the KPI grids manager)
 
-- [ ] **PageGrids: the failed reset's parked saves + the pre-settings-load case** (openai P1 — the G4 item's extension) `[ux]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — the G4 extension.
 
-  - **Where**: PageGrids' resetLayouts (the 🛠️ Global ♻️ button).
-  - **What changes**: the failure snapshot restores `_layouts` but NOT `_pending`/`_dirty` — the parked mutations stay queued and invisible (the comment that says they "stay queued" is misleading: `entriesFor()` prefers `_layouts`, so they never surface in the restored grid). And a reset whose settings GET had not completed (`_preReset` null) leaves `_layouts = {}` rather than an authoritative snapshot. The transactional restore must carry the parked saves into the restored map (or flush them after) and handle the cold-load case.
-  - **Result**: a failed reset loses NOTHING — neither the saved arrangement nor the edits made during the window.
 
-- [ ] **The G4 reset's ownership generations** (openai P1 — half-shipped) `[ux]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — half-shipped (the failure snapshot + re-arm).
-
-  - **Where**: PageGrids' resetLayouts (the 🛠️ Global ♻️ button).
-  - **What changes**: v2.2.0.11 shipped the failure snapshot (a failed reset RESTORES the pre-reset map) and the parked-save re-arm. Still open: two CONCURRENT resets need the latest to own `_resetting` (today the second waits on the first's chain — safe, but the flag is not generation-owned), and the refresh GET could carry its own token so a reset-A-refresh can never publish into a reset-B window.
-  - **Result**: the reset is a transaction in every interleaving the review can name.
-
-- [ ] **The account-level grids manager rides the ACTIVE view only** (the 🧩 door's scope) `[ux]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — the lazy-view pilgrimage.
-
-  - **Where**: PageGrids' manager (🧩 Gerenciar Grid) on the Carteira's 🏦 account level.
-  - **What changes**: the manager lists the views whose grids exist in the DOM; the carteira's lazy views (🪙 Proventos → carteira:taxas, 🥧 Alocação → carteira:atribuicao) only register when their view opens. An eager registration (or a "load the pane hidden" boot) would list every view from any level.
-  - **Result**: 🧩 lists the whole account level's grids without the view pilgrimage.
 
 - [ ] **The L · 3 default vs the SAVED layouts** (the honest note) `[ux]`
   - **Status (v2.2.1.15)**: 📖 DOCUMENTED — the default is for new layouts; ♻️ Restaurar padrão owns the one-step path (no migration by design).

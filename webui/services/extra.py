@@ -168,6 +168,17 @@ from skills._colors.vocab import (
     TERMO_COLOR as _TERMO_COLOR,
 )
 
+# [1.0.0.19] THE DERIVATIVES MARKET-SIZE CONTEXT — the two shared
+# "Tamanho do mercado" builders (the daily-averages régua table + the
+# MtM curve's one-line headline) live in the Opções service: the
+# spin-off boundary's ONE licensed home for the query_engine reader
+# doors they call. The 🧮 Termo payload borrows them through this
+# cross-service import — one home, no forked copies.
+from webui.services.options import (
+    derivatives_market_size_section,
+    derivatives_mtm_kpi,
+)
+
 
 # The five buckets — id, the PT-BR label, the SctyCtgyNm match, and the
 # SgmtNm match (block_trading rides BOTH: the user's ask named the
@@ -393,6 +404,64 @@ def _iso2br(v: Any) -> str:
         except ValueError:
             return str(v or "").strip()
     return str(v or "").strip()
+
+
+def _ah_read_columns(conn) -> list[str] | None:
+    """[1.0.0.19] THE AFTER-HOURS SCHEMA SNIFF — after_hours.db has
+    worn TWO shapes: the legacy 15-column route
+    (TradeInformationConsolidatedAfterHours — LastPric · OscnPctg ·
+    MinPric · MaxPric · TradQty) and, since the 1.0.0.9 BDI rescue,
+    the 8-column ConsolidatedTradesRVAfter (TradAvrgPric ·
+    FinInstrmQty · NtlFinVol — no last/min/max/osc columns at all).
+    The readers SELECTed the legacy column names unconditionally, so
+    every BDI-rescued db answered the honest-EMPTY over data that WAS
+    there (a row for the ticker, unread). The sniff names the shape
+    and the caller maps the row accordingly — the legacy db keeps its
+    full read; the BDI db reads what it carries (the average price
+    and the volume; last/min/max/osc answer None and render "—").
+    """
+    try:
+        cols = [str(r[1]) for r in conn.execute(
+            "PRAGMA table_info(after_hours)").fetchall()]
+    except Exception:
+        return None
+    if "LastPric" in cols:
+        # the legacy shape — the full OHLC read
+        return ["TckrSymb", "RptDt", "LastPric", "OscnPctg",
+                "MinPric", "MaxPric", "TradAvrgPric", "TradQty",
+                "NtlFinVol"]
+    if "TradAvrgPric" in cols:
+        # the BDI rescue shape — the average price + qty + volume
+        return ["TckrSymb", "RptDt", "TradAvrgPric", "FinInstrmQty",
+                "NtlFinVol"]
+    return None
+
+
+def _ah_row(cols: list[str], r: Any) -> dict[str, Any]:
+    """[1.0.0.19] THE SHAPE-MAPPED AFTER-HOURS ROW — one row dict for
+    both schemas (the BDI half answers None for the columns its table
+    never carried; every downstream render already treats None as
+    the honest "—")."""
+    if "LastPric" in cols:
+        return {
+            "tk": str(r[0] or "").strip().upper(),
+            "d": str(r[1] or "")[:10],
+            "last": _br_float(r[2]),
+            "osc": _br_float(r[3]),
+            "min": _br_float(r[4]),
+            "max": _br_float(r[5]),
+            "avg": _br_float(r[6]),
+            "qty": _br_float(r[7]),
+            "vol": _br_float(r[8]),
+        }
+    return {
+        "tk": str(r[0] or "").strip().upper(),
+        "d": str(r[1] or "")[:10],
+        "last": None, "osc": None, "min": None, "max": None,
+        "avg": _br_float(r[2]),
+        "qty": _br_float(r[3]),
+        "vol": _br_float(r[4]),
+    }
 
 
 def _br_float(v: Any, thousands: bool = False) -> float | None:
@@ -1823,13 +1892,14 @@ class ExtraService:
             table_section(
                 "Volume e OI (último pregão)",
                 ["Ticker", "Vol. (R$)", "Qtd. negociada",
-                 "OI (contratos)"],
+                 "Contratos (qtd)"],
                 [row for _k, row in rank_rows], sortable=True,
                 layout="side-by-side",
                 note="Ranking por volume financeiro (NtlFinVol, trades.db — "
                      "último pregão). A Qtd. é a quantidade NEGOCIADA no "
                      "pregão (FinInstrmQty/TradQty — negociada, NÃO o "
-                     "interesse aberto); o OI é o interesse aberto "
+                     "interesse aberto); a coluna Contratos (qtd) é o "
+                     "interesse aberto "
                      "(OpnIntrst, derivatives.db — DerivativesOpenPosition, "
                      "segmento FINANCIAL), '—' quando a fonte não responde "
                      "(DB ausente, coluna ausente ou sem linha)."),
@@ -2616,8 +2686,9 @@ class ExtraService:
         The same DB the Opções tab's positions read owns; the term
         skill's own forward_positions() reads the same table. The
         read: the latest session's open contracts per class + the
-        recent sessions' history (OI · quantidade · valor financeiro ·
-        preço a termo por ação = FwdPric ÷ CurQty)."""
+        recent sessions' history (contratos em aberto · quantidade ·
+        valor financeiro · preço a termo por ação = FwdPric ÷
+        CurQty)."""
         tk = (ticker or "").strip().upper()
         root = _root_of(tk)
         # [v2.2.1.11] THE PAGE'S OWN CLASS (the user's rule: "on AXIA3
@@ -2734,7 +2805,7 @@ class ExtraService:
                             "na última leitura da fonte. " + db_note)],
                     "sections": [table_section(
                         "Termo (posições em aberto)",
-                        ["Termo", "Classe", "Pregão", "OI (contratos)",
+                        ["Termo", "Classe", "Pregão", "Contratos (qtd)",
                          "Qtd (ações)", "Valor (R$)", "Preço/ação"],
                         [], sortable=True,
                         note="Nenhum contrato a termo (EQUITY FORWARD) "
@@ -2896,7 +2967,7 @@ class ExtraService:
         sections.append(table_section(
             "Posições em aberto — último pregão",
             ["Termo", "Classe", "Segmento", "Categoria", "Mercado",
-             "Pregão", "OI (contratos)", "Qtd (ações)", "Valor (R$)",
+             "Pregão", "Contratos (qtd)", "Qtd (ações)", "Valor (R$)",
              "Preço/ação"],
             snap_rows, sortable=True,
             note="A posição a termo em aberto da classe da página ("
@@ -2928,12 +2999,12 @@ class ExtraService:
         # after the charts.
         hist_section = table_section(
             "Histórico por pregão",
-            ["Termo", "Pregão", "OI (contratos)", "Qtd (ações)",
+            ["Termo", "Pregão", "Contratos (qtd)", "Qtd (ações)",
              "Valor (R$)", "Preço/ação"],
             hist_rows, sortable=True,
-            note="Cada pregão sincronizado da posição a termo — o OI, a "
-                 "quantidade, o valor financeiro e o preço por ação de "
-                 "cada classe. " + db_note)
+            note="Cada pregão sincronizado da posição a termo — os "
+                 "contratos em aberto, a quantidade, o valor financeiro "
+                 "e o preço por ação de cada classe. " + db_note)
         # [v2.2.1.10] THE USER'S TERM CHARTS (the two uploaded images —
         # termo.png: Ações (gray, eixo esq.) × Cotação (azul) × PM
         # (vermelho), ambos no eixo dir.; termo 2.png: Contratos (área
@@ -2950,19 +3021,31 @@ class ExtraService:
             dates = [r["d"] for r in hist]
             spot = spot_by_cls.get(cls) or {}
             # CHART A — Ações (eixo esq.) × Cotação + PM (eixo dir.)
+            # [1.0.0.19] AÇÕES AS BARS (the user's ask: "make ações
+            # (qtd) bar instead of line — pay attention to not
+            # obfuscate lines pm and cotação"): the quantity rides the
+            # SAME gray family as a BAR now, semi-transparent (alpha
+            # ~0.55 — #a6a6a68c) so the price lines stay unmistakably
+            # readable; the dual-axis semantics stay untouched (qtd no
+            # eixo esq., R$ no dir.). Chart.js draws the LOWEST
+            # `order` LAST (on top) — the 1.0.0.13 draw-order
+            # contract the Contratos × Ratio twin pinned: the lines
+            # own the lower orders (Cotação 0 · PM 1), the bar the
+            # higher (4), so the bars paint BEHIND the lines.
             if any(r.get("per") is not None for r in hist):
                 _ds: list[dict[str, Any]] = [{
                     "label": "Ações (qtd)",
+                    "type": "bar",
                     "data": [r.get("qty") for r in hist],
-                    "borderColor": "#a6a6a6", "borderWidth": 1.5,
-                    "pointRadius": 1.5, "tension": 0.25,
-                    "fill": False, "yAxisID": "y",
+                    "borderColor": "#a6a6a6",
+                    "backgroundColor": "#a6a6a68c",
+                    "borderWidth": 1, "yAxisID": "y", "order": 4,
                 }, {
                     "label": "PM (R$)",
                     "data": [r.get("per") for r in hist],
                     "borderColor": "#c00000", "borderWidth": 2,
                     "pointRadius": 0, "tension": 0.25,
-                    "fill": False, "yAxisID": "y1",
+                    "fill": False, "yAxisID": "y1", "order": 1,
                 }]
                 # the Cotação line only when cotahist actually owns
                 # the class's closes (a missing source never paints a
@@ -2973,7 +3056,7 @@ class ExtraService:
                         "data": [spot.get(d) for d in dates],
                         "borderColor": "#4472c4", "borderWidth": 2,
                         "pointRadius": 0, "tension": 0.25,
-                        "fill": False, "yAxisID": "y1",
+                        "fill": False, "yAxisID": "y1", "order": 0,
                     })
                 sections.append({
                     "type": "chart",
@@ -2988,8 +3071,9 @@ class ExtraService:
                         f"A posição a termo da classe {sym} em cada "
                         "pregão "
                         "sincronizado: a quantidade de ações (CurQty — "
-                        "eixo esq.) contra o preço a termo (PM = FwdPric "
-                        "÷ CurQty) e a cotação à vista da classe "
+                        "barras cinzas, eixo esq.) contra o preço a "
+                        "termo (PM = FwdPric ÷ CurQty) e a cotação à "
+                        "vista da classe "
                         "(cotahist.db, mercado à vista), ambas no eixo "
                         "dir. — o vão entre o PM e a cotação é o custo "
                         "de carregamento embutido no termo."),
@@ -2997,7 +3081,7 @@ class ExtraService:
                                    "data": {"labels": dates,
                                             "datasets": _ds}},
                 })
-            # CHART B — Contratos (barras) × Qnt (ações ÷ contratos)
+            # CHART B — Contratos (barras) × Razão (ações ÷ contratos)
             # [1.0.0.17] THE RATIO BECOMES THE QNT (the user's ask: the
             # price-ratio line — PM ÷ Cotação × 10 mil, v2.2.1.11's own
             # strictly-positive guard — makes room for the QNT RATIO:
@@ -3026,8 +3110,8 @@ class ExtraService:
                     "description": (
                         f"Os contratos a termo em aberto da classe {sym} "
                         "(OpnIntrst — "
-                        "barras amarelas, eixo esq.) contra a QNT POR "
-                        "CONTRATO — ações ÷ contratos (linha verde, "
+                        "barras amarelas, eixo esq.) contra a RAZÃO — "
+                        "ações ÷ contratos (linha verde, "
                         "eixo dir. — a quantidade de ações (CurQty) ÷ os "
                         "contratos em aberto (OpnIntrst) de cada pregão: "
                         "quantas ações cada contrato a termo carrega). "
@@ -3055,12 +3139,19 @@ class ExtraService:
                             # (was 2.5) and radius-2 points. No alpha
                             # anywhere on the line.
                             {"type": "bar",
-                             "label": "Contratos (OI)",
+                             "label": "Contratos (qtd)",
                              "data": [r.get("oi") for r in hist],
                              "borderColor": "#e8c33a", "borderWidth": 1,
                              "backgroundColor": "#e8c33acc",
                              "yAxisID": "y", "order": 2},
-                            {"label": "Qnt (ações ÷ contratos)",
+                            # [1.0.0.19] THE VOCABULARY ROUND — the
+                            # twin datasets read like the tables now:
+                            # "Contratos (qtd)" (was "Contratos
+                            # (OI)" — the same OpnIntrst count) and
+                            # "Razão (ações ÷ contratos)" (was "Qnt
+                            # (ações ÷ contratos)" — a razão, never
+                            # the "qnt" of anything).
+                            {"label": "Razão (ações ÷ contratos)",
                              "data": qnt_ratio,
                              "borderColor": "#16a34a",
                              "backgroundColor": "#16a34a",
@@ -3070,6 +3161,20 @@ class ExtraService:
                              "order": 0},
                         ]}},
                 })
+        # [1.0.0.19] THE DERIVATIVES MARKET-SIZE CONTEXT (the user's BDI
+        # pick: "o MtM diário das famílias de derivativos + as médias
+        # diárias dão o 'tamanho do mercado' que falta ao lado dos seus
+        # reads de posição em aberto — a régua que diz se o seu
+        # termo/opção é gota ou oceano"): the market-WIDE daily
+        # averages table lands between the position charts and the
+        # Histórico — beside the position reads it sizes — and the MtM
+        # curve's own headline rides the KPI row as the one-line Σ
+        # Valor de mercado (the curve itself never gets a second table:
+        # the section stays compact). ONE reader call per build each;
+        # the honest empty states name the fontes inside the builders.
+        sections.append(derivatives_market_size_section(
+            "o termo da página"))
+        kpis.append(derivatives_mtm_kpi())
         # the Histórico table AFTER the charts (the user's own order)
         sections.append(hist_section)
         return {"ticker": tk, "status": "ok", "kpis": kpis,
@@ -3101,9 +3206,18 @@ class ExtraService:
             conn = None
         try:
             if conn is not None:
+                # [1.0.0.19] THE SCHEMA SNIFF — the SELECT rides the
+                # shape the db actually carries (legacy OHLC vs the
+                # BDI rescue's avg-only; the unconditional legacy
+                # SELECT threw "no such column: LastPric" on every
+                # BDI-rescued db and the read answered empty over
+                # data that was there).
+                _cols = _ah_read_columns(conn)
+                if _cols is None:
+                    _cols = ["TckrSymb", "RptDt", "TradAvrgPric",
+                             "FinInstrmQty", "NtlFinVol"]
                 for r in conn.execute(
-                    "SELECT TckrSymb, RptDt, LastPric, OscnPctg,"
-                    " MinPric, MaxPric, TradAvrgPric, TradQty, NtlFinVol"
+                    "SELECT " + ", ".join(_cols) +
                     " FROM after_hours WHERE TckrSymb LIKE ?"
                     " ORDER BY RptDt DESC, TckrSymb",
                     (root + "%",),
@@ -3127,16 +3241,7 @@ class ExtraService:
                     # the same date and summed the volumes twice. Every
                     # downstream read (the dedup, the KPI's latest, the
                     # table, the chart) now shares ONE session key.
-                    rows.append({
-                        "tk": t, "d": str(r[1] or "")[:10],
-                        "last": _br_float(r[2]),
-                        "osc": _br_float(r[3]),
-                        "min": _br_float(r[4]),
-                        "max": _br_float(r[5]),
-                        "avg": _br_float(r[6]),
-                        "qty": _br_float(r[7]),
-                        "vol": _br_float(r[8]),
-                    })
+                    rows.append(_ah_row(_cols, r))
         except Exception:
             rows = []
         finally:
@@ -3263,6 +3368,14 @@ class ExtraService:
             for _d, m in last_by_date.items():
                 for s in m:
                     seen[s] = seen.get(s, 0) + 1
+            # [1.0.0.19] THE BDI SHAPE'S FALLBACK — the rescue table
+            # carries no last column, so the mode picks from the
+            # average-price map instead (the médio owns the line when
+            # the último never existed).
+            if not seen:
+                for _d, m in avg_by_date.items():
+                    for s in m:
+                        seen[s] = seen.get(s, 0) + 1
             top_cls = (max(seen.items(), key=lambda p: p[1])[0]
                        if seen else "")
             labels = [_iso2br(d) for d in dates]
@@ -3274,7 +3387,10 @@ class ExtraService:
                 "stepped": True, "fill": True,
                 "pointRadius": 0, "yAxisID": "y",
             }]
-            if top_cls:
+            # [1.0.0.19] each price line rides only when its column
+            # exists in the shape (a BDI db never appends an all-null
+            # Último line; a legacy db keeps both).
+            if top_cls and last_by_date:
                 datasets.append({
                     "label": f"Último — {top_cls}",
                     "data": [((last_by_date.get(d) or {}).get(top_cls))
@@ -3745,14 +3861,20 @@ class ExtraService:
                 {
                     "type": "line",
                     "data": {"labels": labels, "datasets": [
-                        # Ações (qtd) — the termo chart A's own gray,
-                        # the LEFT axis — the session's total lent
-                        # quantity, the Total row's StockBalance.
-                        {"label": "Ações (qtd)", "type": "line",
+                        # Ações (qtd) — [1.0.0.19] the termo chart
+                        # A's own gray now as a semi-transparent BAR
+                        # (alpha ~0.55 — the price lines stay
+                        # unmistakably readable), the LEFT axis — the
+                        # session's total lent quantity, the Total
+                        # row's StockBalance; order 4 keeps the bar
+                        # BEHIND the price lines (the lines own the
+                        # lower orders — Cotação 0 · PM 1 · Taxa 2 —
+                        # the 1.0.0.13 draw-order contract).
+                        {"label": "Ações (qtd)", "type": "bar",
                          "data": qtd_series,
-                         "borderColor": "#a6a6a6", "pointRadius": 1.5,
-                         "borderWidth": 1.5, "tension": 0.25,
-                         "spanGaps": True, "yAxisID": "y", "order": 4},
+                         "borderColor": "#a6a6a6",
+                         "backgroundColor": "#a6a6a68c",
+                         "borderWidth": 1, "yAxisID": "y", "order": 4},
                         # PM (R$) — the termo chart's dark red (the
                         # total's weighted price per pregão)
                         {"label": "PM (R$)", "type": "line",
@@ -3774,7 +3896,7 @@ class ExtraService:
                         # scale; the dash is the honest marker, the
                         # real scale lives in the KPI and the table —
                         # [1.0.0.17] the twin's taxa line retired for
-                        # the qnt ratio)
+                        # the razão (ações ÷ contratos))
                         {"label": "Taxa %", "type": "line",
                          "data": taxa_series,
                          "borderColor": "#16a34a",
@@ -3788,7 +3910,7 @@ class ExtraService:
                     # pair itself): one family, one look.
                 },
                 description=(
-                    "As AÇÕES emprestadas em aberto (linha cinza, "
+                    "As AÇÕES emprestadas em aberto (barras cinzas, "
                     "eixo esquerdo — o StockBalance da linha Total do "
                     "BDI) com o PREÇO MÉDIO da posição (PM, vermelho) e "
                     "a cotação (azul), ambas no eixo R$ à direita — o "
@@ -3831,10 +3953,11 @@ class ExtraService:
             ]
             # [1.0.0.17] THE QNT RATIO — ações ÷ contratos per pregão:
             # the session's resolved TOTAL lent quantity (the sibling
-            # chart's own gray line) over the Σ registered contracts
+            # chart's own gray series) over the Σ registered contracts
             # (the bars themselves). A missing side (or a zero-
             # contracts day) answers None — a gap in the line, never a
-            # lying point.
+            # lying point. ([1.0.0.19] the line's label reads Razão
+            # (ações ÷ contratos) now.)
             qnt_ratio_series = [
                 (round(q / c, 2)
                  if (q is not None and c is not None and c > 0 and q > 0)
@@ -3849,17 +3972,24 @@ class ExtraService:
                         "data": {"labels": labels, "datasets": [
                             # Contratos (barras) — yellow, left axis,
                             # order 2 (the line paints on top — the
-                            # termo twin's own draw-order contract)
+                            # termo twin's own draw-order contract).
+                            # [1.0.0.19] THE VOCABULARY ROUND — the
+                            # bars read "Contratos (qtd)" now (was
+                            # "Contratos (dia)": the same Σ contracts,
+                            # the same label the termo twin and the
+                            # tables own).
                             {"type": "bar",
-                             "label": "Contratos (dia)",
+                             "label": "Contratos (qtd)",
                              "data": contracts_series,
                              "borderColor": "#e8c33a", "borderWidth": 1,
                              "backgroundColor": "#e8c33acc",
                              "yAxisID": "y", "order": 2},
-                            # Qnt (ações ÷ contratos) — the solid green
+                            # Razão (ações ÷ contratos) — the solid green
                             # line, right axis, order 0 (on top of the
                             # bars) — the termo twin's own styling
-                            {"label": "Qnt (ações ÷ contratos)",
+                            # ([1.0.0.19] was "Qnt (ações ÷
+                            # contratos)" — the razão, same line)
+                            {"label": "Razão (ações ÷ contratos)",
                              "data": qnt_ratio_series,
                              "borderColor": "#16a34a",
                              "backgroundColor": "#16a34a",
@@ -3873,10 +4003,10 @@ class ExtraService:
                         "(barras amarelas, eixo esq. — a soma dos três "
                         "mercados: Registro + Neg. Eletrônica D+0 + D+1, "
                         "o mesmo número da coluna Contratos da tabela "
-                        "abaixo) contra a QNT POR CONTRATO — ações ÷ "
-                        "contratos (linha verde, eixo dir. — o saldo de "
-                        "ações emprestadas em aberto do pregão (a linha "
-                        "cinza do gráfico ao lado) ÷ os contratos "
+                        "abaixo) contra a RAZÃO — ações ÷ contratos "
+                        "(linha verde, eixo dir. — o saldo de ações "
+                        "emprestadas em aberto do pregão (as barras "
+                        "cinzas do gráfico ao lado) ÷ os contratos "
                         "registrados no dia) — o gêmeo de empréstimo do "
                         "gráfico Contratos × Ratio da aba Termo: quantas "
                         "ações cada contrato do pregão carrega, em "

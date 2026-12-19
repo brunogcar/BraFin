@@ -4992,6 +4992,19 @@ class PortfolioService:
             _yoc_adj = (float(_adj["yoc_adj"])
                         if _adj_ok and _adj.get("yoc_adj") is not None
                         else None)
+            # [1.0.0.19] THE PACE'S OWN WALK (openai P1): _r12 — the
+            # GROSS, all-lots 12m map the YOC column rides — kept
+            # counting the cash shares SUBSEQUENTLY SOLD had received
+            # and never netted the JCP IRRF, so the years estimate
+            # divided the walk's surviving NET numerator by a pace
+            # from another family (buy 100, receive R$ 1/share, sell
+            # 90: numerator R$ 10, pace R$ 100 → ~10× too optimistic).
+            # The payback denominator now reads recv_net_12m — the SAME
+            # walk's trailing-12m NET leg (surviving-lot attribution,
+            # FIFO removal, ×0,85 JCP): the covered % and the years
+            # tooltip are finally comparable numbers.
+            _pace = (float(_adj.get("recv_net_12m") or 0.0)
+                     if _adj_ok and _adj.get("recv_net_12m") else None)
             # [1.0.0.18] DIVIDEND PAYBACK (mistral's ~85%-reuse ask —
             # the adjusted-cost walk already owns both halves): the
             # CUSTO COBERTO read = the accumulated net dividends the
@@ -5000,9 +5013,11 @@ class PortfolioService:
             # YEARS-TO-PAYBACK estimate rides the tooltip — the
             # remaining (adjusted) cost ÷ the trailing-12m receipts
             # pace ("how many years until the dividends pay the whole
-            # position"). None when the per-lot walk is infeasible
-            # (the PM Ajustado column's own gates); 0,0 anos when the
-            # dividends already ate the whole cost (nothing left).
+            # position"). [1.0.0.19] the pace is the walk's OWN net
+            # leg (_pace), never the YOC column's gross map. None when
+            # the per-lot walk is infeasible (the PM Ajustado column's
+            # own gates) or there is no 12m pace to read; 0,0 anos when
+            # the dividends already ate the whole cost (nothing left).
             _cov = None
             _pay = None
             if _adj_ok:
@@ -5012,8 +5027,8 @@ class PortfolioService:
                     _rem = _acost - float(_adj.get("recv_net") or 0.0)
                     if _rem <= 1e-9:
                         _pay = 0.0       # the position is already paid
-                    elif _r12 and float(_r12) > 1e-9:
-                        _pay = _rem / float(_r12)
+                    elif _pace and _pace > 1e-9:
+                        _pay = _rem / _pace
             row = {
                 "ticker": tk,
                 "name": meta.get("name") or (q.get("name") if q else "") or tk,
@@ -5058,9 +5073,9 @@ class PortfolioService:
                 # [1.0.0.18] the dividend-payback column's own cells:
                 # the covered fraction (recv_net ÷ cost basis, the
                 # tooltip's own number) and the years-to-payback
-                # estimate (the remaining adjusted cost ÷ the 12m
-                # receipts pace) as the sort key's neighbor — the cell
-                # shows the %, the tooltip tells the years.
+                # estimate (the remaining adjusted cost ÷ the walk's
+                # own 12m net pace) as the sort key's neighbor — the
+                # cell shows the %, the tooltip tells the years.
                 "covered": _cov,
                 "covered_br": (f"{fmt_num(_cov * 100.0, decimals=1)}%"
                                if _cov is not None else None),
@@ -5068,6 +5083,12 @@ class PortfolioService:
                 "payback_years_br": (
                     f"{fmt_num(_pay, decimals=1)} anos"
                     if _pay is not None else None),
+                # [1.0.0.19] the pace itself rides the row (the
+                # tooltip's parenthetical number — the walk's own net
+                # read, the same family payback_years divides by)
+                "recv_net_12m": _pace,
+                "recv_net_12m_br": _brl_auto(float(_pace))
+                if _pace else None,
                 "qty": _qty(m["qty"]),
                 "raw_qty": m["qty"],
                 "short": m["qty"] < -1e-9,

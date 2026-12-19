@@ -1355,6 +1355,132 @@ def test_the_all_junk_universe_answers_the_honest_zero(tmp_path,
         assert not db_file.exists()
 
 
+# ── [1.0.0.19] THE REVIEW ROUND — the prefilter's own evidence for the
+# marker's canary (openai's P2), and the alive probe that resets every
+# streak (deepseek's P2-4). ──────────────────────────────────────────────────
+
+def test_a_mixed_run_stamps_on_the_prefilters_own_evidence(
+        tmp_path, monkeypatch):
+    """[1.0.0.19] openai's P2 — THE MIXED RUN'S FALSE NEGATIVE: the
+    prefilter's verified-fresh roots never fed the marker's canary
+    (healthy_ok counted only the FETCHED answers), so a walk whose
+    fresh half was SKIPPED (<24h rows — evidence a prior completed
+    walk already verified) and whose attempted half answered degraded
+    (the permanent-'""' machine's own daily shape) wrote the POISON
+    row over evidence the skip itself owned. The canary is now SEEDED
+    with the prefilter's skipped count: the mixed walk stamps — and
+    the same all-degraded walk WITHOUT the fresh root keeps the poison
+    row (the marker still needs at least one healthy answer)."""
+    _hermetic(monkeypatch, ["PETR4", "VALE3", "ITUB4"])
+    from datetime import datetime as _dt
+    conn = se2.connect(read_only=False)
+    try:
+        se2.ensure_schema(conn)
+        # PETR answered <24h ago — the prefilter's own verified-fresh
+        # evidence (a row only a healthy answer writes: real counts,
+        # a fresh ts)
+        conn.execute(
+            "INSERT INTO sync_state (ticker, synced_at, cash_count,"
+            " stock_count, sub_count) VALUES (?, ?, 26, 6, 0)",
+            ("PETR", _dt.now().isoformat()))
+        conn.commit()
+    finally:
+        conn.close()
+
+    called: list[str] = []
+
+    def _all_degraded(**k):
+        called.append(k.get("ticker"))
+        return {"status": "degraded", "ticker": k.get("ticker")}
+
+    monkeypatch.setattr(se2, "sync", _all_degraded)
+
+    res = se2.sync_all(force=False)        # the incremental default
+    # the mixed shape: PETR skipped (fresh), the stale pair attempted
+    assert sorted(called) == ["ITUB", "VALE"]
+    assert res["skipped"] == 1
+    assert res["degraded"] == 2 and res["ok"] == 0
+    assert res["status"] == "partial"
+    # the partial verdict discloses the carried stamp
+    assert "fonte leu atualizada" in res.get("detail", "")
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None
+        # THE PREFILTER'S OWN EVIDENCE STAMPS — never a poison row over
+        # a root the skip itself verified fresh
+        assert (row["synced_at"] or "") != ""
+    finally:
+        conn.close()
+
+    # the negative control: the SAME all-degraded walk with NO fresh
+    # root (no skip evidence to seed the canary) keeps the poison row
+    monkeypatch.setattr(se2, "_tracked_tickers", lambda: ["VALE3",
+                                                          "ITUB4"])
+    res2 = se2.sync_all(force=True)
+    assert res2["degraded"] == 2
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None and (row["synced_at"] or "") == ""
+    finally:
+        conn.close()
+
+
+def test_an_alive_probe_resets_the_http_empty_streak_and_finishes(
+        tmp_path, monkeypatch):
+    """[1.0.0.14 → 1.0.0.19] THE 404-WALL REVIVAL (deepseek's P2-4's
+    own observable half): 40 issuers all answering HTTP 404 — the
+    http-empty streak trips at 15, the probe answers ALIVE (issuers
+    without a proventos page, not a dead source), and the revival
+    RESETS the streak: the walk CONTINUES to the very end, tripping
+    again at exactly the NEXT 15 (the probe count is the reset's own
+    witness — a stale streak would re-probe on every future answer),
+    never aborting. The pure-404 walk still never stamps the source:
+    an http-empty is an ok VERDICT but never the canary."""
+    issuers = [f"T{i:03d}" for i in range(40)]
+    monkeypatch.setattr(se2, "_tracked_tickers", lambda: issuers)
+    monkeypatch.setattr(se2, "_acoes_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bdrx_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_bridge_tickers", lambda: [])
+    monkeypatch.setattr(se2, "_etf_roots", lambda: [])
+    monkeypatch.setattr(se2, "_probe_source_alive",
+                        lambda: (True, "sonda PETR4: a fonte respondeu"))
+    n = {"i": 0}
+
+    def _all_404(ticker="", force=False, trace_id=""):
+        n["i"] += 1
+        return {"status": "empty", "ticker": ticker, "http_status": 404}
+
+    monkeypatch.setattr(se2, "sync", _all_404)
+    res = se2.sync_all(force=True)
+    # the revival carried the walk — every issuer attempted, no abort
+    assert "breaker" not in res
+    assert res["total"] == 40 and res["ok"] == 40
+    assert n["i"] == 40                     # nobody left untried
+    # THE RESET'S OWN WITNESS — trips at exactly the 15th and the 30th
+    # http-empty (a streak left standing would re-probe on every
+    # answer after it: probes would ride toward 26, never 2)
+    assert res.get("probes", 0) == 2
+    assert res["http_empty"] == 40          # the disclosure says the split
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        # the pure-404 walk keeps the poison row — no canary answered
+        assert row is not None and (row["synced_at"] or "") == ""
+    finally:
+        conn.close()
+
+
 # ── sync()'s own parse: the empty-payload answer ─────────────────────────────
 
 class _FakeResp:

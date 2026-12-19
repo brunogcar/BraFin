@@ -507,3 +507,115 @@ def test_the_poison_row_count_is_the_tables_own(monkeypatch, tmp_path):
     conn.close()
     assert n_obs == 1                           # nothing re-written
     assert row == ("", 1)                        # the table's own count
+
+
+# ── [1.0.0.19] THE FLUXO row_count STAMP + THE SNAPSHOT CACHE'S OWN ROOT ─────
+
+
+def test_the_fluxo_sync_state_row_count_is_the_tables_own(
+        monkeypatch, tmp_path):
+    """[1.0.0.19] claude 1's 1.0.0.18 P3-4 claimed fluxo's
+    degraded-snapshot fallback could stamp the SNAPSHOT's parse count
+    as the sync_state row_count — the VERIFICATION: fluxo never rides
+    the ladder (its own header, corrected in 1.0.0.13: the ladder is
+    the single-page family's own, and all three riders — acoes ·
+    dividends · focus — pass table_name, so the poison row reads the
+    table's real COUNT(*) since 1.0.0.13). But the invariant the
+    review hunted (a parse count wearing the row_count slot) was real
+    one level down, in fluxo's own incremental flow: the stamp was
+    len(observations) — the NEW rows only — so a run landing 2 new
+    rows over a 3-row table wrote row_count=2. Pinned through the REAL
+    fluxo sync_all (fetcher + parser monkeypatched at the engine's own
+    bound names — everything downstream, the I12 filter, the INSERT,
+    the sync_state write, is the production path): the full-refresh
+    run stamps the table's own count, and the incremental run over it
+    stamps the ACCUMULATED count — never the parse's new-rows count —
+    while the result dict's `rows` keeps THIS run's honest count."""
+    import data_sources.ddm.fluxo.sync_engine as fse
+
+    def _obs(dates: list[str]) -> list[dict]:
+        return [{"ref_date": d, "estrangeiro": -1.0, "institucional": 2.0,
+                 "pessoa_fisica": 3.0, "inst_financeira": 4.0,
+                 "outros": 5.0} for d in dates]
+
+    pages = {"p1": _obs(["2026-01-02", "2026-01-05", "2026-01-06"]),
+             "p2": _obs(["2026-01-02", "2026-01-05", "2026-01-06",
+                         "2026-01-07", "2026-01-08"])}
+    which = {"page": "p1"}
+    monkeypatch.setattr(
+        fse, "fetch_fluxo_page",
+        lambda force=False: {"status": "ok", "html": "<html>x</html>"})
+    monkeypatch.setattr(fse, "parse_fluxo_table",
+                        lambda html: pages[which["page"]])
+
+    # (a) the full-refresh run: 3 rows land, the stamp is the table's
+    # own 3 (DELETE + INSERT of the whole page — the counts coincide)
+    res1 = fse.sync_all(force=True)
+    assert res1["status"] == "ok" and res1["rows"] == 3
+
+    # (b) the incremental run: 2 NEW rows land over the 3 existing —
+    # the stamp is the TABLE's own 5, never the parse's 2
+    which["page"] = "p2"
+    res2 = fse.sync_all(force=False)
+    assert res2["status"] == "ok" and res2["rows"] == 2   # THIS run landed 2
+
+    conn = fse.connect(read_only=True)
+    try:
+        n = conn.execute(
+            "SELECT COUNT(*) AS n FROM fluxo_observations").fetchone()["n"]
+        state = conn.execute(
+            "SELECT synced_at, row_count FROM sync_state"
+            " WHERE slug='fluxo'").fetchone()
+    finally:
+        conn.close()
+    assert n == 5
+    assert state is not None
+    assert state["row_count"] == 5      # the TABLE's own count
+    # a healthy stamp, never the ladder's poison "" (fluxo has no
+    # degraded path — the live parse owned this run)
+    assert state["synced_at"]
+
+
+def test_the_snapshot_cache_keys_by_the_resolved_root(tmp_path,
+                                                     monkeypatch):
+    """[1.0.0.19] claude 2's 1.0.0.18 P2-2 — the snapshot dir read
+    cfg.database_root ALONE while its own docstring promised "the data
+    root's own hidden dir": the resolver chain puts WEBUI_DATA_ROOT
+    FIRST (it beats DATABASE_ROOT), so one process walking two env
+    roots shared ONE hidden dir — root B's degraded fallback re-parsed
+    ROOT A's snapshot (a foreign tree's last-good HTML answering as
+    B's own). The dir now rides resolve_data_root()[0] — the _ISIN
+    cache's own 1.0.0.13 fix's pattern (tests/data_sources/b3/api/
+    test_dividends_bulk.py): two roots, two caches."""
+    from core.config import cfg
+    from data_sources.ddm._base.sync_base import (
+        _load_snapshot, _save_snapshot, _snapshot_dir,
+    )
+
+    root_a = tmp_path / "rootA"
+    root_b = tmp_path / "rootB"
+    root_a.mkdir()
+    root_b.mkdir()
+
+    # root A rides the DATABASE_ROOT arm of the chain (cfg.database_root)
+    monkeypatch.setattr(cfg, "database_root", str(root_a), raising=False)
+    _save_snapshot("focus", "SNAP-A")
+    assert _snapshot_dir() == root_a / ".ddm_cache"
+    assert (root_a / ".ddm_cache" / "focus.html").exists()
+    assert (root_a / ".ddm_cache" / "focus.meta.json").exists()
+    html, _ = _load_snapshot("focus")
+    assert html == "SNAP-A"
+
+    # root B rides the ENV root (the precedence the OLD dir missed —
+    # same cfg.database_root, DIFFERENT resolved root): B's cache is
+    # its OWN (A's snapshot never leaks in), and a save under B lands
+    # in B's tree — the two roots never share one hidden dir again.
+    monkeypatch.setenv("WEBUI_DATA_ROOT", str(root_b))
+    assert _snapshot_dir() == root_b / ".ddm_cache"
+    html_b, meta_b = _load_snapshot("focus")
+    assert html_b == "" and meta_b == {}       # A's snapshot stays in A
+    _save_snapshot("focus", "SNAP-B")
+    assert (root_b / ".ddm_cache" / "focus.html").read_text(
+        encoding="utf-8") == "SNAP-B"
+    assert (root_a / ".ddm_cache" / "focus.html").read_text(
+        encoding="utf-8") == "SNAP-A"          # A's own cache untouched

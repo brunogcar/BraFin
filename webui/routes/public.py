@@ -101,11 +101,19 @@ def mercados():
 
 
 @router.get("/painel", summary="The Painel digest + today's KPI row")
-def painel(mark_visit: int = 0):
+def painel(mark_visit: bool = False):
     # [1.0.0.12] READ-ONLY BY DEFAULT (claude's 1.0.0.12 P2): the old
     # read stamped painel.last_visit on every call — a poller advanced
     # the stamp and the user's next browser visit answered an empty
     # "since last visit" digest. ?mark_visit=1 opts a consumer into the
     # visitor's stamping read.
+    # [1.0.0.19] the opt-in is a BOOL now (claude 2's 1.0.0.18 P3): the
+    # int annotation answered 422 for the documented ?mark_visit=true
+    # spelling (only the integer forms parsed — and ?mark_visit=2 wore
+    # a truthy int as a visit). The repo's own query-param convention
+    # (sync.py's `force: bool = False`) owns the gate now: true/false
+    # (case-insensitive) and 1/0 parse; anything else stays the 422 the
+    # boundary owes a malformed value; the default keeps the read-only
+    # False.
     return JSONResponse(
-        public_api.painel_payload(mark_visit=bool(mark_visit)))
+        public_api.painel_payload(mark_visit=mark_visit))

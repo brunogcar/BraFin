@@ -255,6 +255,19 @@ class FinancialsService:
     # that quietly serves week-old numbers reads like a bug, not a
     # cache).
     _SWR_MAX_AGE_S = 3 * 24 * 3600
+    # [1.0.0.19] THE SENTINEL FINGERPRINT a FAILED build's staged row is
+    # re-stamped under (see _invalidate_staged_row). One row per
+    # (namespace, key) exists, and a build's staged writes REPLACE the
+    # previous one — when the build then FAILS, the staged partial must
+    # stop answering the payload-cache HIT. A re-stamp under this
+    # sentinel makes the hit MISS BY THE CACHE'S OWN CONTRACT (the
+    # fingerprint match is the whole match — see get_webui_payload), and
+    # no resolved fingerprint can ever collide with it: a real composite
+    # is gen tag + prefixed source fingerprints (gen7|dfp:…|fre:…|…),
+    # never an underscore-bearing string. The tombstone it stamps never
+    # outlives the next build (the next kick's staged write or landed
+    # final row REPLACES it — INSERT OR REPLACE on (namespace, key)).
+    _STAGED_DEAD_FP = "__swr_staged_dead__"
 
     class _PinnedLock:
         """A handed-out lock + its unpin (the waiter count drops when
@@ -442,6 +455,26 @@ class FinancialsService:
             print(f"[webui] financials.overview({tk},{view}) payload "
                   f"cache miss (no row) — building", file=sys.stderr)
             return None
+        # [1.0.0.19] THE STALE PATH'S OWN GATE (the 1.0.0.18 progressive
+        # answer's blind spot, openai P1): a STAGED row (building: True —
+        # a bg build's partial, or a failed build's re-stamped tombstone,
+        # see _invalidate_staged_row) is NOT a landed answer, and this
+        # path used to serve it as the FINAL stale payload — a partial
+        # body under the ⚡ "pré-calculado… o recálculo já roda em
+        # segundo plano" note, about a build whose previous final row
+        # the staged write itself REPLACED (there is no older final row
+        # to serve). The contract is enforced at the server boundary:
+        # building reads as the MISS, exactly what the kick's own
+        # re-check already enforces on its side (see _swr_kick), and the
+        # caller's cold-miss path takes it from there (the scoped views
+        # re-kick; a failure marker surfaces as the pane's _error).
+        payload = row.get("payload")
+        if isinstance(payload, dict) and payload.get("building"):
+            print(f"[webui] financials.overview({tk},{view}) payload "
+                  f"cache miss (the only row is a STAGED partial — "
+                  f"building, never a final answer to serve stale) — "
+                  f"building", file=sys.stderr)
+            return None
         stored_fp = str(row.get("fingerprint") or "")
         if stored_fp == fp:
             return None    # same fp — get_webui_payload should've hit
@@ -554,7 +587,17 @@ class FinancialsService:
         staged row never outlives its build (and a crashed build's
         staged row is re-built by the next kick: the re-check below
         treats a building row as a miss). Never raises — a stage write
-        is a UX nicety, never a build's own failure."""
+        is a UX nicety, never a build's own failure.
+
+        [1.0.0.19] THE FAILURE'S OWN EXIT — "never outlives its build"
+        is now literally true on the failure path too: a build that
+        fails re-stamps its staged row under the _STAGED_DEAD_FP
+        sentinel BEFORE recording the failure (see
+        _invalidate_staged_row), so the partial stops answering the
+        payload-cache HIT and the next poll reads the _error — the
+        pre-1.0.0.19 bug left the hit serving building: true forever,
+        with the cold-miss path's _swr_failure sitting below a hit
+        that never missed."""
         if not fp:
             return None
 
@@ -570,6 +613,46 @@ class FinancialsService:
                 pass
 
         return _write
+
+    @classmethod
+    def _invalidate_staged_row(cls, ns: str, key: str) -> None:
+        """[1.0.0.19] THE FAILED BUILD'S STAGED-ROW TOMBSTONE (openai
+        P1 — the staged row's failure path): the 1.0.0.18 progressive
+        answer staged its section groups under the SAME (namespace,
+        key, fingerprint) the final row would take, but a build that
+        FAILS never writes that final row — and the staged partial
+        (building: True) kept answering the payload-cache HIT forever:
+        the poller spun its whole ~12-min budget on building: true
+        while the failure marker sat unread (the cold-miss path's
+        _swr_failure — the error's only door — sits BELOW a hit that
+        never missed).
+
+        The row is RE-STAMPED under the ``_STAGED_DEAD_FP`` sentinel:
+        the hit misses by the cache's own contract (the fingerprint
+        match is the whole match), the ``building`` marker keeps the
+        stale path from serving it (see _swr_serve's gate), and the
+        next kick's first staged write — or its landed final row —
+        REPLACES it. Only a STAGED row is touched: a landed FINAL row
+        keeps serving (a thread-start failure never staged anything —
+        its kick's callers still read the SWR stale row they always
+        did). Never raises — an invalidation that fails degrades to
+        the marker alone (the pre-1.0.0.19 behavior, never worse)."""
+        try:
+            from data_sources import _cache as _dc
+            row = _dc.get_webui_payload_stale(ns, key)
+        except Exception:
+            row = None
+        if not row:
+            return
+        payload = row.get("payload")
+        if not isinstance(payload, dict) or not payload.get("building"):
+            return    # a landed FINAL row — never touched
+        payload.pop("_cached_at", None)   # the stale read's own rider
+        try:
+            from data_sources import _cache as _dc
+            _dc.set_webui_payload(ns, key, cls._STAGED_DEAD_FP, payload)
+        except Exception:
+            pass
 
     def _swr_kick(self, ns: str, tk: str, view: str, fp: str, *,
                   key: str | None = None, lock_key: str | None = None,
@@ -630,6 +713,16 @@ class FinancialsService:
             self._SWR_FAILED.pop(guard_key, None)
 
         def _fail(msg: str) -> None:
+            # [1.0.0.19] INVALIDATE THE STAGED ROW FIRST (openai P1):
+            # a staged partial sitting in the cache MASKS this failure
+            # — the hit path serves it (building: true) forever and the
+            # cold-miss path's _swr_failure below never runs. Re-stamped
+            # under the sentinel, the next poll MISSES, walks the
+            # cold-miss path and reads THIS marker as the pane's own
+            # _error (inside the grace window; past it the retry/next
+            # kick rebuilds clean — the tombstone never dead-locks
+            # anything).
+            self._invalidate_staged_row(ns, key)
             with self._SWR_FAILED_GUARD:
                 self._SWR_FAILED[guard_key] = (_time.monotonic(), msg)
 

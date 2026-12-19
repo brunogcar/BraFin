@@ -76,6 +76,19 @@ def b3_db(tmp_path, monkeypatch):
     conn2.close()
 
     # Monkeypatch db_path + connect to use our temp DBs
+    # [1.0.0.19] THE IMPORT-ORDER TRAP (root-caused live): query_engine
+    # binds ``connect``/``db_path`` from catalog AT IMPORT TIME. When
+    # THIS fixture patched catalog.connect BEFORE query_engine's first
+    # import, the module-level ``from ... import connect`` baked THE
+    # MOCK in as query_engine's own "original" — monkeypatch's undo
+    # then restored the mock FOREVER, and every later test in the same
+    # process that touched query_engine.connect read a stale b3_db
+    # mock pointed at a deleted tmp dir (the BDI market-size round's
+    # readers were the first to trip over it). Importing query_engine
+    # FIRST makes the recorded old the TRUE original — the undo is
+    # honest again.
+    import data_sources.b3.api.query_engine  # noqa: F401
+
     def mock_db_path(table_name):
         return b3_dir / B3_TABLES[table_name]["db_file"]
 

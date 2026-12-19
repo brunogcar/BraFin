@@ -236,8 +236,13 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     y2 is gone). Plus THE TWIN: [1.0.0.17] "Contratos × Ratio" —
     the taxa line made room for the QNT RATIO (ações ÷ contratos,
     the termo chart's own ratio — yellow bars + the solid green
-    qnt line), side by side with the existing chart in the
-    consecutive-charts grid."""
+    razão line), side by side with the existing chart in the
+    consecutive-charts grid. [1.0.0.19] THE VOCABULARY ROUND —
+    "Ações (qtd)" is a semi-transparent gray BAR now (was a line —
+    the user's ask: "make ações (qtd) bar instead of line — pay
+    attention to not obfuscate lines pm and cotação"; the price
+    lines keep the lower orders so they paint ON TOP), and the
+    twin wears "Contratos (qtd)" / "Razão (ações ÷ contratos)"."""
     _mk_db("lending", LEND_COLS, LEND_ROWS)
     _mk_db("lending_balance", LB_COLS, LB_ROWS)
     from webui.services.extra import ExtraService
@@ -270,6 +275,25 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     assert lend_ds["Ações (qtd)"]["borderColor"] == "#a6a6a6"
     assert lend_ds["Cotação (R$)"]["borderColor"] == "#4472c4"
     assert lend_ds["PM (R$)"]["borderColor"] == "#c00000"
+    # [1.0.0.19] AÇÕES AS BARS (the user's ask: "make ações (qtd) bar
+    # instead of line — pay attention to not obfuscate lines pm and
+    # cotação"): the gray quantity rides a semi-transparent BAR
+    # (alpha ~0.55 — the same gray family) BEHIND the price lines —
+    # Chart.js draws the LOWEST order LAST (on top), so the lines
+    # own the lower orders (Cotação 0 · PM 1 · Taxa 2) and the bar
+    # the higher (4): the 1.0.0.13 draw-order contract, now pinned
+    # on the Ações chart too. The line-only props (tension/
+    # pointRadius/spanGaps) left the dataset with the type.
+    assert lend_ds["Ações (qtd)"]["type"] == "bar"
+    assert lend_ds["Ações (qtd)"]["backgroundColor"] == "#a6a6a68c"
+    assert "tension" not in lend_ds["Ações (qtd)"]
+    assert lend_ds["Ações (qtd)"]["order"] == 4
+    assert lend_ds["Cotação (R$)"]["order"] == 0
+    assert lend_ds["PM (R$)"]["order"] == 1
+    assert lend_ds["Taxa %"]["order"] == 2
+    assert max(lend_ds[ln]["order"] for ln in
+               ("Cotação (R$)", "PM (R$)", "Taxa %")) \
+        < lend_ds["Ações (qtd)"]["order"]
     # [1.0.0.16] the taxa line wears the GREEN of its Contratos ×
     # Taxa twin (the user's ask), dashed as ever (a % riding the R$
     # axis — the honest marker; its real scale lives in the twin)
@@ -290,26 +314,28 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     # Ratio" (the user's ask: the taxa line makes room for the QNT
     # RATIO — ações ÷ contratos): the yellow bars (the session's Σ
     # contracts — the SAME sum the table's Contratos reads) against
-    # the solid green qnt line with its own right axis (the resolved
+    # the solid green razão line with its own right axis (the resolved
     # Total's ações ÷ the same Σ contracts), the termo Contratos ×
     # Ratio chart's own draw order (line order 0 paints on top of the
-    # bars order 2).
+    # bars order 2). [1.0.0.19] THE VOCABULARY ROUND — the twin's
+    # datasets read "Contratos (qtd)" (was "Contratos (dia)") and
+    # "Razão (ações ÷ contratos)" (was "Qnt (ações ÷ contratos)").
     twin = charts[1]
     assert twin["title"] == "Contratos × Ratio"
     tcd = twin["chart_data"]
     tds = {d["label"]: d for d in tcd["data"]["datasets"]}
-    assert set(tds) == {"Contratos (dia)", "Qnt (ações ÷ contratos)"}
-    assert tds["Contratos (dia)"]["type"] == "bar"
-    assert tds["Contratos (dia)"]["data"] == [1700.0, 2352.0]
-    assert tds["Contratos (dia)"]["borderColor"] == "#e8c33a"
-    assert tds["Contratos (dia)"]["backgroundColor"] == "#e8c33acc"
-    assert tds["Contratos (dia)"]["order"] == 2
-    # the qnt ratio: the open lent shares ÷ the day's Σ contracts
+    assert set(tds) == {"Contratos (qtd)", "Razão (ações ÷ contratos)"}
+    assert tds["Contratos (qtd)"]["type"] == "bar"
+    assert tds["Contratos (qtd)"]["data"] == [1700.0, 2352.0]
+    assert tds["Contratos (qtd)"]["borderColor"] == "#e8c33a"
+    assert tds["Contratos (qtd)"]["backgroundColor"] == "#e8c33acc"
+    assert tds["Contratos (qtd)"]["order"] == 2
+    # the razão: the open lent shares ÷ the day's Σ contracts
     # (100.000 ÷ 1.700 = 58,82 · 108.000 ÷ 2.352 = 45,92)
-    assert tds["Qnt (ações ÷ contratos)"]["data"] == [58.82, 45.92]
-    assert tds["Qnt (ações ÷ contratos)"]["borderColor"] == "#16a34a"
-    assert tds["Qnt (ações ÷ contratos)"]["backgroundColor"] == "#16a34a"
-    assert tds["Qnt (ações ÷ contratos)"]["order"] == 0
+    assert tds["Razão (ações ÷ contratos)"]["data"] == [58.82, 45.92]
+    assert tds["Razão (ações ÷ contratos)"]["borderColor"] == "#16a34a"
+    assert tds["Razão (ações ÷ contratos)"]["backgroundColor"] == "#16a34a"
+    assert tds["Razão (ações ÷ contratos)"]["order"] == 0
     assert {d["yAxisID"] for d in tcd["data"]["datasets"]} == {"y", "y1"}
     # [1.0.0.13] THE SUMMARIZED REGISTRATIONS TABLE — the user's ask
     # ("no need to have 3 lines for Registro + D+0 + D+1: summarize

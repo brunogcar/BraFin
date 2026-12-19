@@ -976,3 +976,32 @@ def test_the_focus_grid_migration_keeps_an_explicitly_empty_pane():
     assert [e["id"] for e in out["tab-macro-focus_cambio"]] == \
         ["ipca-mediana"]
     assert "tab-macro-focus" not in out
+
+
+def test_the_theme_select_puts_the_pair_on_top_with_a_separator():
+    """[1.0.0.19] THE PAIR ON TOP (the user's ask: "put Claro and
+    Escuro on top of selection box and like -------- to separate them
+    for the others"): the registry list opens with the base pair a
+    fresh reader knows by name — Claro first, Escuro second — then a
+    DISABLED separator line (--------, an empty value that can never
+    be saved), then the rest of the registry. The select renderer
+    honors the `disabled` flag (the option is unselectable by
+    construction)."""
+    from webui.services.settings import _theme_options
+    opts = _theme_options()
+    vals = [(o["value"], o["label"]) for o in opts]
+    # the pair owns the top — Claro first, Escuro second
+    assert vals[0] == ("light", "Claro")
+    assert vals[1] == ("dark", "Escuro")
+    # the separator: the disabled -------- line, never a value
+    sep = opts[2]
+    assert sep["value"] == "" and sep["label"] == "--------"
+    assert sep.get("disabled") is True
+    # the rest of the registry rides after, every one a real theme
+    rest = [o for o in opts[3:]]
+    assert rest, "the registry's other themes ride after the line"
+    assert all(o["value"] for o in rest)
+    # no duplicates, the separator appears exactly once
+    ids = [o["value"] for o in opts if o["value"]]
+    assert len(ids) == len(set(ids))
+    assert sum(1 for o in opts if o.get("disabled")) == 1

@@ -14,6 +14,14 @@ Valuation-side pins of the roadmap round):
 3. THE DPA UNIFICATION surface pin — the Proventos tab's 12M card and
    the dividends engine's dividends_at answer the SAME number (the
    documented TTM basis, both ways).
+4. [1.0.0.19] THE ISSUER-CLASSIFICATION POLICY REGISTRY — the
+   Bank/FII/BDR valuation policies round (webui/services/
+   issuer_policy.py + the ValuationService gate): the classification
+   ladder (instruments SctyCtgyNm → the curated bank roots → the
+   cotahist BDI → the BDR suffix → the corporate fail-open), the honest
+   provenance field, the gated surfaces (a bank's payload has no
+   EV/EBITDA card; a FII's answers its own question set; a BDR's never
+   runs a BR DFP formula; a corporate's is byte-today).
 
 Run:  python -m pytest tests/webui/test_empresa_valuation.py -v
 """
@@ -603,3 +611,454 @@ def test_the_data_ex_pair_when_the_calendar_cannot_see_the_session(
     labels = {row["label"]: row["value"]
               for row in resumo["left_rows"]}
     assert labels["Data-ex"] == "—"             # the honest em-dash
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# 4. [1.0.0.19] THE ISSUER-CLASSIFICATION POLICY REGISTRY — the
+#    Bank/FII/BDR valuation policies round (webui/services/issuer_policy.py
+#    + the ValuationService gate on every ratio surface)
+# ══════════════════════════════════════════════════════════════════════════
+
+@pytest.fixture(autouse=True)
+def _reset_policy_memo():
+    """The classification is MEMOIZED per (data root, ticker) — every
+    test starts from a pristine memo so a seed inside one test
+    re-answers (the company_tabs._MEMO determinism contract; the
+    cotahist instrument_class cache rides along — the suffix/cotahist
+    rungs read it)."""
+    from webui.services import issuer_policy
+    from data_sources.b3.cotahist import query_engine as _cot_qe
+    issuer_policy._MEMO.clear()
+    _cot_qe._INSTRUMENT_CACHE.clear()
+    yield
+    issuer_policy._MEMO.clear()
+    _cot_qe._INSTRUMENT_CACHE.clear()
+
+
+def _mk_instruments(rows: list[tuple]) -> None:
+    """A synthetic b3/instruments.db through the real catalog machinery
+    (test_company_tabs.py's _mk_db shape — the classification's OWN
+    table: TckrSymb · Asst · SctyCtgyNm · CrpnNm)."""
+    from data_sources.b3.api.catalog import B3_TABLES, connect, ensure_schema
+    cols = ["TckrSymb", "Asst", "SctyCtgyNm", "SgmtNm", "CrpnNm"]
+    table = B3_TABLES["instruments"]["table"]
+    conn = connect("instruments", read_only=False)
+    try:
+        ensure_schema(conn, "instruments", cols)
+        ph = ", ".join("?" * len(cols))
+        conn.executemany(
+            f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({ph})",
+            [tuple(r) for r in rows])
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# the seed rows: a whole issuer zoo — a BDR (with its sibling class), a
+# FII, a bank, an industrial, a plain share
+_ZOO = lambda: (   # noqa: E731 — a seed helper, not a def
+    _mk_instruments([
+        ("AAPL34", "AAPL", "BDR", "CASH", "APPLE INC."),
+        ("AAPL35", "AAPL", "BDR", "CASH", "APPLE INC."),
+        ("AAPL34M", "AAPL", "BDR", "ODD LOT", "APPLE INC."),
+        ("HGLG11", "HGLG", "FUNDS", "CASH", "PATRIA LOG - FDO INV IMOB"),
+        ("ITUB4", "ITUB", "SHARES", "CASH", "ITAU UNIBANCO HOLDING S.A."),
+        ("SANB11", "SANB", "UNIT", "CASH", "BCO SANTANDER (BRASIL) S.A."),
+        ("BDLL4", "BDLL", "SHARES", "CASH", "BARDELLA S.A. IND. MEC."),
+        ("PETR4", "PETR", "SHARES", "CASH", "PETROLEO BRASILEIRO S.A."),
+    ]),)
+
+
+def test_policy_classification_ladder(database_root):
+    """The ladder's first rung — the B3 instruments catalog: SctyCtgyNm
+    BDR → bdr (with the underlying off Asst and the SIBLING classes of
+    the same root, the odd-lot M variant excluded), FUNDS → fii, SHARES →
+    the corporate default with the catalog's own provenance."""
+    _ZOO()
+    from webui.services.issuer_policy import issuer_policy_for
+    bdr = issuer_policy_for("AAPL34")
+    assert bdr["class"] == "bdr"
+    assert bdr["source"] == "instruments:SctyCtgyNm=BDR"
+    assert bdr["underlying"] == "AAPL"
+    assert bdr["corp_name"] == "APPLE INC."
+    assert bdr["siblings"] == [{"ticker": "AAPL35",
+                                "corp": "APPLE INC."}]
+    fii = issuer_policy_for("HGLG11")
+    assert fii["class"] == "fii"
+    assert fii["source"] == "instruments:SctyCtgyNm=FUNDS"
+    assert fii["corp_name"] == "PATRIA LOG - FDO INV IMOB"
+    corp = issuer_policy_for("PETR4")
+    assert corp["class"] == "corporate"
+    assert corp["source"] == "instruments:SctyCtgyNm=SHARES"
+    # the fail-open floor: a ticker NO source knows → corporate, today's
+    # behavior exactly, with the honest "fail-open" provenance
+    unknown = issuer_policy_for("ZZZZ4")
+    assert unknown["class"] == "corporate"
+    assert unknown["source"] == "fail-open:unknown"
+
+
+def test_policy_bank_lane_is_the_marked_curated_roots(database_root):
+    """The bank lane — the CURATED root list (the roadmap's marked
+    last-resort): a catalog SHARES row for ITUB4 still classifies bank
+    (the provenance says "curated:", never pretending the catalog named
+    it), a unit's own page (SANB11) reads the issuer root SANB, and a
+    NOT-listed industrial (BDLL4 — Bardella, NOT Bradesco) stays
+    corporate. With NO catalog at all the lane still answers (an empty
+    root is unknown, never an error verdict)."""
+    _ZOO()
+    from webui.services.issuer_policy import issuer_policy_for
+    itub = issuer_policy_for("ITUB4")
+    assert itub["class"] == "bank"
+    assert itub["source"] == "curated:bank-roots:ITUB"
+    assert "curada" in itub["note"]           # the note SAYS it's curated
+    sanb = issuer_policy_for("SANB11")
+    assert sanb["class"] == "bank"
+    assert sanb["source"] == "curated:bank-roots:SANB"
+    bardella = issuer_policy_for("BDLL4")
+    assert bardella["class"] == "corporate"
+    # no instruments.db at all: the curated lane answers on its own
+    itub_nodb = issuer_policy_for("BBAS3")
+    assert itub_nodb["class"] == "bank"
+    assert itub_nodb["source"] == "curated:bank-roots:BBAS"
+
+
+def test_policy_cotahist_and_suffix_rungs(database_root, monkeypatch):
+    """The corroborating rungs — with NO instruments row: the cotahist
+    BDI code (12 = FII · 34/35/36 = BDR, the same authoritative
+    instrument_class the market-cap lane reads), then the shared BDR
+    suffix predicate; and the fail-open floor when nothing resolves."""
+    from webui.services.issuer_policy import issuer_policy_for
+    from data_sources.b3.cotahist import query_engine as _cot_qe
+    monkeypatch.setattr(
+        _cot_qe, "instrument_class",
+        lambda t: {"bdi": 12, "kind": "FII", "is_unit": False})
+    assert issuer_policy_for("MXRF11")["source"] == "cotahist:bdi=12"
+    assert issuer_policy_for("MXRF11")["class"] == "fii"
+    monkeypatch.setattr(
+        _cot_qe, "instrument_class",
+        lambda t: {"bdi": 34, "kind": "BDR", "is_unit": False})
+    assert issuer_policy_for("GOGL34")["class"] == "bdr"
+    assert issuer_policy_for("GOGL34")["source"] == "cotahist:bdi=34"
+    # the suffix rung (the shared is_bdr cut — no catalog, no cotahist)
+    monkeypatch.setattr(
+        _cot_qe, "instrument_class",
+        lambda t: {"bdi": None, "kind": None, "is_unit": False})
+    assert issuer_policy_for("MSFT34")["class"] == "bdr"
+    assert issuer_policy_for("MSFT34")["source"] == "suffix:BDR(34/35/36)"
+    # a BR share answers corporate (never the suffix predicate)
+    assert issuer_policy_for("PETR4")["class"] == "corporate"
+    assert issuer_policy_for("PETR4")["source"] == "fail-open:unknown"
+
+
+def test_policy_never_raises_on_a_broken_catalog(database_root):
+    """A corrupt instruments.db (bytes, not a DB) is UNKNOWN, never an
+    error: the ladder degrades to the next rung — the curated bank lane
+    still answers, an industrial stays corporate fail-open."""
+    import sqlite3 as _sq
+    from data_sources.b3.api.catalog import db_path
+    p = db_path("instruments")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"not a sqlite database at all")
+    from webui.services.issuer_policy import issuer_policy_for
+    assert issuer_policy_for("ITUB4")["class"] == "bank"
+    assert issuer_policy_for("PETR4")["class"] == "corporate"
+
+
+# a corporate-shaped ratios dict (the walk's manual market block + the
+# registry keys the gated surfaces read) — the fakes the surface pins ride
+_FAKE_RATIOS = {
+    "p_l": 8.1, "p_vpa": 1.9, "ev_ebitda": 4.2, "dividend_yield": 0.04,
+    "market_cap": 5.0e11, "ev": 6.0e11, "roe": 0.21, "roa": 0.012,
+    "price": 33.0, "price_date": "2026-12-18", "price_source": "b3_trades",
+    "total_shares": 1e10, "ev_ebit": 9.0, "ev_sales": 2.5, "ev_fcf": 12.0,
+    "p_ebit": 6.5, "p_ebitda": 5.5, "net_debt_ebitda": 1.8, "dl_ebit": 2.2,
+    "divida_liquida_ebitda": 1.9, "lpa": 4.0, "vpa": 17.0, "dpa": 1.2,
+    "rps": 12.0, "psr": 2.75, "ebitda": 5.0e10, "ebit": 3.0e10,
+    "net_margin": 0.25, "ebitda_margin": 0.38, "debt_equity": 2.9,
+    "current_ratio": 1.1, "quick_ratio": 1.0, "cash_ratio": 0.3,
+    "interest_coverage": 4.0, "financial_leverage": 12.0,
+    "cash_flow_to_debt": 0.2, "gross_debt_equity": 3.3,
+    "lucro_liquido": 2.5e10, "fco": 4.0e10, "fcf": 3.0e10,
+    "revenue_growth_1y": 0.06, "altman_z": 2.9, "irr": 0.11,
+    "wacc": 0.1, "dcf_margin_of_safety": 0.08, "graham_number": 42.0,
+    "dcf_intrinsic_value": 40.0, "earnings_yield": 0.123,
+    "working_capital": 1.0e10, "divida_bruta": 2.0e11, "caixa": 9.0e10,
+    "patrimonio_liquido": 2.6e11, "ativo_total": 3.1e12,
+    "receita_liquida": 3.6e11, "lucro": 2.5e10,
+}
+
+
+def _fake_ratios_service(monkeypatch, ratios=None):
+    """A ValuationService whose ratios walk answers the fake dict (and
+    whose payload cache is OFF — the gate tests never touch the store)."""
+    from webui.services.valuation import ValuationService
+    payload = dict(ratios if ratios is not None else _FAKE_RATIOS)
+    monkeypatch.setattr(ValuationService, "_ratios",
+                        lambda self, tk: dict(payload))
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: None))
+    return ValuationService()
+
+
+def _guard_ratios_service(monkeypatch):
+    """The DFP-walk GUARD — the corporate ratios walk must NEVER run on
+    a FII/BDR page (the roadmap's rule): _ratios raises if called."""
+    from webui.services.valuation import ValuationService
+
+    def _boom(self, tk):
+        raise AssertionError(
+            "the BR DFP ratios walk must never run on a FII/BDR page")
+    monkeypatch.setattr(ValuationService, "_ratios", _boom)
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: None))
+    return ValuationService()
+
+
+def test_bank_payload_fences_the_corporate_multiples(database_root,
+                                                     monkeypatch):
+    """THE GATED SURFACES, bank side — a bank's Valuation tab has NO
+    EV/EBITDA card, NO EV/EBITDA heatmap row, NO EV/EV-EBITDA Mercado
+    rows, NO EBIT/EBITDA + EV múltiplos groups, NO P/EBIT + P/EBITDA
+    rows in the Preço table, NO fenced keys in Todas as métricas, the
+    honest policy note riding every surface, and the Red Flags verdict
+    reading "Não aplicável" instead of the category error."""
+    _ZOO()
+    svc = _fake_ratios_service(monkeypatch)
+
+    ov = svc._build_overview("ITUB4")
+    assert ov["issuer_policy"]["class"] == "bank"
+    kpi_labels = [k["label"] for k in ov["kpis"]]
+    assert "EV/EBITDA" not in kpi_labels          # the card is GONE
+    assert "P/VPA" in kpi_labels and "ROE" in kpi_labels
+    heat = next(s for s in ov["sections"] if s["type"] == "heatmap")
+    heat_labels = [r[0]["text"] if isinstance(r[0], dict) else r[0]
+                   for r in heat["rows"]]
+    assert "EV/EBITDA" not in heat_labels         # the heatmap row is GONE
+    mercado = next(s for s in ov["sections"] if s["type"] == "two_column")
+    mercado_labels = [r["label"] for r in mercado["left_rows"]]
+    assert "EV" not in mercado_labels and "EV/EBITDA" not in mercado_labels
+    # the honest note rides FIRST (question set + the fence, one table)
+    note = ov["sections"][0]
+    assert note["title"] == "Política de avaliação — Banco"
+    assert "não se aplicam a bancos" in note["description"]
+    note_labels = [r[0]["text"] for r in note["rows"]]
+    assert "P/VP (P/BV)" in note_labels and "ROE" in note_labels
+    assert "NIM (margem financeira)" in note_labels   # honest sem-fonte
+    assert "EV/EBITDA" in note_labels and "EV" in note_labels
+
+    mp = svc._build_multiples("ITUB4")
+    group_names = [g["name"] for g in mp["groups"]]
+    assert "EBIT/EBITDA" not in group_names and "EV" not in group_names
+    assert group_names[0] == "Política"          # the note group first
+    preco = next(g for g in mp["groups"] if g["name"] == "Preço")
+    preco_tbl = next(s for s in preco["sections"] if s["type"] == "table")
+    preco_rows = [r[0]["text"] if isinstance(r[0], dict) else r[0]
+                  for r in preco_tbl["rows"]]
+    assert "P/EBIT" not in preco_rows and "P/EBITDA" not in preco_rows
+    assert "P/L" in preco_rows and "P/VPA" in preco_rows
+
+    am = svc._build_all_metrics("ITUB4")
+    keys = [m["key"] for g in am["groups"] for m in g["metrics"]
+            if "key" in m]
+    assert "ev_ebitda" not in keys and "ev" not in keys
+    assert "ev_ebit" not in keys and "net_debt_ebitda" not in keys
+    assert "p_vpa" in keys and "roe" in keys
+    assert am["groups"][0]["name"] == "Política de avaliação — Banco"
+
+    rf = svc._build_red_flags("ITUB4")
+    row_labels = [r[0] for r in rf["sections"][0]["rows"]]
+    assert "EV/EBITDA" not in row_labels
+    assert "Dívida líquida / EBITDA" not in row_labels
+    na = next(r for r in rf["sections"][0]["rows"]
+              if r[0] == "EV/EBITDA · Dívida Líq./EBITDA")
+    assert na[2] == "ℹ Não aplicável"
+    assert "não separa a dívida operacional" in na[3]
+
+    intr = svc._build_intrinsic("ITUB4")
+    summary = next(s for s in intr["sections"]
+                   if "DCF + TIR" in s.get("title", ""))
+    sum_labels = [r[0]["text"] for r in summary["rows"]]
+    assert "EV/EBITDA" not in sum_labels and "P/L" in sum_labels
+
+    fund = svc._build_fundamentals("ITUB4")
+    endr = next(sub for g in fund["groups"] for sub in g["subsections"]
+                if sub["name"] == "Endividamento")
+    lev_items = [i["label"] for s in endr["sections"]
+                 if s["type"] == "ratio_grid"
+                 for i in s["categories"][0]["items"]]
+    assert "Dív. Líq./EBITDA" not in lev_items
+    assert "Dívida/PL" in lev_items               # the bank-safe ones stay
+
+
+def test_fii_payload_answers_its_own_question_set(database_root,
+                                                  monkeypatch):
+    """THE GATED SURFACES, FII side — every subtab answers the FII's own
+    question set (P/VP · DY · NAV · vacância): the DY the repo can answer
+    TODAY computes (proventos B3 + cotação), the FNET-sourced rows name
+    the fonte honestly, and the corporate DFP ratios walk NEVER RUNS (a
+    raised _ratios guards it)."""
+    _ZOO()
+    monkeypatch.setattr(
+        "skills.cvm.calculations.snapshot.resolve_snapshot",
+        lambda tk: {"price": 120.0, "price_source": "cotahist",
+                   "price_date_br": "18/12/2026"})
+    monkeypatch.setattr(
+        "skills.cvm.calculations.engines.dividends.dividends_at",
+        lambda tk, day: 9.6)
+    svc = _guard_ratios_service(monkeypatch)
+
+    ov = svc._build_overview("HGLG11")
+    assert ov["issuer_policy"]["class"] == "fii"
+    by_label = {k["label"]: k["value"] for k in ov["kpis"]}
+    assert by_label["Preço"] == "R$ 120,00"
+    assert by_label["Dividend Yield (12M)"] == "8,00%"   # 9.6 / 120
+    assert by_label["P/VP"] == "—"                       # no fonte yet
+    qs = next(s for s in ov["sections"]
+              if s["title"] == "O que se lê em um FII — HGLG11")
+    rows = {r[0]: r for r in qs["rows"]}
+    assert "FNET — ainda não sincronizada no BraFin" in rows["Vacância"][2]
+    assert "FNET — ainda não sincronizada no BraFin" in rows["NAV por cota"][2]
+    assert rows["Dividend Yield (12M)"][2] == "Proventos B3 + cotações"
+    why = next(s for s in ov["sections"]
+               if s["type"] == "table" and "múltiplos corporativos" in s["title"])
+    assert why["rows"][0][1] == "— Não aplicável a FII"
+    # every subtab answers the same set (no EV/EBITDA anywhere)
+    for build, sub in ((svc._build_multiples, "multiples"),
+                       (svc._build_intrinsic, "intrinsic"),
+                       (svc._build_fundamentals, "fundamentals"),
+                       (svc._build_all_metrics, "all"),
+                       (svc._build_red_flags, "red_flags")):
+        payload = build("HGLG11")
+        assert payload["issuer_policy"]["class"] == "fii", sub
+        assert "_error" not in payload, sub
+    mp = svc._build_multiples("HGLG11")
+    assert [g["name"] for g in mp["groups"]] == ["O que ler — FII"]
+    am = svc._build_all_metrics("HGLG11")
+    assert am["groups"][0]["metrics"][0]["label"] in ("Preço", "Dividend Yield (12M)")
+
+
+def test_bdr_payload_answers_its_own_question_set(database_root,
+                                                  monkeypatch):
+    """THE GATED SURFACES, BDR side — the Valuation tab answers the
+    BDR's OWN question set: the underlying + the sibling classes linked
+    (AAPL35 → its company page), the receipt's own quote, the Proventos
+    link, and the honest "fora do escopo" for the underlying's
+    fundamentals. The BR DFP formulas never run (the _ratios guard)."""
+    _ZOO()
+    monkeypatch.setattr(
+        "skills.cvm.calculations.snapshot.resolve_snapshot",
+        lambda tk: {"price": 95.45, "price_source": "b3_trades",
+                   "price_date_br": "18/12/2026"})
+    svc = _guard_ratios_service(monkeypatch)
+
+    ov = svc._build_overview("AAPL34")
+    assert ov["issuer_policy"]["class"] == "bdr"
+    assert ov["issuer_policy"]["underlying"] == "AAPL"
+    by_label = {k["label"]: k["value"] for k in ov["kpis"]}
+    assert by_label["Subjacente"] == "APPLE INC. (AAPL)"
+    assert by_label["Preço do BDR"] == "R$ 95,45"
+    qs = ov["sections"][0]
+    rows = {r[0]: r for r in qs["rows"]}
+    assert rows["Ativo subjacente"][1] == "APPLE INC. (AAPL)"
+    # the sibling class LINKS its own company page
+    sib = next(r for r in qs["rows"] if r[0] == "↳ Classe BDR irmã")
+    assert sib[1] == {"text": "AAPL35", "link": "/webui/company/AAPL35"}
+    # the underlying's fundamentals: the honest out-of-scope note
+    assert rows["Fundamentos do subjacente"][1] == "— fora do escopo"
+    assert "DFP" in ov["issuer_policy"]["note"]   # the never-runs promise
+    # every subtab answers the BDR set — never a BR DFP formula
+    for build in (svc._build_multiples, svc._build_intrinsic,
+                  svc._build_fundamentals, svc._build_all_metrics,
+                  svc._build_red_flags):
+        payload = build("AAPL34")
+        assert payload["issuer_policy"]["class"] == "bdr"
+        assert "_error" not in payload
+
+
+def test_corporate_payload_is_byte_today(database_root, monkeypatch):
+    """THE FAIL-OPEN DEFAULT — a corporate page keeps today's full set:
+    the EV/EBITDA KPI card, the EV/EBITDA heatmap row + Mercado rows, the
+    EBIT/EBITDA + EV múltiplos groups, the fenced keys in Todas as
+    métricas and the EV/EBITDA Red Flags row — the policy field rides as
+    provenance only (class corporate, empty fences, no note section)."""
+    _ZOO()
+    svc = _fake_ratios_service(monkeypatch)
+
+    ov = svc._build_overview("PETR4")
+    pol = ov["issuer_policy"]
+    assert pol["class"] == "corporate"
+    assert pol["fenced"] == [] and pol["question_set"] == []
+    assert pol["source"] == "instruments:SctyCtgyNm=SHARES"
+    kpi_labels = [k["label"] for k in ov["kpis"]]
+    assert "EV/EBITDA" in kpi_labels                    # the card stays
+    assert ov["sections"][0]["type"] == "heatmap"       # no note section
+    heat = next(s for s in ov["sections"] if s["type"] == "heatmap")
+    heat_labels = [r[0]["text"] if isinstance(r[0], dict) else r[0]
+                   for r in heat["rows"]]
+    assert "EV/EBITDA" in heat_labels                   # the row stays
+    mercado = next(s for s in ov["sections"] if s["type"] == "two_column")
+    mercado_labels = [r["label"] for r in mercado["left_rows"]]
+    assert "EV" in mercado_labels and "EV/EBITDA" in mercado_labels
+
+    mp = svc._build_multiples("PETR4")
+    group_names = [g["name"] for g in mp["groups"]]
+    assert group_names == ["Preço", "EBIT/EBITDA", "EV", "Menos Comuns"]
+
+    am = svc._build_all_metrics("PETR4")
+    keys = [m["key"] for g in am["groups"] for m in g["metrics"]
+            if "key" in m]
+    assert "ev_ebitda" in keys and "ev" in keys
+
+    rf = svc._build_red_flags("PETR4")
+    row_labels = [r[0] for r in rf["sections"][0]["rows"]]
+    assert "EV/EBITDA" in row_labels
+    assert "Dívida líquida / EBITDA" in row_labels
+
+
+def test_the_cached_bank_payload_carries_the_fence(database_root,
+                                                    monkeypatch):
+    """The payload cache rides the gate: a bank's stored row is the
+    FENCED payload (no EV/EBITDA card), and the hit serves it whole with
+    the issuer_policy field — a pre-gate cached row can never answer
+    again (the namespace bumps own that, pinned in the wiring test)."""
+    _ZOO()
+    from webui.services.valuation import ValuationService
+    payload = dict(_FAKE_RATIOS)
+    monkeypatch.setattr(ValuationService, "_ratios",
+                        lambda self, tk: dict(payload))
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-gate-A"))
+    svc = ValuationService()
+    first = svc.overview("ITUB4")
+    assert first["issuer_policy"]["class"] == "bank"
+    assert "EV/EBITDA" not in [k["label"] for k in first["kpis"]]
+    second = svc.overview("ITUB4")                # the cache HIT
+    assert "cache_note" in second                 # ⚡ pré-calculado
+    assert second["issuer_policy"]["class"] == "bank"
+    assert "EV/EBITDA" not in [k["label"] for k in second["kpis"]]
+
+
+def test_the_policy_wiring_contracts():
+    """The house string-pins: valuation.py owns the gate (the policy
+    import + the six bumped namespaces — a pre-gate cached row never
+    answers again), issuer_policy.py owns the marked curated lane, and
+    the honest fence vocabulary lives in ONE home."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+
+    def _read(rel):
+        return (root / rel).read_text(encoding="utf-8")
+
+    val = _read("webui/services/valuation.py")
+    assert "from webui.services.issuer_policy import" in val
+    for ns in ("valuation_overview_v6", "valuation_multiples_v5",
+               "valuation_intrinsic_v3", "valuation_fundamentals_v5",
+               "valuation_all_v8", "valuation_red_flags_v5"):
+        assert ns in val, ns
+    pol = _read("webui/services/issuer_policy.py")
+    # the curated lane is MARKED (the roadmap's last-resort contract)
+    assert "curated:bank-roots:" in pol
+    assert "FAIL-OPEN" in pol
+    # the honest FNET empty + the never-runs promise
+    assert "ainda não sincronizada no BraFin" in pol
+    assert "fórmulas brasileiras" in pol or "DFP/ITR) nunca rodam" in pol

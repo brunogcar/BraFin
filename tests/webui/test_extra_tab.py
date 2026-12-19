@@ -1553,9 +1553,16 @@ class TestTheV22110Round(unittest.TestCase):
         """The user's two uploaded images: one PAIR of charts per class
         symbol — (A) Ações (eixo esq.) × Cotação + PM (eixo dir.), both
         lines the images' own colors; (B) Contratos (barras amarelas) ×
-        Qnt (ações ÷ contratos — [1.0.0.17] the price-ratio line made
+        Razão (ações ÷ contratos — [1.0.0.17] the price-ratio line made
         room for the user's own qnt ratio; the Paridade reference
-        retired with the ratio it named)."""
+        retired with the ratio it named). [1.0.0.19] THE VOCABULARY
+        ROUND — (A)'s Ações (qtd) is a semi-transparent gray BAR now
+        (was a line — the user's ask: "make ações (qtd) bar instead
+        of line — pay attention to not obfuscate lines pm and
+        cotação"; the price lines keep the lower orders, painting ON
+        TOP), and (B)'s datasets read "Contratos (qtd)" / "Razão
+        (ações ÷ contratos)" (the tables' own vocabulary — the OI
+        columns wear Contratos (qtd) too)."""
         import os
         import tempfile
         from pathlib import Path
@@ -1584,6 +1591,26 @@ class TestTheV22110Round(unittest.TestCase):
                 self.assertEqual(ds["Cotação (R$)"]["borderColor"],
                                  "#4472c4")
                 self.assertEqual(ds["PM (R$)"]["yAxisID"], "y1")
+                # [1.0.0.19] AÇÕES AS BARS (the user's ask: "make ações
+                # (qtd) bar instead of line — pay attention to not
+                # obfuscate lines pm and cotação"): the gray quantity
+                # rides a semi-transparent BAR (alpha ~0.55) BEHIND the
+                # price lines — Chart.js draws the LOWEST order LAST
+                # (on top), so the lines own the lower orders (Cotação
+                # 0 · PM 1) and the bar the higher (4): the 1.0.0.13
+                # draw-order contract, now pinned on the Ações chart
+                # too (the lending twin owns the same pins).
+                self.assertEqual(ds["Ações (qtd)"]["type"], "bar")
+                self.assertEqual(ds["Ações (qtd)"]["backgroundColor"],
+                                 "#a6a6a68c")
+                self.assertNotIn("tension", ds["Ações (qtd)"])
+                self.assertEqual(ds["Ações (qtd)"]["order"], 4)
+                self.assertEqual(ds["Cotação (R$)"]["order"], 0)
+                self.assertEqual(ds["PM (R$)"]["order"], 1)
+                self.assertLess(
+                    max(ds["Cotação (R$)"]["order"],
+                        ds["PM (R$)"]["order"]),
+                    ds["Ações (qtd)"]["order"])
                 # ISO date labels (the renderer's BR-format axis)
                 self.assertEqual(a["data"]["labels"],
                                  ["2026-11-26", "2026-11-27",
@@ -1599,29 +1626,31 @@ class TestTheV22110Round(unittest.TestCase):
                 # BARS + the [1.0.0.17] QNT RATIO green line (ações ÷
                 # contratos — the user's ask: the price-ratio line
                 # retired; the Paridade (10.000) reference retired with
-                # it — 10.000 only meant parity of the price-ratio)
+                # it — 10.000 only meant parity of the price-ratio).
+                # [1.0.0.19] the labels read "Contratos (qtd)" and
+                # "Razão (ações ÷ contratos)" now.
                 b = charts[1]["chart_data"]
                 lb = [d["label"] for d in b["data"]["datasets"]]
-                self.assertIn("Contratos (OI)", lb)
-                self.assertIn("Qnt (ações ÷ contratos)", lb)
+                self.assertIn("Contratos (qtd)", lb)
+                self.assertIn("Razão (ações ÷ contratos)", lb)
                 self.assertNotIn("Paridade (10.000)", lb)
                 self.assertNotIn("Ratio (PM ÷ Cotação × 10 mil)", lb)
                 db_ = {d["label"]: d for d in b["data"]["datasets"]}
-                self.assertEqual(db_["Contratos (OI)"]["borderColor"],
+                self.assertEqual(db_["Contratos (qtd)"]["borderColor"],
                                  "#e8c33a")
                 # [v2.2.1.12] THE CONTRATOS AS BARS (the user's ask:
                 # "make contratos area into bars, still yellow") —
                 # the dataset-level bar type rides the mixed-chart
                 # contract; the yellow stays.
-                self.assertEqual(db_["Contratos (OI)"]["type"], "bar")
-                self.assertEqual(db_["Contratos (OI)"]["backgroundColor"],
+                self.assertEqual(db_["Contratos (qtd)"]["type"], "bar")
+                self.assertEqual(db_["Contratos (qtd)"]["backgroundColor"],
                                  "#e8c33acc")
-                self.assertNotIn("fill", db_["Contratos (OI)"])
+                self.assertNotIn("fill", db_["Contratos (qtd)"])
                 # [1.0.0.13] THE DRAW-ORDER PINS (the user's report:
                 # "Ratio line is too light in the contrast with yellow
                 # bars — make opacity 100%"): Chart.js draws the LOWEST
                 # order LAST (on top) — unpinned, the bars (dataset 0)
-                # painted OVER the line; the Qnt line (0) now paints
+                # painted OVER the line; the Razão line (0) now paints
                 # ABOVE the bars (2).
                 # [1.0.0.14] THE SECOND PASS ON THE SAME REPORT (the
                 # draw order alone still read "too light"): the line is
@@ -1629,27 +1658,27 @@ class TestTheV22110Round(unittest.TestCase):
                 # a full-opacity backgroundColor (the triangle points'
                 # own fills), a 3px stroke and radius-2 points. No
                 # alpha anywhere on the line.
-                self.assertEqual(db_["Contratos (OI)"]["order"], 2)
+                self.assertEqual(db_["Contratos (qtd)"]["order"], 2)
                 self.assertEqual(
-                    db_["Qnt (ações ÷ contratos)"]["order"], 0)
+                    db_["Razão (ações ÷ contratos)"]["order"], 0)
                 self.assertEqual(
-                    db_["Qnt (ações ÷ contratos)"]["borderColor"],
+                    db_["Razão (ações ÷ contratos)"]["borderColor"],
                     "#16a34a")
                 self.assertEqual(
-                    db_["Qnt (ações ÷ contratos)"]["backgroundColor"],
+                    db_["Razão (ações ÷ contratos)"]["backgroundColor"],
                     "#16a34a")
                 self.assertEqual(
-                    db_["Qnt (ações ÷ contratos)"]["borderWidth"],
+                    db_["Razão (ações ÷ contratos)"]["borderWidth"],
                     3)
                 self.assertEqual(
-                    db_["Qnt (ações ÷ contratos)"]["pointRadius"],
+                    db_["Razão (ações ÷ contratos)"]["pointRadius"],
                     2)
-                # the qnt math: CurQty ÷ OpnIntrst per session
+                # the razão math: CurQty ÷ OpnIntrst per session
                 # (10000÷10 = 1000.0 · 12500÷12 = 1041.67 ·
                 # 14000÷15 = 933.33 — how many shares each open
                 # contract carries)
                 self.assertEqual(
-                    db_["Qnt (ações ÷ contratos)"]["data"],
+                    db_["Razão (ações ÷ contratos)"]["data"],
                     [1000.0, 1041.67, 933.33])
                 # the non-T imposter never rode anything (one symbol
                 # only — the snapshot table says so)
@@ -1657,10 +1686,12 @@ class TestTheV22110Round(unittest.TestCase):
                 self.assertEqual(
                     {r[0]["text"] for r in snap["rows"]}, {"AXIA3T"})
                 # the snapshot table's vocabulary columns
+                # ([1.0.0.19] the OI-quantity column reads "Contratos
+                # (qtd)" now — the same vocabulary the chart bars own)
                 self.assertEqual(
                     snap["columns"][-8:],
                     ["Segmento", "Categoria", "Mercado", "Pregão",
-                     "OI (contratos)", "Qtd (ações)", "Valor (R$)",
+                     "Contratos (qtd)", "Qtd (ações)", "Valor (R$)",
                      "Preço/ação"])
                 # the Ratio KPI (termo 2.png's own metric)
                 kpi_labels = [k["label"] for k in out["kpis"]]
@@ -1708,18 +1739,21 @@ class TestTheV22110Round(unittest.TestCase):
                     self.TK)
                 # the market chart — Σ Contratos (yellow area) × Σ
                 # Valor (green), the (session × symbol) dedup applied
+                # ([1.0.0.19] the label reads "Contratos (Σ qtd)" now
+                # — the tables' own vocabulary, the Σ marks the
+                # market-wide sum)
                 self.assertIn('out["chart"] = {', self.TK)
                 ch = out.get("chart") or {}
                 self.assertEqual(ch.get("type"), "line")
                 lb = [d["label"] for d in ch["data"]["datasets"]]
-                self.assertIn("Contratos (Σ OI)", lb)
+                self.assertIn("Contratos (Σ qtd)", lb)
                 self.assertIn("Valor (R$)", lb)
                 dm = {d["label"]: d for d in ch["data"]["datasets"]}
-                self.assertTrue(dm["Contratos (Σ OI)"]["fill"])
+                self.assertTrue(dm["Contratos (Σ qtd)"]["fill"])
                 # the dedup in the Σ — 2026-11-28's OI is 15 (the max),
                 # never 15+2
                 self.assertEqual(
-                    dm["Contratos (Σ OI)"]["data"],
+                    dm["Contratos (Σ qtd)"]["data"],
                     [10.0, 12.0, 15.0])
                 self.assertEqual(dm["Valor (R$)"]["data"],
                                  [260000.0, 312500.0, 385000.0])
@@ -1968,7 +2002,7 @@ class TestTheV22111Round(unittest.TestCase):
                           if s.get("type") == "chart"]
                 b = charts[1]["chart_data"]
                 db_ = {d["label"]: d for d in b["data"]["datasets"]}
-                qnt = db_["Qnt (ações ÷ contratos)"]["data"]
+                qnt = db_["Razão (ações ÷ contratos)"]["data"]
                 # the sessions with a positive OI computed; the
                 # zero-contracts day answered None (a gap, never a
                 # lying point)
@@ -2289,7 +2323,7 @@ class TestTheV22111Round(unittest.TestCase):
                 # values: AXIA 100000 + PETR 52000)
                 ch = out["chart"]["data"]["datasets"]
                 dm = {d["label"]: d for d in ch}
-                self.assertEqual(dm["Contratos (Σ OI)"]["data"][-1],
+                self.assertEqual(dm["Contratos (Σ qtd)"]["data"][-1],
                                  24.0)
                 self.assertEqual(dm["Valor (R$)"]["data"][-1],
                                  152000.0)
@@ -2699,12 +2733,22 @@ class TestTheV22112Round(unittest.TestCase):
                       "order)\n        sections.append(trades_section)",
                       self.EXTRA)
         # the Contratos dataset is a yellow BAR now (the user's "make
-        # contratos area into bars, still yellow")
+        # contratos area into bars, still yellow") — [1.0.0.19] the
+        # label reads "Contratos (qtd)" (was "Contratos (OI)")
         self.assertIn('{"type": "bar",\n                             '
-                      '"label": "Contratos (OI)"', self.EXTRA)
+                      '"label": "Contratos (qtd)"', self.EXTRA)
         self.assertIn('"backgroundColor": "#e8c33acc"', self.EXTRA)
+        # [1.0.0.19] THE AÇÕES BARS — the semi-transparent gray
+        # (alpha ~0.55) on BOTH Ações × Cotação × PM twins, BEHIND the
+        # price lines (the bar's order 4 > the lines' 0/1 — the
+        # 1.0.0.13 draw-order contract)
+        self.assertIn('"backgroundColor": "#a6a6a68c"', self.EXTRA)
+        self.assertIn('"borderWidth": 1, "yAxisID": "y", "order": 4',
+                      self.EXTRA)
         # the description names the bars
         self.assertIn("barras amarelas, eixo esq.", self.EXTRA)
+        # [1.0.0.19] …and the Ações description too (was "linha")
+        self.assertIn("barras cinzas, eixo esq.", self.EXTRA)
 
     # ── 5. the shared dedup helpers own the rule (openai 6) ───────────
     def test_the_shared_dedup_helpers_own_the_rule(self):
@@ -2926,7 +2970,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
                 self.assertEqual(
                     rank["columns"],
                     ["Ticker", "Vol. (R$)", "Qtd. negociada",
-                     "OI (contratos)"])
+                     "Contratos (qtd)"])
                 rows = rank["rows"]
                 # the RANKING — descending by the volume column
                 self.assertEqual([r[0]["text"] for r in rows],
@@ -3648,3 +3692,492 @@ class TestTheV2221Round(unittest.TestCase):
                                  [52.64, 53.49])
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
+
+
+class TestTheSimWidgets10019Round(unittest.TestCase):
+    """[1.0.0.19] THE PANEL NOTE'S OTHER HALF + THE COVERING BUY + THE
+    PRICE PROVENANCE — the sim widget round's three asks (openai P2's
+    deferred note, the roadmap's "short-covering breakdown", and the
+    "date-aware prices" label half the silent cadence could ship
+    without an engine change)."""
+
+    def setUp(self):
+        self.JS = WEBUI_JS
+        self.CSS = _read("webui/static/css/app.css")
+
+    def test_the_stored_failure_note_renders_when_the_section_opens(self):
+        """openai P2 — the .18 marker's open tail: a failed tick recorded
+        only a stamp nobody read back; the panel's note existed solely
+        as the OPEN-panel write. The record keeps the WHOLE message now,
+        and the deferred render fires when the section SHOWS ITSELF
+        (the section's `hidden` flip + the carteira boot's form
+        re-render — the same-section re-open path that never flips
+        `hidden`). The widget's own re-render restores the same note."""
+        # the record keeps the whole message (not just the stamp)
+        self.assertIn(
+            "_simCadenceFailed[scopeKey] = { at: Date.now(), msg: msg };",
+            self.JS)
+        # the deferred render: one observer on the section's hidden
+        # flip, one on the form's body (the boot re-renders it on every
+        # arrival — the early-return re-open path never flips `hidden`)
+        self.assertIn("var _paintStoredFailure = function()", self.JS)
+        self.assertIn(
+            "document.getElementById('sp-sec-sim')", self.JS)
+        self.assertIn(
+            ".observe(sec, { attributes: true, attributeFilter: ['hidden'] });",
+            self.JS)
+        self.assertIn(".observe(form, { childList: true });", self.JS)
+        # the honesty gates — a standing result to call stale…
+        self.assertIn("if (!slot.result) return;   "
+                      "// no standing read — nothing is stale", self.JS)
+        # …and a failure not older than the result's own save (a manual
+        # re-run after the failure refreshed the prices — the note
+        # describes a dead state and stays dead)
+        self.assertIn(
+            "if (Date.parse(slot.savedAt || '') > (rec.at || 0) + 2000)"
+            " return;", self.JS)
+        # the widget's own twin — a grid rebuild re-rendered the span
+        # hidden while the record still said stale
+        self.assertIn("var _failRec = _simCadenceFailed[scopeKey];",
+                      self.JS)
+        self.assertIn(
+            "Date.parse(slot.savedAt || '') < (_failRec.at || 0) + 2000",
+            self.JS)
+
+    def test_the_scope_fence_on_the_panel_write_and_clear(self):
+        """The .18 write checked only open + section — a failure on ANY
+        scope painted the note on whatever scope the panel happened to
+        show; the clear wiped ANY matching message with no say on whose
+        it was. Both own the open + section + scope triple now (the
+        _simCadenceVisible contract)."""
+        # the write: the carteira's own scope must match the slot that
+        # failed
+        self.assertIn(
+            "&& window.__cartSimScopeNow() === scopeKey) {\n"
+            "      cap.textContent = msg;", self.JS)
+        # the clear: the matching-message test AND the scope triple
+        self.assertIn(
+            "cap.textContent.indexOf('Cotações automáticas') >= 0\n"
+            "        && window._sidePanel && window._sidePanel.open",
+            self.JS)
+        self.assertIn(
+            "&& window.__cartSimScopeNow() === scopeKey) {\n"
+            "      cap.textContent = '';", self.JS)
+
+    def test_the_covering_buy_splits_its_legs(self):
+        """The roadmap's "short-covering breakdown" — the row blended
+        the legs; a covering BUY over a SHORT reads as the close it is:
+        the buy-to-close piece (fechou X de Y) and the buy-to-open
+        excess (abriu W) — the realized column keeps the closed lot's
+        own P/L (the engine computes delta_realized exactly so). The
+        legs derive from the payload's before-pair, no engine change."""
+        # the gate — a BUY whose qty_before is the short standing when
+        # it landed (a rounding residue is not a short)
+        self.assertIn("var qb = parseFloat(t.qty_before);", self.JS)
+        self.assertIn(
+            "if (t.type !== 'sell' && isFinite(qb) && qb < -0.001) {",
+            self.JS)
+        # the legs — fechou X de Y · abriu W, PT-BR formatted (the
+        # table's own qty convention: integer plain, else 2 decimals,
+        # thousands dotted)
+        self.assertIn("var legBr = function(n) {", self.JS)
+        self.assertIn("var cov = Math.min(q, -qb);", self.JS)
+        self.assertIn(
+            "legs = 'fechou ' + legBr(cov) + ' de ' + esc(t.qty_br) +",
+            self.JS)
+        self.assertIn("(opn > 0 ? ' · abriu ' + legBr(opn) : '')",
+                      self.JS)
+        # the row reads as the CLOSE: the muted breakdown under the qty
+        # + the op icon's own honest tooltip
+        self.assertIn(
+            "(legs ? '<br><span class=\"muted\">' + legs + '</span>'"
+            " : '')", self.JS)
+        self.assertIn("'Compra que fecha a position vendida'", self.JS)
+        # the realized column keeps the closed piece's own P/L
+        self.assertIn("_hsDeltaHtml(t.delta_realized_br)", self.JS)
+
+    def test_the_price_provenance_label_per_run(self):
+        """The roadmap's "date-aware prices" — the label half the
+        silent cadence ships without an engine change: every
+        operation's Preço wears its source (ao vivo · último
+        fechamento · informado) so a stale EOD close never presents as
+        a current quote. The /price payload rides no session/refdate
+        (the requested date only), so the EOD label carries none — the
+        task's own 'if no date rides, use the label without the
+        date'."""
+        # the resolver — a property on the cadence coordinator (the
+        # round adds NO new top-level name; the carteira's own form
+        # half — another file's round — reads the same cache)
+        self.assertIn("_simCadence.provFor = function(j) {", self.JS)
+        self.assertIn(
+            "fetch('/api/webui/portfolio/price?ticker=' + "
+            "encodeURIComponent(tk) +", self.JS)
+        # source "cotação" + the live flag = ao vivo; anything else =
+        # último fechamento
+        self.assertIn(
+            "var live = !!(q && q.ok && q.source === 'cotação' "
+            "&& q.live);", self.JS)
+        self.assertIn(
+            "_simCadence.prov[tk] = { src: (live ? 'live' : 'eod'),",
+            self.JS)
+        # the 25s TTL sits under the 30s cadence — every tick
+        # re-resolves; the inflight dedup keeps one flight per ticker
+        self.assertIn("if (hit && now - hit.at < 25000) return;",
+                      self.JS)
+        self.assertIn("_simCadence.provBusy[tk] = true;", self.JS)
+        # the repaint fence — a superseded run never repaints over a
+        # newer paint
+        self.assertIn("if (_homeSim.lastRes === j) {", self.JS)
+        # the tick resolves its own auto prices (every surface reads
+        # the same cache) + the widget's paint kicks it too
+        self.assertEqual(self.JS.count("_simCadence.provFor(j);"), 2)
+        # the badges — muted suffixes on the Preço cell, an existing CSS
+        # class (no new stylesheet rule needed)
+        self.assertIn(
+            "return ' <span class=\"muted\">informado</span>';",
+            self.JS)
+        self.assertIn(
+            "return ' <span class=\"muted\">ao vivo</span>';", self.JS)
+        self.assertIn(
+            "return ' <span class=\"muted\">último fechamento</span>';",
+            self.JS)
+        self.assertIn("+ provTxt(t.ticker) + '</td>'", self.JS)
+        self.assertIn(".muted {", self.CSS)
+
+
+class TestTheCarteiraSimTwin10019Round(unittest.TestCase):
+    """[1.0.0.19] THE CARTEIRA SIDE PANEL'S OWN THREE TWINS — the
+    per-trade legs, the form's price-provenance badges, and the payback
+    tooltip's net pace. The widget round (TestTheSimWidgets10019Round
+    above) landed the 🧪 widget's halves in 40-sim-widgets.js; the
+    panel's own renderers in 70-carteira-page.js mirror the same
+    vocabulary client-side (no engine change, no cross-module import —
+    a small nested twin of the widget's own logic)."""
+
+    def setUp(self):
+        self.JS = WEBUI_JS
+        self.CSS = _read("webui/static/css/app.css")
+        self.JS70 = _read("webui/static/js/modules/70-carteira-page.js")
+
+    def test_the_per_trade_table_splits_the_same_legs(self):
+        """The panel's own results table (renderSimResults) renders the
+        same blended-qty row the widget's does — a covering BUY over a
+        SHORT reads as the close it is: the buy-to-close piece (fechou
+        X de Y) and the buy-to-open excess (abriu W), derived from the
+        payload's own before-pair (cov = min(qty, −qty_before), opn =
+        qty − cov), PT-BR formatted, the muted breakdown under the qty
+        and the op icon's honest tooltip."""
+        # the gate — a BUY whose qty_before is the short standing when
+        # it landed (a rounding residue is not a short)
+        self.assertIn("var qb = parseFloat(t.qty_before);", self.JS70)
+        self.assertIn(
+            "if (t.type !== 'sell' && isFinite(qb) && qb < -0.001) {",
+            self.JS70)
+        # the legs — fechou X de Y · abriu W, the widget's own
+        # formatting twin (integer plain, else 2 decimals, thousands
+        # dotted; the carteira's own parseBr reads qty_br)
+        self.assertIn("var legBr = function(n) {", self.JS70)
+        self.assertIn("var q = parseBr(t.qty_br);", self.JS70)
+        self.assertIn("var cov = Math.min(q, -qb);", self.JS70)
+        self.assertIn("var opn = q - cov;", self.JS70)
+        self.assertIn(
+            "legs = 'fechou ' + legBr(cov) + ' de ' + esc(t.qty_br) +",
+            self.JS70)
+        self.assertIn("(opn > 0 ? ' · abriu ' + legBr(opn) : '')",
+                      self.JS70)
+        # the muted breakdown under the qty + the op icon's own honest
+        # tooltip
+        self.assertIn(
+            "(legs ? '<br><span class=\"muted\">' + legs + '</span>'"
+            " : '')", self.JS70)
+        self.assertIn("'Compra que fecha a position vendida'",
+                      self.JS70)
+        # BOTH twins live in the bundle now — the widget's and the
+        # panel's (one derivation per side, mirrored, never imported)
+        self.assertEqual(
+            self.JS.count("var qb = parseFloat(t.qty_before);"), 2)
+        self.assertEqual(
+            self.JS.count("var cov = Math.min(q, -qb);"), 2)
+        self.assertEqual(
+            self.JS.count("'Compra que fecha a position vendida'"), 2)
+
+    def test_the_forms_price_inputs_wear_the_provenance_suffix(self):
+        """The panel's sim FORM price inputs gain the same provenance
+        suffix the widget's results table paints (ao vivo · último
+        fechamento · informado): a muted span next to each input,
+        reading the SAME _simCadence.prov cache the cadence's own
+        provFor fills — this side only READS the state the widget
+        round exposes (no new resolution call; the widget round's
+        count pin stays 2), an unanswered source paints NOTHING, and
+        the badge flips to informado the moment the user types a
+        price."""
+        # the resolver — typed = informado (the tx form's own
+        # empty-vs-typed read), else the cache's per-ticker source
+        self.assertIn("function simProvTxt(r) {", self.JS70)
+        self.assertIn(
+            "if (String(r.price || '').replace(/\\D/g, ''))"
+            " return 'informado';", self.JS70)
+        self.assertIn(
+            "var p = _simCadence.prov[r.ticker];", self.JS70)
+        self.assertIn(
+            "if (p && p.src === 'live') return 'ao vivo';", self.JS70)
+        self.assertIn(
+            "if (p && p.src === 'eod') return 'último fechamento';",
+            self.JS70)
+        # this side only READS — the resolution stays where the widget
+        # round put it (the tick + the widget's own paint)
+        self.assertNotIn("_simCadence.provFor", self.JS70)
+        self.assertEqual(self.JS.count("_simCadence.provFor(j);"), 2)
+        # the suffix span rides next to each price input (the .muted
+        # vocabulary; ALWAYS rendered so the badge can appear in place
+        # when the cache warms, hidden until a source answers)
+        self.assertIn(
+            "'<span class=\"muted\" data-sprov=\"' + i + '\"' +\n"
+            "          (pv ? '' : ' style=\"display:none;\"') + '>' + "
+            "esc(pv) + '</span>' +", self.JS70)
+        # the badge flips WITH the typing (both row handlers) + the
+        # cadence's tick repaints it beside the results — never a
+        # stale source label beside a value it no longer describes
+        self.assertEqual(self.JS70.count("paintSimProv();"), 3)
+        self.assertIn(
+            "renderSimResults(j);\n"
+            "    // [1.0.0.19] the form's own badges ride the same tick",
+            self.JS70)
+        self.assertIn(".muted {", self.CSS)
+
+    def test_the_payback_tooltip_reads_the_walks_own_pace(self):
+        """The CUSTO COBERTO tooltip's parenthetical printed the YOC
+        column's GROSS 12m figure (received_12m_br) while the years
+        estimate divided by the walk's own NET surviving-lot pace —
+        two numbers from different families. The rows carry
+        recv_net_12m_br now (portfolio.py's own [1.0.0.19]); the
+        parenthetical reads it, with the graceful fallback (an older
+        row without the field keeps the old gross figure; never
+        undefined)."""
+        self.assertIn(
+            "(r.recv_net_12m_br || r.received_12m_br ||"
+            " 'sem recebimentos') + '), faltam ~' +", self.JS70)
+        # the YOC 12m column's own tooltip keeps its OWN gross map —
+        # netting is the walk's semantics, not the column's
+        self.assertIn(
+            "'Proventos 12m: ' + (r.received_12m_br || '—') +"
+            " ' ÷ custo'", self.JS70)
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [1.0.0.19] THE DERIVATIVES MARKET-SIZE CONTEXT — the user's BDI pick
+# (DerivativesMtM + DailyAverageDerivatives2, the derivatives_summary.db
+# chapter): "o MtM diário das famílias de derivativos + as médias diárias
+# dão o 'tamanho do mercado' que falta ao lado dos seus reads de posição em
+# aberto — a régua que diz se o seu termo/opção é gota ou oceano". The 🧮
+# Termo side (the 🧩 Opções overview twin lives in test_mercado.py).
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
+    """The 🧮 Termo payload's own market-size context: the shared
+    "Tamanho do mercado — Derivativos" table (the 9-period daily
+    averages, R$ formatted) lands between the position charts and the
+    Histórico, the MtM curve's one-line headline rides the KPI row as
+    the Σ Valor de mercado, and the honest empty states name the
+    fontes. The builders live in the Opções service (the spin-off
+    boundary's one licensed home for the query_engine reader doors) —
+    the Termo payload borrows them through the cross-service import."""
+
+    def setUp(self):
+        self.EXTRA = _read("webui/services/extra.py")
+        self.OPTIONS = _read("webui/services/options.py")
+
+    # the seed — the live-verified shapes (the data task's own
+    # test_bdi_market_size.py pins the same values): 3 series of the
+    # SCS futures curve + the 9 periods of the daily averages, RptDt
+    # injected first exactly as the sync would land them.
+    MTM_COLS = ["TckrSymb", "XprtnDt", "ClnrDays", "AdjstdQtTax",
+                "SwpDscntFctr", "MktVal"]
+    MTM_ROWS = [
+        ["SCSG701", "2027-02-01T00:00:00", "45", "15.375",
+         "1.01921875", "49057.182278"],
+        ["SCSF704", "2027-01-04T00:00:00", "17", "31.921",
+         "1.015073805555555", "49257.5019928"],
+        ["SCSH701", "2027-03-01T00:00:00", "73", "11.678",
+         "1.023680388888888", "48843.3700036"],
+    ]
+    DAD_COLS = ["TckrSymb", "TotalWithMinis", "TotalNoMinis", "ColOrder"]
+    DAD_ROWS = [
+        ["Ano anterior", "53304500", "32874012", "9"],
+        ["Dia", "51901504", "35144734", "1"],
+        ["Mês", "44228588.64285714", "23384989", "2"],
+        ["Mês anterior", "46112400", "24900110", "3"],
+        ["Trimestre", "47800300", "27120050", "4"],
+        ["Trimestre anterior", "48990120", "28110060", "5"],
+        ["Semestre", "50100200", "30150025", "6"],
+        ["Semestre anterior", "51220410", "31240015", "7"],
+        ["Ano", "54566831.25311203", "33558926.493775934", "8"],
+    ]
+
+    @staticmethod
+    def _seed_summary(root) -> None:
+        """The derivatives_summary.db chapter through the REAL catalog
+        machinery (connect + ensure_schema — the same seeding path the
+        data task's tests ride; all TEXT, RptDt injected first)."""
+        from data_sources.b3.api.catalog import connect, ensure_schema
+        for source, cols, rows in (
+                ("derivatives_mtm", TestTheDerivativesMarketSize10019Round
+                 .MTM_COLS, TestTheDerivativesMarketSize10019Round
+                 .MTM_ROWS),
+                ("derivatives_daily_average",
+                 TestTheDerivativesMarketSize10019Round.DAD_COLS,
+                 TestTheDerivativesMarketSize10019Round.DAD_ROWS)):
+            conn = connect(source, read_only=False)
+            try:
+                ensure_schema(conn, source, ["RptDt"] + cols)
+                for r in rows:
+                    conn.execute(
+                        "INSERT INTO " + source + " ("
+                        + ", ".join(["RptDt"] + cols) + ", _ingested_at)"
+                        " VALUES (" + ", ".join(["?"] * (len(cols) + 2))
+                        + ")",
+                        ["2026-12-18"] + list(r) + ["2026-12-19T06:10:00"])
+                conn.commit()
+            finally:
+                conn.close()
+
+    @staticmethod
+    def _seed_termo(root) -> None:
+        """The page's own forward (AXIA3T over two sessions — the
+        TestTheV2215TermoFences inline shape)."""
+        import sqlite3
+        b3 = root / "b3"
+        b3.mkdir(parents=True, exist_ok=True)
+        c = sqlite3.connect(str(b3 / "derivatives.db"))
+        c.execute("""CREATE TABLE derivatives (
+            TckrSymb TEXT, Asst TEXT, RptDt TEXT, OpnIntrst REAL,
+            CurQty REAL, FwdPric REAL, SgmtNm TEXT)""")
+        for d, oi, qty, val in (("2026-12-10", 100.0, 1000.0, 11500.0),
+                                ("2026-12-11", 110.0, 1000.0, 11600.0)):
+            c.execute("INSERT INTO derivatives VALUES (?,?,?,?,?,?,?)",
+                      ("AXIA3T", "AXIA", d, oi, qty, val,
+                       "EQUITY FORWARD"))
+        c.commit()
+        c.close()
+
+    def test_the_termo_payload_carries_the_market_size_context(self):
+        """The BDI pick's own section on the termo payload: the
+        market-WIDE daily averages table lands BETWEEN the position
+        charts and the Histórico (beside the position reads it sizes —
+        the section order the round's ask described), 9 periods R$
+        formatted in the reader's own ColOrder, and the MtM curve's
+        one-line headline rides the KPI row as the Σ Valor de mercado
+        (49.257,50 + 49.057,18 + 48.843,37 = 147.158,05)."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # the env var FIRST — the catalog seeding resolves the
+            # db path through the SAME root the payload read rides
+            # (a seed before the switch would land in the repo's own
+            # database tree — the data-root guard's whole point)
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                self._seed_termo(root)
+                self._seed_summary(root)
+                out = ExtraService().termo("AXIA3")
+                self.assertEqual(out["status"], "ok")
+                titles = [s.get("title") for s in out["sections"]]
+                # the placement — beside the position reads: after the
+                # charts, BEFORE the Histórico (the [v2.2.1.12] user's
+                # own order keeps its pin: Histórico stays LAST)
+                self.assertIn("Tamanho do mercado — Derivativos", titles)
+                self.assertEqual(titles[-2],
+                                 "Tamanho do mercado — Derivativos")
+                self.assertEqual(titles[-1], "Histórico por pregão")
+                sec = out["sections"][-2]
+                self.assertEqual(sec["columns"],
+                                 ["Período", "Total com minis (R$)",
+                                  "Total sem minis (R$)"])
+                # the 9 periods, the reader's ColOrder (the seed lands
+                # shuffled), the seeded numbers R$ formatted
+                self.assertEqual(len(sec["rows"]), 9)
+                self.assertEqual(sec["rows"][0],
+                                 ["Dia", "51.901.504,00",
+                                  "35.144.734,00"])
+                self.assertEqual(sec["rows"][1],
+                                 ["Mês", "44.228.588,64",
+                                  "23.384.989,00"])
+                self.assertEqual(sec["rows"][-1],
+                                 ["Ano anterior", "53.304.500,00",
+                                  "32.874.012,00"])
+                # the honest market-wide disclosure + the régua voice
+                self.assertIn("como um todo", sec["description"])
+                self.assertIn("gota ou oceano", sec["description"])
+                self.assertIn("o termo da página", sec["description"])
+                # the fonte note names the chapter + the pregão
+                self.assertIn("derivatives_summary.db", sec["note"])
+                self.assertIn("DailyAverageDerivatives2", sec["note"])
+                self.assertIn("DerivativesMtM", sec["note"])
+                self.assertIn("18/12/2026", sec["note"])
+                # the MtM curve's one-line headline — the Σ MktVal on
+                # the KPI row (a ONE-LINE KPI, never a second table:
+                # no "curva" section rides the payload)
+                kpis = {k["label"]: k for k in out["kpis"]}
+                self.assertIn("MtM da curva (R$)", kpis)
+                self.assertEqual(kpis["MtM da curva (R$)"]["value"],
+                                 "147.158,05")
+                self.assertIn("Σ Valor de mercado (MktVal)",
+                              kpis["MtM da curva (R$)"]["tooltip"])
+                self.assertEqual(
+                    [t for t in titles if "MtM" in t or "curva" in t], [])
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_termo_market_size_empty_state_names_the_fontes(self):
+        """No derivatives_summary.db → the section still renders (rows
+        empty) with the honest note naming BOTH fontes, and the MtM
+        headline answers the honest "—" — the context degrades alone,
+        the position reads above it keep their own numbers."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._seed_termo(root)
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().termo("AXIA3")
+                self.assertEqual(out["status"], "ok")
+                sec = [s for s in out["sections"] if s.get("title")
+                       == "Tamanho do mercado — Derivativos"]
+                self.assertTrue(sec, "the section must render")
+                self.assertEqual(sec[0]["rows"], [])
+                self.assertIn("b3-api-derivatives-mtm", sec[0]["note"])
+                self.assertIn("b3-api-derivatives-daily-average",
+                              sec[0]["note"])
+                self.assertIn("não foi sincronizada", sec[0]["note"])
+                kpis = {k["label"]: k["value"] for k in out["kpis"]}
+                self.assertEqual(kpis["MtM da curva (R$)"], "—")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_shared_builders_have_one_home(self):
+        """The builders live in the Opções service (the spin-off
+        boundary's ONE licensed home for the query_engine reader doors
+        — extra.py must NOT import query_engine itself) and the Termo
+        payload borrows them through the cross-service import: one
+        home, no forked copies."""
+        self.assertIn(
+            "from webui.services.options import ("
+            "\n    derivatives_market_size_section,"
+            "\n    derivatives_mtm_kpi,\n)", self.EXTRA)
+        self.assertNotIn("from data_sources.b3.api.query_engine import",
+                         self.EXTRA)
+        self.assertIn(
+            "def derivatives_market_size_section(", self.OPTIONS)
+        self.assertIn("def derivatives_mtm_kpi(", self.OPTIONS)
+        # the reader doors — one call per build each
+        self.assertIn("res = _safe(_derivatives_daily_average)",
+                      self.OPTIONS)
+        self.assertIn("res = _safe(_derivatives_mtm)", self.OPTIONS)

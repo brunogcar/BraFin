@@ -401,6 +401,149 @@ def test_fin_overview_progressive_answer_stages_the_sections(
     assert "Pré-calculado" in r3["cache_note"]
 
 
+def test_fin_overview_failed_staged_build_unmasks_the_error(
+        tmp_path, monkeypatch):
+    """[1.0.0.19] THE STAGED ROW'S FAILURE PATH (openai P1): the
+    1.0.0.18 progressive answer staged its section groups under the
+    SAME (namespace, key, fingerprint) the final row would take — but a
+    build that FAILS after a stage lands never writes that final row,
+    and the staged partial (building: true) kept answering the
+    payload-cache HIT forever: the cold-miss path's _swr_failure — the
+    error's only door — sits BELOW a hit that never missed, and the
+    poller spun its whole ~12-min budget on building: true. The failed
+    build now invalidates its staged row (re-stamped under the
+    _STAGED_DEAD_FP sentinel — a hit misses by the cache's own
+    fingerprint contract), so the next poll reads the _error; the
+    retry (force=True) re-kicks and the landing final row REPLACES
+    the tombstone (never a dead-locked retry button)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from data_sources import _cache as _dc
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0, "fail": True}
+
+    def fake_build(self, tk, view="full", stage_writer=None):
+        # stage 1 LANDS (the poller paints it)… then the build fails —
+        # the exact P1 sequence
+        calls["n"] += 1
+        assert stage_writer is not None
+        stage_writer({"ticker": tk, "ttm": {"metrics": {"x": 1}}},
+                     ["ttm"])
+        if calls["fail"]:
+            return {"ticker": tk, "_error": "boom"}
+        return {"ticker": tk, "status": "ok",
+                "ttm": {"metrics": {"x": 1}}}
+
+    monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-A"))
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: "fp-A"))
+    svc = FinancialsService()
+    guard = f"{svc._NS_OVERVIEW_MAIN}|PETR4"
+    FinancialsService._SWR_FAILED.pop(guard, None)
+    try:
+        # the COLD first call — building:true; the bg build stages ONE
+        # section group and then fails
+        r = svc.overview("PETR4", view="main")
+        assert r["building"] is True
+        _swr_wait_idle(FinancialsService)
+        assert calls["n"] == 1
+        # the staged row is INVALIDATED: no hit under fp-A anymore (the
+        # tombstone rides the sentinel fingerprint + its own building
+        # marker, so the stale path rejects it too)
+        assert _dc.get_webui_payload(
+            svc._NS_OVERVIEW_MAIN, "PETR4", "fp-A") is None
+        tomb = _dc.get_webui_payload_stale(svc._NS_OVERVIEW_MAIN, "PETR4")
+        assert tomb is not None
+        assert tomb["payload"].get("building") is True
+        assert tomb["fingerprint"] != "fp-A"
+        # the NEXT POLL answers the pane's own _error — never the stale
+        # partial (the old bug kept answering building: true + partial)
+        r2 = svc.overview("PETR4", view="main")
+        assert "_error" in r2 and "boom" in r2["_error"]
+        assert not r2.get("building")
+        assert "partial" not in r2
+        # …and a SECOND pane reads the SAME error inside the grace
+        # window (the marker peeks — no consume-on-read)
+        r3 = svc.overview("PETR4", view="main")
+        assert "_error" in r3 and "boom" in r3["_error"]
+        # …and the RETRY (force=True — the client's ?retry=1) re-kicks:
+        # the tombstone never dead-locks the retry, and the landing
+        # final row REPLACES it (the ordinary cached answer returns)
+        calls["fail"] = False
+        r4 = svc.overview("PETR4", view="main", force=True)
+        assert r4["building"] is True
+        _swr_wait_idle(FinancialsService)
+        r5 = svc.overview("PETR4", view="main")
+        assert r5.get("status") == "ok"
+        assert "building" not in r5
+        assert "Pré-calculado" in r5["cache_note"]
+        assert _dc.get_webui_payload(
+            svc._NS_OVERVIEW_MAIN, "PETR4", "fp-A").get("status") == "ok"
+    finally:
+        FinancialsService._SWR_FAILED.pop(guard, None)
+
+
+def test_fin_overview_stale_serve_never_answers_a_staged_row(
+        tmp_path, monkeypatch):
+    """[1.0.0.19] THE STALE PATH'S OWN GATE: a staged row (building:
+    True) is NOT a landed answer, yet the fp-moved poll used to serve
+    the staged PARTIAL as the FINAL stale payload under the ⚡
+    "pré-calculado… o recálculo já roda em segundo plano" note — about
+    a build whose previous final row the staged write itself REPLACED
+    (there is no older final row to serve). The server boundary now
+    treats a building row as the MISS: the scoped view answers the
+    cold-miss building:true + kick, and the landed final row serves
+    the NEXT read."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from data_sources import _cache as _dc
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0}
+
+    def fake_build(self, tk, view="full", stage_writer=None):
+        calls["n"] += 1
+        return {"ticker": tk, "status": "ok", "ttm": {"metrics": {"x": 1}}}
+
+    monkeypatch.setattr(FinancialsService, "_build_overview", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-B"))
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: "fp-B"))
+    # a STAGED row under the PREVIOUS fingerprint — the 1.0.0.18
+    # progressive writer's own shape (a build that staged and never
+    # landed: crashed pre-1.0.0.19, or the fp moved mid-build)
+    _dc.set_webui_payload(
+        "financials_overview_main_v1", "PETR4", "fp-A",
+        {"ticker": "PETR4", "view": "main", "building": True,
+         "partial": {"ttm": {"metrics": {"x": 1}}},
+         "sections_done": ["ttm"], "cache_note": None})
+    svc = FinancialsService()
+    guard = f"{svc._NS_OVERVIEW_MAIN}|PETR4"
+    FinancialsService._SWR_FAILED.pop(guard, None)
+    try:
+        # the fp moved (fp-A → fp-B): the STALE path must NOT serve the
+        # staged partial as the final answer — the pane answers the
+        # cold-miss building:true instead (no fake stale note either)
+        r = svc.overview("PETR4", view="main")
+        assert r.get("building") is True
+        assert "partial" not in r
+        assert not r.get("cache_note")
+        _swr_wait_idle(FinancialsService)
+        assert calls["n"] == 1
+        # the rebuild landed under fp-B — the next read is the ordinary
+        # cached answer (never the staged partial)
+        r2 = svc.overview("PETR4", view="main")
+        assert r2.get("status") == "ok"
+        assert "building" not in r2
+        assert "Pré-calculado" in r2["cache_note"]
+    finally:
+        FinancialsService._SWR_FAILED.pop(guard, None)
+
+
 def test_fin_overview_sync_post_build_fp_check(tmp_path, monkeypatch):
     """[v2.2.1.9] openai 2 — THE POST-BUILD RE-CHECK: a fingerprint
     that MOVES during the build skips the store (the mixed-generation
@@ -735,7 +878,11 @@ def test_v2017_valuation_red_flags_cache_namespace_bumped(tmp_path,
     A pre-existing older entry must NOT satisfy the new namespace's
     request — the namespace bumps with the payload's shape, never with
     its readers. [v2.1.3] bumped v2 → v3 (the Red Flags tri-state round:
-    ℹ statuses + the DFC row + the BPP relabel)."""
+    ℹ statuses + the DFC row + the BPP relabel). [v2.1.5] v3 → v4 (the
+    negative-denominator round). [1.0.0.19] v4 → v5 (the
+    issuer-classification policy gate: ``issuer_policy`` on the payload
+    + the bank fence — a FII/BDR answers its own question set here
+    too)."""
     from webui.services.valuation import ValuationService
 
     svc = ValuationService()
@@ -777,16 +924,17 @@ def test_v2017_valuation_red_flags_cache_namespace_bumped(tmp_path,
     # the read probed the CURRENT namespace (NOT the stale v2 row)
     # [v2.1.5] bumped v3 → v4 (the negative-denominator round: the
     # Cotação row + the dead-branch fixes below changed the shape).
-    assert reads == ["valuation_red_flags_v4"]
+    # [1.0.0.19] bumped v4 → v5 (the policy gate round).
+    assert reads == ["valuation_red_flags_v5"]
     assert out["kpis"][0]["value"] == "14"      # the fresh build served
     assert "3-cartas-antigas" not in str(out)
     # the write stored under the current namespace (never back into v2)
-    assert writes == ["valuation_red_flags_v4"]
+    assert writes == ["valuation_red_flags_v5"]
     assert ("valuation_red_flags_v2", "PETR4") in store  # the old ns untouched
     # a second call now READS the stored v2 payload (no second write)
     reads.clear(); writes.clear()
     out2 = svc.red_flags("PETR4")
-    assert reads == ["valuation_red_flags_v4"]
+    assert reads == ["valuation_red_flags_v5"]
     assert not writes
     assert out2["kpis"][0]["value"] == "14"
 
@@ -2377,6 +2525,140 @@ def test_valuation_band_charts(mocked):
     tr = r["sections"][-1]
     assert len(tr["rows"]) == 4
     assert not tr.get("collapsed")
+
+
+# ── 4b. [1.0.0.19] THE VALUATION 5A BANK FENCE — the issuer-policy ─────────
+#    round's historical follow-up: the Histórico tab's Valuation 5A section
+#    asks issuer_policy.py what the class reads (the same gate valuation.py's
+#    six surfaces wear). A bank's EV/EBITDA series is a category error and
+#    drops with the honest note; P/L + P/VPA stay (legitimate bank reads);
+#    FII/BDR/corporate fail-open — today's sections byte-for-byte.
+
+@pytest.fixture()
+def _policy_memo_reset():
+    """The classification is MEMOIZED per (data root, ticker) — start
+    each fence test from a pristine memo (test_empresa_valuation.py's
+    _reset_policy_memo contract)."""
+    from webui.services import issuer_policy
+    issuer_policy._MEMO.clear()
+    yield
+    issuer_policy._MEMO.clear()
+
+
+def test_valuation_5a_bank_fence(mocked, database_root, _policy_memo_reset):
+    """A bank's Valuation 5A section: NO EV/EBITDA chart, NO EV/EBITDA
+    Tendência row, the honest policy note riding FIRST — and P/L + P/VPA
+    (the legitimate bank reads) staying whole. ITUB4 classifies via the
+    CURATED bank-roots lane (the registry answers with no catalog at all
+    — the isolated root carries none)."""
+    r = mocked.valuation("ITUB4")
+    assert r["status"] == "ok"
+    assert r["issuer_policy"]["class"] == "bank"
+    # the EV/EBITDA chart is GONE — the 5A band charts read P/L · P/VPA ·
+    # Dividend Yield (DY stays: a price/proventos read, not the EV family)
+    charts = [s for s in r["sections"] if s["type"] == "chart"]
+    assert [c["title"] for c in charts] == \
+        ["P/L — 5A", "P/VPA — 5A", "Dividend Yield — 5A"]
+    # the Tendência table follows the SAME roster (3 rows, not 4 — the
+    # EV/EBITDA history row is gone too)
+    tr = r["sections"][-1]
+    assert [row[0]["text"] for row in tr["rows"]] == \
+        ["P/L", "P/VPA", "Dividend Yield"]
+    # the honest note rides FIRST — the six surfaces' own note style
+    note = r["sections"][0]
+    assert note["type"] == "table"
+    assert note["title"] == "Política de avaliação — Banco"
+    assert "não se aplicam a bancos" in note["description"]
+    note_rows = {row[0]["text"]: row for row in note["rows"]}
+    assert note_rows["EV/EBITDA — 5A"][1] == "— Não aplicável"
+    assert "não separa a dívida operacional" in \
+        note_rows["EV/EBITDA — 5A"][2]
+    # the kept readings ride the note with their current values (the
+    # same mocked build: P/L 10,00 — the legitimate bank reads named)
+    assert note_rows["P/L — 5A"][1] == "10,00"
+    assert note_rows["P/VPA — 5A"][1] == "10,00"
+    assert "Leitura legítima de banco" in note_rows["P/L — 5A"][2]
+
+
+def test_valuation_5a_corporate_is_byte_today(mocked, database_root,
+                                              _policy_memo_reset):
+    """The fail-open default — a corporate page keeps today's Valuation
+    5A set byte-for-byte: the FOUR charts (EV/EBITDA — 5A included), the
+    4-row Tendência table, NO policy note section, the issuer_policy
+    field riding as provenance only (class corporate, empty fences)."""
+    r = mocked.valuation("PETR4")
+    assert r["status"] == "ok"
+    pol = r["issuer_policy"]
+    assert pol["class"] == "corporate"
+    assert pol["fenced"] == [] and pol["question_set"] == []
+    charts = [s for s in r["sections"] if s["type"] == "chart"]
+    assert [c["title"] for c in charts] == \
+        ["P/L — 5A", "P/VPA — 5A", "EV/EBITDA — 5A", "Dividend Yield — 5A"]
+    tr = r["sections"][-1]
+    assert len(tr["rows"]) == 4
+    assert "EV/EBITDA" in [row[0]["text"] for row in tr["rows"]]
+    # no note section anywhere — the fence never fired
+    assert not [s for s in r["sections"]
+                if "Política de avaliação" in (s.get("title") or "")]
+    assert r["sections"][0]["type"] == "chart"
+
+
+def test_valuation_5a_unknown_ticker_fail_open(mocked, database_root,
+                                               _policy_memo_reset):
+    """A ticker NO source knows keeps the WHOLE roster — the fence is
+    fail-open exactly like the six surfaces: an unknown issuer never
+    loses the series it reads today (the EV/EBITDA — 5A chart stays)."""
+    r = mocked.valuation("ZZZZ4")
+    assert r["status"] == "ok"
+    assert r["issuer_policy"]["class"] == "corporate"
+    assert r["issuer_policy"]["source"] == "fail-open:unknown"
+    titles = [s["title"] for s in r["sections"] if s["type"] == "chart"]
+    assert "EV/EBITDA — 5A" in titles and len(titles) == 4
+    assert not [s for s in r["sections"]
+                if "Política de avaliação" in (s.get("title") or "")]
+
+
+def test_the_cached_bank_5a_payload_carries_the_fence(
+        database_root, monkeypatch, _policy_memo_reset):
+    """The payload cache rides the gate (test_empresa_valuation.py's own
+    pattern): a bank's stored historical row is the FENCED payload — no
+    EV/EBITDA chart — and the ⚡ hit serves it whole with the
+    issuer_policy field (the _v4 namespace bump owns that: a pre-bump
+    cached bank row can never answer again)."""
+    import skills.cvm.historical.modes.summary as summod
+    import skills.cvm.calculations._registry as regmod
+    monkeypatch.setattr(summod, "compute_summary", _fake_compute_summary)
+    monkeypatch.setattr(regmod, "resolve_metric", _fake_resolve_metric)
+    monkeypatch.setattr(HistoricalService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-5a-gate-A"))
+    svc = HistoricalService()
+    first = svc.valuation("ITUB4")
+    assert first["issuer_policy"]["class"] == "bank"
+    titles = [s["title"] for s in first["sections"] if s["type"] == "chart"]
+    assert "EV/EBITDA — 5A" not in titles
+    second = svc.valuation("ITUB4")          # the cache HIT
+    assert "cache_note" in second           # ⚡ pré-calculado
+    titles2 = [s["title"] for s in second["sections"]
+               if s["type"] == "chart"]
+    assert "EV/EBITDA — 5A" not in titles2
+    assert second["issuer_policy"]["class"] == "bank"
+
+
+def test_valuation_5a_fence_wiring():
+    """The house string-pins: historical.py owns the Valuation 5A gate
+    (the policy import + the bumped namespace — a pre-bump cached bank
+    row would keep serving the EV/EBITDA chart), and the fence consumes
+    the registry's OWN vocabulary (fenced_labels — historical.py never
+    re-lists the bank keys itself)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2]
+           / "webui/services/historical.py").read_text(encoding="utf-8")
+    assert "from webui.services.issuer_policy import" in src
+    assert "historical_valuation_v4" in src
+    assert "fenced_labels" in src
+    # ONE vocabulary home — issuer_policy.py owns the key/label sets
+    assert "BANK_FENCED_KEYS" not in src
+    assert "BANK_FENCED_LABELS" not in src
 
 
 def test_profitability_carries_roa(mocked):

@@ -444,6 +444,29 @@ a:hover { text-decoration: underline; }
 .left-drawer-link.active {
   background: var(--color-brand); color: #fff; font-weight: 600;
 }
+/* [1.0.0.19] THE MENU HOVER, RE-OWNED (the user's report: "when you
+   mouseover the tabs, a underline display on them, i dont like that…
+   it does make the background darker on non active tab, but on
+   selected tab it just underline — select a bit darker to mouse over
+   the active tab, for all themes"): the GLOBAL a:hover underline
+   leaked through the drawer/tab links' own base text-decoration:none
+   (the a:hover selector out-specifies the class), so EVERY hover wore
+   the text underline and the ACTIVE tab's hover changed nothing but
+   that. The menu's own hover states own themselves now: no underline
+   on any state, and the ACTIVE tab's hover reads a BIT darker — a
+   color-mix over the theme's own brand (every theme, no per-theme
+   overrides; the plain brand line before it is the fallback). */
+.left-drawer-link:hover, .left-drawer-link:focus-visible,
+a.tab-btn:hover, a.tab-btn:focus-visible,
+.subtab-nav a.subtab-btn:hover, .subtab-nav a.subtab-btn:focus-visible {
+  text-decoration: none;
+}
+.left-drawer-link.active:hover,
+.left-drawer-link.active:focus-visible {
+  background: var(--color-brand);
+  background: color-mix(in srgb, var(--color-brand) 86%, #000);
+  color: #fff;
+}
 .left-drawer-foot {
   margin-top: auto; padding: var(--space-3) var(--space-2) 0;
   font-size: 11.5px; border-top: 1px solid var(--color-border);
@@ -637,17 +660,43 @@ a:hover { text-decoration: underline; }
    its own scroll box, so the corner grip never covers the footer
    button — it floats over the card's own padding. */
 .pg-item.pg-rich .painel-resize { bottom: 3px; right: 4px; top: auto; }
-/* the manager's row control cluster */
+/* the manager's row control cluster
+   [1.0.0.19] D — THE COMPACT ONE-LINE CARD ROWS (the user's report:
+   "when it does display the options in 2 lines like in tab val overview,
+   tab val red flags — make col and row on same line"). The old block
+   here was DEAD: it targeted .pg-manage-body, a class NO element ever
+   carried (the manager renders straight into #sp-grids-body), so the
+   rows fell to .settings-select's width:100% — EACH select claimed the
+   whole row and the col/row controls stacked on two lines whenever a
+   long label or a narrow panel was involved. managerHtml now wraps its
+   whole body in .pg-manage-body and the rows own ONE compact line
+   everywhere (every company tab + the painel — one builder): the label
+   ellipsizes, the col + row selects ALWAYS share the same line, and the
+   selects never stretch (width:auto, sized by their own options). */
 .pg-manage-body .cart-manage-list li {
   display: flex; align-items: center; gap: var(--space-2);
-  justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;                 /* one line per card, never wraps */
+  padding: 5px 0;
 }
-.pg-manage-body .hm-row { flex: 1 1 200px; min-width: 0; }
+.pg-manage-body .hm-row {
+  flex: 1 1 auto; min-width: 0;       /* the label owns the free space */
+  display: flex; align-items: center; gap: var(--space-2);
+  cursor: pointer; margin: 0;
+}
+.pg-manage-body .hm-row .hm-row-label {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12.5px;
+}
 .pg-manage-body .hm-row-ctl {
-  display: flex; gap: var(--space-2); flex: 0 0 auto;
+  display: flex; align-items: center; gap: var(--space-1);
+  flex: 0 0 auto;                    /* col + row ALWAYS the same line */
 }
-.pg-manage-body .hm-row-ctl .settings-select { min-width: 84px; }
+.pg-manage-body .hm-row-ctl .settings-select {
+  width: auto; min-width: 0; flex: 0 0 auto;
+  padding: 3px 6px; font-size: 12px;
+}
+/* the per-view ♻️ Restaurar padrão sits tight under its own list */
+.pg-manage-body .cart-manage-sec .settings-btn { margin-top: var(--space-2); }
 @media (max-width: 640px) {
   .pg-grid { grid-template-columns: 1fr !important;
              grid-auto-rows: auto !important; }

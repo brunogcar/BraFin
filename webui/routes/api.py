@@ -609,7 +609,7 @@ def macro_sections(key: str):
 
 
 @router.get("/mercado/sections/{key}")
-def mercado_sections(key: str):
+def mercado_sections(key: str, date: str = Query("")):
     """[v1.12] Generic mercado subtab endpoint — ticker-less dispatch.
 
     Same shape as the macro /sections/{key} endpoint: mercado page
@@ -617,6 +617,15 @@ def mercado_sections(key: str):
     Key format "<family>:<sub>" (v1.12: focus:overview/inflacao/
     atividade/juros/cambio/externo/fiscal; v1.13: fluxo:overview/mensal/
     anual/por_investidor; v1.15: inflacao:overview/igpm/ipca/inpc).
+
+    [1.0.0.19] ``date`` — the Investidores family's day picker: the
+    pane boots the newest pregão by default and the "Pregões
+    sincronizados" menu deep-links ``?date=`` (the page route forwards
+    it to the pane's fetch). Only the investidores:overview adapter
+    reads it — dispatch forwards a param solely to adapters whose
+    method declares it (every other mercado family ignores it, the
+    company endpoint's own period/periods precedent).
+
     Unknown/malformed keys → 404 PT-BR plain text (never reflected
     into HTML).
     """
@@ -624,7 +633,7 @@ def mercado_sections(key: str):
         return PlainTextResponse(
             f"Subtab '{key}' não encontrada.", status_code=404
         )
-    data = dispatch(key)
+    data = dispatch(key, date=date)
     return JSONResponse(data)
 
 
@@ -1144,6 +1153,15 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str,
         # B3 instruments catalog's SctyCtgyNm + the 'Equity Block
         # Trading Lot' SgmtNm case). Shell only — the five panes fetch
         # through the generic /sections/extra:<sub> endpoint.
+        # [1.0.0.19] THE EMPTY-SUBTAB HIDES (the user's ask: "if a
+        # company doesnt have entries on … each of the individual
+        # subtabs on company > extra — hide that tab or subtab") —
+        # tab_extra.html gates every subtab button on extra_caps (the
+        # ONE batched existence probe, one connection per DB,
+        # memoized). The panes stay unconditional: a deep link to a
+        # hidden subtab keeps rendering its honest empty.
+        from webui.services.company_tabs import extra_sub_caps
+        ctx["extra_caps"] = extra_sub_caps(ticker)
         return templates.TemplateResponse(
             request,
             "partials/tab_extra.html",

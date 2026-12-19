@@ -206,16 +206,24 @@ def _caps_sig() -> str:
 
 def _company_caps(ticker: str) -> dict[str, bool]:
     """[v2.2.1.0] The honest-visibility probes (the user's rule: the
-    not-common tabs — Proventos, Opções, Extra — hide ONLY when there
-    is no data AND no saved history; the deep links stay live either
-    way, a bookmark never 404s).
+    not-common tabs — Proventos, Opções, Empréstimos, Extra — hide
+    ONLY when there is no data AND no saved history; the deep links
+    stay live either way, a bookmark never 404s).
 
     Cheap COUNT/EXISTS probes, memoized per ticker for 5 minutes (the
     tab bar renders on every company page; the probes must never own
     the request): Proventos reads the B3 dividends DB + the DDM agenda
     (the two sources the tab itself merges); Opções reads the
-    cotahist derivatives chain (the underlying root); Extra reads the
-    ExtraService capabilities (the five non-common buckets).
+    cotahist derivatives chain (the underlying root); Empréstimos and
+    the Extra family read webui/services/company_tabs.py — [1.0.0.19]
+    THE EMPTY-TAB HIDES (the user's ask: "if a company doesnt have
+    entries on option or emprestimos, or each of the individual
+    subtabs on company > extra — hide that tab or subtab"): the ONE
+    batched module owns the direct read-only EXISTENCE reads, one
+    connection per DB, so the Extra TAB lights only when one of its
+    SEVEN subtabs owns data (the lending probe no longer lights it —
+    the 🤝 Empréstimos TAB is lending's own door since [1.0.0.10])
+    and every subtab BUTTON gates on its own bucket (tab_extra.html).
     """
     import time as _time
     tk = (ticker or "").strip().upper()
@@ -250,42 +258,45 @@ def _company_caps(ticker: str) -> dict[str, bool]:
         # stays visible (the pane's own honest empty owns the story).
         caps["has_proventos"] = True
     try:
-        from data_sources.b3.cotahist.catalog import connect as _cot
-        root = tk
-        while root and root[-1].isdigit():
-            root = root[:-1]
-        conn = _cot(read_only=True)
-        row = conn.execute(
-            "SELECT 1 FROM cotahist_derivatives WHERE underlying = ?"
-            " LIMIT 1", (root,)).fetchone()
-        conn.close()
-        caps["has_options"] = row is not None
+        # [1.0.0.19] the probe's ONE home (company_tabs) — the same
+        # cotahist_derivatives chain read the Opções tab reads
+        # (underlying = the issuer's root). The whole tab hides when
+        # the chain is empty: every one of its subtabs (Cadeia ·
+        # Volume & Exercícios · Vol. Implícita) reads the same source,
+        # so no chain means no Cadeia either.
+        from webui.services.company_tabs import has_options as _has_options
+        caps["has_options"] = _has_options(tk)
     except Exception:
         caps["has_options"] = True
     try:
-        from webui.services.extra import ExtraService
-        from webui.adapters.registry import service as _reg_service
-        caps_res = _reg_service(ExtraService).capabilities(tk)
+        from webui.services.company_tabs import (
+            extra_sub_caps as _extra_sub_caps,
+            has_emprestimos as _has_emprestimos,
+        )
+        caps_res = _extra_sub_caps(tk)
         # [v2.2.1.1] THE FAIL-OPEN READ (deepseek #1 / openai P1 — the
         # v2.2.1.0 path failed CLOSED: a missing/locked instruments DB
         # answered capabilities() as "no data" and the Extra tab —
         # whose own empty message names the source to sync — vanished,
         # inverting the honest-visibility rule). db_ok=False (an
         # unavailable catalog) keeps the tab VISIBLE; only a real
-        # empty (any=False) hides it.
+        # empty (every one of the seven subtabs' own probes answering
+        # empty — [1.0.0.19], the lending probe no longer rides the
+        # verdict) hides it.
         if caps_res.get("db_ok"):
-            caps["has_extra"] = bool(caps_res.get("any"))
+            caps["has_extra"] = any(caps_res.get(s) for s in (
+                "stock_futures", "receipts", "rights", "warrants",
+                "block_trading", "termo", "after_hours"))
         else:
             caps["has_extra"] = True
         # [1.0.0.9] 🤝 Empréstimos — the OWN-TICKER lending probe (the
-        # same capabilities() read the Extra family ships; fail-open
-        # with db_ok=False so a missing lending.db keeps the tab's
-        # deep link honest, the pane's own empty owns the story).
-        caps["has_lending"] = bool(
-            caps_res.get("lending")) if caps_res.get("db_ok") else True
+        # same own-ticker fence the tab's own table reads; fail-open
+        # with a missing lending.db so the tab's deep link stays
+        # honest, the pane's own empty owns the story).
+        caps["has_lending"] = _has_emprestimos(tk)
     except Exception:
-        # a missing/locked DB is NOT a "no data" verdict — the tab
-        # stays (the pane's own honest empty owns the story), the
+        # a missing/locked DB is NOT a "no data" verdict — the tabs
+        # stay (the panes' own honest empties own the story), the
         # same fail-open contract the Proventos/Opções probes own.
         caps["has_extra"] = True
         caps["has_lending"] = True
@@ -442,6 +453,12 @@ def mercado_family_page(request: Request, family: str):
     Unknown family → /webui/mercado; legacy ids (dividendos, …) 302 to
     the canonical slug (the dividendos family DISPLAYS "Proventos" —
     its slug follows the label).
+
+    [1.0.0.19] ``?date=`` — the Investidores family's day picker: the
+    picked pregão rides to the template (data-mercado-date → the pane's
+    data-sec-date → the pane fetch's ?date=); every other family
+    ignores it (the param dies with the focused view — switching
+    families returns to the newest pregão).
     """
     entry = mercado_family_from_slug(family)
     if not entry:
@@ -452,7 +469,8 @@ def mercado_family_page(request: Request, family: str):
     return templates.TemplateResponse(
         request, "pages/mercado.html",
         _ctx(request, active_tab="mercado", mercado_family=entry["id"],
-             mercado_sub="overview"),
+             mercado_sub="overview",
+             mercado_date=request.query_params.get("date", "")),
     )
 
 
@@ -474,10 +492,12 @@ def mercado_sub_page(request: Request, family: str, sub: str):
         return RedirectResponse(
             url=f"/webui/mercado/{fam['slug']}/{sub_entry['slug']}",
             status_code=302)
+    # [1.0.0.19] ?date= rides here too — the family page's own note.
     return templates.TemplateResponse(
         request, "pages/mercado.html",
         _ctx(request, active_tab="mercado", mercado_family=fam["id"],
-             mercado_sub=sub_entry["id"]),
+             mercado_sub=sub_entry["id"],
+             mercado_date=request.query_params.get("date", "")),
     )
 
 

@@ -920,3 +920,282 @@ def forward_positions(ticker: str = "") -> dict:
         }
     finally:
         conn.close()
+
+
+# ── [1.0.0.19] The BDI market-size family (SharesInvesVolum +
+# DerivativesMtM + DailyAverageDerivatives2) ───────────────────────────────
+#
+# Three more BDI portal tables the user picked from the BDI opportunity
+# analysis, all live-verified 2026-12-19 (columns AND rows, paged +
+# export routes). All three are PER-DATE SNAPSHOT tables: ~5 rows/day
+# each, RptDt INJECTED by the sync (the portal answers the rows for a
+# REQUESTED date; none of the payloads carries a session-date column of
+# its own), so every read is one honest day's snapshot — max(RptDt) is
+# the one-snapshot contract, exactly as derivatives owns it.
+#
+# NOTE the number semantics: the BDI ladder STRINGIFIES JSON numbers
+# ("49257.5019928" — dot-decimal), NOT the CSV family's PT-BR comma
+# shape. The generic _to_float (parse_br_number) treats a dot as a
+# thousands separator and would read "49257.5019928" as 492575019928.0
+# — a 10,000× corruption. _bdi_float below parses DOT-FIRST (the
+# stringified-JSON shape), with the comma shape as the fallback, so
+# both stored conventions land honestly.
+
+
+def _bdi_float(value) -> float | None:
+    """Parse a BDI-stringified number to float — DOT-first.
+
+    [1.0.0.19] The paged/export rows land through the defensive
+    stringify (``108 → "108"``, ``49257.5019928 → "49257.5019928"`` —
+    US dot-decimals, the JSON payload's own shape). parse_br_number
+    (the CSV family's parser) would strip the dot as a THOUSANDS
+    separator ("13.48" → 1348.0) — here the plain float() wins first,
+    the comma shape ("1,5" → 1.5) is the fallback, and anything else
+    answers None (never a wrong number).
+    """
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        pass
+    try:
+        return float(s.replace(",", "."))
+    except ValueError:
+        return None
+
+
+def _bdi_snapshot(table_key: str, date: str = "") -> dict:
+    """The shared per-date snapshot read for the [1.0.0.19] BDI family.
+
+    Resolves the rowset's own day (``date`` honored exactly when given;
+    max(RptDt) otherwise — the one-snapshot contract), fetches the
+    whole day's rows verbatim (every discovered column — the sync
+    discovers the columns from the portal itself), and answers the
+    envelope the three public readers below all share.
+
+    The honest empty states:
+      - db missing (or the table never landed in it) → "not_synced";
+      - the day has no rows (or the db is empty) → "not_found";
+      - the table landed without RptDt (a partial sync) → "error".
+
+    The public readers own the row MAPPING (which columns are numeric);
+    this envelope carries the raw TEXT rows under ``rows_raw``.
+    """
+    entry = B3_TABLES.get(table_key) or {}
+    db_table = entry.get("table") or table_key
+    not_synced = {
+        "status": "not_synced", "table": table_key,
+        "bdi_table": entry.get("bdi_table", ""),
+        "db": entry.get("db_file", ""),
+        "error": "", "count": 0, "rows": [],
+    }
+    try:
+        conn = connect(table_key, read_only=True)
+    except FileNotFoundError as e:
+        not_synced["error"] = str(e)
+        return not_synced
+    except Exception as e:
+        return {**not_synced, "status": "error",
+                "error": f"{type(e).__name__}: {e}"}
+    try:
+        col_rows = conn.execute(
+            f"PRAGMA table_info({db_table})").fetchall()
+        all_cols = [r["name"] for r in col_rows
+                    if r["name"] != "_ingested_at"]
+        if not col_rows:
+            # the db exists but THIS table never landed in it (the
+            # chapter dbs carry more than one table — derivatives_
+            # summary.db holds both derivatives tables).
+            not_synced["error"] = (
+                f"Table {db_table} has no columns — the fonte never "
+                f"landed in {entry.get('db_file', table_key)}. Run "
+                f"sync first.")
+            return not_synced
+        if "RptDt" not in all_cols:
+            return {**not_synced, "status": "error",
+                    "error": f"Table {db_table} landed without RptDt "
+                             "(sync may be partial)"}
+
+        # the day: the caller's own when given (honored exactly), the
+        # table's newest otherwise.
+        resolved = date
+        if not resolved:
+            row = conn.execute(
+                f"SELECT MAX(RptDt) AS d FROM {db_table}").fetchone()
+            resolved = (row["d"] or "") if row else ""
+
+        dates = [r[0] for r in conn.execute(
+            f"SELECT DISTINCT RptDt FROM {db_table} "
+            f"ORDER BY RptDt").fetchall()]
+
+        if not resolved or resolved not in dates:
+            return {
+                "status": "not_found", "table": table_key,
+                "bdi_table": entry.get("bdi_table", ""),
+                "db": entry.get("db_file", ""),
+                "date": resolved or (dates[-1] if dates else ""),
+                "requested_date": date or "",
+                "error": (f"no rows for {date} in {db_table}"
+                          if date else f"{db_table} is empty"),
+                "count": 0, "columns": all_cols, "rows": [],
+                "dates": dates,
+            }
+
+        select_str = ", ".join(all_cols)
+        raw = conn.execute(
+            f"SELECT {select_str} FROM {db_table} WHERE RptDt = ? "
+            f"ORDER BY rowid", (resolved,)).fetchall()
+        return {
+            "status": "ok", "table": table_key,
+            "bdi_table": entry.get("bdi_table", ""),
+            "db": entry.get("db_file", ""),
+            "date": resolved,
+            "requested_date": date or "",
+            "count": len(raw),
+            "columns": all_cols,
+            "rows_raw": [dict(r) for r in raw],
+            "dates": dates,
+        }
+    finally:
+        conn.close()
+
+
+def investor_volume(date: str = "") -> dict:
+    """[1.0.0.19] SharesInvesVolum — the session's volume by INVESTOR
+    TYPE (BDI — investor_volume.db).
+
+    The portal's own "Tipos de investidores" table (live-verified
+    2026-12-19): 5 rows/day, one per investor type — Institucionais ·
+    Instituições Financeiras · Investidor Estrangeiro · Investidores
+    Individuais · Outros. B3's own column metadata:
+      TckrSymb  "Tipos de investidores" (the investor type — NOT a
+                ticker; the portal reuses the column name)
+      Purchase  "Compras (R$) mil"      (purchases, R$ thousands)
+      Sales     "Participação (%)"      (Purchase's share of the day's
+                TOTAL turnover, compras+vendas — B3's own metadata
+                names it 'Participação', the family's odd naming)
+      Partmil   "Vendas (R$) mil"       (sales, R$ thousands)
+      PartPer   "Participação (%)"      (Partmil's share of the total)
+
+    Args:
+        date: "YYYY-MM-DD" — honored exactly when given. Default: the
+              table's newest day (max(RptDt)).
+
+    Returns (every key, always):
+        {"status": "ok", "table": "investor_volume",
+         "bdi_table": "SharesInvesVolum", "db": "investor_volume.db",
+         "date": <resolved day>, "requested_date": "" | <date>,
+         "count": N,
+         "columns": [<discovered cols — RptDt first, then B3's own>],
+         "rows": [{"TckrSymb": str, "Purchase": float|None,
+                   "Sales": float|None, "Partmil": float|None,
+                   "PartPer": float|None}, ...],   # the day's own order
+         "dates": [<every retained day, ascending>]}
+    — and the honest empty states ("not_synced" / "not_found", the same
+    keys with rows=[] and the error explaining why).
+    """
+    base = _bdi_snapshot("investor_volume", date)
+    if base.get("status") != "ok":
+        return base
+    rows = []
+    for r in base.pop("rows_raw"):
+        rows.append({
+            "TckrSymb": str(r.get("TckrSymb") or "").strip(),
+            "Purchase": _bdi_float(r.get("Purchase")),
+            "Sales": _bdi_float(r.get("Sales")),
+            "Partmil": _bdi_float(r.get("Partmil")),
+            "PartPer": _bdi_float(r.get("PartPer")),
+        })
+    base["rows"] = rows
+    return base
+
+
+def derivatives_mtm(date: str = "") -> dict:
+    """[1.0.0.19] DerivativesMtM — the daily mark-to-market of the
+    DERIVATIVES CURVE (BDI — derivatives_summary.db).
+
+    The portal's own "Derivativos - Mark to Market" (live-verified
+    2026-12-19): 5 rows/day, one per series (the SCS futures family on
+    2026-12-18). B3's own columns:
+      TckrSymb     "Série"                  (the contract series)
+      XprtnDt      "Data do vencimento"     (answers ISO with a
+                   T00:00:00 suffix — the read normalizes to
+                   "YYYY-MM-DD", the storage stays verbatim)
+      ClnrDays     "Prazo em dias corridos" (calendar days to expiry)
+      AdjstdQtTax  "Taxa de mercado"        (the market quote, % a.a.)
+      SwpDscntFctr "Fator de desconto"      (the discount factor)
+      MktVal       "Valor de mercado"       (R$ — the mark)
+
+    Args/Returns: same envelope as investor_volume() (table/
+    bdi_table/db "derivatives_mtm"/"DerivativesMtM"/
+    "derivatives_summary.db"), with rows ordered by ClnrDays ascending
+    (the portal's own columnOrder — "ASC,4"; rows without it sort
+    last):
+        {"TckrSymb": str, "XprtnDt": "YYYY-MM-DD", "ClnrDays":
+         float|None, "AdjstdQtTax": float|None, "SwpDscntFctr":
+         float|None, "MktVal": float|None}, ...
+    """
+    base = _bdi_snapshot("derivatives_mtm", date)
+    if base.get("status") != "ok":
+        return base
+    rows = []
+    for r in base.pop("rows_raw"):
+        xprtn = str(r.get("XprtnDt") or "").strip()
+        rows.append({
+            "TckrSymb": str(r.get("TckrSymb") or "").strip(),
+            "XprtnDt": xprtn[:10] if xprtn else "",
+            "ClnrDays": _bdi_float(r.get("ClnrDays")),
+            "AdjstdQtTax": _bdi_float(r.get("AdjstdQtTax")),
+            "SwpDscntFctr": _bdi_float(r.get("SwpDscntFctr")),
+            "MktVal": _bdi_float(r.get("MktVal")),
+        })
+    rows.sort(key=lambda d: (d["ClnrDays"] is None,
+                             d["ClnrDays"] if d["ClnrDays"] is not None
+                             else 0.0))
+    base["rows"] = rows
+    return base
+
+
+def derivatives_daily_average(date: str = "") -> dict:
+    """[1.0.0.19] DailyAverageDerivatives2 — the derivatives market's
+    DAILY AVERAGES by period (BDI — derivatives_summary.db).
+
+    The portal's own "Derivativos" summary (live-verified 2026-12-19):
+    9 rows, one per PERIOD — Dia · Mês · Mês anterior · Trimestre ·
+    Trimestre anterior · Semestre · Semestre anterior · Ano · Ano
+    anterior. B3's own columns:
+      TckrSymb       "Período"           (the period — NOT a ticker;
+                    the portal reuses the column name)
+      TotalWithMinis "Total com minis"    (contracts including minis)
+      TotalNoMinis   "Total sem minis"    (contracts excluding minis)
+      ColOrder       "Ordem"              (the portal's own row order)
+
+    Args/Returns: same envelope as investor_volume() (table/bdi_table/
+    db "derivatives_daily_average"/"DailyAverageDerivatives2"/
+    "derivatives_summary.db"), with rows ordered by ColOrder (the
+    portal's own ordering; rows without it sort last):
+        {"TckrSymb": str, "TotalWithMinis": float|None,
+         "TotalNoMinis": float|None, "ColOrder": float|None}, ...
+    """
+    base = _bdi_snapshot("derivatives_daily_average", date)
+    if base.get("status") != "ok":
+        return base
+    rows = []
+    for r in base.pop("rows_raw"):
+        rows.append({
+            "TckrSymb": str(r.get("TckrSymb") or "").strip(),
+            "TotalWithMinis": _bdi_float(r.get("TotalWithMinis")),
+            "TotalNoMinis": _bdi_float(r.get("TotalNoMinis")),
+            "ColOrder": _bdi_float(r.get("ColOrder")),
+        })
+    rows.sort(key=lambda d: (d["ColOrder"] is None,
+                             d["ColOrder"] if d["ColOrder"] is not None
+                             else 0.0))
+    base["rows"] = rows
+    return base

@@ -499,3 +499,348 @@ class TestV22010TickerListingPins:
         assert "companyLinkable" in self.JS
         assert "vocabPill" in self.JS
         assert "ticker-isin-cell" in self.CSS
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [1.0.0.19] THE AFTER-MARKET READING — the BDI pick "ConsolidatedTradesRVAfter
+# — o after-market que o cotahist não separa": the 🌙 After Hours pane's
+# per-paper "depois do pregão" read (after_hours.db, the own-ticker fence,
+# the recent-session window, the honest empty naming the fonte) + the
+# OI→Contratos vocabulary twin on the tickers surfaces.
+# ════════════════════════════════════════════════════════════════════════════
+
+
+class TestThe10019AfterHoursPaperRead:
+    """The paper's own reading — ONE row per recent session, through the
+    pane's ?sub=after_hours:PETR4 deep link (the bare sub keeps the
+    market-wide table; the payload's "sub" stays the bare id so the
+    client's dispatch gate never learns the suffix)."""
+
+    @staticmethod
+    def _after_hours(b3, rows):
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "after_hours.db"))
+        c.execute("CREATE TABLE after_hours (TckrSymb TEXT, RptDt TEXT,"
+                  " LastPric TEXT, OscnPctg TEXT, MinPric TEXT,"
+                  " MaxPric TEXT, TradAvrgPric TEXT, TradQty TEXT,"
+                  " NtlFinVol TEXT)")
+        c.executemany("INSERT INTO after_hours VALUES (" +
+                      ",".join("?" * 9) + ")", rows)
+        c.commit()
+        c.close()
+
+    def test_the_paper_read_fences_the_paper_and_reads_the_sessions(self):
+        """The own-ticker fence ([v2.2.1.11]'s rule, the company read's
+        own): PETR4's reading is PETR4's — a sibling class (PETR3/
+        PETR11), a termo (PETR4T) and an option (PETR4L260) never ride
+        it; the sessions answer newest-first with the (session) dedup
+        keeping the largest-volume row, and the mixed-representation
+        RptDt collapses into ONE session (the [:10] rule)."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._after_hours(b3, [
+                ("PETR4", "2026-08-26", "38,00", "-0,44", "37,90",
+                 "38,10", "38,00", "500", "190000,00"),
+                ("PETR3", "2026-08-26", "34,00", "-0,50", "33,90",
+                 "34,10", "34,00", "100", "34000,00"),
+                ("PETR11", "2026-08-26", "35,00", "0,10", "34,90",
+                 "35,10", "35,00", "60", "21000,00"),
+                ("PETR4T", "2026-08-26", "99,00", "9,90", "99,00",
+                 "99,00", "99,00", "9", "9,00"),
+                ("PETR4L260", "2026-08-26", "98,00", "8,80", "98,00",
+                 "98,00", "98,00", "8", "8,00"),
+                # the (ticker × session) DUPLICATE — the largest
+                # financial volume wins
+                ("PETR4", "2026-08-26", "38,00", "-0,44", "37,90",
+                 "38,10", "38,00", "1", "38,00"),
+                ("PETR4", "2026-08-25", "37,00", "-1,00", "36,90",
+                 "37,10", "37,00", "50", "18500,00"),
+                # the mixed-representation session (a timestamp row for
+                # the same pregão) — ONE session, never two
+                ("PETR4", "2026-08-24T10:00:00", "36,50", "0,30",
+                 "36,40", "36,60", "36,50", "20", "7300,00"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(sub="after_hours:PETR4")
+                # the gate's contract: the payload's sub stays the BARE
+                # id (the client dispatch + the pill bar never learn
+                # the suffix); the paper rides its own key
+                assert out["sub"] == "after_hours"
+                assert out["paper"] == "PETR4"
+                assert out["counts"]["after_hours"] >= 1  # badge alive
+                rows = out["rows"]
+                assert [r["d"] for r in rows] == [
+                    "2026-08-26", "2026-08-25", "2026-08-24"]
+                # the dedup kept the largest-volume row of the 26th
+                assert rows[0]["vol"] == 190000.0
+                assert rows[0]["qty"] == 500.0
+                # the paper's own header counts (sessions, not symbols)
+                assert out["total"] == out["shown"] == 3
+                assert out["companies"] == 1
+                assert out["session_br"] == "26/08/2026"
+                # the fonte named (the sync page's own source id)
+                assert "after_hours.db" in out["src_note"]
+                assert "b3-api-after-hours" in out["src_note"]
+                assert "ConsolidatedTradesRVAfter" in out["src_note"]
+                # the bare sub still answers the market-wide table
+                # (the paper key never rides it)
+                mkt = TickersService().extra_section(sub="after_hours")
+                assert "paper" not in mkt
+                mkt_set = {r["ticker"] for r in mkt["rows"]}
+                assert {"PETR3", "PETR4", "PETR11"} <= mkt_set
+                assert "PETR4T" not in mkt_set   # the T stays fenced
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_session_window_caps_the_recent_sessions(self):
+        """The cheap-by-contract read — the indexed own-root LIKE (never
+        a table scan) + the row cap + the window: 15 pregões answer the
+        newest _AH_SESSIONS (12), never the whole history."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        import webui.services.tickers as tk
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._after_hours(b3, [
+                ("PETR4", f"2026-08-{d:02d}", "38,00", "-0,44", "37,90",
+                 "38,10", "38,00", "10", "380,00")
+                for d in range(1, 16)
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = tk.TickersService().extra_section(
+                    sub="after_hours:PETR4")
+                assert len(out["rows"]) == tk._AH_SESSIONS == 12
+                # newest first — the window is the RECENT edge
+                assert out["rows"][0]["d"] == "2026-08-15"
+                assert out["rows"][-1]["d"] == "2026-08-04"
+                # the read's own contract pins (the cheap query)
+                src = (REPO / "webui" / "services" / "tickers.py"
+                       ).read_text(encoding="utf-8")
+                assert "_AH_ROW_CAP = 120" in src
+                assert ("FROM after_hours WHERE TckrSymb LIKE ?"
+                        ) in src
+                assert '" ORDER BY RptDt DESC LIMIT ?",' in src
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_honest_empty_states(self):
+        """A paper without after-market prints answers the honest EMPTY
+        (never a raise, never a fabricated zero): no rows, a malformed
+        drift (PETRAT · a termo · an option symbol) the same, and a
+        missing DB answers db_missing (the pane's own state)."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "b3").mkdir(parents=True)
+            self._after_hours(Path(td) / "b3", [
+                ("PETR4", "2026-08-26", "38,00", "-0,44", "37,90",
+                 "38,10", "38,00", "500", "190000,00"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                svc = TickersService()
+                # a paper that simply did not trade after hours
+                empty = svc.extra_section(sub="after_hours:VALE5")
+                assert empty["rows"] == []
+                assert empty["paper"] == "VALE5"
+                assert empty["total"] == 0 and empty["companies"] == 0
+                # the malformed drifts — ROOT+digits or nothing
+                for bad in ("PETRAT", "PETR4T", "PETR4L260"):
+                    drift = svc.extra_section(
+                        sub="after_hours:" + bad.lower())
+                    assert drift["rows"] == [], bad
+                    assert drift["paper"] == bad
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "b3").mkdir(parents=True)   # NO after_hours.db
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(sub="after_hours:PETR4")
+                assert out["rows"] == []
+                assert out.get("db_missing") is True
+                assert out["sub"] == "after_hours"
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_client_door_and_the_paper_render(self):
+        """The pane's own door + render — the input names the papel, the
+        submit rides the ?sub=after_hours:PAPER deep link (pushState +
+        the pane's loader, the 🌙 pill staying lit), the table carries
+        the market family's own columns minus Ticker/Empresa, and both
+        empty voices name the fonte."""
+        js30 = (REPO / "webui" / "static" / "js" / "modules"
+                / "30-ticker-tools.js").read_text(encoding="utf-8")
+        tpl = (REPO / "webui" / "templates" / "pages" / "ticker.html"
+               ).read_text(encoding="utf-8")
+        # the door
+        assert 'id="tk-ah-paper-form"' in js30
+        assert 'id="tk-ah-paper"' in js30
+        assert "Depois do pregão — o papel:" in js30
+        assert "'/webui/ticker/extra?sub=after_hours:' +" in js30
+        assert "loadTickerExtra('after_hours:' + tk);" in js30
+        assert ("b.classList.toggle('active',\n"
+                "            b.getAttribute('data-extra-sub') === "
+                "'after_hours');") in js30
+        # the render — the paper header + the sessions table
+        assert ("'Pregão', 'Último', 'Osc.', 'Mín', 'Máx',\n"
+                "                     'Preço médio', 'Qtd', "
+                "'Vol. (R$)'") in js30
+        assert ("(data.sub === 'termo' || data.sub === 'after_hours' ||"
+                ) in js30          # the dispatch gate, unchanged
+        # the empty voices (the pane's own, naming the fonte)
+        assert "Nenhum negócio depois do pregão " in js30
+        assert "Sem after-market para o papel" in js30
+        assert "b3-api-after-hours" in js30
+        # the template keeps the 🌙 pill lit on the paper deep link
+        assert ("(ticker_extra_sub or '').startswith('after_hours')"
+                ) in tpl
+
+
+class TestThe10019VocabularyTwin:
+    """[1.0.0.19] The tickers surfaces read like this round's company
+    twins — "Contratos (qtd)" (was "OI (contratos)") on the termo
+    header, the options pane's OI acronym retired, and the market
+    termo chart's label swept with them."""
+
+    def test_the_termo_header_reads_contratos(self):
+        js30 = (REPO / "webui" / "static" / "js" / "modules"
+                / "30-ticker-tools.js").read_text(encoding="utf-8")
+        assert ("'Pregão', 'Contratos (qtd)', 'Qtd (ações)', "
+                "'Valor (R$)',") in js30
+        assert "OI (contratos)" not in js30
+
+    def test_the_options_pane_drops_the_oi_acronym(self):
+        js30 = (REPO / "webui" / "static" / "js" / "modules"
+                / "30-ticker-tools.js").read_text(encoding="utf-8")
+        assert ("'Séries', 'Contratos calls',\n"
+                "         'Contratos puts', 'Contratos total'") in js30
+        for gone in ("OI calls", "OI puts", "OI total"):
+            assert gone not in js30, gone
+
+    def test_the_market_termo_chart_reads_like_the_tables(self):
+        src = (REPO / "webui" / "services" / "tickers.py"
+               ).read_text(encoding="utf-8")
+        assert '{"label": "Contratos (Σ qtd)",' in src
+        assert "Contratos (Σ OI)" not in src
+        # the note's own tuple swept with the label
+        assert "(o maior (contratos, qtd, valor) de cada" in src
+
+
+class TestThe10019AfterHoursBdiShape:
+    """[1.0.0.19] THE SCHEMA SNIFF — after_hours.db wears TWO shapes:
+    the legacy 15-column route (LastPric · OscnPctg · MinPric ·
+    MaxPric · TradQty) and, since the 1.0.0.9 BDI rescue, the
+    8-column ConsolidatedTradesRVAfter (TradAvrgPric · FinInstrmQty ·
+    NtlFinVol — no last/min/max/osc at all). The readers SELECTed the
+    legacy names unconditionally, so every BDI-rescued db answered
+    the honest-EMPTY over data that WAS there. The sniff reads the
+    shape and the row maps accordingly (the BDI half answers None for
+    the columns its table never carried — the render owns the honest
+    "—")."""
+
+    @staticmethod
+    def _after_hours_bdi(b3, rows):
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "after_hours.db"))
+        c.execute("CREATE TABLE after_hours (RptDt TEXT, TckrSymb TEXT,"
+                  " ISIN TEXT, SgmtNm TEXT, Mkt TEXT, TradAvrgPric TEXT,"
+                  " FinInstrmQty TEXT, NtlFinVol TEXT, _ingested_at TEXT)")
+        c.executemany("INSERT INTO after_hours VALUES (" +
+                      ",".join("?" * 9) + ")", rows)
+        c.commit()
+        c.close()
+
+    def test_the_paper_read_answers_on_a_bdi_rescued_db(self):
+        """A BDI-rescued after_hours.db (the shape the rescue writes
+        TODAY) answers the per-paper reading: the average price and
+        the volume ride; the último/mín/máx answer None (the table
+        never carried them — never a fabricated zero, never a
+        thrown-away read)."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._after_hours_bdi(b3, [
+                ("2026-12-18T00:00:00", "PETR4", "BRPETRACNPR6", "CASH",
+                 "EQUITY-CASH", "40.730546697038726", "43900",
+                 "1788071", "2026-12-19T00:15:43"),
+                ("2026-12-17T00:00:00", "PETR4", "BRPETRACNPR6", "CASH",
+                 "EQUITY-CASH", "41.10", "41000", "1687100",
+                 "2026-12-19T00:15:43"),
+                # a sibling class never rides the paper's reading
+                ("2026-12-18T00:00:00", "PETR3", "BRPETRACNPR3", "CASH",
+                 "EQUITY-CASH", "39.20", "30000", "1176000",
+                 "2026-12-19T00:15:43"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(
+                    sub="after_hours:PETR4")
+            finally:
+                del os.environ["WEBUI_DATA_ROOT"]
+            assert out["paper"] == "PETR4"
+            rows = out["rows"]
+            assert len(rows) == 2
+            # newest first, the real BDI columns mapped
+            assert rows[0]["d"] == "2026-12-18"
+            assert rows[0]["last"] is None and rows[0]["min"] is None
+            assert rows[0]["avg"] == 40.730546697038726
+            assert rows[0]["qty"] == 43900.0
+            assert rows[0]["vol"] == 1788071.0
+            assert rows[0]["last_br"] == "—"
+            # the sibling class never rides
+            assert all(r["d"] != "PETR3" for r in rows)
+
+    def test_the_company_after_hours_read_answers_on_a_bdi_db(self):
+        """The COMPANY subtab's own read rides the same sniff (the
+        unconditional legacy SELECT threw "no such column: LastPric"
+        on every BDI-rescued db — the subtab read empty over data
+        that was there)."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._after_hours_bdi(b3, [
+                ("2026-12-18T00:00:00", "PETR4", "BRPETRACNPR6", "CASH",
+                 "EQUITY-CASH", "40.73", "43900", "1788071",
+                 "2026-12-19T00:15:43"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                res = ExtraService().after_hours("PETR4")
+            finally:
+                del os.environ["WEBUI_DATA_ROOT"]
+            assert res["status"] == "ok"
+            # the read answers the session (NOT the empty state)
+            kpi_txt = " ".join(k.get("title", "") for k in res["kpis"])
+            assert "Nenhum negócio" not in kpi_txt
+            tbl = [s for s in res["sections"]
+                   if (s.get("title") or "").startswith("Negócios")]
+            assert tbl, res["sections"]
+            # the row carries the médio + volume; the último answers —
+            row = tbl[0]["rows"][0]
+            flat = " ".join(str(c) for c in row)
+            assert "40,73" in flat and "43.900" in flat

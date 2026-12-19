@@ -90,13 +90,29 @@ def _theme_options() -> list[dict[str, str]]:
     registry (webui/themes/*.json), so a dropped-in theme joins the
     settings list with no schema edit. Falls back to the dark/light
     pair when the registry can't be read (kept honest).
+
+    [1.0.0.19] THE PAIR ON TOP (the user's ask: "put Claro and Escuro
+    on top of selection box and like -------- to separate them for
+    the others"): the base pair a fresh reader knows by name opens
+    the list — Claro, Escuro — then a DISABLED separator line
+    (--------), then the rest of the registry alphabetically. The
+    separator is an options entry the shared select renderer honors
+    (`disabled: True` — unselectable by construction, never a value).
     """
     try:
         from webui.theme import available_themes
-        out = [{"value": th["id"], "label": th.get("name") or th["id"]}
-               for th in available_themes()]
-        if out:
-            return out
+        all_themes = [{"value": th["id"],
+                       "label": th.get("name") or th["id"]}
+                      for th in available_themes()]
+        if all_themes:
+            pair = [o for o in all_themes
+                    if o["value"] in ("light", "dark")]
+            # keep the pair's own order: Claro first, Escuro second
+            pair.sort(key=lambda o: 0 if o["value"] == "light" else 1)
+            rest = [o for o in all_themes
+                    if o["value"] not in ("light", "dark")]
+            return pair + [{"value": "", "label": "--------",
+                            "disabled": True}] + rest
     except Exception:
         pass
     return [{"value": "dark", "label": "Escuro"},

@@ -1929,9 +1929,18 @@ function initCarteiraPage() {
         covTip = 'Proventos recebidos: ' + (r.recv_total_br || '—') +
           ' · Custo: já pago — os dividendos cobriram a posição INTEIRA.';
       } else if (r.payback_years_br) {
+        // [1.0.0.19] THE PACE'S OWN NUMBER — the parenthetical read
+        // received_12m_br (the YOC column's GROSS, all-lots 12m map),
+        // so the anos estimate divided by a pace from another family
+        // (the walk's surviving-lot net pace, JCP líquido, can read
+        // ~10× smaller). The rows carry recv_net_12m_br now — the
+        // SAME walk's net leg payback_years actually divides by
+        // (portfolio.py's own [1.0.0.19]); the graceful fallback keeps
+        // the old gross figure on a row that doesn't carry the field
+        // yet (never undefined).
         covTip = 'Proventos recebidos: ' + (r.recv_total_br || '—') +
           ' · No ritmo dos últimos 12 meses (' +
-          (r.received_12m_br || 'sem recebimentos') + '), faltam ~' +
+          (r.recv_net_12m_br || r.received_12m_br || 'sem recebimentos') + '), faltam ~' +
           r.payback_years_br + ' até o dividendo pagar a posição inteira.';
       } else {
         covTip = 'Proventos recebidos: ' + (r.recv_total_br || '—') +
@@ -6563,6 +6572,40 @@ function loadAlloc() {
     }
   }
 
+  // [1.0.0.19] THE FORM'S OWN PRICE-PROVENANCE BADGES — the carteira's
+  // half of the roadmap's "date-aware prices" (the widget's results
+  // table landed the labels in 40-sim-widgets.js; this side's inputs
+  // read the same vocabulary): each operação's Preço wears a muted
+  // suffix — informado (the price the user typed) · ao vivo · último
+  // fechamento — so an empty "atual" input never presents a stale EOD
+  // close as a current quote without saying so. The source READS the
+  // SAME _simCadence.prov cache the cadence's own provFor fills (this
+  // side only READS — the tick and the widget's paint resolve it); an
+  // unanswered source paints NOTHING (never a guessed label), and the
+  // badges refresh per tick (the cadence subscription below), per
+  // edit (the row handlers re-run paintSimProv), and per render.
+  function simProvTxt(r) {
+    if (String(r.price || '').replace(/\D/g, '')) return 'informado';
+    var p = _simCadence.prov[r.ticker];
+    if (p && p.src === 'live') return 'ao vivo';
+    if (p && p.src === 'eod') return 'último fechamento';
+    return '';
+  }
+  // the in-place repaint — the spans exist for every row (hidden
+  // until a source answers), so a badge can APPEAR when the cache
+  // warms without re-rendering the form (a re-render would clobber
+  // the user's focus mid-typing).
+  function paintSimProv() {
+    var box = $('cart-sim-form');
+    if (!box || !st.simRows) return;
+    box.querySelectorAll('[data-sprov]').forEach(function(sp) {
+      var r = st.simRows[parseInt(sp.getAttribute('data-sprov'), 10)];
+      var txt = r ? simProvTxt(r) : '';
+      sp.textContent = txt;
+      sp.style.display = txt ? '' : 'none';
+    });
+  }
+
   function renderSimForm() {
     var box = $('cart-sim-form');
     if (!box) return;
@@ -6589,6 +6632,9 @@ function loadAlloc() {
       ? 'esta conta' : (st.level.kind === 'user' ? 'as contas deste usuário' : 'todas as contas');
     box.innerHTML = (st.simRows.length
         ? st.simRows.map(function(r, i) {
+      // [1.0.0.19] the row's own provenance read (the badge span below
+      // carries it; hidden until a source answers).
+      var pv = simProvTxt(r);
       return '<div class="cart-sim-row">' +
         '<select class="cart-select" data-si="' + i + '" data-sf="ticker" aria-label="Ativo">' +
           '<option value="">— ativo —</option>' +
@@ -6613,6 +6659,13 @@ function loadAlloc() {
         // quote at run time (the hint below says so).
         '<input type="text" inputmode="decimal" placeholder="atual" data-si="' + i +
           '" data-sf="price" value="' + esc(r.price) + '" aria-label="Preço (vazio = cotação atual)">' +
+        // [1.0.0.19] THE PROVENANCE SUFFIX next to the price input — the
+        // same muted vocabulary the widget's Preço cell wears (informado
+        // · ao vivo · último fechamento). The span ALWAYS renders (hidden
+        // while no source answers) so paintSimProv can fill it in place
+        // when the cache warms — a re-render would clobber the typing.
+        '<span class="muted" data-sprov="' + i + '"' +
+          (pv ? '' : ' style="display:none;"') + '>' + esc(pv) + '</span>' +
         // [v2.2.0.12] 🚫 deletes ONE operation (the user's ask) — the
         // old ✖ could not delete the LAST row (the modal needed one);
         // the panel can empty the whole list (the run button owns the
@@ -6645,12 +6698,19 @@ function loadAlloc() {
         var f = el.getAttribute('data-sf');
         st.simRows[i][f] = el.value;
         _cartSimSave();
+        // [1.0.0.19] the badge flips WITH the typing — a typed price
+        // reads informado immediately, a cleared one re-reads the cache
+        // (never a stale source label beside the value it no longer
+        // describes); a ticker/type switch re-reads the other row's own
+        // source too.
+        paintSimProv();
       });
       el.addEventListener('change', function() {
         var i = parseInt(el.getAttribute('data-si'), 10);
         var f = el.getAttribute('data-sf');
         st.simRows[i][f] = el.value;
         _cartSimSave();
+        paintSimProv();
       });
     });
     box.querySelectorAll('[data-sdel]').forEach(function(b) {
@@ -6903,6 +6963,11 @@ function loadAlloc() {
           window._sidePanel.sec === 'sim')) return;
     if (!_simScopeStr || String(scopeKey) !== String(_simScopeStr)) return;
     renderSimResults(j);
+    // [1.0.0.19] the form's own badges ride the same tick — the tick
+    // resolved the auto prices' sources (provFor), so the inputs'
+    // suffixes re-read the fresh cache without re-rendering the form
+    // (the typing focus survives the cadence).
+    paintSimProv();
   });
 
   function renderSimResults(j) {
@@ -6956,6 +7021,25 @@ function loadAlloc() {
           : '') +
         '</div>';
     }
+    // [1.0.0.19] THE COVERING BUY READS AS THE CLOSE IT IS — the
+    // panel's own twin of the widget's legs read (the roadmap's
+    // "short-covering breakdown"; the widget's table and this one
+    // render the same payload, so the presentation mirrors too): a
+    // BUY over a SHORT splits into the buy-to-close piece (fechou X
+    // de Y — the realized column's own piece: the engine computes
+    // delta_realized exactly on the covered lot) and the buy-to-open
+    // excess (abriu W). The legs derive from the payload's own
+    // before-pair — qty_before < 0 is the short standing when the
+    // buy landed, qty_br is the buy's own size — no engine change.
+    var legBr = function(n) {
+      var v = Math.round(n * 100) / 100;
+      var s = (Math.abs(v - Math.round(v)) < 0.005)
+        ? String(Math.round(v))
+        : v.toFixed(2).replace('.', ',');
+      var parts = s.split(',');
+      parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      return parts.join(',');
+    };
     html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
       // [v2.2.1.1] THE COMPACT Op. READ (the user's ask: "to save a
       // bit more space and make it fit on right side bar, just place
@@ -6970,11 +7054,27 @@ function loadAlloc() {
       '<th class="th-num">Lucro realizado</th>' +
       '<th class="th-num">Qtd após</th></tr></thead><tbody>' +
       (j.trades || []).map(function(t) {
+        var qb = parseFloat(t.qty_before);
+        var legs = '';
+        if (t.type !== 'sell' && isFinite(qb) && qb < -0.001) {
+          var q = parseBr(t.qty_br);
+          if (q !== null && q > 0) {
+            var cov = Math.min(q, -qb);
+            var opn = q - cov;
+            if (cov > 0) {
+              legs = 'fechou ' + legBr(cov) + ' de ' + esc(t.qty_br) +
+                (opn > 0 ? ' · abriu ' + legBr(opn) : '');
+            }
+          }
+        }
         return '<tr><td class="cart-tk">' + esc(t.ticker) + '</td>' +
           '<td><span class="cart-op-ico" title="' +
-            (t.type === 'sell' ? 'Venda' : 'Compra') + '">' +
+            (t.type === 'sell' ? 'Venda' : (legs
+              ? 'Compra que fecha a position vendida' : 'Compra')) + '">' +
             (t.type === 'sell' ? '❌' : '✅') + '</span></td>' +
-          '<td class="val-val">' + esc(t.qty_br) + '</td>' +
+          '<td class="val-val">' + esc(t.qty_br) +
+            (legs ? '<br><span class="muted">' + legs + '</span>' : '') +
+            '</td>' +
           // [v2.2.1.1] THE PRICE COLOR SCHEME on Preço (the user's
           // ask) — the same {pill, text, range} palette the Ações
           // Última rides (contract.price_pill precomputed server-
