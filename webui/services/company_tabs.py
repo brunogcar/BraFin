@@ -201,8 +201,16 @@ def _positions_vote(root: str) -> bool | None:
         ownership fence: PETRAB1 (Asst 'PETRAB') never rides PETR4's
         vote when the root's own rows are there to answer; an Asst the
         probe can't answer (class-carrying, empty, absent) leaves the
-        LIKE discovery alone — over-show is the fail-open direction, a
-        hide never is.
+        LIKE discovery to the series-shape fence below — over-show is
+        the fail-open direction, a hide never is.
+      · ``TckrSymb GLOB root || '[A-Z][0-9]*'`` — [1.0.0.22] the
+        series SHAPE (openai's P2 on the 1.0.0.21 commit): a real B3
+        series is the root + a series letter (A–L calls · M–X puts) +
+        the strike digits (PETRG36 · PETRA215); a root-prefix NEIGHBOUR
+        such as PETRAB1 (the letter is there, the strike is not
+        numeric) is refused when the Asst probe cannot vouch for the
+        root — the 1.0.0.21 vote over-showed the tab on that neighbour
+        alone.
 
     ONE connection for the probe AND the vote (the pane's own shape).
     Answers True (rows), False (a real empty — the chain's real-empty
@@ -221,8 +229,24 @@ def _positions_vote(root: str) -> bool | None:
     try:
         avail = {r[1] for r in conn.execute(
             "PRAGMA table_info(derivatives)").fetchall()}
-        where = ["TckrSymb LIKE ?", "length(TckrSymb) > length(?)", seg]
-        params: list = [like, root]
+        # [1.0.0.22] THE SERIES-SHAPE FENCE (openai's P2 on the 1.0.0.21
+        # commit — the root-prefix neighbour): the LIKE discovery finds
+        # CANDIDATES; the shape says whether a candidate is an option
+        # SERIES of this root at all. A real B3 equity series is the
+        # root + a series letter (A–L calls · M–X puts) + the strike
+        # digits (PETRG36 · PETRA215 · PETRD271) — so the GLOB
+        # root||'[A-Z][0-9]*' admits every real series and refuses a
+        # root-prefix NEIGHBOUR such as PETRAB1 (root PETR + AB1: the
+        # letter is there, the strike is not numeric). The Asst probe
+        # below stays the ownership fence when it can answer; this
+        # shape leg answers when it cannot (no Asst column · a
+        # class-carrying Asst · a book with no row for Asst = root),
+        # where the 1.0.0.21 vote over-showed the tab on a neighbour
+        # alone. Never a hide: a real series always passes the shape.
+        shape = root + "[A-Z][0-9]*"
+        where = ["TckrSymb LIKE ?", "length(TckrSymb) > length(?)",
+                 "TckrSymb GLOB ?", seg]
+        params: list = [like, root, shape]
         if "Asst" in avail:
             # the probe — never empty the book on an Asst that does not
             # carry the root (query_engine's own rule, [v2.1.14])

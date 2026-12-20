@@ -137,11 +137,12 @@ The full contracts: [docs/webui/API.md](docs/webui/API.md) ·
   [DETAILS — the data root](docs/DETAILS.md#the-data-root-database).
 - **`.env`** — optional, machine-local, no secrets; every knob in
   [DETAILS — configuration](docs/DETAILS.md#configuration-env).
-- **Tests + lint** — `python -m pytest -q` (1557 passed / 6 skipped
-  on a fresh clone, at 1.0.0.21 — the 6 §16 pins run when the synced
+- **Tests + lint** — `python -m pytest -q` (1561 passed / 6 skipped
+  on a fresh clone, at 1.0.0.22 — the 6 §16 pins run when the synced
   DBs exist; the 1.0.0.20 tree answered 1528, its docs said 1523 —
   reconciled by the 1.0.0.21 reviews) and `ruff check .` (the CI
-  twin). [1.0.0.21] the CI-gates pins (`tests/test_lint_gates.py`)
+  twin — [1.0.0.22] pyyaml joined requirements.txt: the lint-gates pin
+  imports it and the CI pytest job died without it). [1.0.0.21] the CI-gates pins (`tests/test_lint_gates.py`)
   and the repo-shape pins (`tests/test_repo_hygiene.py`) JOIN the
   pytest collection — the pins that guard the workflow now run
   inside the workflow, and a nested project copy (the 1.0.0.20

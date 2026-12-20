@@ -607,7 +607,13 @@ _BDI_BACKFILL_CAL_CAP = 60   # calendar days walked back at most
 # walk now carries ONE shared monotonic budget and a cross-date
 # breaker: three consecutive unanswered attempts stop it (a holiday
 # answers once and skips — never trips; the next sync resumes free
-# through the have-gate). _fetch_catalog_dated cannot tell an
+# through the have-gate). [1.0.0.22] THE BUDGET IS SOFT (openai ·
+# deepseek · claude 2): it is checked BEFORE every attempt, so no new
+# fetch starts past the deadline — but the attempt already in flight
+# owns its own ladder timeouts (up to ~420s), so the walk can
+# overshoot the budget by at most ONE attempt. Hard-capping it would
+# mean threading a deadline through the ladder's HTTP stack; the
+# one-attempt overshoot is the documented trade-off. _fetch_catalog_dated cannot tell an
 # answered-empty date from a transport failure (the _BDI_ANSWERED_EMPTY
 # sentinel is internal to the ladder and escapes as None), so the
 # streak counts both — three silent BUSINESS days in a row is an
@@ -658,7 +664,13 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
     cutoff = deadline.strftime("%Y-%m-%d")
 
     def _recent() -> int:
-        return sum(1 for x in have if x >= cutoff)
+        # [1.0.0.22] BOUNDED ON BOTH SIDES (openai's P2 on the 1.0.0.21
+        # commit): the 1.0.0.21 count was lower-bounded only — a
+        # future-dated record (a wrong clock, a stray row) would count
+        # toward the target and suppress the historical walk. The
+        # window is cutoff <= x <= the landed actual date.
+        top = str(actual)[:10]
+        return sum(1 for x in have if cutoff <= x <= top)
 
     recent = _recent()
     if recent >= target:
@@ -701,20 +713,41 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
                               f"parando (retoma na próxima sync)")
                     break
                 continue        # holiday / not published — next date
-            misses = 0
             a2, columns, rows = got
-            native_rptdt = any((c or "").upper() == "RPTDT" for c in columns)
-            if native_rptdt and rows:
-                # [1.0.0.21] THE ANSWERED-DATE GUARD: a native-RptDt
-                # answer only lands the rows of the date asked.
-                keep = [r for r in rows
-                        if str(r[0] if not isinstance(r, dict) else
-                               r.get("RptDt", ""))[:10] == str(a2)[:10]]
+            # [1.0.0.22] THE ANSWERED-DATE GUARD BY COLUMN INDEX (claude
+            # 2's P2 on the 1.0.0.21 commit — reproduced: with RptDt in
+            # the SECOND column the r[0] guard dropped every row, nothing
+            # landed, and nothing counted the silent no-land): the
+            # native RptDt column is found by NAME, never assumed first.
+            _rptdt_idx = next(
+                (k for k, c in enumerate(columns)
+                 if (c or "").upper() == "RPTDT"), None)
+            if _rptdt_idx is not None and rows:
+                def _row_date(r) -> str:
+                    if isinstance(r, dict):
+                        return str(r.get("RptDt", ""))[:10]
+                    return str(r[_rptdt_idx] if _rptdt_idx < len(r) else "")[:10]
+                keep = [r for r in rows if _row_date(r) == str(a2)[:10]]
                 if len(keep) != len(rows):
                     _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} — "
                               f"{len(rows) - len(keep)} linhas com RptDt de "
                               f"outra data descartadas")
                     rows = keep
+                if not rows:
+                    # an answer whose every row is for ANOTHER date is
+                    # not a landing — it counts as a silent attempt (the
+                    # breaker sees it; the date retries next sync)
+                    misses += 1
+                    if misses >= _BDI_BACKFILL_MAX_MISS:
+                        _progress(f"[b3_sync] BDI backfill {bdi_name}: portal "
+                                  f"sem resposta em {misses} pregões seguidos — "
+                                  f"parando (retoma na próxima sync)")
+                        break
+                    continue
+            # a landable answer resets the streak (the 1.0.0.21 reset
+            # ran on ANY non-None answer — before this guard — so a
+            # foreign-date answer could never trip the breaker)
+            misses = 0
             columns, rows = _bdi_inject_rptdt(table, columns, rows, a2)
             if not rows:
                 continue

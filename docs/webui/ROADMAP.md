@@ -30,6 +30,44 @@
 > The prune now runs verified: an item only leaves or stays on code
 > evidence.
 >
+> **[1.0.0.22] THE ALIGNMENT + HARDENING PRUNE** (the user's list +
+> the FIVE 1.0.0.21 reviews — openai · deepseek · claude 1 · claude 2 ·
+> z.ai — every finding answered on code): (1) **the 🤝 Empréstimos
+> alignment** — both chart descriptions are ONE line (the full rule
+> text rides the title's tooltip: chart_desc + the ⓘ marker); the two
+> chart cards share one height and the tables under them start at the
+> same y (DOM-verified: both table tops at 954px); (2) **the two
+> machine-dependent pins** (the user's own red run on a synced tree) —
+> the red-flags FCO fallback and the valuation door's offline probe now
+> BUILD the empty shape they describe (the single-fetch annual pass +
+> the 12 engines answer None/empty on any machine) instead of assuming
+> it; the two nested-copy pins the user saw red were the stale BraFin/
+> folder on their tree, which their own 1.0.0.21 commit then deleted
+> (51,879 deletions); (3) **the CI failure** (openai's P1 — the run the
+> user linked): pyyaml joins requirements.txt (the lint-gates pin
+> imports it; the CI pytest job died with ModuleNotFoundError);
+> (4) **the strike parser's three corrections** — dot-only is a DECIMAL
+> whatever the fraction length (checked against the live instruments.db:
+> 6,768 distinct strikes, no 3-decimal dot shape, max 2 decimals),
+> negatives/nan/inf/booleans answer None, a leading R$ is stripped;
+> (5) **the same parser owns the forward price** (claude 1's finding —
+> the three FwdPric reads still rode the PT-BR parser while the
+> derivatives.db ships BOTH shapes: 6,156 BDI dot-decimal rows and 363
+> legacy-CSV comma rows): every BDI-sourced forward price on the 🧮
+> Termo pane read 100× (133658.74 → 13365874) — fixed at all three sites
+> and pinned; (6) **the positions vote's series-shape fence** (openai's
+> P2): GLOB root||'[A-Z][0-9]*' — a root-prefix neighbour (PETRAB1) no
+> longer over-shows the tab when the Asst probe cannot vouch for the
+> root; (7) **the backfill's two hardenings** (openai · claude 2): the
+> recent-window gate is bounded on both sides and the answered-date
+> guard finds the native RptDt column by NAME (a RptDt-second answer
+> lands; an all-foreign-date answer counts toward the breaker); the
+> soft budget is documented and the "sec_b" probe became a sentinel.
+> The engine-wide numeric sweep that produced (5) found the remaining
+> BDI reads clean (the integer columns are integer-shaped; _bdi_float
+> and _br_float are already format-aware). No OPEN item left on this
+> code — the round was the user's fresh list + the reviews.
+>
 > **[1.0.0.21] THE LAYOUT + STRIKE PRUNE** (the user's own list +
 > the FIVE 1.0.0.20 reviews — claude 1 · claude 2 · openai · deepseek
 > · z.ai — every finding answered on code): (1) **the 90× strike** —

@@ -3864,6 +3864,10 @@ class ExtraService:
             if lb_by_date.get(d, {}).get("rates") else None
             for d in dates
         ]
+        # [1.0.0.22] the twin's sentinel (z.ai's P3 on the 1.0.0.21
+        # commit — `"sec_b" in dir()` worked but probed the namespace);
+        # the assembly below asks `sec_b is not None`
+        sec_b = None
         if len(dates) > 1:
             note_taxa = ("Taxa % = taxa doador (méd.) — a média simples "
                          "das DnrAvrgRate do dia (BTBLoanBalance — "
@@ -3937,24 +3941,30 @@ class ExtraService:
                     # ships none either (the renderer builds the y/y1
                     # pair itself): one family, one look.
                 },
+                # [1.0.0.22] ONE LINE (the user's read: "hights are a
+                # little bit off making charts and tables not align,
+                # because of the text on the charts, multiple lines,
+                # make both just 1 line, with simple description") — the
+                # long rule text moved into the chart's own tooltip
+                # (chart_desc below): the two chart cards now share one
+                # height (375px canvas + one description line), so the
+                # tables under them start at the same y.
                 description=(
-                    "As AÇÕES emprestadas em aberto (barras cinzas, "
-                    "eixo esquerdo — o StockBalance da linha Total do "
-                    "BDI) com o PREÇO MÉDIO da posição (PM, vermelho) e "
-                    "a cotação (azul), ambas no eixo R$ à direita — o "
-                    "mesmo par de eixos e cores do gráfico Ações × "
-                    "Cotação × PM da aba Termo; a TAXA doador (méd.) "
-                    "(verde, tracejada) divide o MESMO eixo R$ "
-                    "(% a.a. é escala pequena — a leitura honesta dela "
-                    "está no KPI Taxa doador (méd.) e na tabela "
-                    "Empréstimos registrados abaixo). "
-                    "O PM de cada pregão segue a regra de completude "
-                    "(a média ponderada de Neg. Eletrônica D+0 · D+1 · "
-                    "Registro pelo qtd quando o pregão traz os três "
-                    "componentes com preço; a razão saldo ÷ qtd da linha "
-                    "TOTAL do BDI quando não — a mesma regra da tabela "
-                    "abaixo, pregão a pregão). " + note_taxa
+                    "Ações emprestadas (barras, eixo esq.) × PM e cotação "
+                    "em R$ (eixo dir.)."
                 ),
+            )
+            sec["chart_desc"] = (
+                "Barras cinzas: o StockBalance da linha Total do BDI "
+                "(eixo esquerdo). Linha vermelha: o preço médio da "
+                "posição; linha azul: a cotação (eixo R$ à direita). "
+                "Linha verde tracejada: a taxa doador (méd.) — escala "
+                "honesta no KPI e na tabela de registrados. " + note_taxa
+                + " O PM de cada pregão segue a regra de completude "
+                "(média ponderada de Neg. Eletrônica D+0 · D+1 · "
+                "Registro pelo qtd quando o pregão traz os três "
+                "componentes com preço; a razão saldo ÷ qtd da linha "
+                "TOTAL do BDI quando não."
             )
             sec["chart_height"] = 375
             # [1.0.0.21] the chart + the positions table share ONE column
@@ -4027,21 +4037,25 @@ class ExtraService:
                              "fill": False, "yAxisID": "y1", "order": 0},
                         ]},
                     },
+                    # [1.0.0.22] ONE LINE (the same ask — see the
+                    # twin above); the full rule text rides chart_desc
                     description=(
-                        "Os contratos de empréstimo registrados no pregão "
-                        "(barras amarelas, eixo esq. — a soma dos três "
-                        "mercados: Registro + Neg. Eletrônica D+0 + D+1, "
-                        "o mesmo número da coluna Contratos da tabela "
-                        "abaixo) contra a RAZÃO — ações ÷ contratos "
-                        "(linha verde, eixo dir. — o saldo de ações "
-                        "emprestadas em aberto do pregão (as barras "
-                        "cinzas do gráfico ao lado) ÷ os contratos "
-                        "registrados no dia) — o gêmeo de empréstimo do "
-                        "gráfico Contratos × Ratio da aba Termo: quantas "
-                        "ações cada contrato do pregão carrega, em "
-                        "média. A taxa doador segue nos KPIs e na "
-                        "tabela abaixo (o KPI Taxa doador (méd.))."
+                        "Contratos registrados no pregão (barras, eixo "
+                        "esq.) × razão ações ÷ contratos (linha, eixo dir.)."
                     ),
+                )
+                sec_b["chart_desc"] = (
+                    "Barras amarelas: a soma dos três mercados "
+                    "(Registro + Neg. Eletrônica D+0 + D+1) — o mesmo "
+                    "número da coluna Contratos da tabela abaixo. "
+                    "Linha verde: a RAZÃO — o saldo de ações "
+                    "emprestadas em aberto do pregão (as barras "
+                    "cinzas do gráfico ao lado) ÷ os contratos "
+                    "registrados no dia — o gêmeo de empréstimo do "
+                    "gráfico Contratos × Ratio da aba Termo: quantas "
+                    "ações cada contrato do pregão carrega, em "
+                    "média. A taxa doador segue nos KPIs e na "
+                    "tabela abaixo (o KPI Taxa doador (méd.))."
                 )
                 sec_b["chart_height"] = 375
                 # [1.0.0.21] the twin + the registrations table share
@@ -4119,7 +4133,7 @@ class ExtraService:
         #    registration table joins even when the twin chart has no
         #    contracts to draw (an honest table never depends on a chart)
         if len(dates) > 1 and sec.get("chart_data"):
-            if lb_rows and "sec_b" in dir():
+            if lb_rows and sec_b is not None:
                 sections.extend([sec, tbl_pos, sec_b, tbl_lb])
             else:
                 sections.extend([sec, tbl_pos])

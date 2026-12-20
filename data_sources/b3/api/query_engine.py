@@ -146,7 +146,10 @@ def search_company(name: str = "", limit: int = 20) -> dict:
 #
 # The instruments.db table (52 cols) is joined on TckrSymb to enrich each
 # derivatives row with:
-#   ExrcPric      — strike price (PT-BR format: "45,13")
+#   ExrcPric      — strike price (the BDI route ships dot-decimal
+#                   "211.48"; the legacy CSV route shipped PT-BR "45,13" —
+#                   _strike_float reads both; [1.0.0.22] the stale
+#                   "PT-BR only" note corrected)
 #   XprtnDt       — expiration date (YYYY-MM-DD)
 #   OptnStyle     — "AMER" or "EURO"
 #   OptnTp        — "Call" or "Put"
@@ -179,20 +182,8 @@ def _to_int(value) -> int:
         return 0
 
 
-def _to_float(value) -> float | None:
-    """Parse a PT-BR number string to float (returns None for invalid/empty)."""
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    try:
-        from data_sources.ddm._parsers import parse_br_number
-        return parse_br_number(str(value))
-    except Exception:
-        return None
-
-
-# [1.0.0.21] THE STRIKE PARSER — format-aware, numeric-first.
+# [1.0.0.21 → 1.0.0.22] THE B3 PRICE PARSER (_strike_float) — format-
+# aware, numeric-first, per-source.
 # THE BUG (the user's read on the Evolução chart: "pmc calls and pmc
 # puts are composite average PRICE, not the number of contracts …
 # should normally be a number over and under cotação"): the KPIs read
@@ -207,52 +198,77 @@ def _to_float(value) -> float | None:
 # bottom, which is ALSO why the line "couldn't be seen" in 1.0.0.20
 # (the color was never the problem). The webui layer already owns the
 # format-aware rule (extra.py's _br_float — deepseek's v2.2.1.1
-# "a plain 26.00 read 2600" finding); the engine's strike join never
-# got it. THE RULE: a number is itself; a string with BOTH separators
-# is PT-BR (dots thousands, comma decimal); comma-only is decimal
-# comma; dot-only is a decimal point when 1–2 digits follow the last
-# dot ("211.48" → 211.48 — B3 prices carry two decimals) and a
-# thousands separator when exactly three follow a NON-ZERO integer
-# part ("1.234" → 1234, the index-strike shape; "0.017" stays a
-# decimal — the same guard the webui's _br_float owns). Used for the
-# ExrcPric join at BOTH read sites (open_positions' chain strike +
-# open_positions_history's PMC).
-_STRIKE_BOTH = re.compile(r"^\s*-?[\d.]+,\d+\s*$")
-_STRIKE_COMMA = re.compile(r"^\s*-?\d+,\d*\s*$")
-_STRIKE_DOT = re.compile(r"^\s*(-?)(\d+)(?:\.(\d+))?\s*$")
-_STRIKE_DOT3 = re.compile(r"^\s*(-?)(\d+)\.(\d{3})\s*$")
+# "a plain 26.00 read 2600" finding); the engine's joins never got it.
+#
+# [1.0.0.22] THE REVIEWS' THREE CORRECTIONS (openai · deepseek · claude
+# 1 · claude 2 on the 1.0.0.21 commit) — the 1.0.0.21 rule read a
+# dot-only string with THREE fraction digits and a non-zero integer
+# part as thousands ("1.234" → 1234): a bet that B3 never ships a
+# 3-decimal strike (B3's ExrcPric schema allows up to 10). Checked
+# against the live instruments.db (79,698 rows · 6,768 distinct
+# strikes): NO 3-decimal dot shape, NO comma shape, NO "R$" prefix,
+# NO negative — the max fraction after the dot is 2. THE RULE NOW:
+# a number is itself; a string with BOTH separators is PT-BR (dots
+# thousands, comma decimal — "1.582,35" → 1582.35); comma-only is a
+# decimal comma ("211,48" → 211.48 — the legacy CSV route); dot-only
+# is a DECIMAL POINT whatever the fraction length ("211.48" → 211.48,
+# "1.234" → 1.234, "0.017" → 0.017 — the BDI route never carries
+# thousands dots, so the thousands guess is gone). A leading "R$"
+# and whitespace are stripped first (deepseek's P3 — the old parser
+# read "R$ 21,00" as 2100, the 1.0.0.21 one answered None: a silent
+# join miss on a future source change); NEGATIVE values answer None
+# (B3's ExrcPric minInclusive = 0 — a negative price is never a
+# strike, and open_positions' by_strike would bucket it), so do
+# non-finite ones ("nan" / "inf" pass float() — claude 2's P3) and
+# booleans (bool is an int subclass — never a price).
+#
+# THE SAME PARSER NOW OWNS THE FORWARD PRICE (claude 1's finding on
+# the 1.0.0.21 commit — "other _to_float sites are the same bug
+# class"): the derivatives.db FwdPric rides BOTH shapes — the BDI
+# dates ship dot-decimal ("133658.74" · 6,156 of 6,634 non-empty
+# rows on the live DB) and the legacy CSV dates ship decimal comma
+# ("260000,00" · 363 rows) — and the three FwdPric reads still rode
+# the PT-BR parser: every BDI-sourced forward price on the 🧮 Termo
+# pane read 100× (133658.74 → 13365874). The three sites join the
+# strike sites on _strike_float; the format-aware rule reads both.
+_STRIKE_BOTH = re.compile(r"^[\d.]+,\d+$")
+_STRIKE_COMMA = re.compile(r"^\d+,\d*$")
+_STRIKE_DOT = re.compile(r"^\d+(?:\.(\d+))?$")
+_STRIKE_INT = re.compile(r"^\d+$")
 
 
 def _strike_float(value) -> float | None:
-    """Format-aware strike parse (numeric-first; PT-BR and dot-decimal
-    strings both land on the same float). None for empty/invalid."""
-    if value is None:
+    """Format-aware B3 price parse (numeric-first; PT-BR and dot-decimal
+    strings both land on the same float; negatives, non-finite values
+    and booleans answer None). None for empty/invalid."""
+    import math as _math
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        f = float(value)
+        return f if (_math.isfinite(f) and f >= 0) else None
     s = str(value).strip()
     if not s or s in ("--", "-"):
         return None
-    sign = -1.0 if s.startswith("-") else 1.0
-    s = s.lstrip("+-").strip()
+    # the currency prefix (deepseek's P3) — "R$ 211,48" / "R$211.48"
+    if s[:2].upper() == "R$":
+        s = s[2:].strip()
+    s = s.strip()
+    if not s or s[0] in "+-":
+        # a sign is never a B3 price shape (negatives refused — B3's
+        # minInclusive = 0; a leading "+" is not shipped either)
+        return None if s[:1] == "-" else None
     if _STRIKE_BOTH.match(s):
-        return sign * float(s.replace(".", "").replace(",", "."))
-    if _STRIKE_COMMA.match(s):
-        return sign * float(s.replace(",", "."))
-    m3 = _STRIKE_DOT3.match(s)
-    if m3 and int(m3.group(2)) > 0:
-        # "1.234" — three digits after the dot with a NON-ZERO integer
-        # part: a thousands separator (1234), never 1.234 (the same
-        # guard the webui's _br_float owns — "0.017" stays a decimal)
-        return sign * float(m3.group(2) + m3.group(3))
-    m = _STRIKE_DOT.match(s)
-    if m:
-        whole, frac = m.group(2), m.group(3)
-        return sign * (float(whole + "." + frac) if frac else float(whole))
-    try:
-        return float(s)
-    except ValueError:
+        f = float(s.replace(".", "").replace(",", "."))
+    elif _STRIKE_COMMA.match(s):
+        f = float(s.replace(",", "."))
+    elif _STRIKE_DOT.match(s):
+        f = float(s)
+    elif _STRIKE_INT.match(s):
+        f = float(s)
+    else:
         return None
+    return f if (_math.isfinite(f) and f >= 0) else None
 
 
 def _load_instruments_index() -> dict[str, dict] | None:
@@ -525,7 +541,7 @@ def open_positions(underlying: str = "") -> dict:
                 "total":               ttl_pos,
                 "holders":             _to_int(r["BrrwrQty"])       if "BrrwrQty"       in r.keys() else 0,
                 "writers":             _to_int(r["LndrQty"])        if "LndrQty"        in r.keys() else 0,
-                "forward":             _to_float(r["FwdPric"])      if "FwdPric"        in r.keys() else None,
+                "forward":             _strike_float(r["FwdPric"])      if "FwdPric"        in r.keys() else None,
             })
 
         if not detail:
@@ -826,7 +842,7 @@ def lookup_option_positions(ticker: str = "") -> dict:
             "total":     _to_int(row["TtlPos"])         if "TtlPos"         in row.keys() else 0,
             "holders":   _to_int(row["BrrwrQty"])       if "BrrwrQty"       in row.keys() else 0,
             "writers":   _to_int(row["LndrQty"])        if "LndrQty"        in row.keys() else 0,
-            "forward":   _to_float(row["FwdPric"])      if "FwdPric"        in row.keys() else None,
+            "forward":   _strike_float(row["FwdPric"])      if "FwdPric"        in row.keys() else None,
         }
     finally:
         conn.close()
@@ -946,7 +962,7 @@ def forward_positions(ticker: str = "") -> dict:
 
         open_interest = _to_int(row["OpnIntrst"]) if "OpnIntrst" in row.keys() else 0
         total_quantity = _to_int(row["CurQty"])    if "CurQty"    in row.keys() else 0
-        fwd_agg = _to_float(row["FwdPric"])        if "FwdPric"   in row.keys() else None
+        fwd_agg = _strike_float(row["FwdPric"])        if "FwdPric"   in row.keys() else None
 
         # Forward price per share = aggregate / total quantity (R$ per share).
         fwd_per_share: float | None = None

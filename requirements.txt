@@ -36,6 +36,15 @@ tzdata; sys_platform == "win32"   # zoneinfo's Windows backing store
 
 # ── The test extra (pytest.ini's suites + the lint gate's pinned twin) ───────
 pytest
+pyyaml                      # [1.0.0.22] tests/test_lint_gates.py parses the CI
+                            # workflow's trigger with yaml.safe_load (the pin
+                            # that replaced the 1.0.0.19 "branches: ain]"
+                            # string-shape guess). The pin joined the
+                            # collection in 1.0.0.21 but the dependency never
+                            # did — the CI pytest job (pip install -r
+                            # requirements.txt) failed with ModuleNotFoundError
+                            # (openai's P1 on the 1.0.0.21 commit, the run
+                            # #17 the user linked).
 ruff==0.17.7                # the lint truth gate — the SAME pin CI runs
                              # (.github/workflows/lint.yml); a local
                              # `ruff check .` is the CI verdict at home.

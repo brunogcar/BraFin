@@ -523,13 +523,40 @@ def test_the_options_vote_rides_the_pane_aligned_fence():
     query_engine pattern: never empty the book on an Asst that carries
     something else). The old GLOB root[0-9]* is gone for good."""
     src = _read("webui/services/company_tabs.py")
-    assert 'where = ["TckrSymb LIKE ?", "length(TckrSymb) > length(?)", seg]' in src
+    # [1.0.0.22] the three discovery legs — LIKE, longer-than-root,
+    # and the SERIES-SHAPE GLOB (root + a series letter + the strike
+    # digits — openai's root-prefix-neighbour P2) — then the segment
+    assert ('shape = root + "[A-Z][0-9]*"' in src)
+    assert ('"TckrSymb GLOB ?", seg]' in src)
+    assert "length(TckrSymb) > length(?)" in src
     assert 'seg = "SgmtNm IN (\'EQUITY CALL\',\'EQUITY PUT\')"' in src
     assert '" AND Asst = ? AND {seg} LIMIT 1",' in src
     assert 'where.append("Asst = ?")' in src
     assert 'if "Asst" in avail:' in src
     # the old vote's executable shape is gone (the docstring may still
     # NAME the finding — the SQL never carries it again)
-    assert " GLOB ?" not in src
     assert 'root + "[0-9]*"' not in src
     assert "return bool(_positions_vote(root))" in src
+
+
+def test_the_options_vote_refuses_a_root_prefix_neighbour(database_root):
+    """[1.0.0.22] openai's P2 on the 1.0.0.21 commit: a book holding
+    ONLY a root-prefix neighbour (PETRAB1 — root PETR + AB1, Asst
+    'PETRAB', so the Asst = root probe finds nothing and cannot vouch)
+    over-showed PETR4's tab in 1.0.0.21 (the LIKE discovery matched,
+    nothing checked the series shape). The series-shape fence refuses
+    it — the letter is there, the strike is not numeric; a real series
+    (PETRG36) on the same book still lights the tab (never a hide)."""
+    from webui.services import company_tabs
+    _mk_cotahist_deriv([])
+    _mk_db("derivatives", DERIV_COLS, [
+        ("PETRAB1", "PETRAB", "2026-12-16", "900", "900", "0", "EQUITY CALL"),
+    ])
+    assert company_tabs.has_options("PETR4") is False
+    # the neighbour's own issuer page is unaffected by this vote (its
+    # root is PETRAB — a 6-char symbol with no option series here)
+    # …and a real series on the same book lights the tab again
+    _mk_db("derivatives", DERIV_COLS, [
+        ("PETRG36", "PETR", "2026-12-16", "1200", "800", "0", "EQUITY CALL"),
+    ])
+    assert company_tabs.has_options("PETR4") is True

@@ -1927,11 +1927,20 @@ function valSectionsHtml(sections, panel) {
   function chartCardHtml(sec) {
     var idx = Object.keys(cfgs).length;
     cfgs[idx] = sec.chart_data;
+    // [1.0.0.22] THE TOOLTIP DETAIL — a chart whose description is a
+    // one-liner (the lending pair: equal card heights, the tables under
+    // them align) carries the full rule text in chart_desc; the title
+    // wears it as a native tooltip with a small info marker.
+    var tipAttr = sec.chart_desc
+      ? ' title="' + valEsc(String(sec.chart_desc)) + '" style="cursor:help"'
+      : '';
+    var tipMark = sec.chart_desc
+      ? ' <span aria-hidden="true" style="opacity:.55;font-size:.85em">\u24d8</span>' : '';
     var h = '<div class="chart-section fin-chart-card"' +
          (sec.range_default && sec.range_default !== 'all'
            ? ' data-range-default="' + valEsc(String(sec.range_default)) + '"' : '') +
          '><div class="chart-header">' +
-         '<div class="reg-title">' + valEsc(sec.title || '') + '</div></div>';
+         '<div class="reg-title"' + tipAttr + '>' + valEsc(sec.title || '') + tipMark + '</div></div>';
     if (sec.description) h += '<div class="val-desc">' + valEsc(sec.description) + '</div>';
     if (sec.price_range_selector) h += valRangeBarHtml(sec.range_default);
     // [v2.1.9] the índices drift chart's COMPANY SELECTOR (the user's

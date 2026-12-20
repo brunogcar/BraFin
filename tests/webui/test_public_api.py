@@ -49,7 +49,7 @@ def test_health_answers_the_machine_state(client):
     data = res.json()
     assert data["status"] == "ok"
     assert data["app"] == "BraFin"
-    assert data["version"] == "1.0.0.21"    # core/version.py — the one stamp (bumped per round)
+    assert data["version"] == "1.0.0.22"    # core/version.py — the one stamp (bumped per round)
     assert isinstance(data["data_root"], str) and data["data_root"]
     db = data["database"]
     assert db["status"] in ("ok", "warn", "fail")
@@ -193,6 +193,15 @@ def test_the_valuation_door_stays_offline(monkeypatch):
                     "market_cap": 34.5e9, "enterprise_value": 30e9})
     import data_sources.cvm._db as cvmdb
     monkeypatch.setattr(cvmdb, "connect_dfp", lambda **kw: object())
+    # [1.0.0.22] THE BRANCH IS FORCED, NEVER ASSUMED (the user's machine
+    # reported this pin red: "assert seen" with seen == []): the probe
+    # only runs when the engines answer NOTHING (fin_status != ok), and
+    # on a machine with synced DFPs the 12 engines answer real rows —
+    # the door never reached the probe, so there was no call to record.
+    # The empty-root shape the docstring describes is now BUILT: every
+    # engine answers None (the empty-root read), on any machine.
+    monkeypatch.setattr(rmod, "_safe_call",
+                        lambda fn, tk, day: None)
     seen: list = []
     import data_sources.cvm._bridge as bridge
 

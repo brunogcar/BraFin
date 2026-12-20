@@ -343,15 +343,22 @@ def test_the_bdi_float_parses_dot_first_never_the_ptbr_misparse():
     "13.48" → 1348.0 / "49257.5019928" → 492575019928.0. _bdi_float
     parses DOT-first, the comma shape as the fallback, and anything
     else answers None (never a wrong number)."""
-    from data_sources.b3.api.query_engine import _bdi_float, _to_float
+    from data_sources.b3.api.query_engine import _bdi_float, _strike_float
+    from data_sources.ddm._parsers import parse_br_number
     assert _bdi_float("49257.5019928") == pytest.approx(49257.5019928)
     assert _bdi_float("13.48") == 13.48
     assert _bdi_float("1,5") == 1.5              # the comma fallback
     assert _bdi_float("") is None
     assert _bdi_float(None) is None
     assert _bdi_float("--") is None
-    # the corruption the dot-first rule exists to prevent
-    assert _to_float("13.48") == 1348.0
+    # the corruption the dot-first rule exists to prevent — the PT-BR
+    # parser itself (the engine's generic _to_float rode it until
+    # [1.0.0.22], when the strike and forward-price sites moved to
+    # _strike_float and the dead wrapper left the module)
+    assert parse_br_number("13.48") == 1348.0
+    # the engine's own price sites are immune: the same dot shape reads
+    # as the price on _strike_float (the strike + forward joins)
+    assert _strike_float("13.48") == 13.48
 
 
 def test_the_generic_query_serves_the_new_tables():

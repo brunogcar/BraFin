@@ -1,4 +1,4 @@
-"""core/version.py — [1.0.0.21] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.22] THE ONE VERSION STAMP.
 
 [1.0.0.20] THE HISTORICAL-BACKFILL + PAINEL-POLISH ROUND (the user's
 own list + the four LLM reviews of 1.0.0.19 answered): (1) **THE BDI
@@ -114,6 +114,58 @@ README/DETAILS/this stamp.
 
 Tests: 1557 passed / 6 skipped on a fresh clone. ruff: all checks
 passed. Statics: JS ?v=208 / app.css ?v=198.
+
+
+[1.0.0.22] THE ALIGNMENT + HARDENING ROUND (the user's list + the five
+LLM reviews of 1.0.0.21 answered — openai · deepseek · claude 1 · claude
+2 · z.ai): (1) **THE 🤝 EMPRÉSTIMOS ALIGNMENT** (the user's read: "hights
+are a little bit off making charts and tables not align, because of the
+text on the charts, multiple lines, make both just 1 line"): both chart
+descriptions are ONE line now ("Ações emprestadas (barras, eixo esq.) ×
+PM e cotação em R$ (eixo dir.)." · "Contratos registrados no pregão
+(barras, eixo esq.) × razão ações ÷ contratos (linha, eixo dir.).") — the
+full rule text rides the title's own tooltip (chart_desc + the ⓘ
+marker), so the two chart cards share one height and the tables under
+them start at the same y (verified in the DOM: both table tops at
+954px); (2) **THE MACHINE-DEPENDENT PINS FIXED** (the user's own red
+run — 4 failed on a synced tree): the red-flags FCO fallback and the
+valuation door's offline probe now BUILD the empty shape they describe
+(the single-fetch annual pass + the 12 engines answer None/empty on any
+machine) instead of assuming it — the two §16-adjacent pins are
+machine-independent now; the two nested-copy pins the user also saw red
+were the stale BraFin/ folder on their tree, which their own 1.0.0.21
+commit then deleted (51,879 deletions); (3) **THE CI FAILURE FIXED**
+(openai's P1 — the GitHub run the user linked): tests/test_lint_gates.py
+imports yaml but requirements.txt never carried PyYAML — the CI pytest
+job died with ModuleNotFoundError; pyyaml joins the test extra with
+the story; (4) **THE STRIKE PARSER'S THREE CORRECTIONS** (openai P1 ·
+deepseek P2 · claude 1 · claude 2): dot-only strings are a DECIMAL
+whatever the fraction length (the 1.0.0.21 "1.234" → 1234 thousands
+guess is gone — checked against the live instruments.db: 6,768 distinct
+strikes, no 3-decimal dot shape, no comma, no R$, no negative, max 2
+decimals); negatives, nan/inf and booleans answer None (B3's ExrcPric
+minInclusive = 0); a leading R$ is stripped (deepseek's P3); (5) **THE
+SAME PARSER OWNS THE FORWARD PRICE** (claude 1's finding — the three
+FwdPric reads still rode the PT-BR parser while the derivatives.db ships
+BOTH shapes: 6,156 BDI rows dot-decimal "133658.74" and 363 legacy-CSV
+rows "260000,00"): every BDI-sourced forward price on the 🧮 Termo pane
+read 100× (133658.74 → 13365874) — the three sites join the strike sites
+on _strike_float; (6) **THE POSITIONS VOTE'S SERIES-SHAPE FENCE**
+(openai P2): the LIKE discovery finds candidates, the new GLOB
+root||'[A-Z][0-9]*' leg says whether a candidate is an option SERIES of
+the root at all — a root-prefix neighbour (PETRAB1, Asst 'PETRAB') no
+longer over-shows the tab when the Asst probe cannot vouch for the
+root; (7) **THE BACKFILL'S TWO HARDENINGS** (openai P2 · claude 2 P2):
+the recent-window gate is bounded on both sides (a future-dated record
+never counts toward the target), and the answered-date guard finds the
+native RptDt column by NAME (the 1.0.0.21 r[0] guard dropped every row of
+a RptDt-second answer — reproduced by claude 2) and an all-foreign-date
+answer counts toward the breaker; the soft budget (one in-flight
+attempt's overshoot) is documented, the "sec_b" namespace probe became
+a sentinel.
+
+Tests: 1561 passed / 6 skipped on a fresh clone. ruff: all checks
+passed. Statics: JS ?v=209 / app.css ?v=198.
 
 
 [1.0.0.19] THE CHART VOCABULARY + THE GRIDS + THE BDI MARKET-SIZE
@@ -430,4 +482,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.21"
+__version__ = "1.0.0.22"

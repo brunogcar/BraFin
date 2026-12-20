@@ -580,13 +580,28 @@ class TestOpenPositionsHistory:
         from data_sources.b3.api.query_engine import (
             _strike_float, open_positions_history,
         )
-        # the parser itself — the four shapes + the two thousands edges
+        # the parser itself — the four shapes
         assert _strike_float("211.48") == 211.48
         assert _strike_float("211,48") == 211.48
         assert _strike_float("1.582,35") == 1582.35
         assert _strike_float("40") == 40.0
-        assert _strike_float("1.234") == 1234.0      # 3-dot thousands
-        assert _strike_float("0.017") == 0.017       # a leading zero stays decimal
+        # [1.0.0.22] the reviews' corrections: a dot-only string is a
+        # DECIMAL whatever the fraction length (the 1.0.0.21 thousands
+        # guess on "1.234" is gone — checked against the live DB: no
+        # 3-decimal strike exists, and B3's schema allows one)
+        assert _strike_float("1.234") == 1.234
+        assert _strike_float("0.017") == 0.017
+        assert _strike_float("12.345") == 12.345
+        # the currency prefix is stripped (deepseek's P3)
+        assert _strike_float("R$ 211,48") == 211.48
+        assert _strike_float("R$211.48") == 211.48
+        # negatives, non-finite values and booleans never form a price
+        assert _strike_float("-211.48") is None
+        assert _strike_float("-3,50") is None
+        assert _strike_float("nan") is None
+        assert _strike_float("inf") is None
+        assert _strike_float(float("nan")) is None
+        assert _strike_float(True) is None
         assert _strike_float("") is None
         assert _strike_float("abc") is None
         assert _strike_float(26.0) == 26.0
@@ -863,3 +878,29 @@ class TestV2114OpenPositionsHistoryClass:
         # the mixed book: 3 call series + 2 put series
         assert days[0]["call_count"] == 3
         assert days[0]["put_count"] == 2
+
+
+def test_the_forward_price_reads_both_shapes(b3_open_pos_hist_db):
+    """[1.0.0.22] claude 1's finding on the 1.0.0.21 commit — the three
+    FwdPric reads still rode the PT-BR parser while the derivatives.db
+    ships BOTH shapes: the BDI dates dot-decimal ("133658.74" · 6,156
+    of the 6,634 non-empty rows on the live DB) and the legacy CSV
+    dates decimal comma ("260000,00" · 363 rows). Every BDI-sourced
+    forward price read 100× (133658.74 → 13365874). The forward reads
+    now ride _strike_float: the dot shape and the comma shape both land
+    on the same number, and the open_positions detail carries it."""
+    import sqlite3 as _sq
+    from data_sources.b3.api.catalog import B3_TABLES
+    from data_sources.b3.api.query_engine import open_positions
+    dpath = b3_open_pos_hist_db / B3_TABLES["derivatives"]["db_file"]
+    conn = _sq.connect(str(dpath))
+    conn.execute("UPDATE derivatives SET FwdPric = '133658.74' "
+                 "WHERE TckrSymb = 'PETRG36'")
+    conn.execute("UPDATE derivatives SET FwdPric = '260000,00' "
+                 "WHERE TckrSymb = 'PETRG38'")
+    conn.commit()
+    conn.close()
+    chain = open_positions(underlying="PETR4")
+    fwd = {p["ticker"]: p["forward"] for p in chain["detail"]}
+    assert fwd["PETRG36"] == 133658.74       # the BDI dot shape
+    assert fwd["PETRG38"] == 260000.0        # the legacy comma shape

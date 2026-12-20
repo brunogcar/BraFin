@@ -112,10 +112,10 @@ ruff check .                 # the lint truth gate — CI's exact verdict
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (**1557 passed / 6 skipped** — `python -m pytest -q`
-from the repo root on the 1.0.0.21 tree; the 6 §16 pins are the
+fresh clone (**1561 passed / 6 skipped** — `python -m pytest -q`
+from the repo root on the 1.0.0.22 tree; the 6 §16 pins are the
 DB-gated reads that need real synced DBs — they run green on the
-machines that carry the DBs, 1563 with the root synced; the 1.0.0.20
+machines that carry the DBs, 1567 with the root synced; the 1.0.0.20
 tree answered 1528 — its docs said 1523, reconciled by the 1.0.0.21
 reviews). [1.0.0.21] `tests/test_lint_gates.py` and
 `tests/test_repo_hygiene.py` are listed in `testpaths` explicitly:

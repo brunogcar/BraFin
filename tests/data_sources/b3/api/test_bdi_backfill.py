@@ -392,3 +392,63 @@ def test_the_cheap_guards_hold_the_per_date_contract(monkeypatch):
     assert n17 == 1                     # replaced by the prefix delete
     assert n15 in (0, 1)                # only its own date's fetch lands it
     assert any("RptDt de outra data descartadas" in ln for ln in lines)
+
+
+def test_the_answered_date_guard_reads_the_rptdt_column_by_name(
+        monkeypatch):
+    """[1.0.0.22] claude 2's P2 on the 1.0.0.21 commit — reproduced: the
+    guard read r[0] positionally, so a native-RptDt answer with RptDt in
+    the SECOND column dropped every row (nothing landed, nothing counted
+    the silent no-land — up to ~43 portal fetches for nothing). The
+    column is found by NAME now; a fixture with RptDt second lands."""
+    _mk_lending(None, [_lend_row("2026-12-18")])
+    from data_sources.b3.api.catalog import connect
+    conn = connect("lending", read_only=False)
+    calls: list[str] = []
+    # the native shape with RptDt SECOND (TckrSymb first)
+    cols2 = ["TckrSymb", "RptDt"] + [c for c in LEND_COLS if c not in ("TckrSymb", "RptDt")]
+
+    def _fake(table_name, date_str, max_back=5, on_progress=None):
+        calls.append(date_str)
+        row = list(_lend_row(date_str))
+        # _lend_row builds LEND_COLS order (RptDt first) — reorder to the
+        # TckrSymb-first shape
+        by_col = dict(zip(LEND_COLS, row))
+        return (date_str, cols2, [[by_col[c] for c in cols2]])
+
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated", _fake)
+    landed = se._bdi_history_backfill(conn, "lending", "2026-12-18")
+    conn.close()
+    assert landed >= 18            # the walk landed the business days
+    n17 = conn.execute(
+        "SELECT COUNT(*) FROM lending_open_positions WHERE RptDt LIKE "
+        "'2026-12-17%'").fetchone()[0] if False else None
+    c2 = connect("lending", read_only=True)
+    n17 = c2.execute(
+        "SELECT COUNT(*) FROM lending_open_positions WHERE RptDt LIKE "
+        "'2026-12-17%'").fetchone()[0]
+    c2.close()
+    assert n17 == 1               # a RptDt-second answer landed its date
+
+
+def test_a_foreign_date_answer_counts_as_a_silent_attempt(monkeypatch):
+    """[1.0.0.22] the tail of the same guard: an answer whose every row
+    carries ANOTHER date's RptDt is not a landing — it counts toward the
+    breaker (the 1.0.0.21 guard let it skip silently, so the walk kept
+    fetching for nothing)."""
+    _mk_lending(None, [_lend_row("2026-12-18")])
+    from data_sources.b3.api.catalog import connect
+    conn = connect("lending", read_only=False)
+    calls: list[str] = []
+
+    def _fake(table_name, date_str, max_back=5, on_progress=None):
+        calls.append(date_str)
+        # every answer carries rows dated 2026-12-18 (the landed day)
+        # — never the asked date
+        return (date_str, list(LEND_COLS), [list(_lend_row("2026-12-18"))])
+
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated", _fake)
+    landed = se._bdi_history_backfill(conn, "lending", "2026-12-18")
+    conn.close()
+    assert landed == 0
+    assert len(calls) == se._BDI_BACKFILL_MAX_MISS   # the breaker saw it

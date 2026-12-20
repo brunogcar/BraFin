@@ -1284,6 +1284,21 @@ def test_v2015_red_flags_view_detail_lines_and_analysis(tmp_path,
     monkeypatch.setattr(
         "skills.cvm.financials.modes.annual.annual",
         lambda **kw: {"status": "ok", "periods": []})
+    # [1.0.0.22] THE FALLBACK CONTRACT, FORCED ON ANY MACHINE (the
+    # user's synced tree reported this pin red: the FCO row carried
+    # REAL lines — "2023: FCO = 215.696.000.000" — instead of the
+    # fallback text). The 1.0.0.21 patch above covers modes.annual
+    # only; [v2.2.1.16] moved the view's own annual summary onto the
+    # ONE single-fetch pass (_fetch_all_statements_annual →
+    # _annual_summary_from_all_data), which reads the REAL DFP
+    # directly — on a synced machine that pass answers real periods
+    # and the fallback never runs. The no-annual shape is now BUILT:
+    # the single-fetch pass answers the empty-all-data shape, so
+    # annual_ok is None on any machine (the v2.0.16 twin's own
+    # contract, the fetch it already pins).
+    monkeypatch.setattr(
+        "skills.cvm.financials.fetchers._fetch_all_statements_annual",
+        lambda tk, n, m, extra_codes=None: {})
     out = FS().red_flags_view("PETR4")
     main = out["sections"][0]
     assert main["columns"][2] == "Detalhe e análise"
