@@ -12,14 +12,14 @@ Run:  python -m pytest tests/webui/test_mercado.py -v"""
 from __future__ import annotations
 
 from tests.webui.js_bundle import WEBUI_JS
-from webui.services.focus import FocusService
-from webui.services.poupanca import PoupancaService, _cdi_12m, _pp
+from webui.services.mercado.focus import FocusService
+from webui.services.mercado.poupanca import PoupancaService, _cdi_12m, _pp
 import pytest
 import sqlite3
-import webui.services.focus as fmod
-import webui.services.inflation as imod
-import webui.services.juros as jmod
-import webui.services.poupanca as pmod
+import webui.services.mercado.focus as fmod
+import webui.services.mercado.inflation as imod
+import webui.services.mercado.juros as jmod
+import webui.services.mercado.poupanca as pmod
 
 
 
@@ -505,14 +505,14 @@ def test_acoes_table_ultima_cell_wears_the_pill(tmp_path, monkeypatch):
     the cell; Negócios/Variação stay plain)."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    import webui.services.acoes as acoesmod
+    import webui.services.mercado.acoes as acoesmod
     monkeypatch.setattr(acoesmod, "_stocks", lambda: [
         {"ticker": "PETR4", "name": "PETROBRAS", "negocios": 88000,
          "last_price": 40.87, "variation": 1.21, "ref_date": "2026-11-24"},
         {"ticker": "BOVA11", "name": "ISHARES BOVA", "negocios": 9000,
          "last_price": 129.35, "variation": 1.21, "ref_date": "2026-11-24"},
     ])
-    from webui.services.acoes import AcoesService
+    from webui.services.mercado.acoes import AcoesService
     secs = AcoesService().overview()["sections"]
     tbl = next(s for s in secs if s.get("title") == "Ações B3")
     row = tbl["rows"][0]
@@ -531,7 +531,7 @@ def test_dividendos_tables_use_the_schemes():
     the ticker pill, the proventos badge and the DPA chip contracts."""
     from pathlib import Path as _P
     src = (_P(__file__).resolve().parents[2] / "webui" / "services" /
-           "dividendos.py").read_text(encoding="utf-8")
+           "mercado" / "dividendos.py").read_text(encoding="utf-8")
     assert "ticker_suffix_color" in src
     assert "provento_color" in src
     assert "dpa_range_color" in src
@@ -764,7 +764,7 @@ _FLUXO_OBS = [
 @pytest.fixture()
 def fluxo_fx(monkeypatch):
     """The fluxo query engine mocked — 4 sessions across a year turn."""
-    import webui.services.fluxo as flx
+    import webui.services.mercado.fluxo as flx
     monkeypatch.setattr(flx, "_fluxo_data",
                         lambda: {"status": "ok",
                                  "observations": _FLUXO_OBS})
@@ -783,7 +783,7 @@ def test_fluxo_por_investidor_carries_the_acumulados(fluxo_fx, monkeypatch):
     Jan 1st — both signLine datasets whose segments paint green above
     0 / red below (renderValChart installs Chart.js's segment callback
     from the flag a JSON payload can't carry)."""
-    from webui.services.fluxo import FluxoService
+    from webui.services.mercado.fluxo import FluxoService
     r = FluxoService().por_investidor()
     assert r["status"] == "ok"
     # 3 SETS × 5 investors — diário, then mensal, then anual
@@ -854,7 +854,7 @@ def test_fluxo_por_investidor_carries_the_acumulados(fluxo_fx, monkeypatch):
 
     # the degradation path: fluxo.db down → the named _error
     monkeypatch.setattr(
-        "webui.services.fluxo._fluxo_data",
+        "webui.services.mercado.fluxo._fluxo_data",
         lambda: {"status": "not_synced"})
     dead = FluxoService().por_investidor()
     assert "_error" in dead and "ddm-fluxo" in dead["_error"]
@@ -902,7 +902,7 @@ def infl(monkeypatch):
         return {"status": "ok", "slug": slug,
                 "observations": _INFL_OBS[slug]}
     monkeypatch.setattr(imod, "_index_history", _hist)
-    from webui.services.inflation import InflationService
+    from webui.services.mercado.inflation import InflationService
     return InflationService()
 
 
@@ -990,7 +990,7 @@ def jur(monkeypatch):
         return {"status": "ok", "slug": slug,
                 "observations": _JUROS_OBS[slug]}
     monkeypatch.setattr(jmod, "_juros_history", _hist)
-    from webui.services.juros import JurosService
+    from webui.services.mercado.juros import JurosService
     return JurosService()
 
 
@@ -1035,7 +1035,7 @@ def test_acoes_evolution_legend_and_distribution_table(monkeypatch):
     clarified rule) — with COLOR-BOX headers (the palette colors of
     the column, the range in the tooltip) and COUNTS of ações
     (never %)."""
-    import webui.services.acoes as acoesmod
+    import webui.services.mercado.acoes as acoesmod
     # two snapshots — 2026-01 with 1 stock at 0.99 (< R$ 1), 2026-02
     # with stocks at 0.99 / 3.00 / 3.50 / 60 / 400
     monkeypatch.setattr(acoesmod, "_price_history", lambda: {
@@ -1166,7 +1166,7 @@ def test_evolucao_horizontal_chart_and_delta_payload(monkeypatch):
     ask: "extend the increase or decrease of stocks per range from just
     last date to all dates") — each row reads its own movement vs the
     snapshot before it; only the OLDEST row stays plain."""
-    import webui.services.acoes as acoesmod
+    import webui.services.mercado.acoes as acoesmod
     monkeypatch.setattr(acoesmod, "_price_history", lambda: {
         "status": "ok",
         "dates": ["2026-01-05", "2026-02-05", "2026-03-05"],
@@ -1205,7 +1205,7 @@ def test_evolucao_horizontal_chart_and_delta_payload(monkeypatch):
 def test_grouped_shares_sum_to_exactly_100():
     """[v2.0.10] openai 2.1: three equal groups read 99.99 without the
     exact-100 residual."""
-    from webui.services.acoes import _grouped_shares
+    from webui.services.mercado.acoes import _grouped_shares
     counts = [0] * 26
     total = 3
     counts[0] = counts[5] = counts[10] = 1
@@ -1222,7 +1222,7 @@ def test_poupanca_overview_carries_the_freshness_line(monkeypatch):
     a swallowed NameError (the live Poupança page shipped no line while
     Inflação/Juros did — the exact silent-failure shape the reviews
     hunt)."""
-    import webui.services.poupanca as pmod
+    import webui.services.mercado.poupanca as pmod
     obs = [{"ref_date": "2026-10", "month_value": 0.50,
             "acumulado_no_ano": 5.00, "acumulado_12m": 6.00},
            {"ref_date": "2026-11", "month_value": 0.50,
@@ -1252,8 +1252,8 @@ def test_missing_series_keeps_its_column():
     """[v2.0.8] deepseek: two of three indices loaded → the table still
     has THREE index columns (the missing one "-") and the description
     names it."""
-    import webui.services.inflation as infl
-    from webui.services.inflation import InflationService
+    import webui.services.mercado.inflation as infl
+    from webui.services.mercado.inflation import InflationService
 
     def _hist(slug="", limit=0):
         if slug == "ipca":
@@ -1358,7 +1358,7 @@ def index_db(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, "db_path", lambda: (
         tmp_path / "index.db"))
 
-    import webui.services.indexes as ixmod
+    import webui.services.mercado.indexes as ixmod
     # the per-index view reads the CURRENT composition through
     # _index_data (query_index) — the service reads the same DB, so a
     # real query would work; the day-2 list is stubbed for determinism.
@@ -1474,7 +1474,7 @@ def test_rank_history_unions_the_constituents_history(tmp_path, monkeypatch):
 # ── 2. the view: the pills, the Δ column, the movers chart, the matrix ──────
 
 def test_view_wears_the_pills_and_the_delta_column(index_db):
-    from webui.services.indexes import IndexesService
+    from webui.services.mercado.indexes import IndexesService
     out = IndexesService()._view("IBOV")
     tbl = [s for s in out["sections"]
            if s["title"].startswith("Todos os constituintes")][0]
@@ -1491,7 +1491,7 @@ def test_view_wears_the_pills_and_the_delta_column(index_db):
 
 
 def test_view_ships_the_movers_chart_and_matrix(index_db):
-    from webui.services.indexes import IndexesService
+    from webui.services.mercado.indexes import IndexesService
     out = IndexesService()._view("IBOV")
     charts = [s for s in out["sections"] if s["type"] == "chart"]
     movers = [c for c in charts if "Evolução do rank" in c["title"]]
@@ -1530,7 +1530,7 @@ def test_view_with_one_snapshot_stays_plain(tmp_path, monkeypatch):
     _tmp_index_db(tmp_path, snapshots=(("2026-12-02", _CONS_D2),))
     monkeypatch.setattr(catalog, "db_path",
                         lambda: tmp_path / "index.db")
-    import webui.services.indexes as ixmod
+    import webui.services.mercado.indexes as ixmod
     monkeypatch.setattr(ixmod, "_index_data", lambda code: {
         "status": "ok", "name": "Ibovespa", "description": "d",
         "ref_date": "2026-12-02", "constituents": _CONS_D2})
@@ -1572,7 +1572,7 @@ def test_view_delta_column_survives_identical_ranks(tmp_path, monkeypatch):
                                        ("2026-12-02", _CONS_D2)))
     monkeypatch.setattr(catalog, "db_path",
                         lambda: tmp_path / "index.db")
-    import webui.services.indexes as ixmod
+    import webui.services.mercado.indexes as ixmod
     monkeypatch.setattr(ixmod, "_index_data", lambda code: {
         "status": "ok", "name": "Ibovespa", "description": "d",
         "ref_date": "2026-12-02", "constituents": _CONS_D2})
@@ -1613,7 +1613,7 @@ def test_view_ships_the_daily_drift_chart(index_db, monkeypatch):
         }, "date_from": date_from}
 
     monkeypatch.setattr(qe, "daily_closes", _fake_daily)
-    from webui.services.indexes import IndexesService
+    from webui.services.mercado.indexes import IndexesService
     out = IndexesService()._view("IBOV")
     daily = [s for s in out["sections"]
              if s["title"] == "Evolução diária do rank (drift por preço)"]
@@ -1643,7 +1643,7 @@ def test_v219_constituents_table_collapsed_by_default(index_db):
     """[v2.1.9] The user's ask: "for all the indices make the table Todos
     os constituintes collapsed by default" — the ~80-row reference ledger
     starts CLOSED (the <details> summary carries the count)."""
-    from webui.services.indexes import IndexesService
+    from webui.services.mercado.indexes import IndexesService
     out = IndexesService()._view("IBOV")
     tbl = [s for s in out["sections"]
            if s["title"].startswith("Todos os constituintes")][0]
@@ -1671,7 +1671,7 @@ def test_v219_drift_ships_every_member_and_the_selector_payload(
         cons.append({"ticker": f"T{i:02d}3", "company_name": f"C{i}",
                      "type": "ON  N1", "theorical_qty": 1000,
                      "participation": 1.0, "rank": i + 1})
-    import webui.services.indexes as ixmod
+    import webui.services.mercado.indexes as ixmod
     monkeypatch.setattr(ixmod, "_index_data", lambda code: {
         "status": "ok", "name": "Ibovespa", "description": "d",
         "ref_date": "2026-12-02", "constituents": cons})
@@ -1722,7 +1722,7 @@ def test_v219_drift_never_mixes_weight_bases(index_db, monkeypatch):
     basis is now ONE for the whole book: a member without the chosen
     basis falls into the missing disclosure instead of a foreign scale."""
     import data_sources.b3.cotahist.query_engine as qe
-    import webui.services.indexes as ixmod
+    import webui.services.mercado.indexes as ixmod
 
     # A: qty + participation · B: qty, NO participation · C: NO qty,
     # participation — the qty basis is NOT full (C lacks it), so the
@@ -1796,7 +1796,7 @@ def test_v219_drift_never_mixes_weight_bases(index_db, monkeypatch):
 def corr(monkeypatch):
     """The correlação module with the data layer + the payload cache
     faked (no cotahist/SGS DB needed; the cache spy records keys)."""
-    import webui.services.correlacao as corr
+    import webui.services.tools.correlacao as corr
     import data_sources.b3.cotahist.query_engine as qe
     import data_sources.bcb.sgs.query_engine as sgs
     import data_sources._cache as dc
@@ -2019,7 +2019,7 @@ def test_window_five_reads_five_years(corr, monkeypatch):
 class TestIndexesDriftColumn:
     def test_the_constituents_table_carries_the_checkbox(self, tmp_path,
                                                           monkeypatch):
-        import webui.services.indexes as idxmod
+        import webui.services.mercado.indexes as idxmod
         constituents = [
             {"ticker": "PETR4", "company_name": "Petrobras", "rank": 1,
              "type": "PN", "theorical_qty": 1.0, "participation": 0.1},
@@ -2084,8 +2084,8 @@ def test_fluxo_daily_table_genuine_zero_vs_all_none_day(monkeypatch):
     daily table renders "R$ 0,00" (a perfectly balanced pregão), while
     an all-None day keeps its "-" — the old `total != 0 else None`
     folded both into the same dash."""
-    import webui.services.fluxo as flx
-    from webui.services.fluxo import FluxoService
+    import webui.services.mercado.fluxo as flx
+    from webui.services.mercado.fluxo import FluxoService
     obs = [
         # balanced day: estrangeiro +100 vs institucional −100 → net 0
         {"ref_date": "2026-01-02", "estrangeiro": 100.0,
@@ -2122,8 +2122,8 @@ def test_monthly_line_datasets_draw_straight_segments(monkeypatch):
     discrete monthly observations), and the Meta Selic's taxa do mês
     rides STEPPED (the target moves at discrete Copom decisions — the
     macro.py precedent)."""
-    from webui.services.inflation import _line_ds as infl_ds
-    from webui.services.juros import _line_ds as juros_ds
+    from webui.services.mercado.inflation import _line_ds as infl_ds
+    from webui.services.mercado.juros import _line_ds as juros_ds
     for ds in (juros_ds("x", [], "#000"), infl_ds("x", [], "#000")):
         assert ds["tension"] == 0.0
     # the Meta Selic's own view: the FIRST dataset (taxa do mês) steps,
@@ -2143,7 +2143,7 @@ def test_view_doughnut_caps_at_top15_plus_outros(monkeypatch):
     (78-136 sub-pixel slices in IBOV/SMLL): it now reads TOP 15 + one
     "Outros (N)" aggregate slice (the sum of the remaining weights), the
     by-type doughnut untouched, the full table below staying the legend."""
-    import webui.services.indexes as ixmod
+    import webui.services.mercado.indexes as ixmod
     constituents = [
         {"ticker": f"T{i:02d}", "company_name": f"Co {i}", "rank": i + 1,
          "type": "ON NM", "theorical_qty": 1000.0,
@@ -2184,7 +2184,7 @@ def test_overview_names_missing_compositions(monkeypatch):
     "Presença em índices" note names the missing ones (a partial
     intersection must never read as the full comparison); all loaded →
     no extra note."""
-    import webui.services.indexes as ixmod
+    import webui.services.mercado.indexes as ixmod
 
     def _summ():
         return {"status": "ok", "indices": [
@@ -2233,7 +2233,7 @@ def test_indexes_overview_carries_the_freshness_line(tmp_path,
     the 🛰️ line (7 of 8; the v2.1.14 commit said all 8). Its freshness
     story is the most unusual of the family (one snapshot per sync), so
     the line matters most there."""
-    import webui.services.indexes as ixmod
+    import webui.services.mercado.indexes as ixmod
 
     def _summ():
         return {"status": "ok", "indices": [
@@ -2264,7 +2264,7 @@ def test_dividendos_plain_pct_is_pt_br():
     """[v2.1.15] mistral F1 — the v2.1.14 `_plain_pct` INVERTED the
     separator swap (a no-op on a dot-carrying string): every % cell of
     the dividendos family read "41.5%" in a PT-BR app."""
-    from webui.services.dividendos import _plain_pct
+    from webui.services.mercado.dividendos import _plain_pct
     assert _plain_pct(41.49) == "41,5%"
     assert _plain_pct(22.58, decimals=1) == "22,6%"
     assert _plain_pct(0.0) == "0,0%"
@@ -2278,7 +2278,7 @@ def test_fluxo_cross_points_unit():
     point on the OTHER side of a flip YELLOW — the server twin of the
     client's signCross segment callback (the user's ask: crossing
     segments stop reading as plain green/red)."""
-    from webui.services.fluxo import _cross_points
+    from webui.services.mercado.fluxo import _cross_points
     assert _cross_points([10.0, 20.0, 5.0]) == ["#22c55e"] * 3
     assert _cross_points([-5.0, -10.0]) == ["#ef4444"] * 2
     # up-cross at idx 2, down-cross at idx 4
@@ -2303,7 +2303,7 @@ def test_inflation_matrix_null_month_is_not_zero(infl):
     source never published must never read like a zero month. The
     null cell carries the hatched heat-null class + "s.d." + its own
     tooltip; a real 0.00 (or any value) never does."""
-    from webui.services.inflation import InflationService as _IS
+    from webui.services.mercado.inflation import InflationService as _IS
     rep = _IS().igpm()
     mat = [s for s in rep["sections"] if s["type"] == "heatmap"][0]
     # the seeded igp-m has ONE observation (2025-09) — every other
@@ -2327,14 +2327,14 @@ def test_inflation_matrix_null_month_is_not_zero(infl):
 def test_juros_matrix_null_month_is_not_zero(monkeypatch):
     """The juros twin of the inflation test — rates, not variations,
     the same hatched s.d. treatment."""
-    import webui.services.juros as jmod
+    import webui.services.mercado.juros as jmod
     obs = [{"ref_date": "2025-09", "month_value": 13.15,
             "media_no_ano": 14.0, "media_12m": 13.0}]
     monkeypatch.setattr(
         jmod, "_juros_history",
         lambda slug="", limit=0: {"status": "ok", "slug": slug,
                                   "observations": obs})
-    from webui.services.juros import JurosService
+    from webui.services.mercado.juros import JurosService
     rep = JurosService().selic()
     mat = [s for s in rep["sections"] if s["type"] == "heatmap"][0]
     nulls = sum(
@@ -2349,7 +2349,7 @@ def test_proventos_period_badges(monkeypatch):
     natives and the BDRs read different windows; each summary now
     names the FIRST/LAST event date it actually uses, so the two KPI
     sets stop inviting a same-window comparison."""
-    from webui.services import dividendos as dmod
+    from webui.services.mercado import dividendos as dmod
 
     def _mk(tk, pay, ex):
         return {"ticker": tk, "payment_date": pay, "ex_date": ex}
@@ -2394,7 +2394,7 @@ class TestDiasScale:
     18-band scale, pinned to the byte."""
 
     def test_the_18_exact_hexes_in_band_order(self):
-        from webui.services.options import _DIAS_STEPS
+        from webui.services.opcoes.options import _DIAS_STEPS
         assert _DIAS_STEPS == (
             (1, "#CC0000"), (2, "#E06666"), (5, "#EA9999"),
             (10, "#F4CCCC"), (15, "#F1C232"), (20, "#FFE599"),
@@ -2405,7 +2405,7 @@ class TestDiasScale:
         )
 
     def test_band_boundaries_pick_their_own_color(self):
-        from webui.services.options import _dias_cell
+        from webui.services.opcoes.options import _dias_cell
         # one probe per band: the boundary itself, the middle, the
         # next band's start minus 1 (a 400 → navy not blue; a 401 is
         # STILL #3D85C6's band until... no — 401 > 400 → navy? no:
@@ -2427,7 +2427,7 @@ class TestDiasScale:
             assert cell["heat"]["bg"] == want, (d, cell["heat"]["bg"], want)
 
     def test_non_numeric_day_stays_the_plain_dash(self):
-        from webui.services.options import _dias_cell
+        from webui.services.opcoes.options import _dias_cell
         assert _dias_cell(None) == "-"
         # the cell shape a renderer consumes: text + tooltip + heat
         cell = _dias_cell(12)
@@ -2436,7 +2436,7 @@ class TestDiasScale:
         assert cell["heat"]["color"]  # the WCAG flip answered
 
     def test_the_text_flip_on_the_dark_anchors(self):
-        from webui.services.options import _heat_text
+        from webui.services.opcoes.options import _heat_text
         # the sheet's own text colors: white on the saturated bands
         assert _heat_text("#CC0000") == "#ffffff"
         assert _heat_text("#073763") == "#ffffff"
@@ -2457,7 +2457,7 @@ class TestPCRatioTrafficLight:
     discrete three-color ask on the Últimas Observações table."""
 
     def test_the_three_states(self):
-        from webui.services.options import _pc_ratio_cell
+        from webui.services.opcoes.options import _pc_ratio_cell
         assert _pc_ratio_cell(1.35)["cls"] == "val-pos"
         assert _pc_ratio_cell(0.72)["cls"] == "val-neg"
         assert _pc_ratio_cell(1.0)["cls"] == "val-warn"
@@ -2466,7 +2466,7 @@ class TestPCRatioTrafficLight:
         assert _pc_ratio_cell(0.9999999)["cls"] == "val-neg"
 
     def test_missing_ratio_stays_the_dash(self):
-        from webui.services.options import _pc_ratio_cell
+        from webui.services.opcoes.options import _pc_ratio_cell
         assert _pc_ratio_cell(None) == "-"
 
 
@@ -2481,7 +2481,7 @@ class TestLightRamp:
     anchors, its own tooltip names, its own cell formatter."""
 
     def test_the_light_anchors(self):
-        from webui.services.options import (_HEAT_L_MIN, _HEAT_L_MED,
+        from webui.services.opcoes.options import (_HEAT_L_MIN, _HEAT_L_MED,
                                             _HEAT_L_MAX, _heat_bg)
         ramp = (_HEAT_L_MIN, _HEAT_L_MED, _HEAT_L_MAX)
         assert _heat_bg(1, 1, 5, 10, ramp=ramp) == "#f4cccc"
@@ -2490,7 +2490,7 @@ class TestLightRamp:
         assert _heat_bg(7, 7, 7, 7, ramp=ramp) == "#ffd966"
 
     def test_the_light_interior(self):
-        from webui.services.options import (_HEAT_L_MIN, _HEAT_L_MED,
+        from webui.services.opcoes.options import (_HEAT_L_MIN, _HEAT_L_MED,
                                             _HEAT_L_MAX, _heat_bg)
         ramp = (_HEAT_L_MIN, _HEAT_L_MED, _HEAT_L_MAX)
         # red→yellow on the low half: 3 of the way up the 1→5 band
@@ -2500,7 +2500,7 @@ class TestLightRamp:
     def test_the_column_carries_its_own_names_and_fmt(self):
         """_heat_column(ramp=…, names=…, fmt=format_brl) — the cadeia's
         volume tooltip reads R$, not the integer vocabulary."""
-        from webui.services.options import (_heat_column, _HEAT_L_MIN,
+        from webui.services.opcoes.options import (_heat_column, _HEAT_L_MIN,
                                             _HEAT_L_MED, _HEAT_L_MAX,
                                             _heat_text)
         rows = [["x", "-"], ["y", "-"], ["z", "-"]]
@@ -2545,7 +2545,7 @@ class TestCollapsibleTables:
         """The module-attr seams the overview + activity paths read
         through _safe — 3 pc observations (the heat needs ≥2 numeric
         values), one maturity, a few strikes."""
-        import webui.services.options as optmod
+        import webui.services.opcoes.options as optmod
         obs = [
             {"ref_date": f"2026-12-0{d}", "call_volume": 1000 * d,
              "put_volume": 500 * d, "ratio": 0.5 + 0.3 * d}
@@ -2608,7 +2608,7 @@ class TestCollapsibleTables:
         and the Volume por Strike — Detalhe (⑥) carry ``collapsed:
         True`` — and the obs table wears its heat + the P/C light."""
         self._patch_engines(monkeypatch)
-        from webui.services.options import OptionsService
+        from webui.services.opcoes.options import OptionsService
         r = OptionsService().overview("PETR4")
         assert r["status"] == "ok"
         obs_secs = [s for s in r["sections"]
@@ -2658,7 +2658,7 @@ class TestOpcoesVocabularyRound:
         round's own _patch_engines shape, PLUS a populated
         by_strike/detail (the walls + posições tables ride), a chain,
         exercises, the evolução history and its closes."""
-        import webui.services.options as optmod
+        import webui.services.opcoes.options as optmod
         obs = [
             {"ref_date": f"2026-12-0{d}", "call_volume": 1000 * d,
              "put_volume": 500 * d, "ratio": 0.5 + 0.3 * d}
@@ -2802,7 +2802,7 @@ class TestOpcoesVocabularyRound:
         return [s for s in out if s]
 
     def _all_subtabs(self):
-        from webui.services.options import OptionsService
+        from webui.services.opcoes.options import OptionsService
         svc = OptionsService()
         return [svc.overview("PETR4"), svc.chain("PETR4"),
                 svc.activity("PETR4"), svc.iv("PETR4"),
@@ -2885,7 +2885,7 @@ class TestOpcoesVocabularyRound:
         (the same vocabulary the posições tables wear) and the
         description names it — not the exchange acronym."""
         self._patch_all_engines(monkeypatch)
-        from webui.services.options import OptionsService
+        from webui.services.opcoes.options import OptionsService
         r = OptionsService().chain("PETR4")
         sides = [s for s in r["sections"]
                  if (s.get("title") or "").startswith(("Calls", "Puts"))]
@@ -2904,7 +2904,7 @@ class TestOpcoesVocabularyRound:
         columns, the heatmap description in the contracts vocabulary,
         the top-N note, and the heat tooltip's own column name."""
         self._patch_all_engines(monkeypatch)
-        from webui.services.options import OptionsService
+        from webui.services.opcoes.options import OptionsService
         r = OptionsService().positions("PETR4")
         want_cols = ["Ticker", "Tipo", "Strike", "Vencimento", "Dias",
                      "Contratos (qtd)", "Var. contratos", "Coberta",
@@ -2992,7 +2992,7 @@ class TestOpcoesMarketSizeContext:
         """The overview's own seams, minimal (the collapsible round's
         _patch_engines shape): pc observations, an open-positions
         summary + wall, one maturity stub, a spot."""
-        import webui.services.options as optmod
+        import webui.services.opcoes.options as optmod
         obs = [
             {"ref_date": f"2026-12-0{d}", "call_volume": 1000 * d,
              "put_volume": 500 * d, "ratio": 0.5 + 0.3 * d}
@@ -3034,7 +3034,7 @@ class TestOpcoesMarketSizeContext:
         the honest market-wide disclosure (the WHOLE B3 derivatives
         market, never the page's own book) and the fonte note."""
         self._patch_engines(monkeypatch)
-        from webui.services.options import OptionsService
+        from webui.services.opcoes.options import OptionsService
         r = OptionsService().overview("PETR4")
         assert r["status"] == "ok"
         mkt = [s for s in r["sections"]
@@ -3077,7 +3077,7 @@ class TestOpcoesMarketSizeContext:
         monkeypatch.setattr(cfg, "database_root", str(tmp_path),
                             raising=False)
         self._patch_engines(monkeypatch)
-        from webui.services.options import OptionsService
+        from webui.services.opcoes.options import OptionsService
         r = OptionsService().overview("PETR4")
         assert r["status"] == "ok"
         sec = [s for s in r["sections"]
@@ -3108,7 +3108,7 @@ _FLUXO_OBS_V2203 = [
 
 @pytest.fixture()
 def fluxo_fx_v2203(monkeypatch):
-    import webui.services.fluxo as flx
+    import webui.services.mercado.fluxo as flx
     monkeypatch.setattr(flx, "_fluxo_data",
                         lambda: {"status": "ok",
                                  "observations": _FLUXO_OBS_V2203})
@@ -3124,7 +3124,7 @@ class TestFluxoAsks:
     green, negative red — a genuine zero stays plain)."""
 
     def test_chart_defaults_to_1m_and_the_taller_canvas(self, fluxo_fx_v2203):
-        from webui.services.fluxo import FluxoService
+        from webui.services.mercado.fluxo import FluxoService
         r = FluxoService().overview()
         charts = [s for s in r["sections"] if s.get("chart_data")]
         assert charts, "the overview chart must exist"
@@ -3135,7 +3135,7 @@ class TestFluxoAsks:
         assert first.get("price_range_selector") is True
 
     def test_the_three_tables_color_their_sign(self, fluxo_fx_v2203):
-        from webui.services.fluxo import FluxoService
+        from webui.services.mercado.fluxo import FluxoService
         # Visão Geral — the complete daily table
         r = FluxoService().overview()
         tbl = [s for s in r["sections"] if s["type"] == "table"][0]
@@ -3153,7 +3153,7 @@ class TestFluxoAsks:
         assert cells[6]["cls"] == "val-neg"
 
     def test_mensal_and_anual_tables_color_their_sign(self, fluxo_fx_v2203):
-        from webui.services.fluxo import FluxoService
+        from webui.services.mercado.fluxo import FluxoService
         mens = FluxoService().mensal()
         tbl = [s for s in mens["sections"] if s["type"] == "table"][0]
         # jan/2026: estrangeiro +60 → val-pos; institucional −30 → neg
@@ -3292,7 +3292,7 @@ def test_overview_renders_the_seeded_pregao(investor_root):
     """The pane: the NEWEST pregão by default, the five investor types
     in the portal's own order, the R$ volumes compact with the FULL
     value in the tooltip, and the [chart, table, picker] shape."""
-    from webui.services.investidores import InvestidoresService
+    from webui.services.mercado.investidores import InvestidoresService
     r = InvestidoresService().overview()
     assert r["status"] == "ok"
     assert [s["type"] for s in r["sections"]] == \
@@ -3344,7 +3344,7 @@ def test_the_percent_semantics_pin(investor_root):
     participation in VENDAS — Purchase/737M ≈ 13,48 and Partmil/737M ≈
     12,51 (the same total for both sides). The surface renames each
     column by what it IS; the note pins the odd naming."""
-    from webui.services.investidores import InvestidoresService
+    from webui.services.mercado.investidores import InvestidoresService
     r = InvestidoresService().overview()
     tbl = r["sections"][1]
     inst = tbl["rows"][0]          # Institucionais — the verified row
@@ -3374,7 +3374,7 @@ def test_the_empty_state_names_the_fonte(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.investidores import InvestidoresService
+    from webui.services.mercado.investidores import InvestidoresService
     r = InvestidoresService().overview()
     assert "b3-api-investor-volume" in r.get("_error", "")
     assert "Sincronização" in r["_error"]
@@ -3385,7 +3385,7 @@ def test_a_day_the_fonte_never_retained_answers_honestly(investor_root):
     """A ?date= the fonte never retained → the honest empty state
     disclosing the retained span (never a silent fallback to the
     newest day — the picker's promise is the exact pregão)."""
-    from webui.services.investidores import InvestidoresService
+    from webui.services.mercado.investidores import InvestidoresService
     r = InvestidoresService().overview(date="2026-12-10")
     assert "10/12/2026" in r.get("_error", "")
     assert "17/12/2026" in r["_error"] and "18/12/2026" in r["_error"]
@@ -3399,7 +3399,7 @@ def test_the_day_picker_honors_a_date(investor_root):
     D-1 render shows D-1's rows and D-1's title; the picker menu keeps
     the NEWEST first, the shown day plain, every other day a link to
     its own deep link."""
-    from webui.services.investidores import InvestidoresService
+    from webui.services.mercado.investidores import InvestidoresService
     r = InvestidoresService().overview(date="2026-12-17")
     assert r["status"] == "ok"
     tbl = r["sections"][1]
@@ -3422,7 +3422,7 @@ def test_the_day_picker_honors_a_date(investor_root):
 def test_the_default_render_shows_the_newest_pregao(investor_root):
     """No date → the NEWEST pregão; the picker's OTHER day is the link
     (the menu's default state)."""
-    from webui.services.investidores import InvestidoresService
+    from webui.services.mercado.investidores import InvestidoresService
     r = InvestidoresService().overview()
     picker = r["sections"][2]
     d18, d17 = picker["rows"]

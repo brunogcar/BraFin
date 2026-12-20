@@ -241,14 +241,14 @@ def _bind(cls: type, method: str) -> Callable[[], AdapterFn]:
 def _register_builtins() -> None:
     # Lazy service imports (see the NOTE above the class imports at the
     # top of this module — circular-import containment).
-    from webui.services.company import CompanyService
-    from webui.services.financials import FinancialsService
-    from webui.services.insiders import InsiderService
-    from webui.services.options import OptionsService
+    from webui.services.empresa.company import CompanyService
+    from webui.services.empresa.financials import FinancialsService
+    from webui.services.empresa.insiders import InsiderService
+    from webui.services.opcoes.options import OptionsService
     from webui.services.price import PriceService
-    from webui.services.proventos import ProventosService
-    from webui.services.shareholders import ShareholdersService
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.proventos import ProventosService
+    from webui.services.empresa.shareholders import ShareholdersService
+    from webui.services.empresa.valuation import ValuationService
 
     # Valuation — all 5 subtabs render through the generic renderer.
     register("valuation:overview", _bind(ValuationService, "overview"),
@@ -380,7 +380,7 @@ def _register_builtins() -> None:
     # charts side by side, the Percentile Analysis reborn as the
     # direction-aware colored heatmap of the Visão Geral). All four
     # subtabs are FLAT payloads → generic renderer.
-    from webui.services.historical import HistoricalService
+    from webui.services.empresa.historical import HistoricalService
     register("historical:overview", _bind(HistoricalService, "overview"),
              family="historical", label="Histórico — Visão Geral")
     register("historical:valuation", _bind(HistoricalService, "valuation"),
@@ -400,7 +400,7 @@ def _register_builtins() -> None:
     # state, the proventos:historico precedent. The IPE events explorer
     # is its OWN tab since v1.26 fix 1 (GET /ipe/events — no adapter
     # key; the whole tab is one custom renderer).
-    from webui.services.governance import GovernanceService
+    from webui.services.empresa.governance import GovernanceService
     register("governance:overview", _bind(GovernanceService, "overview"),
              family="governance", label="Governança — Visão Geral")
 
@@ -415,7 +415,7 @@ def _register_builtins() -> None:
     # after_hours.db — the after-market session's negócios"): the
     # termo book (EQUITY FORWARD — PETR4T) and the after-market
     # prints — both non-catalog reads, both the same FLAT contract.
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     register("extra:stock_futures", _bind(ExtraService, "stock_futures"),
              family="extra", label="Extra — Stock Future")
     register("extra:receipts", _bind(ExtraService, "receipts"),
@@ -446,7 +446,7 @@ def _register_builtins() -> None:
     # GET /api/webui/macro/sections/{key} endpoint. Data: BCB SGS
     # (sgs.db) + BCB Focus (focus.db) through the same query engines the
     # skill's modes use.
-    from webui.services.macro import MacroService
+    from webui.services.macro.macro import MacroService
     register("macro:overview", _bind(MacroService, "overview"),
              family="macro", label="Macro — Visão Geral")
     register("macro:juros", _bind(MacroService, "juros"),
@@ -482,7 +482,7 @@ def _register_builtins() -> None:
     # payloads served by the dedicated GET /api/webui/macro-style
     # endpoint /api/webui/mercado/sections/{key}. Data: DDM focus.db
     # through the same query engine the skill's modes use.
-    from webui.services.focus import FocusService
+    from webui.services.mercado.focus import FocusService
     register("focus:overview", _bind(FocusService, "overview"),
              family="focus", label="Mercado — Focus: Visão Geral")
     register("focus:inflacao", _bind(FocusService, "inflacao"),
@@ -505,7 +505,7 @@ def _register_builtins() -> None:
     # 4 comparison-driven subtabs over the same fluxo.db query engine.
     # Ticker-less FLAT payloads served by the same
     # GET /api/webui/mercado/sections/{key} endpoint as the focus family.
-    from webui.services.fluxo import FluxoService
+    from webui.services.mercado.fluxo import FluxoService
     register("fluxo:overview", _bind(FluxoService, "overview"),
              family="fluxo", label="Mercado — Fluxo: Visão Geral")
     register("fluxo:mensal", _bind(FluxoService, "mensal"),
@@ -526,7 +526,7 @@ def _register_builtins() -> None:
     # GET /api/webui/mercado/sections/{key} endpoint as the other
     # families. Data: b3 index.db through the same query engine the
     # skill's modes use.
-    from webui.services.indexes import IndexesService
+    from webui.services.mercado.indexes import IndexesService
     register("indices:overview", _bind(IndexesService, "overview"),
              family="indices", label="Mercado — Índices: Visão Geral")
     register("indices:ibov", _bind(IndexesService, "ibov"),
@@ -550,7 +550,7 @@ def _register_builtins() -> None:
     # payloads served by the same GET /api/webui/mercado/sections/{key}
     # endpoint as the other families. Data: ddm inflation.db through the
     # same query engine the skill's modes use.
-    from webui.services.inflation import InflationService
+    from webui.services.mercado.inflation import InflationService
     register("inflacao:overview", _bind(InflationService, "overview"),
              family="inflacao", label="Mercado — Inflação: Visão Geral")
     register("inflacao:igpm", _bind(InflationService, "igpm"),
@@ -570,7 +570,7 @@ def _register_builtins() -> None:
     # the same GET /api/webui/mercado/sections/{key} endpoint as the
     # other families. Data: ddm juros.db through the same query engine
     # the skill's modes use.
-    from webui.services.juros import JurosService
+    from webui.services.mercado.juros import JurosService
     register("juros:overview", _bind(JurosService, "overview"),
              family="juros", label="Mercado — Juros: Visão Geral")
     register("juros:selic", _bind(JurosService, "selic"),
@@ -596,7 +596,7 @@ def _register_builtins() -> None:
     # families. Data: ddm poupanca.db (+ optional inflation.db/juros.db
     # reads for the comparison) through the same query engine the
     # skill's modes use.
-    from webui.services.poupanca import PoupancaService
+    from webui.services.mercado.poupanca import PoupancaService
     register("poupanca:overview", _bind(PoupancaService, "overview"),
              family="poupanca", label="Mercado — Poupança: Visão Geral")
     register("poupanca:poupanca", _bind(PoupancaService, "poupanca"),
@@ -613,7 +613,7 @@ def _register_builtins() -> None:
     # GET /api/webui/mercado/sections/{key} endpoint as the other
     # families. Data: ddm acoes.db through the same query engine the
     # skill's modes use.
-    from webui.services.acoes import AcoesService
+    from webui.services.mercado.acoes import AcoesService
     register("acoes:overview", _bind(AcoesService, "overview"),
              family="acoes", label="Mercado — Ações: Visão Geral")
     register("acoes:evolucao", _bind(AcoesService, "evolucao"),
@@ -634,7 +634,7 @@ def _register_builtins() -> None:
     # served by the same GET /api/webui/mercado/sections/{key} endpoint.
     # Data: ddm dividends.db through the same query engine the skill's
     # modes use + the shared numerics in skills/ddm/dividends/helpers.py.
-    from webui.services.dividendos import DividendosService
+    from webui.services.mercado.dividendos import DividendosService
     register("dividendos:overview", _bind(DividendosService, "overview"),
              family="dividendos", label="Mercado — Proventos: Visão Geral")
     register("dividendos:bdrs", _bind(DividendosService, "bdrs"),
@@ -655,7 +655,7 @@ def _register_builtins() -> None:
     # served by the same GET /api/webui/mercado/sections/{key} endpoint
     # as the other families. Data: b3 investor_volume.db through the
     # same query engine the skill's own surface would run.
-    from webui.services.investidores import InvestidoresService
+    from webui.services.mercado.investidores import InvestidoresService
     register("investidores:overview",
              _bind(InvestidoresService, "overview"),
              family="investidores",

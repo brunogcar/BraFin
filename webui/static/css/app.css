@@ -2849,6 +2849,17 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   font-size: 12px; color: var(--color-text-sec);
   margin: var(--space-1) 0 var(--space-3); line-height: 1.45;
 }
+/* [1.0.0.23] THE WIDTH-DEPENDENT WRAP FIX (z.ai's P2 on the 1.0.0.22
+   commit) — the 🤝 Empréstimos pair's card alignment is
+   description-height dependent: ≤1100px a two-line description made
+   one card taller and the table under it drifted 18px. The chart
+   GRIDS' descriptions keep ONE line (the overflow reads the ellipsis;
+   the full text stays in the section's own note/tooltip); the
+   standalone sections' descriptions keep wrapping — only the
+   side-by-side alignment needs the fixed height. */
+.fin-charts-grid .val-desc {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .val-section { margin-bottom: var(--space-5); }
 /* [WebUI v1.23] Wide tables (the ano × mês heatmaps — 14 columns, the
    proventos/ledger tables) scroll WITHIN their section on mobile

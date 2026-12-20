@@ -131,7 +131,13 @@ def sync(
         # (the derivatives/fixed-income registrations and the lending
         # positions were BORN on the BDI portal). Straight to the
         # paged→export ladder; the same _upsert_table lands them.
-        if B3_TABLES[table].get("bdi_only"):
+        # [1.0.0.23] BDI-PREFERRED TABLES — same route: the legacy file
+        # exists but serves ANOTHER tape (after_hours: the file's 55
+        # rows/day are the DERIVATIVES after-market, not the equities
+        # after-hours this table owns — see the catalog's own note), so
+        # the CSV walk is skipped exactly like the born-BDI tables.
+        if B3_TABLES[table].get("bdi_only") \
+                or B3_TABLES[table].get("bdi_preferred"):
             return _bdi_only_sync(conn, table, date_str,
                                   _user_specified_date)
 
@@ -307,6 +313,14 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
     # error when upgrading from the old 4-column JSON API schema.
     ensure_schema(conn, table, columns)
     db_table = B3_TABLES[table]["table"]
+
+    # [1.0.0.23] THE INGEST-SIDE FAMILY FILTER — the flagged catalog-
+    # history tables (extra_catalog · futures_catalog) keep only their
+    # own families' rows; every other table has no flag and passes
+    # through untouched. Applied HERE (the one landing path every
+    # flow rides — the CSV sync · the bdi_only sync · the backfill ·
+    # the upgrade walk), so no landing can forget it.
+    rows = _bdi_row_filter_rows(table, columns, rows)
 
     # [v2.2.1.1] FULL-SNAPSHOT TABLES DELETE EVERYTHING — the B3
     # instruments CSV is the WHOLE catalog each day (never a per-date
@@ -622,6 +636,49 @@ _BDI_BACKFILL_BUDGET_S = 600.0   # one wall-clock budget for the whole walk
 _BDI_BACKFILL_MAX_MISS = 3       # consecutive silent attempts → breaker
 
 
+# [1.0.0.23] THE INGEST-SIDE FAMILY FILTER — the two per-date catalog-
+# history tables (extra_catalog · futures_catalog) walk the SAME whole-
+# catalog pages the instruments snapshots ride, but they RECORD only
+# their own families' rows (the bdi_row_filter catalog flag names the
+# predicate). ONE home, applied inside _upsert_table, so every
+# landing path (the bdi_only sync · the history backfill) filters
+# identically. A table with no flag, or a payload whose columns the
+# predicate cannot read, keeps every row (the fail-open direction —
+# the 21-pregão window bounds the table either way).
+def _bdi_row_filter_rows(table: str, columns: list[str],
+                         rows: list[list[str]]) -> list[list[str]]:
+    spec = (B3_TABLES.get(table) or {}).get("bdi_row_filter")
+    if not spec or not rows:
+        return rows
+    names = [str(c or "").upper() for c in columns]
+    ci = names.index("SCTYCTGYNM") if "SCTYCTGYNM" in names else None
+    si = names.index("SGMTNM") if "SGMTNM" in names else None
+    if ci is None and si is None:
+        return rows          # no category/segment column → keep everything
+
+    def _cell(idx: int, r) -> str:
+        return (str(r[idx]).strip().upper()
+                if idx is not None and idx < len(r) else "")
+
+    def _keep(r) -> bool:
+        ctgy, sgmt = _cell(ci, r), _cell(si, r)
+        if spec == "extra_families":
+            # receipts · rights · warrants (the Extra page's own
+            # families) + every BLOCK listing (category OR segment —
+            # the same OR the bucket classifier rides)
+            return (ctgy in ("RECEIPTS", "RIGHTS", "WARRANT")
+                    or "BLOCK" in ctgy or "BLOCK" in sgmt)
+        if spec == "stock_future":
+            return ctgy == "STOCK FUTURE"
+        return True
+
+    out = [r for r in rows if _keep(r)]
+    if len(out) != len(rows):
+        _progress(f"[b3_sync] {table}: filtro de família "
+                  f"({spec}) — {len(out):,} de {len(rows):,} linhas")
+    return out
+
+
 def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
                           actual: str,
                           user_specified: bool = False) -> int:
@@ -637,6 +694,16 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
 
     A user-specified date never backfills — an exact-date ask honors
     the date (the bdi_only family's own [1.0.0.9] contract).
+
+    [1.0.0.23] THE LEGACY CSV FIRST — the tables that HAVE a legacy
+    api_name AND a same-content successor ask the legacy FILE for the
+    date before the BDI ladder: the file answers ANY published date
+    (verified live 2026-12-20 — tokens + Final CSVs for dates a week+
+    old) and carries the richer 15-column family. A bdi_preferred
+    table (after_hours — the file serves ANOTHER tape) never asks the
+    file: the walk rides the portal exactly as before. A failed/
+    absent CSV falls to the BDI ladder exactly as before — the CSV
+    stays a preference, never a dependency.
     """
     entry = B3_TABLES.get(table) or {}
     try:
@@ -647,6 +714,7 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
     if not target or not bdi_name or user_specified:
         return 0
     db_table = entry["table"]
+    api_name = entry.get("api_name")
     try:
         have = {str(r[0])[:10] for r in conn.execute(
             f"SELECT DISTINCT RptDt FROM {db_table}").fetchall()}
@@ -672,9 +740,58 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
         top = str(actual)[:10]
         return sum(1 for x in have if cutoff <= x <= top)
 
+    def _miss(which: str, ds: str = "") -> bool:
+        """Count one silent attempt against the cross-date breaker —
+        True when the breaker TRIPPED (the caller stops the walk)."""
+        nonlocal misses
+        misses += 1
+        if misses >= _BDI_BACKFILL_MAX_MISS:
+            _progress(f"[b3_sync] BDI backfill {bdi_name}: portal "
+                      f"sem resposta em {misses} tentativas seguidas "
+                      f"({which}) — parando (retoma na próxima sync)")
+            return True
+        return False
+
+    def _csv_for(ds: str):
+        """[1.0.0.23] The LEGACY file for one date — the richer shape.
+        None when the file does not answer (the 401 era · a holiday · a
+        Parcial intraday snapshot) or the table prefers the portal
+        (bdi_preferred — the file serves another tape)."""
+        if not api_name or entry.get("bdi_preferred"):
+            return None
+        try:
+            tok = _get_download_token(api_name, ds)
+            if not tok:
+                return None
+            txt = _download_csv(tok)
+            if not txt:
+                return None
+            cols, rws, st = _parse_csv(txt)
+            if not cols or not rws or st == "Parcial":
+                return None
+            return cols, rws
+        except Exception:
+            return None
+
+    def _land(a2: str, columns: list, rows: list) -> bool:
+        """One date's landing through the shared upsert (the filter ·
+        the inject · the per-date replace all ride it)."""
+        columns, rows = _bdi_inject_rptdt(table, columns, rows, a2)
+        if not rows:
+            return False
+        res = _upsert_table(conn, table, columns, rows, a2)
+        if not (isinstance(res, dict) and res.get("status") == "ok"):
+            _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} falhou "
+                      f"na gravação "
+                      f"{(res or {}).get('error', (res or {}).get('status')) if isinstance(res, dict) else res} "
+                      f"— parando o histórico (retoma na próxima sync)")
+            return False
+        have.add(a2)
+        return True
+
     recent = _recent()
     if recent >= target:
-        return 0          # the recent history is already there — cheap exit
+        return 0    # the recent history is already there — cheap exit
     from data_sources.b3.api import instruments_bdi as bdi
     _progress(f"[b3_sync] BDI backfill {bdi_name}: {recent}/{target} "
               f"pregões na janela — buscando o histórico")
@@ -698,22 +815,24 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
                           f"{landed}/{target} pregões, retoma na próxima "
                           f"sync")
                 break
-            try:
-                got = bdi._fetch_catalog_dated(bdi_name, ds, 1)
-            except Exception:
-                got = None
-            if got is None:
-                # [1.0.0.21] THE CROSS-DATE BREAKER: the ladder's own
-                # two-failure streak resets per call (max_back=1), so
-                # the walk counts the silent business days itself.
-                misses += 1
-                if misses >= _BDI_BACKFILL_MAX_MISS:
-                    _progress(f"[b3_sync] BDI backfill {bdi_name}: portal "
-                              f"sem resposta em {misses} pregões seguidos — "
-                              f"parando (retoma na próxima sync)")
-                    break
-                continue        # holiday / not published — next date
-            a2, columns, rows = got
+            # [1.0.0.23] THE LEGACY CSV FIRST — the richer shape when the
+            # file answers; the BDI ladder stays the fallback.
+            got = _csv_for(ds)
+            if got is not None:
+                a2, columns, rows = ds, got[0], got[1]
+            else:
+                try:
+                    got = bdi._fetch_catalog_dated(bdi_name, ds, 1)
+                except Exception:
+                    got = None
+                if got is None:
+                    # [1.0.0.21] THE CROSS-DATE BREAKER: the ladder's own
+                    # two-failure streak resets per call (max_back=1), so
+                    # the walk counts the silent business days itself.
+                    if _miss("ladder"):
+                        break
+                    continue    # holiday / not published — next date
+                a2, columns, rows = got
             # [1.0.0.22] THE ANSWERED-DATE GUARD BY COLUMN INDEX (claude
             # 2's P2 on the 1.0.0.21 commit — reproduced: with RptDt in
             # the SECOND column the r[0] guard dropped every row, nothing
@@ -737,35 +856,20 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
                     # an answer whose every row is for ANOTHER date is
                     # not a landing — it counts as a silent attempt (the
                     # breaker sees it; the date retries next sync)
-                    misses += 1
-                    if misses >= _BDI_BACKFILL_MAX_MISS:
-                        _progress(f"[b3_sync] BDI backfill {bdi_name}: portal "
-                                  f"sem resposta em {misses} pregões seguidos — "
-                                  f"parando (retoma na próxima sync)")
+                    if _miss("data estranha"):
                         break
                     continue
             # a landable answer resets the streak (the 1.0.0.21 reset
             # ran on ANY non-None answer — before this guard — so a
             # foreign-date answer could never trip the breaker)
             misses = 0
-            columns, rows = _bdi_inject_rptdt(table, columns, rows, a2)
-            if not rows:
-                continue
-            # [1.0.0.21] THE HONEST COUNT (claude 2's P2): only a
-            # successful landing counts; the first failure stops the
-            # walk for this table (the date stays out of have).
-            res = _upsert_table(conn, table, columns, rows, a2)
-            if not (isinstance(res, dict) and res.get("status") == "ok"):
-                _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} falhou "
-                          f"na gravação "
-                          f"{(res or {}).get('error', (res or {}).get('status')) if isinstance(res, dict) else res} "
-                          f"— parando o histórico (retoma na próxima sync)")
+            if _land(a2, columns, rows):
+                recent = _recent()
+                landed += 1
+                _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} → "
+                          f"{len(rows):,} rows ({recent}/{target} pregões)")
+            else:
                 break
-            have.add(a2)
-            recent = _recent()
-            landed += 1
-            _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} → "
-                      f"{len(rows):,} rows ({recent}/{target} pregões)")
     except Exception as e:      # pragma: no cover — the safety net
         _progress(f"[b3_sync] BDI backfill {bdi_name}: parou "
                   f"({type(e).__name__}: {e}) — o próximo sync segue")

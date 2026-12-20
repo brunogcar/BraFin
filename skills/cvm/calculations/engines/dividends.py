@@ -3,9 +3,9 @@ canonical proventos event pipeline.
 
 [v2.2.1.16] THE PROVENTOS × DPA ENGINE UNIFICATION (the roadmap's P1):
 ONE normalized event model for the three consumers — the Proventos tab
-(webui/services/proventos.py), the Valuation DPA/DY reads (this engine
+(webui/services/empresa/proventos.py), the Valuation DPA/DY reads (this engine
 via skills/cvm/valuation/modes/ratios.py + metrics/dpa.py) and the
-Carteira's proventos credit (webui/services/portfolio_provents.py via
+Carteira's proventos credit (webui/services/carteira/portfolio_provents.py via
 ProventosService.events_for). The canonical event construction lives in
 ONE place — ``build_canonical_events`` HERE — which proventos.py's own
 ``_fetch_events`` DELEGATES to (with its price map injected): the rich

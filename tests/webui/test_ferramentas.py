@@ -11,7 +11,7 @@ Run:  python -m pytest tests/webui/test_ferramentas.py -v"""
 
 from __future__ import annotations
 
-from webui.services.backtest import BacktestService, STRATEGY_SPECS, _drawdown_series, _downsample_indices, _sma_series
+from webui.services.tools.backtest import BacktestService, STRATEGY_SPECS, _drawdown_series, _downsample_indices, _sma_series
 import pytest
 import sqlite3
 
@@ -97,7 +97,7 @@ def database_root(tmp_path, monkeypatch):
 # ── 1. validate ──────────────────────────────────────────────────────────────
 
 def test_validate_bounds_and_dedupe():
-    from webui.services.comparison import ComparisonService
+    from webui.services.tools.comparison import ComparisonService
     cs = ComparisonService()
     # dedupe keeps FIRST occurrence, uppercases
     assert cs.validate(["petr4", "VALE3", "PETR4"]) == (["PETR4", "VALE3"], "")
@@ -109,7 +109,7 @@ def test_validate_bounds_and_dedupe():
 
 
 def test_validate_string_parsing():
-    from webui.services.comparison import ComparisonService
+    from webui.services.tools.comparison import ComparisonService
     cs = ComparisonService()
     # comma, whitespace and dot all separate (the URL param uses dots)
     assert cs.validate("PETR4,VALE3 ITUB4")[0] == ["PETR4", "VALE3", "ITUB4"]
@@ -120,7 +120,7 @@ def test_validate_string_parsing():
 # ── 2. the ranking heart ─────────────────────────────────────────────────────
 
 def test_best_indices_directions_ties_and_eligibility():
-    from webui.services.comparison import _best_indices
+    from webui.services.tools.comparison import _best_indices
     # min among positives
     assert _best_indices([2.6, 77.17, None], "min", True) == [0]
     # negative P/L is a LOSS, not a bargain → skipped; 2 positives still rank
@@ -141,7 +141,7 @@ def test_best_indices_directions_ties_and_eligibility():
 # ── 3. the grid rows ─────────────────────────────────────────────────────────
 
 def test_build_groups_formats_and_ranks():
-    from webui.services.comparison import _build_groups
+    from webui.services.tools.comparison import _build_groups
     groups = _build_groups([PETR_ENTRY, VALE_ENTRY])
     by_key = {g["key"]: g for g in groups}
     assert list(by_key) == ["mercado", "valuation", "rentabilidade",
@@ -167,7 +167,7 @@ def test_build_groups_formats_and_ranks():
 
 
 def test_build_groups_drops_inapplicable_rows():
-    from webui.services.comparison import _build_groups
+    from webui.services.tools.comparison import _build_groups
     # rows NOBODY has are dropped: entries carrying only p_l → exactly one
     # row survives (the all-None majority never reaches the payload)
     a = _entry("AAAA3", val={"p_l": 5.0})
@@ -185,7 +185,7 @@ def test_build_groups_drops_inapplicable_rows():
 # ── 4. Demonstrativos ranking (the annual-statement rows rank MAX) ─────────
 
 def test_demonstrativos_rank_like_every_other_row():
-    from webui.services.comparison import _build_groups
+    from webui.services.tools.comparison import _build_groups
     groups = _build_groups([PETR_ENTRY, VALE_ENTRY])
     by_key = {g["key"]: g for g in groups}
     # the annual-statement rows carry the ✓ the others do — biggest wins
@@ -204,7 +204,7 @@ def test_demonstrativos_rank_like_every_other_row():
 # ── 5. radar normalization ───────────────────────────────────────────────────
 
 def test_normalize_pct():
-    from webui.services.comparison import _normalize_pct
+    from webui.services.tools.comparison import _normalize_pct
     assert _normalize_pct([0.3119, 0.0221]) == [100.0, 7.1]  # 0.0221/0.3119
     assert _normalize_pct([-0.05, 0.10]) == [0.0, 100.0]     # negative clamps
     assert _normalize_pct([None, 0.10]) == [None, 100.0]
@@ -215,7 +215,7 @@ def test_normalize_pct():
 # ── 6. price history (two resolutions) ───────────────────────────────────────
 
 def test_build_price_hist_two_resolutions():
-    from webui.services.comparison import _build_price_hist
+    from webui.services.tools.comparison import _build_price_hist
     ph = _build_price_hist([PETR_ENTRY, VALE_ENTRY])
     # monthly: month-end closes over the whole history (the long pills)
     assert ph["monthly"]["PETR4"] == [
@@ -232,7 +232,7 @@ def test_build_price_hist_two_resolutions():
 # ── 7. charts ────────────────────────────────────────────────────────────────
 
 def test_build_charts_shapes_and_scales():
-    from webui.services.comparison import _build_charts
+    from webui.services.tools.comparison import _build_charts
     charts = {c["id"]: c for c in _build_charts([PETR_ENTRY, VALE_ENTRY],
                                                 ["PETR4", "VALE3"])}
     # radar: normalized axes, one dataset per company
@@ -269,7 +269,7 @@ def test_build_charts_shapes_and_scales():
 def test_compare_payload_cache_roundtrip(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.comparison import ComparisonService
+    from webui.services.tools.comparison import ComparisonService
 
     calls = {"n": 0}
 
@@ -309,7 +309,7 @@ def test_compare_payload_cache_roundtrip(tmp_path, monkeypatch):
 def test_compare_no_fingerprint_skips_cache(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.comparison import ComparisonService
+    from webui.services.tools.comparison import ComparisonService
 
     calls = {"n": 0}
 
@@ -329,7 +329,7 @@ def test_compare_no_fingerprint_skips_cache(tmp_path, monkeypatch):
 def test_compare_validation_and_no_data(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.comparison import ComparisonService
+    from webui.services.tools.comparison import ComparisonService
     svc = ComparisonService()
 
     # < 2 tickers → PT-BR error, nothing fetched
@@ -348,7 +348,7 @@ def test_compare_partial_data_is_ptbr_not_english(monkeypatch, tmp_path):
     'dados parciais', the English internals go to stderr only."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.comparison import ComparisonService
+    from webui.services.tools.comparison import ComparisonService
 
     broken = _entry("VALE3", error="Financials unavailable: no data from calculations engines")
     monkeypatch.setattr(ComparisonService, "_fetch_all",
@@ -364,7 +364,7 @@ def test_compare_partial_data_is_ptbr_not_english(monkeypatch, tmp_path):
 # ── 9. [v1.28.1] every row ranks ─────────────────────────────────────────────
 
 def test_every_row_spec_carries_a_ranking_direction():
-    from webui.services.comparison import _ROWS
+    from webui.services.tools.comparison import _ROWS
     unranked = [label for _gk, label, _c, _f, best, _p, _t in _ROWS
                 if best not in ("min", "max")]
     assert not unranked, f"rows without a best direction: {unranked}"
@@ -380,7 +380,7 @@ def test_every_row_spec_carries_a_ranking_direction():
 
 
 def test_build_groups_ranks_mercado_and_dividendos_rows():
-    from webui.services.comparison import _build_groups
+    from webui.services.tools.comparison import _build_groups
     groups = {g["key"]: g for g in _build_groups(SECTOR_ENTRIES)}
     rows = {r["label"]: r for g in groups.values() for r in g["rows"]}
     # Mercado: cheapest share price (UGPA3 33,39) + biggest market cap
@@ -403,7 +403,7 @@ def test_comparison_namespace_bumped():
     """[v2.0.3] v4 — the valuation + endividamento + crescimento rows
     gained the multiples-family/growth chips; pre-v4 cached payloads are
     chip-less for those rows."""
-    from webui.services.comparison import ComparisonService
+    from webui.services.tools.comparison import ComparisonService
     assert ComparisonService._NS == "tools_comparison_v4"
 
 
@@ -411,7 +411,7 @@ def test_comparison_namespace_bumped():
 
 def _medians_stub(monkeypatch, entries, peers=None, subject="PETR4"):
     """sector_medians() over a stubbed sector (no engines, no cache)."""
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     if peers is None:
         peers = [{"ticker": e["ticker"], "is_subject": e["ticker"] == subject}
                  for e in entries]
@@ -468,7 +468,7 @@ def test_sector_medians_positive_only_rows(monkeypatch):
 
 
 def test_sector_medians_validation_and_error_paths(monkeypatch):
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     svc = ScreenerService()
     # bad ticker → the canonical error payload
     r = svc.sector_medians("XX")
@@ -517,8 +517,8 @@ def test_fetch_all_reads_the_dividends_bucket(database_root, monkeypatch):
     bucket — the comparison grid's Dividendos rows (DPA, payout,
     eventos, remun.) need it, and the medians payload asks for every
     _ROWS metric."""
-    from webui.services import comparison as cmp_mod
-    from webui.services.screener import ScreenerService
+    from webui.services.tools import comparison as cmp_mod
+    from webui.services.tools.screener import ScreenerService
 
     called = []
 
@@ -583,7 +583,7 @@ def test_comparison_ultima_cotacao_row_pills(tmp_path, monkeypatch):
     (the row IS the price row — every other metric stays plain)."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.comparison import _build_groups
+    from webui.services.tools.comparison import _build_groups
 
     def _entry(tk, price):
         return {"ticker": tk, "val": {"price": price, "p_l": 2.6},
@@ -607,7 +607,7 @@ def test_build_groups_range_chips_on_fundamentalist_rows():
     """The four rows the user's three new sheets cover carry chips —
     one {bg, color, range} per cell (skills/_colors/payout · divyield ·
     profitability), None where the value is missing."""
-    from webui.services.comparison import _build_groups
+    from webui.services.tools.comparison import _build_groups
     groups = _build_groups([PETR_ENTRY, VALE_ENTRY])
     rows = {r["label"]: r for g in groups for r in g["rows"]}
 
@@ -634,7 +634,7 @@ def test_build_groups_range_chips_on_fundamentalist_rows():
 def test_build_groups_chips_absent_elsewhere_and_none_when_missing():
     """Rows outside the user's sheets carry NO chips key; missing
     values render a None chip (plain dash comparison_client-side)."""
-    from webui.services.comparison import _build_groups
+    from webui.services.tools.comparison import _build_groups
     # one-sided: VALE3 has no roa -> its ROA chip is None, PETR's isn't
     groups = _build_groups([PETR_ENTRY, _entry("XXXX3")])
     rows = {r["label"]: r for g in groups for r in g["rows"]}
@@ -652,8 +652,8 @@ def test_medians_payload_carries_range_chips():
     fundamentalist rows too (the same skills/_colors schemes — one
     color language across companies AND the mediana column)."""
     import pathlib
-    src = pathlib.Path("webui/services/screener.py").read_text(encoding="utf-8")
-    assert 'from webui.services.comparison import _RANGE_ROWS' in src
+    src = pathlib.Path("webui/services/tools/screener.py").read_text(encoding="utf-8")
+    assert 'from webui.services.tools.comparison import _RANGE_ROWS' in src
     assert 'entry["chip"] = resolver(float(med))' in src
     # the v3 cache namespace (the v2 payloads predate the multiples
     # family + growth chips — [v2.0.3])
@@ -766,7 +766,7 @@ SCR_SECTOR_ENTRIES = [SCR_PETR_ENTRY, SCR_PRIO_ENTRY, SCR_UGPA_ENTRY]
 # ── 1. validate ──────────────────────────────────────────────────────────────
 
 def test_validate_single_ticker():
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     assert ScreenerService.validate("petr4") == ("PETR4", "")
     assert ScreenerService.validate(" PETR4 ") == ("PETR4", "")
     tk, err = ScreenerService.validate("")
@@ -778,7 +778,7 @@ def test_validate_single_ticker():
 # ── 2. _median ───────────────────────────────────────────────────────────────
 
 def test_median_odd_even_missing_and_positive_only():
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     m = ScreenerService._median
     assert m([2.95, 11.87, 13.29], positive_only=True) == 11.87
     assert m([2.60, 11.87, 13.29, 77.17]) == pytest.approx(
@@ -795,7 +795,7 @@ def test_median_odd_even_missing_and_positive_only():
 # ── 3. _verdict ──────────────────────────────────────────────────────────────
 
 def test_verdict_directions_and_edge_rules():
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     v = ScreenerService._verdict
     # lower-better rows: below the median = cheap, above = expensive
     assert v("cheap", 2.60, 11.87, True) == "cheap"
@@ -817,7 +817,7 @@ def test_verdict_directions_and_edge_rules():
 # ── 4. sector discovery + dedupe ─────────────────────────────────────────────
 
 def test_sector_companies_dedupes_classes_and_filters_sector(sector_root):
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     svc = ScreenerService()
     sector, peers = svc._sector_companies("PETR4")
     assert sector == SECTOR
@@ -835,7 +835,7 @@ def test_sector_companies_dedupes_classes_and_filters_sector(sector_root):
 def test_sector_key_is_accent_and_case_insensitive(sector_root, monkeypatch):
     """A CAD-fallback sector string ('PETROLEO E GAS') still matches the
     bridge rows synced as 'Petróleo e Gás'."""
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     svc = ScreenerService()
     monkey_sector = "PETROLEO E GAS"
     monkeypatch.setattr(ScreenerService, "_sector_of",
@@ -850,8 +850,8 @@ def test_sector_key_is_accent_and_case_insensitive(sector_root, monkeypatch):
 
 def test_sector_cap_keeps_subject(sector_root, monkeypatch):
     """A huge sector is capped by liquidity — the subject always stays."""
-    import webui.services.screener as mod
-    from webui.services.screener import ScreenerService
+    import webui.services.tools.screener as mod
+    from webui.services.tools.screener import ScreenerService
     monkeypatch.setattr(mod, "MAX_COMPANIES", 2)
     sector, peers = ScreenerService()._sector_companies("UGPA3")
     assert sector == SECTOR
@@ -861,7 +861,7 @@ def test_sector_cap_keeps_subject(sector_root, monkeypatch):
 
 
 def test_liquidity_missing_db_is_zero(sector_root):
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     liq = ScreenerService._liquidity(["PETR4", "NOPE3"])
     assert liq == {"PETR4": 0.0, "NOPE3": 0.0}
 
@@ -869,7 +869,7 @@ def test_liquidity_missing_db_is_zero(sector_root):
 # ── 5. the vs-median rows (the concept dashboard's own numbers) ──────────────
 
 def test_vs_rows_medians_and_verdicts(sector_root):
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     svc = ScreenerService()
     rows = {r["label"]: r for r in svc._vs_rows(SCR_PETR_ENTRY, SCR_SECTOR_ENTRIES)}
     # medians over the deduped sector INCLUDING the subject (3 companies:
@@ -896,7 +896,7 @@ def test_vs_rows_medians_and_verdicts(sector_root):
 
 def test_vs_rows_negative_multiple_is_na_not_cheap():
     """A subject with a NEGATIVE P/L (a loss) gets na — never 'cheap'."""
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     svc = ScreenerService()
     subject = _entry("LOSS3", val={"p_l": -4.2, "roe": 0.10})
     peers = [subject, _entry("A", val={"p_l": 10.0, "roe": 0.20}),
@@ -981,7 +981,7 @@ def test_position_charts_sort_highlight_and_median_line(sector_root, monkeypatch
 
 
 def test_position_chart_excludes_losses_and_vs_bars_skip_negative():
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     svc = ScreenerService()
     # the SUBJECT carries a negative P/VPA (broken multiple) and one
     # peer carries a loss — neither charts; the P/L bars run over the
@@ -1022,7 +1022,7 @@ def test_vs_mediana_chart_scales_and_values(sector_root, monkeypatch):
 # ── 8. screen() — cache + degradation ────────────────────────────────────────
 
 def test_screen_payload_cache_roundtrip(sector_root, monkeypatch):
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     calls = {"n": 0}
 
     def fake_fetch_all(self, peers):
@@ -1055,7 +1055,7 @@ def test_fingerprint_composites_the_peer_list(sector_root, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "sector_root", str(sector_root), raising=False)
     import data_sources._cache as _dc
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     monkeypatch.setattr(_dc, "webui_fingerprint", lambda tk: "x")
     fp = ScreenerService._fingerprint(["PETR4", "PRIO3", "UGPA3"])
     assert fp == "PETR4:x|PRIO3:x|UGPA3:x|members=PETR4,PRIO3,UGPA3"
@@ -1066,7 +1066,7 @@ def test_fingerprint_composites_the_peer_list(sector_root, monkeypatch):
 
 
 def test_screen_unknown_sector_and_single_company_sector(sector_root, monkeypatch):
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     svc = ScreenerService()
     # TEST4 carries no setor_ativ and no CAD → the sync hint
     r = svc.screen("TEST4")
@@ -1101,7 +1101,7 @@ def test_screener_table_rows_carry_raw_companions(sector_root, monkeypatch):
 def test_position_rank_math():
     """Cheap = smallest first; above = largest first; ties share the
     better rank (standard competition ranking)."""
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     pos = ScreenerService._position
     vals = [5.0, 10.0, 10.0, 20.0]
     # "cheap" (multiples): only the 5.0 is strictly better than 10.0
@@ -1119,7 +1119,7 @@ def test_position_rank_math():
 def test_position_positive_only_eligibility():
     """A loss never ranks (positive-only multiples); the ineligible
     values leave the denominator too."""
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     pos = ScreenerService._position
     vals = [-4.2, 10.0, 20.0]
     # the loss itself carries no position — but the count is honest
@@ -1135,7 +1135,7 @@ def test_position_missing_and_garbage_values():
     """None/NaN/bool/garbage peers never enter the ranking; a subject
     with no value carries no rank — but an honest denominator when
     eligible peers exist (None, N)."""
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     pos = ScreenerService._position
     nan = float("nan")
     # the subject itself has nothing — the count stays honest
@@ -1152,7 +1152,7 @@ def test_vs_rows_carry_position_keys():
     """The concept trio's own numbers: PETR4 tops P/L, P/VPA, EV/EBITDA,
     ROE and DY; trails on Cresc. Receita; owns Dívida Líq./EBITDA
     alone; and Marg. EBITDA (which it lacks) carries no position."""
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     svc = ScreenerService()
     rows = {r["label"]: r for r in svc._vs_rows(CONCEPT_PETR_ENTRY,
                                                 CONCEPT_SECTOR_ENTRIES)}
@@ -1184,7 +1184,7 @@ def test_vs_rows_carry_position_keys():
 def test_vs_rows_position_of_a_negative_pL_subject():
     """A loss-making subject: no P/L position (positive-only), but a
     rank on the metrics it does carry."""
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     svc = ScreenerService()
     subject = _entry("LOSS3", val={"p_l": -4.2, "roe": 0.10})
     peers = [subject, _entry("A", val={"p_l": 10.0, "roe": 0.20}),
@@ -1197,7 +1197,7 @@ def test_vs_rows_position_of_a_negative_pL_subject():
 
 
 def test_namespace_bumped():
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     # [v1.28.4] v4 — the vs_rows carry the Posição keys (pos_rank/
     # pos_of/pos_fmt); cached v3 payloads lack them. [v2.0.3] v5 —
     # the Meu Valor × Mediana rows gained the multiples-family/growth
@@ -1260,7 +1260,7 @@ def test_screener_peers_price_pill(tmp_path, monkeypatch):
     column's chip); the multiples ride as plain strings as before."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "sector_root", str(tmp_path), raising=False)
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
 
     svc = ScreenerService()
     monkeypatch.setattr(svc, "_sector_companies",
@@ -1447,7 +1447,7 @@ def test_buy_hold_ignores_stops_and_never_reenters(svc):
 # ── 2. signal evaluation ────────────────────────────────────────────────────
 
 def test_signal_ok_step_scale_and_modes():
-    from webui.services.backtest import BacktestService as S
+    from webui.services.tools.backtest import BacktestService as S
     signal = {"pe": {"2026-01-05": 4.0, "2026-01-15": 9.0},
               "roe": {"2026-01-05": 0.25, "2026-01-15": 0.08}}
     conds = [
@@ -1681,7 +1681,7 @@ def test_bt_meta_carries_exit_conditions():
     always in the payload; the form just drew them above the toggle).
     Asserted on STRATEGY_SPECS (the catalog meta() serves verbatim)
     so the test stays DB-free."""
-    from webui.services.backtest import STRATEGY_SPECS
+    from webui.services.tools.backtest import STRATEGY_SPECS
     assert STRATEGY_SPECS["value_pe"]["exit"][0]["key"] == "pe_exit"
     assert STRATEGY_SPECS["value_pe"]["exit"][0]["label"] == "Sair se P/L acima de"
     assert STRATEGY_SPECS["value_pe"]["exit"][0]["default"] == 10.0

@@ -82,7 +82,7 @@ def test_the_own_ticker_read_and_the_fence():
     """The read answers ONLY the page's own ticker's rows — the sibling
     PETR3 and the drift PETR4T never ride (the after_hours own rule)."""
     _mk_db("lending", LEND_COLS, LEND_ROWS)
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
     assert out["status"] == "ok"
     assert out["ticker"] == "PETR4"
@@ -113,7 +113,7 @@ def test_the_honest_three_kpis_and_the_flat_half():
     double the balance); the FLAT half (kpis + sections) is the company
     page's generic-renderer contract the registry binding dispatches."""
     _mk_db("lending", LEND_COLS, LEND_ROWS)
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
     kpis = {k["label"]: k["value"] for k in out["kpis"]}
     assert kpis["Saldo (R$)"] == "3.834.000,00"       # 16/12 only
@@ -158,7 +158,7 @@ def test_the_honest_three_kpis_and_the_flat_half():
 def test_the_db_missing_path_is_the_honest_empty():
     """No lending.db → the honest payload (db_missing true, empty rows,
     the empty table section naming the source — never a crash)."""
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
     assert out["status"] == "ok"
     assert out["db_missing"] is True
@@ -190,7 +190,7 @@ def test_the_capability_probe_lights_the_tab():
     # the SIBLING-only seed — PETR3's rows never light PETR4's tab
     _mk_db("lending", LEND_COLS,
            [r for r in LEND_ROWS if r[1] in ("PETR3",)])
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     svc = ExtraService()
     caps = svc.capabilities("PETR4")
     assert caps["db_ok"] is True
@@ -254,7 +254,7 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     twin wears "Contratos (qtd)" / "Razão (ações ÷ contratos)"."""
     _mk_db("lending", LEND_COLS, LEND_ROWS)
     _mk_db("lending_balance", LB_COLS, LB_ROWS)
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
     kpis = {k["label"]: k["value"] for k in out["kpis"]}
     # the latest-session aggregates: Σ contratos, taxa ponderada ×100
@@ -405,7 +405,7 @@ def test_the_users_own_three_market_session_the_2716_fixture():
     ]
     _mk_db("lending", LEND_COLS, LEND_ROWS)
     _mk_db("lending_balance", LB_COLS, rows)
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
     kpis = {k["label"]: k["value"] for k in out["kpis"]}
     assert kpis["Contratos"] == "2.716"
@@ -458,7 +458,7 @@ def test_the_total_row_owns_the_kpis_the_pm_is_the_components_average():
     Total row's own AvgPric ships EMPTY, the price is computed).
     """
     _mk_db("lending", LEND_COLS, TOT_ROWS)
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
     kpis = {k["label"]: k["value"] for k in out["kpis"]}
     # the TOTAL row owns the saldo/quantidade (never the doubled sum)
@@ -538,7 +538,7 @@ def test_an_incomplete_component_set_reads_the_total_ratio():
         ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
          "Total", "120000", "", "4400000.00", "BRPETRACNPR6"),
     ])
-    from webui.services.extra import ExtraService, _lending_pm_complete
+    from webui.services.extra.extra import ExtraService, _lending_pm_complete
     out = ExtraService().lending("PETR4")
     comps = [r for r in out["rows"]
              if (r["market"] or "").strip().lower() != "total"]
@@ -569,7 +569,7 @@ def test_the_complete_set_keeps_the_users_weighted_rule():
     component-weighted rule (verified live to equal the Total's ratio
     within 0.1% on every ticker — the two roads agree)."""
     _mk_db("lending", LEND_COLS, TOT_ROWS)
-    from webui.services.extra import ExtraService, _lending_pm_complete
+    from webui.services.extra.extra import ExtraService, _lending_pm_complete
     out = ExtraService().lending("PETR4")
     comps = [r for r in out["rows"]
              if (r["market"] or "").strip().lower() != "total"]
@@ -602,7 +602,7 @@ def test_a_complete_set_with_an_unpriced_component_reads_the_total_ratio():
         ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
          "Total", "108000", "", "3788000.00", "BRPETRACNPR6"),
     ])
-    from webui.services.extra import ExtraService, _lending_pm_complete
+    from webui.services.extra.extra import ExtraService, _lending_pm_complete
     out = ExtraService().lending("PETR4")
     comps = [r for r in out["rows"]
              if (r["market"] or "").strip().lower() != "total"]
@@ -633,7 +633,7 @@ def test_market_name_variants_still_count_nfc_and_spacing():
         ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
          "Total", "108000", "", "3839000.00", "BRPETRACNPR6"),
     ])
-    from webui.services.extra import ExtraService, _lending_pm_complete
+    from webui.services.extra.extra import ExtraService, _lending_pm_complete
     out = ExtraService().lending("PETR4")
     comps = [r for r in out["rows"]
              if (r["market"] or "").strip().lower() != "total"]
@@ -659,7 +659,7 @@ def test_identical_duplicate_total_rows_collapse():
     ONE row for the session."""
     dup = list(TOT_ROWS) + [list(TOT_ROWS[3])]      # the Total row ×2
     _mk_db("lending", LEND_COLS, [tuple(r) for r in dup])
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
     kpis = {k["label"]: k["value"] for k in out["kpis"]}
     assert kpis["Quantidade (ações)"] == "108.000"     # not 216.000
@@ -678,7 +678,7 @@ def test_conflicting_duplicate_total_rows_pick_the_greatest():
               "Total", "150000", "", "5000000.00", "BRPETRACNPR6")
     rows_ = [r for r in TOT_ROWS if r[4] != "Total"] + [TOT_ROWS[3], bigger]
     _mk_db("lending", LEND_COLS, rows_)
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
     kpis = {k["label"]: k["value"] for k in out["kpis"]}
     # the greatest (qty, val) wins — 150.000 · R$ 5.000.000
@@ -699,7 +699,7 @@ def test_the_table_shows_only_the_total_rows_with_the_computed_pm():
     row's own AvgPric ships empty); a session WITHOUT the BDI's own
     Total row rides the component sum with the '(soma)' marker."""
     _mk_db("lending", LEND_COLS, TOT_ROWS)
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
     sec = out["sections"][0]     # one session → no charts, table first
     # ONE row (the two-session TOT_ROWS carry only 16/12) — the
@@ -752,7 +752,7 @@ def test_the_market_pane_reads_the_same_resolved_total():
     last, and the company pane summed both: the surfaces disagreed)."""
     dup = list(TOT_ROWS) + [list(TOT_ROWS[3])]
     _mk_db("lending", LEND_COLS, [tuple(r) for r in dup])
-    from webui.services.tickers import TickersService
+    from webui.services.mercado.tickers import TickersService
     out = {"rows": [], "counts": {}, "kpis": []}
     TickersService()._extra_lending_rows(
         out, {"PETR": "PETROLEO BRASILEIRO S.A."}, {"PETR": ["PETR4"]})
@@ -782,7 +782,7 @@ def test_identical_duplicate_total_rows_across_types_collapse():
     rows_ = [r for r in TOT_ROWS if r[4] != "Total"] + [
         tuple(t), tuple(t2)]
     _mk_db("lending", LEND_COLS, rows_)
-    from webui.services.extra import ExtraService, _resolve_lending_total
+    from webui.services.extra.extra import ExtraService, _resolve_lending_total
     sess = [r for r in ExtraService().lending("PETR4")["rows"]]
     trow, note = _resolve_lending_total(sess)
     assert trow is not None
@@ -808,7 +808,7 @@ def test_the_two_column_layout_pairs_each_chart_with_its_table(
     payload (no charts) still lands the two tables side by side."""
     _mk_db("lending", LEND_COLS, LEND_ROWS)
     _mk_db("lending_balance", LB_COLS, LB_ROWS)
-    from webui.services.extra import ExtraService
+    from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
     secs = out["sections"]
     kinds = [s["type"] for s in secs]

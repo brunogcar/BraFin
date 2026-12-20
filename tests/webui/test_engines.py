@@ -190,7 +190,7 @@ def test_settings_path_honors_webui_data_root(monkeypatch, tmp_path):
 def test_portfolio_path_honors_webui_data_root(monkeypatch, tmp_path):
     _clean(monkeypatch)
     monkeypatch.setenv("WEBUI_DATA_ROOT", str(tmp_path))
-    from webui.services.portfolio import _portfolio_path
+    from webui.services.carteira.portfolio import _portfolio_path
     assert _portfolio_path() == tmp_path / "webui_portfolio.json"
 
 

@@ -74,19 +74,19 @@ def test_css_and_asset_versions():
     own is-neg spark palette + the tk-star + the port card's
     width-aware font + the menu's deepened active hover on every
     family)."""
-    assert "00-bootstrap.js?v=209" in _BASE
-    assert "app.css?v=198" in _BASE
+    assert "00-bootstrap.js?v=210" in _BASE
+    assert "app.css?v=199" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap"):
-        assert f"{name}.js?v=209" in _BASE
+        assert f"{name}.js?v=210" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=198" in base
-    assert "00-bootstrap.js?v=209" in base
+    assert "app.css?v=199" in base
+    assert "00-bootstrap.js?v=210" in base
     # the stale versions never ride a live tag
     assert "app.css?v=196\"" not in base
     assert "00-bootstrap.js?v=205\"" not in base
@@ -106,9 +106,9 @@ def test_the_changed_module_is_explicitly_pinned():
     [1.0.0.20] the changed set is the painel one — 30-ticker-tools.js
     (the day-colored chart + the ⭐ badge) and 50-grid-system.js (the
     boot reset + the page tag)."""
-    assert "50-grid-system.js?v=209" in _BASE
+    assert "50-grid-system.js?v=210" in _BASE
     assert "50-grid-system.js?v=206\"" not in _BASE
-    assert "30-ticker-tools.js?v=209" in _BASE
+    assert "30-ticker-tools.js?v=210" in _BASE
     assert "30-ticker-tools.js?v=206\"" not in _BASE
 
 

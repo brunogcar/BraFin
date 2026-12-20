@@ -308,6 +308,22 @@ def query(
         conn.close()
 
 
+def db_mtime() -> str:
+    """[1.0.0.23] The VLMO db file's own mtime ("" when unreadable) —
+    the windowed readers' consumers (the Painel's 🏢 cluster card)
+    memo their per-ticker walks keyed on it: a sync rewrites the db
+    and the next build walks fresh, an unchanged source serves the
+    memoized reads. Exposed HERE (the query_engine's own module — the
+    home service's licensed import door) so no consumer needs the
+    catalog's own path seam."""
+    import os
+    try:
+        from data_sources.cvm._db import vlmo_db_path
+        return str(os.stat(vlmo_db_path()).st_mtime_ns)
+    except Exception:
+        return ""
+
+
 def purchases_window(company: str, since_iso: str) -> dict:
     """[v2.2.2.1] The Painel insider card's own windowed read.
 

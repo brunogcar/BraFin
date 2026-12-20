@@ -43,7 +43,7 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from webui.services.instrument_families import (  # noqa: E402
+from webui.services.mercado.instrument_families import (  # noqa: E402
     BY_CTGY,
     CATALOG_VOCABULARY,
     DEFAULT_FAMILY,
@@ -58,7 +58,7 @@ from webui.services.instrument_families import (  # noqa: E402
     resolve_ticker_extra_sub,
     ticker_extra_sub_meta,
 )
-from webui.services.tickers import TickersService  # noqa: E402
+from webui.services.mercado.tickers import TickersService  # noqa: E402
 
 
 # ── the real-db helper (the repo's own CI §16 pattern — the live
@@ -364,9 +364,9 @@ class TestTheChokePointResolution(unittest.TestCase):
     def test_the_extra_section_source_pins_the_consult(self):
         """The wiring itself — extra_section rides the registry's
         resolver (the source pin the static-convention suite owns)."""
-        src = (REPO / "webui" / "services" / "tickers.py").read_text(
+        src = (REPO / "webui" / "services" / "mercado" / "tickers.py").read_text(
             encoding="utf-8")
-        self.assertIn("from webui.services.instrument_families import",
+        self.assertIn("from webui.services.mercado.instrument_families import",
                       src)
         self.assertIn("resolve_ticker_extra_sub", src)
         # the old inline resolution is gone

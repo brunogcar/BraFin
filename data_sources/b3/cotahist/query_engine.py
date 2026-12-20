@@ -74,7 +74,7 @@ _INSTRUMENT_CACHE: dict[tuple[str, str], dict] = {}
 
 def _data_root_key() -> str:
     """[v2.2.0.10] The resolved data root as a cache-signature component
-    — the same helper shape webui/services/tickers.py carries (the
+    — the same helper shape webui/services/mercado/tickers.py carries (the
     canonical v2.2.0.9 root-isolation pattern). This is a data_sources
     layer: the import stays LOCAL to the try/except (never a webui
     import — that would be a layering violation/circular risk), and a
@@ -864,27 +864,46 @@ def closes_on_or_before(symbols: list[str], on_or_before: str) -> dict:
         return {"status": "not_synced", "error": str(e)}
     out: dict[str, dict] = {}
     try:
+        # [1.0.0.23] THE MAX-JOIN READ — the old query pulled EVERY
+        # historical print of every asked symbol (``refdate <= ?`` with
+        # no lower bound) and kept the last per symbol in Python; on a
+        # real cotahist (months of history × a held-positions book)
+        # that was the 💼 Carteira (resumo) card's own 8.6s (the user's
+        # report) — the resumo's two baseline reads walked it TWICE.
+        # The MAX(refdate) join returns ONE row per symbol (the same
+        # shape _trades_latest owns); the same-day duplicates (a BDI-2
+        # fractional stub beside the lote-padrão row) resolve in
+        # Python — a handful of rows, never the whole history.
         # SQLite's default host-parameter limit is 999 — chunk defensively.
         for i in range(0, len(wanted), 500):
             chunk = wanted[i:i + 500]
             marks = ",".join("?" * len(chunk))
             rows = conn.execute(
                 f"""
-                SELECT symbol, refdate, close
-                FROM cotahist
-                WHERE market_type = 10
-                  AND bdi_code IN {_BDI_IN}
-                  AND close IS NOT NULL AND close > 0
-                  AND refdate <= ?
-                  AND symbol IN ({marks})
+                SELECT c.symbol, c.refdate, c.close
+                FROM cotahist c
+                JOIN (
+                    SELECT symbol, MAX(refdate) mx
+                    FROM cotahist
+                    WHERE market_type = 10
+                      AND bdi_code IN {_BDI_IN}
+                      AND close IS NOT NULL AND close > 0
+                      AND refdate <= ?
+                      AND symbol IN ({marks})
+                      {_NOT_DIRREC}
+                    GROUP BY symbol
+                ) m ON c.symbol = m.symbol AND c.refdate = m.mx
+                WHERE c.market_type = 10
+                  AND c.bdi_code IN {_BDI_IN}
+                  AND c.close IS NOT NULL AND c.close > 0
                   {_NOT_DIRREC}
-                ORDER BY symbol, refdate, volume, trade_count, close
+                ORDER BY c.symbol, c.volume, c.trade_count, c.close
                 """,
                 [on_or_before, *chunk],
             ).fetchall()
             for r in rows:
-                # ORDER BY symbol, refdate ASC + the volume/trade_count
-                # ASC tie-break: the LAST row per symbol IS its latest
+                # ORDER BY symbol ASC + the volume/trade_count ASC
+                # tie-break: the LAST row per symbol IS its latest
                 # qualifying date, and WITHIN that date the walk's last
                 # write is the day's MOST-traded print (volume ASC puts
                 # the lote-padrão row AFTER the fractional stub — a

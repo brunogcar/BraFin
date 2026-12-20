@@ -140,7 +140,7 @@ def dashboard(request: Request):
     page and the hardcoded company suggestions are GONE — the page now
     summarizes Brazil in one screen (BCB SGS KPI row + 5 ranked ticker
     cards, every row a link into the company page; see
-    webui/services/home.py). Diagnostics moved to the very bottom: the
+    webui/services/painel/home.py). Diagnostics moved to the very bottom: the
     pre-flight banner + a compact collapsed sync box (the full panel
     stays on the Sync page).
 
@@ -215,7 +215,7 @@ def _company_caps(ticker: str) -> dict[str, bool]:
     the request): Proventos reads the B3 dividends DB + the DDM agenda
     (the two sources the tab itself merges); Opções reads the
     cotahist derivatives chain (the underlying root); Empréstimos and
-    the Extra family read webui/services/company_tabs.py — [1.0.0.19]
+    the Extra family read webui/services/empresa/company_tabs.py — [1.0.0.19]
     THE EMPTY-TAB HIDES (the user's ask: "if a company doesnt have
     entries on option or emprestimos, or each of the individual
     subtabs on company > extra — hide that tab or subtab"): the ONE
@@ -264,12 +264,12 @@ def _company_caps(ticker: str) -> dict[str, bool]:
         # the chain is empty: every one of its subtabs (Cadeia ·
         # Volume & Exercícios · Vol. Implícita) reads the same source,
         # so no chain means no Cadeia either.
-        from webui.services.company_tabs import has_options as _has_options
+        from webui.services.empresa.company_tabs import has_options as _has_options
         caps["has_options"] = _has_options(tk)
     except Exception:
         caps["has_options"] = True
     try:
-        from webui.services.company_tabs import (
+        from webui.services.empresa.company_tabs import (
             extra_sub_caps as _extra_sub_caps,
             has_emprestimos as _has_emprestimos,
         )
@@ -510,7 +510,7 @@ def ticker_page(request: Request):
     complete company listing — plus a catalog search pane). The shell
     follows the mercado page's family-pill pattern; this route renders
     the landing (Ações — the biggest universe). Data: GET
-    /api/webui/ticker/section/{category} (webui/services/tickers.py —
+    /api/webui/ticker/section/{category} (webui/services/mercado/tickers.py —
     EOD cotahist only, NO live quotes on this page by design; the
     busca pane rides /api/webui/ticker/filters + /search over the B3
     instruments.db). app.js boots the panes (initTickerPage).
@@ -597,7 +597,7 @@ def carteira_page(request: Request):
     """[v1.21] Carteira page — the user's own money.
 
     Multiple users → accounts → buy/sell transactions, consolidated
-    into PM positions (webui/services/portfolio.py). The shell carries
+    into PM positions (webui/services/carteira/portfolio.py). The shell carries
     the toolbar (user/account scope selectors + the create buttons),
     the KPI/tables containers and the CRUD modals; initCarteiraPage()
     in app.js owns the data flow (GET state + positions, optimistic

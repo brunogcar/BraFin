@@ -281,9 +281,9 @@ The verifier measured 22 formatter edges leaving `webui/`: 10 to
 
 | module | reached by | shape |
 |---|---|---|
-| `data_sources.b3.dividends.sync_engine` | `webui.services.sync` (also statically by proventos; [v2.1.14] `webui.services.dividendos` reads `_bdrx_tickers` for the seed note) | `importlib.import_module` string in `_BULK_SYNC` |
+| `data_sources.b3.dividends.sync_engine` | `webui.services.sync` (also statically by proventos; [v2.1.14] `webui.services.mercado.dividendos` reads `_bdrx_tickers` for the seed note) | `importlib.import_module` string in `_BULK_SYNC` |
 | `data_sources.cvm.bridge.sync_engine` | `webui.services.sync` | `importlib.import_module` string in `_BULK_SYNC` |
-| `skills._colors.*` (any scheme module) | `webui.services.proventos` | f-string prefix load |
+| `skills._colors.*` (any scheme module) | `webui.services.empresa.proventos` | f-string prefix load |
 
 The boundary test scans every string constant + f-string static part
 for root-prefixed module paths; a new dynamic edge fails the suite
@@ -340,7 +340,7 @@ chain) proposes beyond it:
 
 **What already holds the line:**
 
-- `webui/services/financials.py` is payload ORCHESTRATION only (view
+- `webui/services/empresa/financials.py` is payload ORCHESTRATION only (view
   manifests, the payload cache + SWR, PT-BR notes) — the financial
   computation it still owns (`_dva_payout`, `_wacc_components`,
   `_year_end_prices`/`_company_sibling_tickers`, `_red_flags` + the
@@ -362,7 +362,7 @@ chain) proposes beyond it:
    `webui_fingerprint*` ship with the orchestrator (the webui
    namespace strings are webui policy living in a data module).
 2. **Move the ~600 lines of financial computation** (above) out of
-   `webui/services/financials.py` into `skills/cvm/financials/report/`.
+   `webui/services/empresa/financials.py` into `skills/cvm/financials/report/`.
 3. **Extract the view manifest** (the `sec` map, `_RISCO_METRICS`,
    the period budgets — hardcoded webui policy today) into a
    declarative `skills/cvm/financials/views.py`; the spinoff gets its

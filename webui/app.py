@@ -231,7 +231,7 @@ async def lifespan(app: FastAPI):
     # hourly re-check (a date compare per rule when nothing is due).
     def _recurrence_boot():
         try:
-            from webui.services.portfolio import portfolio_service
+            from webui.services.carteira.portfolio import portfolio_service
             made = portfolio_service().run_recurrences()
             if made:
                 _syslog().log("info", "agendamentos",
@@ -245,7 +245,7 @@ async def lifespan(app: FastAPI):
     def _recurrence_loop():
         while not _rec_stop.wait(3600.0):    # hourly, event-interruptible
             try:
-                from webui.services.portfolio import portfolio_service
+                from webui.services.carteira.portfolio import portfolio_service
                 portfolio_service().run_recurrences()
             except Exception:
                 pass                          # the boot/page ticks retry

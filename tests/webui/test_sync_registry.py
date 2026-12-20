@@ -35,8 +35,10 @@ def test_every_registry_entry_dispatches_with_its_own_kwargs():
     # b3-api-lending-trades + b3-api-lending-renewals → 32;
     # [1.0.0.19] the BDI market-size trio (SharesInvesVolum →
     # investor_volume · DerivativesMtM → derivatives_mtm ·
-    # DailyAverageDerivatives2 → derivatives_daily_average) → 35.
-    assert len(_SYNC_REGISTRY) == 35, sorted(_SYNC_REGISTRY)
+    # DailyAverageDerivatives2 → derivatives_daily_average) → 35;
+    # [1.0.0.23] the extra families' per-date record (extra_catalog ·
+    # futures_catalog — the entries-by-date tables) → 37.
+    assert len(_SYNC_REGISTRY) == 37, sorted(_SYNC_REGISTRY)
     for source, entry in sorted(_SYNC_REGISTRY.items()):
         module_path, fn_name, kwargs_fn = entry
         mod = importlib.import_module(module_path)          # imports clean

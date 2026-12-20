@@ -1,4 +1,77 @@
-"""core/version.py — [1.0.0.22] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.23] THE ONE VERSION STAMP.
+
+[1.0.0.23] THE ENTRIES-BY-DATE + EXTRA-SWEEP ROUND (the user's own
+list + the three LLM reviews of 1.0.0.22 answered): (1) **THE
+ENTRIES-BY-DATE RECORD** — the user's gap report on the extra tabs
+("isnt recording the entries by date, so we cant have evolution
+later"): the instruments catalog is a replaced SNAPSHOT, so the
+receipts/rights/warrants/block families' listings had NO per-date
+record anywhere; TWO new per-date append tables record them now
+(extra_catalog — the equities chapter's extra families from
+InstrumentsEquities, the ingest-side family filter bounds what
+lands; futures_catalog — the stock futures' own roll calendar per
+session, from InstrumentsDerivatives), both riding the same 21-pregão
+bdi_history backfill every per-date table owns, both with their own
+sync-page sources (b3-api-extra-catalog · b3-api-futures-catalog),
+and every extra subtab reads its own "Histórico por pregão" table
+(the listings · the Novos/Retirados deltas · the Σ Vol. R$ the
+family printed that session). (2) **THE PRINTS' OWN BACKFILL** —
+trades itself never carried bdi_history (the 1.0.0.20 walk left it
+out), so every family's "Evolução por pregão" chart read 1-2
+sessions on a fresh install; trades joins the walk (and the walk
+prefers the legacy FILE per date — back live and richer/stabler than
+the flaky portal export: verified, the file answers ANY published
+date). (3) **THE BDI-SHAPE READ FIXED** — the extra scan asked
+UndrlygTckrSymb1 unconditionally, but the BDI-born catalog (the
+shape every fresh install carries) grows NO such column: the whole
+SELECT raised under the blanket net and EVERY extra subtab rendered
+EMPTY over a catalog full of rows. (4) **THE STOCK FUTURES' OWN
+HOME** — the BDI split the catalog in two and the futures live in
+instruments_derivatives (PETRPF27 · ABEVOG27), NOT the equities
+half the reader walked: the user's "either instruments are not
+complete or we are querying it wrong" answered — we were querying
+the wrong half; the derivatives chapter joins the scan (and
+after_hours carries bdi_preferred: the legacy file's tape is the
+DERIVATIVES after-market, 55 futures rows/day — landing it in the
+equities table would DELETE each date's rows; the portal stays the
+source). (5) **THE AFTER-HOURS REWORK** — the widgets are gone (the
+user's own verdict), the chart is the user's own spec (the Último
+line + the Preço médio dashed line + the QTD bar columns, renamed
+"Evolução do pós-pregão — preço × quantidade"), and the OHLC columns
+answer the shape honestly: the equities after-hours OHLC exists in
+NO source (the BDI successor serves the average-price family only),
+so a db without OHLC rows DROPS the four columns with the note
+naming why (the user's "check if can be found in trade": it can't —
+a table of permanent '—' is noise, not honesty). (6) **THE
+PREMIUM/MONEYNESS REWORK** — the "missing data" legs fixed: PricFctr
+joins the ratio candidates (the BDI's own confirmed factor), the
+UNDERLYING reads the class the AsstDesc carries (a PN receipt's
+parity reads the PN close — the old walk always read root+3), and
+the strikeless WARRANT family (the BNS — AMER11 · AZUL11) rides the
+premium-over-parity variant (the moneyness columns can never compute
+without a strike). (7) **THE PERFORMANCE ROUND** — the user's four
+slow cards: closes_on_or_before rides a
+MAX(refdate) join (the old read pulled EVERY historical print of
+every held ticker — the 💼 Carteira's own 8.6s), the per-ticker
+events cache keys the source files' mtimes (a sync is the only
+invalidation — the 💰 proventos cards stop re-paying the walk every
+60s), and the 🏢 cluster card's windowed reads memo on the VLMO
+db's own mtime. (8) **THE REVIEWS** — openai/deepseek/z.ai on
+1.0.0.22: the strike shapes tightened ([0-9] only — unicode digits
+out; the both-separators shape demands exact groups of three; the
+defensive try), the GLOB's own gaps (SQLite GLOB has no repetition
+operator — the '*' is any-sequence and admits a zero-digit strike;
+the vote's candidates walk the exact re.fullmatch), pyyaml joins the
+test extra, the chart tooltip's accessible twin (aria-label), the
+chart-grids' one-line descriptions (the ≤1100px alignment drift),
+and CurQty's format-aware belt. (9) **THE PER-TAB ORGANIZATION** —
+the user's ask ("organize the files per tabs with subfolders as
+there are over 40 files already"): webui/services' 37 tab-owned
+files moved into eight family folders (painel · carteira · mercado
+· macro · tools · empresa · opcoes · extra — the nine shared/infra
+services stay at the root), every import path rewritten across the
+repo, the suite green on the new layout. The 🤝 Empréstimos page
+stays the good example its KPIs own.
 
 [1.0.0.20] THE HISTORICAL-BACKFILL + PAINEL-POLISH ROUND (the user's
 own list + the four LLM reviews of 1.0.0.19 answered): (1) **THE BDI
@@ -164,7 +237,7 @@ answer counts toward the breaker; the soft budget (one in-flight
 attempt's overshoot) is documented, the "sec_b" namespace probe became
 a sentinel.
 
-Tests: 1561 passed / 6 skipped on a fresh clone. ruff: all checks
+Tests: 1572 passed / 6 skipped on a fresh clone. ruff: all checks
 passed. Statics: JS ?v=209 / app.css ?v=198.
 
 
@@ -482,4 +555,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.22"
+__version__ = "1.0.0.23"

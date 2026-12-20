@@ -413,7 +413,7 @@ Tab content — returns the HTML fragment for a specific company tab.
 
 ## Carteira Routes [v1.21]
 
-The portfolio REST surface (`webui/routes/portfolio.py`, all under `/api/webui/portfolio`; the store + PM engine in `webui/services/portfolio.py`). Every number is a pre-formatted PT-BR string; validation is all-or-nothing with per-field PT-BR errors (`400` + `{"_error": …, "errors": {field: message}}`). [v1.22] every mutation additionally passes the CSRF guard (cross-site origins and non-JSON bodies are rejected before the handler runs) and a degraded store (unreadable JSON on disk) refuses writes with a PT-BR `503`.
+The portfolio REST surface (`webui/routes/portfolio.py`, all under `/api/webui/portfolio`; the store + PM engine in `webui/services/carteira/portfolio.py`). Every number is a pre-formatted PT-BR string; validation is all-or-nothing with per-field PT-BR errors (`400` + `{"_error": …, "errors": {field: message}}`). [v1.22] every mutation additionally passes the CSRF guard (cross-site origins and non-JSON bodies are rejected before the handler runs) and a degraded store (unreadable JSON on disk) refuses writes with a PT-BR `503`.
 
 ### Reads
 
@@ -536,7 +536,7 @@ data: {"event": "sync.failed", "job_id": "a1b2c3d4", "source": "dfp", "error": "
 
 ## Carteira (Portfolio) Routes [v1.21]
 
-The user's own money: users → accounts → transactions → PM (preço médio) positions + watchlist. Lives in `webui/routes/portfolio.py`; the store, the position engine and the quote enrichment in `webui/services/portfolio.py` (storage: `database/webui_portfolio.json` — atomic write + mtime-checked in-memory cache, same resolved-root rule). All mutations validate all-or-nothing and return `{"ok": true, …}` or HTTP 400 `{"_error": summary, "errors": {field: PT-BR message}}`. [v1.21] Sells may SHORT (qty goes negative — the sell price becomes the short's PM; buys cover and can flip long) and price `0` is valid (bonificação); only negative prices/quantities and future dates are refused. Numeric strings are PT-BR aware (`"1.234,56"` → 1234.56). CRUD events feed the 📜 system log (source `carteira`).
+The user's own money: users → accounts → transactions → PM (preço médio) positions + watchlist. Lives in `webui/routes/portfolio.py`; the store, the position engine and the quote enrichment in `webui/services/carteira/portfolio.py` (storage: `database/webui_portfolio.json` — atomic write + mtime-checked in-memory cache, same resolved-root rule). All mutations validate all-or-nothing and return `{"ok": true, …}` or HTTP 400 `{"_error": summary, "errors": {field: PT-BR message}}`. [v1.21] Sells may SHORT (qty goes negative — the sell price becomes the short's PM; buys cover and can flip long) and price `0` is valid (bonificação); only negative prices/quantities and future dates are refused. Numeric strings are PT-BR aware (`"1.234,56"` → 1234.56). CRUD events feed the 📜 system log (source `carteira`).
 
 | Method | Path | Description |
 |--------|------|-------------|

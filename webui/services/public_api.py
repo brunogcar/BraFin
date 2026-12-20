@@ -191,7 +191,7 @@ def proventos_payload(ticker: str) -> dict[str, Any]:
     cheaply ask "does this ticker pay?" without reading the list."""
     tk = ticker.upper()
     try:
-        from webui.services.proventos import ProventosService
+        from webui.services.empresa.proventos import ProventosService
         # offline=True — the casca's LOCAL-DATA-ONLY contract (part one):
         # the app's own self-heal network sync is a PAGE behavior; an
         # API/MCP read answers from what is already synced, instantly.
@@ -224,7 +224,7 @@ def lending_payload(ticker: str) -> dict[str, Any]:
     reads it from the sections the browser mounts anyway."""
     tk = ticker.upper()
     try:
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         data = _svc(ExtraService).lending(tk)
     except Exception as e:
         return {"ticker": tk, "status": "error", "error": str(e)}
@@ -276,7 +276,7 @@ def termo_payload(ticker: str) -> dict[str, Any]:
     ride through untouched)."""
     tk = ticker.upper()
     try:
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         data = _svc(ExtraService).termo(tk)
     except Exception as e:
         return {"ticker": tk, "status": "error", "error": str(e)}
@@ -313,7 +313,7 @@ def macro_payload() -> dict[str, Any]:
     SGS-backed series ride as data). The empty-root `_error` (sync
     hint) rides through untouched."""
     try:
-        from webui.services.macro import MacroService
+        from webui.services.macro.macro import MacroService
         return _svc(MacroService).overview()
     except Exception as e:
         return {"_error": str(e)}
@@ -330,7 +330,7 @@ def financeiro_payload(ticker: str) -> dict[str, Any]:
     JSON the browser renders, per the casca contract. """
     tk = ticker.upper()
     try:
-        from webui.services.financials import FinancialsService
+        from webui.services.empresa.financials import FinancialsService
         return _svc(FinancialsService).overview(tk, view="main")
     except Exception as e:
         return {"ticker": tk, "_error": str(e)}
@@ -344,7 +344,7 @@ def mercados_payload() -> dict[str, Any]:
     Selic/IPCA/câmbio; this covers the índices surface. The empty-root
     `_error` (sync hint) rides through untouched."""
     try:
-        from webui.services.indexes import IndexesService
+        from webui.services.mercado.indexes import IndexesService
         return _svc(IndexesService).overview()
     except Exception as e:
         return {"_error": str(e)}
@@ -365,7 +365,7 @@ def painel_payload(mark_visit: bool = False) -> dict[str, Any]:
     `?mark_visit=1` opts a consumer into the visitor's stamping read
     (the browser page's own behavior)."""
     try:
-        from webui.services.home import HomeService
+        from webui.services.painel.home import HomeService
         over = _svc(HomeService).overview(stamp_visit=mark_visit)
         return {
             "status": "ok",

@@ -55,7 +55,7 @@ from fastapi import APIRouter, Path, Request
 from fastapi.responses import Response, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from webui.services.portfolio import portfolio_service
+from webui.services.carteira.portfolio import portfolio_service
 # [v1.22] ONE ticker definition (webui/validators.py) — the local copy
 # had drifted into rejecting B3SA3/BDRs, same as api.py's.
 from webui.validators import TICKER_PATTERN
@@ -282,7 +282,7 @@ def get_funds(scope: str = "all"):
         return JSONResponse(
             {"_error": "Escopo inválido — use all, user:<id> ou "
                        "account:<id>."}, status_code=400)
-    from webui.services.portfolio_perf import funds_report
+    from webui.services.carteira.portfolio_perf import funds_report
     return JSONResponse(funds_report(scope))
 
 
@@ -297,7 +297,7 @@ def get_resumo(scope: str = "all"):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_perf import resumo_report
+    from webui.services.carteira.portfolio_perf import resumo_report
     return _report(resumo_report, scope)
 
 
@@ -310,7 +310,7 @@ def get_projection(scope: str = "all"):
         return JSONResponse(
             {"_error": "Escopo inválido — use all, user:<id> ou "
                        "account:<id>."}, status_code=400)
-    from webui.services.portfolio_perf import cash_projection
+    from webui.services.carteira.portfolio_perf import cash_projection
     return JSONResponse(cash_projection(scope))
 
 
@@ -350,7 +350,7 @@ async def import_nota_preview(request: Request):
     body = await _json_body(request)
     if body is None:
         return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
-    from webui.services.nota_import import preview_from_b64
+    from webui.services.carteira.nota_import import preview_from_b64
     # [v1.22.3] The PDF parse is the heaviest call in the router —
     # threadpool, never the event loop.
     out = await run_in_threadpool(
@@ -402,7 +402,7 @@ async def import_spreadsheet_preview(request: Request):
     body = await _json_body(request)
     if body is None:
         return _bad({"_error": "Corpo inválido — esperado um objeto JSON."})
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     out = await run_in_threadpool(
         preview_spreadsheet, str(body.get("file_b64") or ""),
         str(body.get("filename") or ""))
@@ -439,7 +439,7 @@ def get_ir(scope: str = "all", year: str = ""):
         return JSONResponse(
             {"_error": "Escopo inválido — use all, user:<id> ou "
                        "account:<id>."}, status_code=400)
-    from webui.services.ir_helper import attach_darf_payments, ir_report
+    from webui.services.carteira.ir_helper import attach_darf_payments, ir_report
     out = ir_report(scope, year=year)
     if out.get("ok"):
         # [v2.1.1] the ✓ liquidado flags + [v2.1.4] the FULL LIFECYCLE
@@ -463,7 +463,7 @@ def get_ir_detail(scope: str = "all", month: str = ""):
         return JSONResponse(
             {"_error": "Escopo inválido — use all, user:<id> ou "
                        "account:<id>."}, status_code=400)
-    from webui.services.ir_helper import ir_detail
+    from webui.services.carteira.ir_helper import ir_detail
     out = ir_detail(scope, month)
     return JSONResponse(out if out.get("ok") else out,
                         status_code=200 if out.get("ok") else 400)
@@ -512,7 +512,7 @@ async def set_ir_darf_paid(request: Request):
     # remainder.
     try:
         from webui.adapters.registry import service
-        from webui.services.home import HomeService
+        from webui.services.painel.home import HomeService
         service(HomeService).bust()
     except Exception:
         pass
@@ -579,7 +579,7 @@ async def set_ir_darf_payment(request: Request):
         return _bad({"_error": str(e)})
     try:
         from webui.adapters.registry import service
-        from webui.services.home import HomeService
+        from webui.services.painel.home import HomeService
         service(HomeService).bust()
     except Exception:
         pass
@@ -703,7 +703,7 @@ def get_proventos(scope: str = "all", year: str = ""):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_provents import proventos_report
+    from webui.services.carteira.portfolio_provents import proventos_report
     return _report(proventos_report, scope, year=year)
 
 
@@ -715,7 +715,7 @@ def get_position_detail(scope: str = "all", ticker: str = ""):
         return bad
     if not re.match(r"^[A-Za-z0-9]{4,8}$", ticker or ""):
         return JSONResponse({"_error": "Ticker inválido."}, status_code=400)
-    from webui.services.portfolio_provents import position_detail
+    from webui.services.carteira.portfolio_provents import position_detail
     return _report(position_detail, scope, ticker.upper())
 
 
@@ -729,7 +729,7 @@ def get_performance(scope: str = "all"):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_perf import performance_report
+    from webui.services.carteira.portfolio_perf import performance_report
     return _report(performance_report, scope)
 
 
@@ -771,7 +771,7 @@ async def set_prov_receipt(request: Request):
         return _bad({"_error": str(e)})
     try:
         from webui.adapters.registry import service
-        from webui.services.home import HomeService
+        from webui.services.painel.home import HomeService
         service(HomeService).bust()
     except Exception:
         pass
@@ -789,7 +789,7 @@ def get_agenda(scope: str = "all"):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_provents import agenda_report
+    from webui.services.carteira.portfolio_provents import agenda_report
     res = _report(agenda_report, scope)
     if hasattr(res, "body"):
         import json as _json
@@ -820,7 +820,7 @@ def get_projecao12(scope: str = "all"):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_provents import projection_12m
+    from webui.services.carteira.portfolio_provents import projection_12m
     return _report(projection_12m, scope)
 
 
@@ -906,7 +906,7 @@ def get_allocation(scope: str = "all"):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_views import allocation_report
+    from webui.services.carteira.portfolio_views import allocation_report
     return _report(allocation_report, scope)
 
 
@@ -927,7 +927,7 @@ def get_intraday(scope: str = "all"):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_perf import intraday_report
+    from webui.services.carteira.portfolio_perf import intraday_report
     return _report(intraday_report, scope)
 
 
@@ -946,7 +946,7 @@ def get_live_history(scope: str = "all", force: int = 0):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_perf import live_history_report
+    from webui.services.carteira.portfolio_perf import live_history_report
     return _report(live_history_report, scope, force=bool(force))
 
 
@@ -960,7 +960,7 @@ def get_corp_events(scope: str = "all"):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_provents import corp_events_report
+    from webui.services.carteira.portfolio_provents import corp_events_report
     return _report(corp_events_report, scope)
 
 
@@ -971,7 +971,7 @@ def get_sustainability(scope: str = "all"):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_provents import sustainability_report
+    from webui.services.carteira.portfolio_provents import sustainability_report
     return _report(sustainability_report, scope)
 
 
@@ -982,7 +982,7 @@ def get_attribution(scope: str = "all"):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_perf import attribution_report
+    from webui.services.carteira.portfolio_perf import attribution_report
     return _report(attribution_report, scope)
 
 
@@ -994,7 +994,7 @@ def get_fees(scope: str = "all"):
     bad = _scope_or_400(scope)
     if bad:
         return bad
-    from webui.services.portfolio_perf import fees_report
+    from webui.services.carteira.portfolio_perf import fees_report
     return _report(fees_report, scope)
 
 
@@ -1006,7 +1006,7 @@ async def simulate(request: Request):
         return _bad({"_error": "Corpo inválido — esperado um objeto JSON "
                                "{scope, trades: [{ticker, type, quantity, "
                                "price}]}."})
-    from webui.services.portfolio_views import simulate as _simulate
+    from webui.services.carteira.portfolio_views import simulate as _simulate
     trades = body.get("trades")
     if not isinstance(trades, list):
         return _bad({"_error": "Informe a lista 'trades' "
@@ -1078,7 +1078,7 @@ def get_insiders(scope: str = "all"):
         return JSONResponse(
             {"_error": "Escopo inválido — use all, user:<id> ou "
                        "account:<id>."}, status_code=400)
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     out = InsiderService().portfolio_clusters(scope)
     if out.get("status") == "error":
         return JSONResponse({"_error": out.get("_error")},

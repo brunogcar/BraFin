@@ -4,7 +4,7 @@ The user's ask: "if a company doesnt have entries on option or
 emprestimos, or each of the individual subtabs on company > extra — hide
 that tab or subtab". The round's contract under pin:
 
-  - webui/services/company_tabs.py — the ONE batched home of the
+  - webui/services/empresa/company_tabs.py — the ONE batched home of the
     existence probes (direct read-only SQL on the SAME tables the panes
     read, one connection per DB, fail-open on every missing/locked DB,
     memoized per ticker + data root);
@@ -54,7 +54,7 @@ def _reset_memos():
     sweep owns for the service memos)."""
     import webui.routes.pages as _pages
     _pages._CAPS_MEMO.clear()
-    from webui.services import company_tabs
+    from webui.services.empresa import company_tabs
     company_tabs._MEMO.clear()
     yield
     _pages._CAPS_MEMO.clear()
@@ -154,7 +154,7 @@ def test_the_module_owns_every_check(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services import company_tabs
+    from webui.services.empresa import company_tabs
     for fn in ("has_options", "has_emprestimos", "has_termo",
                "has_after_hours", "has_stock_futures", "has_receipts",
                "has_rights", "has_warrants", "has_block_trading"):
@@ -209,7 +209,7 @@ def test_the_emprestimos_tab_hides_without_own_ticker_rows(client):
     assert 'data-active-tab="emprestimos"' in deep.text
     # the OWN ticker lends → the tab lights (the memo re-answers first)
     import webui.routes.pages as _pages
-    from webui.services import company_tabs
+    from webui.services.empresa import company_tabs
     _pages._CAPS_MEMO.clear()
     company_tabs._MEMO.clear()
     _mk_db("lending", LEND_COLS, [PETR_LEND_ROW])
@@ -312,7 +312,7 @@ def test_block_trading_keeps_the_own_class_rule(client):
         ("PETRWRNT", "PETR4", "PETR4", "WARRANT", "CASH", "CASH"),
     ])
     import webui.routes.pages as _pages
-    from webui.services import company_tabs
+    from webui.services.empresa import company_tabs
     _pages._CAPS_MEMO.clear()
     company_tabs._MEMO.clear()
     frag2 = client.get("/api/webui/company/PETR4/tab/extra")
@@ -336,7 +336,7 @@ def test_the_batch_is_memoized_per_ticker(client):
     (+ the data-root signature), a fresh seed inside the TTL window
     keeps the verdict, and clearing the memo re-answers from the DBs."""
     EMPTY_ALL_SOURCES()
-    from webui.services import company_tabs
+    from webui.services.empresa import company_tabs
     first = company_tabs.extra_sub_caps("PETR4")
     assert first["db_ok"] is True
     assert first["termo"] is False
@@ -365,7 +365,7 @@ def test_the_wiring_contracts():
     api.py's fragment passes the caps."""
     pages = _read("webui/routes/pages.py")
     assert "def _company_caps(ticker: str)" in pages
-    assert "from webui.services.company_tabs import" in pages
+    assert "from webui.services.empresa.company_tabs import" in pages
     # the fail-open contract keeps its literal markers
     assert 'caps["has_proventos"] = True' in pages
     assert 'caps["has_options"] = True' in pages
@@ -395,7 +395,7 @@ def test_the_options_tab_lives_on_positions_alone(client):
     OR lights the tab on either source; the ownership fence holds
     (PETRAB1 never rides PETR4's root), and a REAL-empty on both
     sides still hides."""
-    from webui.services import company_tabs
+    from webui.services.empresa import company_tabs
     # the chain db exists and answers a REAL empty for the roots
     _mk_cotahist_deriv([])
     # the positions book: PETR4's root has open CALL series; the Asst
@@ -423,7 +423,7 @@ def test_the_options_tab_hides_when_both_sources_read_real_empty(client):
     no rows AND a READABLE positions book with no EQUITY CALL/PUT
     series for the root → the tab hides (the old chain-only verdict,
     now confirmed by the second source too)."""
-    from webui.services import company_tabs
+    from webui.services.empresa import company_tabs
     _mk_cotahist_deriv([
         ("VALEJ80", "2026-12-16", "2027-01-15", "VALE", "CALL", 80.0),
     ])
@@ -473,7 +473,7 @@ def test_the_options_tab_lives_on_real_option_series(database_root):
     True (and the issuer's sibling class PETR3 reads the same root);
     a VALE series alone never lights PETR4's tab (the LIKE root fence)
     while it lights VALE4's own."""
-    from webui.services import company_tabs
+    from webui.services.empresa import company_tabs
     _mk_cotahist_deriv([])                     # readable, REAL empty
     # a VALE-only book: PETR4 hides (no chain, no PETR series), VALE4
     # lives on its own series
@@ -500,7 +500,7 @@ def test_the_options_vote_ignores_other_segments_and_the_bare_root(database_root
     family) and an EQUITY FORWARD row (the 🧮 Termo pane) for the root
     never light the Opções tab — they are other panes' data; a bare
     root symbol is never a series either."""
-    from webui.services import company_tabs
+    from webui.services.empresa import company_tabs
     _mk_cotahist_deriv([])
     _mk_db("derivatives", DERIV_COLS, [
         ("PETRF38", "PETR", "2026-12-16", "500", "0", "0", "FINANCIAL"),
@@ -521,8 +521,14 @@ def test_the_options_vote_rides_the_pane_aligned_fence():
     the LIKE discovery, the longer-than-root leg, the EQUITY CALL/PUT
     segment — plus the probe-then-filter Asst = root branch (the
     query_engine pattern: never empty the book on an Asst that carries
-    something else). The old GLOB root[0-9]* is gone for good."""
-    src = _read("webui/services/company_tabs.py")
+    something else). The old GLOB root[0-9]* is gone for good.
+    [1.0.0.23] THE FULLMATCH TWIN — SQLite GLOB has no repetition
+    operator (the trailing ``*`` is ANY-sequence, and it admits a
+    zero-digit strike), so the GLOB is only the cheap SQL PREFILTER:
+    the candidates walk the exact regex (root + one series letter +
+    ONE-OR-MORE strike digits — openai P2 + deepseek P3 on the
+    1.0.0.22 commit, together)."""
+    src = _read("webui/services/empresa/company_tabs.py")
     # [1.0.0.22] the three discovery legs — LIKE, longer-than-root,
     # and the SERIES-SHAPE GLOB (root + a series letter + the strike
     # digits — openai's root-prefix-neighbour P2) — then the segment
@@ -530,7 +536,10 @@ def test_the_options_vote_rides_the_pane_aligned_fence():
     assert ('"TckrSymb GLOB ?", seg]' in src)
     assert "length(TckrSymb) > length(?)" in src
     assert 'seg = "SgmtNm IN (\'EQUITY CALL\',\'EQUITY PUT\')"' in src
-    assert '" AND Asst = ? AND {seg} LIMIT 1",' in src
+    # [1.0.0.23] the exact regex — the prefiltered candidates walk it
+    assert ('shape_re = _re.compile(_re.escape(root)'
+            ' + r"[A-Z][0-9]+")' in src)
+    assert "hit = any(shape_re.fullmatch(c) for c in cands)" in src
     assert 'where.append("Asst = ?")' in src
     assert 'if "Asst" in avail:' in src
     # the old vote's executable shape is gone (the docstring may still
@@ -547,7 +556,7 @@ def test_the_options_vote_refuses_a_root_prefix_neighbour(database_root):
     nothing checked the series shape). The series-shape fence refuses
     it — the letter is there, the strike is not numeric; a real series
     (PETRG36) on the same book still lights the tab (never a hide)."""
-    from webui.services import company_tabs
+    from webui.services.empresa import company_tabs
     _mk_cotahist_deriv([])
     _mk_db("derivatives", DERIV_COLS, [
         ("PETRAB1", "PETRAB", "2026-12-16", "900", "900", "0", "EQUITY CALL"),

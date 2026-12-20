@@ -62,7 +62,7 @@ def test_monthly_chart_gross_bars_plus_net_line(tmp_path, monkeypatch):
     bar goes DOWN) and the line is the CUMULATIVE running net — the
     title/legend renamed to "acumulado"."""
     _recent_vlmo_root(tmp_path, monkeypatch, 2)
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     out = InsiderService().monthly("TEST4")
     assert out["status"] == "ok"
     charts = [s for s in out["sections"] if s.get("type") == "chart"]
@@ -105,7 +105,7 @@ def test_the_volume_cells_wear_the_side_color(tmp_path, monkeypatch):
     comprado, vol vendido and net volume" (the Mensal table) — the
     {text, cls} cells carry val-pos/val-neg, the generic renderer's own
     class contract."""
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     svc = InsiderService()
     movs = [
         {"Data_Movimentacao": "2026-12-01", "Tipo_Cargo": "Diretor",
@@ -127,7 +127,7 @@ def test_the_volume_cells_wear_the_side_color(tmp_path, monkeypatch):
 
     # the Mensal table's three volume columns: comprado green ·
     # vendido red · net by its sign (the _signed_vol_cell contract)
-    from webui.services.insiders import _signed_vol_cell
+    from webui.services.empresa.insiders import _signed_vol_cell
     assert _signed_vol_cell(10.0) == {"text": "R$ 10,00",
                                        "cls": "val-pos"}
     assert _signed_vol_cell(-4.5) == {"text": "R$ -4,50",
@@ -142,7 +142,7 @@ def test_the_monthly_table_volume_columns_carry_the_cls_cells(
     Comprado / Vol Vendido / Net Volume (the renderer wraps them in
     their own spans — the fonts the user asked to color)."""
     _recent_vlmo_root(tmp_path, monkeypatch, 2)
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     out = InsiderService().monthly("TEST4")
     tbl = [s for s in out["sections"] if s.get("type") == "table"][0]
     assert tbl["columns"] == ["Mês", "Transações", "Qtd Comprada",
@@ -168,7 +168,7 @@ def test_the_zero_volume_cells_wear_no_color():
     INVERTS the side colors — comprado negativo → RED, vendido
     negativo → GREEN — while the positive rules and the plain zero
     stay untouched."""
-    from webui.services.insiders import _side_vol_cell
+    from webui.services.empresa.insiders import _side_vol_cell
     assert _side_vol_cell(0.0, "compra") == "R$ 0,00"
     assert _side_vol_cell(0.0, "venda") == "R$ 0,00"
     assert _side_vol_cell(10.0, "compra") == {
@@ -182,7 +182,7 @@ def test_the_zero_volume_cells_wear_no_color():
         "text": "R$ -10,00", "cls": "val-pos"}
     assert _side_vol_cell(None, "compra") == "—"
     # the Movimentações rows: a ZERO-volume compra reads plain
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     svc = InsiderService()
     movs = [
         {"Data_Movimentacao": "2026-12-01", "Tipo_Cargo": "Diretor",

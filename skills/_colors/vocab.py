@@ -50,7 +50,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# ── Insiders: Tipo_Cargo (moved verbatim from webui/services/insiders.py) ──
+# ── Insiders: Tipo_Cargo (moved verbatim from webui/services/empresa/insiders.py) ──
 CARGO_COLORS: dict[str, str] = {
     "Controlador ou Vinculado": "#7c3aed",              # violet
     "Diretor ou Vinculado": "#0d9488",                  # teal

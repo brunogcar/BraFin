@@ -145,6 +145,17 @@ B3_TABLES = {
         # content successor (same column family, PETR4 rows verified).
         # The CSV flow stays primary — only its failure falls here.
         "bdi_table":  "ConsolidatedTradesEquities",
+        # [1.0.0.23] THE HISTORICAL BACKFILL JOINS THE PRINTS' TABLE —
+        # the 1.0.0.20 walk covered the lending family, the market-size
+        # trio and the derivatives/after_hours rescue twins, but trades
+        # itself was left out: the prints' table accumulated ONE day at
+        # a time, so every Extra family's "Evolução por pregão" chart
+        # (and the block-trading pages' histories) read 1–2 sessions on
+        # a fresh install — exactly the user's report ("isnt recording
+        # the entries by date, so we cant have evolution later"). 21
+        # pregões, the app's own convention (~12K rows/day — a walk of
+        # ~250K rows total, the same ladder every per-date table rides).
+        "bdi_history": 21,
         "db_file":    "trades.db",
         "table":      "trades",
         "pk":         None,  # composite: TckrSymb + RptDt
@@ -156,6 +167,19 @@ B3_TABLES = {
         # [1.0.0.9] THE BDI RESCUE — ConsolidatedTradesRVAfter (the
         # not-regular session's consolidated trades; 8 columns,
         # content-verified live).
+        # [1.0.0.23] THE BDI IS PRIMARY FOR THIS TABLE — the legacy
+        # file came BACK live (verified 2026-12-20: tokens + Final
+        # CSVs for any date), but its tape is the DERIVATIVES after-
+        # market (BGIF27 · CCMH27 · ETHZ27 — 55 rows/day of IBOV/CDI/
+        # ETH/ICF/SJC futures with full OHLC), NOT the equities after-
+        # hours this table owns (~340 rows/day — PETR4 · PETR3 · the
+        # whole equity tape, the BDI's avg-price family only). Landing
+        # the file here would DELETE each date's equities rows and
+        # replace them with the futures tape; the bdi_preferred flag
+        # routes the sync straight to the portal (the CSV stays a
+        # future derivatives-after-hours table's own door, if that
+        # product ever ships).
+        "bdi_preferred": True,
         "bdi_table":  "ConsolidatedTradesRVAfter",
         # [1.0.0.20] the backfill rides the rescue's own ladder (the
         # BDI rows carry RptDt natively; the mixed-table qty read owns
@@ -358,6 +382,50 @@ B3_TABLES = {
         "pk":         None,
         "description": "Derivatives market daily averages by period (BDI — DailyAverageDerivatives2): totals with and without mini contracts",
         "indexes":    ["RptDt"],
+    },
+    # [1.0.0.23] THE EXTRA FAMILIES' OWN PER-DATE RECORD — the user's
+    # report on the receipts/rights/warrants/block pages: "its not
+    # recording the entries by date, so we cant have evolution later".
+    # The instruments catalog is a FULL SNAPSHOT (replaced whole every
+    # day — yesterday's listings are gone the moment the sync lands),
+    # so the Extra families' listings had NO history anywhere: the
+    # pages could never answer "what was listed on that pregão". TWO
+    # new per-date append tables record them:
+    #   extra_catalog   — the EQUITIES chapter's extra families
+    #     (SctyCtgyNm RECEIPTS · RIGHTS · WARRANT + every BLOCK listing
+    #     — the category OR the 'Equity Block Trading Lot' segment),
+    #     from the SAME InstrumentsEquities pages the instruments
+    #     snapshot rides (~3.3K of the ~79K daily rows);
+    #   futures_catalog — the DERIVATIVES chapter's stock futures
+    #     (SctyCtgyNm 'STOCK FUTURE' — PETRPF27 · ABEVOG27 …), from
+    #     InstrumentsDerivatives (~126 rows/day), the roll calendar's
+    #     own per-session record.
+    # The bdi_row_filter flag names the ingest-side predicate (applied
+    # in sync_engine's landing paths — the fetch walks the whole
+    # catalog either way, the filter bounds what lands); the 21-pregão
+    # bdi_history backfill fills a fresh install's window, the same
+    # walk every per-date table rides.
+    "extra_catalog": {
+        "bdi_table":  "InstrumentsEquities",
+        "bdi_only":   True,
+        "bdi_row_filter": "extra_families",
+        "bdi_history": 21,
+        "db_file":    "extra_catalog.db",
+        "table":      "extra_catalog",
+        "pk":         None,
+        "description": "Per-pregão record of the extra families' listings (BDI — InstrumentsEquities): receipts, rights, warrants and block-trading lots, one append per session",
+        "indexes":    ["RptDt", "TckrSymb"],
+    },
+    "futures_catalog": {
+        "bdi_table":  "InstrumentsDerivatives",
+        "bdi_only":   True,
+        "bdi_row_filter": "stock_future",
+        "bdi_history": 21,
+        "db_file":    "extra_catalog.db",
+        "table":      "futures_catalog",
+        "pk":         None,
+        "description": "Per-pregão record of the stock-futures listings (BDI — InstrumentsDerivatives): the roll calendar as it stood each session",
+        "indexes":    ["RptDt", "TckrSymb"],
     },
 }
 

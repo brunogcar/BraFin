@@ -112,12 +112,16 @@ ruff check .                 # the lint truth gate — CI's exact verdict
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (**1561 passed / 6 skipped** — `python -m pytest -q`
-from the repo root on the 1.0.0.22 tree; the 6 §16 pins are the
+fresh clone (**1572 passed / 6 skipped** — `python -m pytest -q`
+from the repo root on the 1.0.0.23 tree; the 6 §16 pins are the
 DB-gated reads that need real synced DBs — they run green on the
-machines that carry the DBs, 1567 with the root synced; the 1.0.0.20
-tree answered 1528 — its docs said 1523, reconciled by the 1.0.0.21
-reviews). [1.0.0.21] `tests/test_lint_gates.py` and
+machines that carry the DBs, 1578 with the root synced; the 1.0.0.22
+tree answered 1561 — its docs said 1561, matched). [1.0.0.23] THE
+PER-TAB ORGANIZATION — the 37 tab-owned services moved into eight
+family folders under webui/services (painel · carteira · mercado ·
+macro · tools · empresa · opcoes · extra; the nine shared/infra
+services stay at the root): every import path grew its family, the
+suite green on the new layout. [1.0.0.21] `tests/test_lint_gates.py` and
 `tests/test_repo_hygiene.py` are listed in `testpaths` explicitly:
 the three pins that guard the CI workflow and the three that keep the
 tree flat now run inside the canonical command (they sat at the

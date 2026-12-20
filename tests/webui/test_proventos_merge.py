@@ -40,7 +40,7 @@ def _rows(p, rows):
 
 
 def _events(tmp_path, monkeypatch, fake_ddm):
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     return ProventosService()._fetch_events("PETR4")
 
 
@@ -93,7 +93,7 @@ def test_ddm_merge_adds_and_dedupes(tmp_path, monkeypatch, fake_ddm):
         ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
          "2026-05-02", 1.10, "", "2026-05-30", ""),
     ])
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     kinds = [(e["type"], e["ex_date"], round(e["rate"], 4), e["source"])
              for e in events]
@@ -115,7 +115,7 @@ def test_ddm_only_when_b3_missing(tmp_path, monkeypatch, fake_ddm):
         raise FileNotFoundError("no b3 dividends.db")
 
     monkeypatch.setattr(b3cat, "connect", _missing)
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     assert {e["source"] for e in events} == {"ddm"}
     assert len(events) == 3
@@ -133,7 +133,7 @@ def test_historico_source_counts(tmp_path, monkeypatch, fake_ddm):
         ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
          "2026-05-02", 1.10, "", "2026-05-30", ""),
     ])
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     out = ProventosService().historico("PETR4")
     assert out["status"] == "ok"
     # 2 B3 rows + 2 DDM-only rows (the duplicate JCP folded)
@@ -243,7 +243,7 @@ def test_the_ddm_merge_never_substitutes_record_date(
         "'2026-11-15','2026-11-01')")
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     no_ex = [e for e in events
              if e["source"] == "ddm" and e["rate"] == 0.20]
@@ -289,7 +289,7 @@ def test_ddm_record_date_only_row_survives_and_com_dedupe(
                              # ex, a DIFFERENT pay date
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     kinds = [(e["type"], e["ex_date"], round(e["rate"], 4), e["source"])
              for e in events]
@@ -354,7 +354,7 @@ def test_two_distinct_same_com_ddm_declarations_survive(
         ])
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     trio = [e for e in events
             if e["source"] == "ddm" and e["rate"] == 0.40]
@@ -399,7 +399,7 @@ def test_a_distinct_ddm_declaration_survives_the_b3_bridge_first(
         ])
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.40]
     # only the TWIN merged; the distinct installment SURVIVES as its
@@ -433,7 +433,7 @@ def test_two_com_only_ddm_rows_merge_by_the_com_bridge(
         ])
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.10]
     assert len(ddm) == 1
@@ -463,7 +463,7 @@ def test_a_missing_pay_defers_to_the_bridge_partial_field_rule(
         ])
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.20]
     assert len(ddm) == 1

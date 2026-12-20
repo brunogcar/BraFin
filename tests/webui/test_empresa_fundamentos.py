@@ -16,11 +16,11 @@ from data_sources.ddm.dividends.catalog import SCHEMA_SQL as DDM_SCHEMA
 from datetime import date as _date, timedelta as _timedelta
 from datetime import datetime
 from types import SimpleNamespace
-from webui.services.historical import HistoricalService, _METRIC_DEFS, _GOOD, _BAD, _NEUTRAL
+from webui.services.empresa.historical import HistoricalService, _METRIC_DEFS, _GOOD, _BAD, _NEUTRAL
 import pytest
 import re
 import sqlite3
-import webui.services.historical as hmod
+import webui.services.empresa.historical as hmod
 
 # [1.0.0.6] THE GATE'S FIRST REAL CATCHES — the CI never got past
 # checkout before (both runs died fetching the SHA-256 object id), so
@@ -76,7 +76,7 @@ def test_fin_overview_payload_cache_roundtrip(tmp_path, monkeypatch):
     from core.config import cfg
     # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: the agent-era root attribute → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0}
 
@@ -141,7 +141,7 @@ def test_fin_overview_swr_too_old_row_builds_synchronously(
     max age is monkeypatched to 0: any real row age (>0µs) is past it."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0}
 
@@ -174,7 +174,7 @@ def test_fin_overview_swr_aged_row_builds_synchronously(
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from data_sources import _cache as _dc
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0}
 
@@ -215,7 +215,7 @@ def test_fin_overview_swr_single_background_rebuild(
     rebuild (the inflight registry — the single-flight fix, bg form)."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0}
 
@@ -243,7 +243,7 @@ def test_fin_overview_no_fingerprint_skips_cache(tmp_path, monkeypatch):
     is skipped entirely: every call builds, nothing crashes."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0}
 
@@ -272,7 +272,7 @@ def test_fin_overview_cold_miss_answers_building(tmp_path, monkeypatch):
     retry (force=True — the client's ?retry=1) re-kicks NOW."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0, "fail": False}
 
@@ -343,7 +343,7 @@ def test_fin_overview_progressive_answer_stages_the_sections(
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from data_sources import _cache as _dc
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     gate = threading.Event()
 
@@ -419,7 +419,7 @@ def test_fin_overview_failed_staged_build_unmasks_the_error(
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from data_sources import _cache as _dc
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0, "fail": True}
 
@@ -500,7 +500,7 @@ def test_fin_overview_stale_serve_never_answers_a_staged_row(
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from data_sources import _cache as _dc
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0}
 
@@ -556,7 +556,7 @@ def _orphan_fixture(monkeypatch):
     BEFORE any stage write, so the orphan's row is the only one in the
     cache for as long as the test polls) + the fp-A fingerprint pair."""
     import threading
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     gate = threading.Event()
     calls = {"n": 0}
@@ -602,7 +602,7 @@ def test_fin_overview_orphaned_staged_row_is_a_miss_not_a_wedge(
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from data_sources import _cache as _dc
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     gate, calls = _orphan_fixture(monkeypatch)
     # the orphan: a staged row from a build whose process died mid-walk
@@ -668,7 +668,7 @@ def test_fin_overview_live_staged_row_still_serves_without_a_kick(
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from data_sources import _cache as _dc
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     gate, calls = _orphan_fixture(monkeypatch)
     svc = FinancialsService()
@@ -725,7 +725,7 @@ def test_fin_overview_ttl_dead_staged_row_dies_even_when_inflight(
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from data_sources import _cache as _dc
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     assert FinancialsService._SWR_STAGED_TTL_S == 600
     gate, calls = _orphan_fixture(monkeypatch)
@@ -786,7 +786,7 @@ def test_fin_overview_sync_post_build_fp_check(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     from data_sources import _cache as _dc
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0}
     fps = {"now": "fp-A"}
@@ -821,7 +821,7 @@ def test_fin_overview_sync_post_build_fp_check(tmp_path, monkeypatch):
 def test_fin_statements_payload_cache(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0}
 
@@ -1004,7 +1004,7 @@ def test_financials_red_flags_view_full_detail_and_explanations(database_root,
     — the row then leaked into every later same-fp read (the v2.0.15
     detail-lines twin caught it the moment red_flags_view moved to
     the statements-only fingerprint)."""
-    import webui.services.financials as fm
+    import webui.services.empresa.financials as fm
     # a hand-built check payload with a LONG divergence detail
     long_detail = "DRE 2025-12-31: " + ("x" * 400)
     rows = [
@@ -1050,7 +1050,7 @@ def test_valuation_red_flags_view_reads_the_ratios(tmp_path, monkeypatch):
     check, the chipped Leitura (the family ladder where one reads the
     value), the ✓/⚠/— status and the explanation. A healthy PETR4-style
     book reads all-OK; the chip contract rides the Leitura cell."""
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.valuation import ValuationService
 
     svc = ValuationService()
 
@@ -1117,7 +1117,7 @@ def test_v2017_valuation_red_flags_cache_namespace_bumped(tmp_path,
     issuer-classification policy gate: ``issuer_policy`` on the payload
     + the bank fence — a FII/BDR answers its own question set here
     too)."""
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.valuation import ValuationService
 
     svc = ValuationService()
     # a fixed fingerprint: v1 and v2 rows share it
@@ -1249,8 +1249,8 @@ def test_v2015_red_flags_view_detail_lines_and_analysis(tmp_path,
     Divergência DETAIL expanded): every check's detail cell now carries
     per-year LINES + a computed ANALYSIS paragraph; the DRE builder
     diagnoses the sign convention; the fallback keeps the full text."""
-    import webui.services.financials as fm
-    from webui.services.financials import FinancialsService as FS
+    import webui.services.empresa.financials as fm
+    from webui.services.empresa.financials import FinancialsService as FS
 
     dre = {"status": "ok", "periods": [
         {"data_fim_exerc": f"{y}-12-31", "accounts": {
@@ -1334,7 +1334,7 @@ def test_v2015_rf_explain_covers_every_emitted_check(tmp_path,
     (its "—" is not a check label); every REAL check label — the
     engine's emitted names AND every label the analysis builders key
     on — is asserted covered, DB or no DB."""
-    from webui.services.financials import FinancialsService as FS
+    from webui.services.empresa.financials import FinancialsService as FS
     # The REAL rows from the local DFP (or the unavailable fallback —
     # tolerated). The labels the builders key on are asserted TOO, so
     # the guarantee holds even without the DB.
@@ -1371,7 +1371,7 @@ def test_v2015_valuation_zero_ratio_is_a_value_not_a_gap(tmp_path,
     the worst liquidity) is a VALUE: the old `or` fallback twin read
     0.0 as missing and rendered "— Sem dado" instead of the ⚠ warning.
     Same for a genuine zero net margin."""
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.valuation import ValuationService
 
     svc = ValuationService()
 
@@ -1396,7 +1396,7 @@ def test_v2016_valuation_red_flags_kpis_sum_and_altman_wears_no_times(
     OK short of Verificações); the fourth "Sem dado" card completes the
     read. And the Altman Z is a SCORE, not a multiple — it never wore
     the "×" suffix."""
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.valuation import ValuationService
 
     svc = ValuationService()
 
@@ -2096,7 +2096,7 @@ _DISTRESSED = {
 def _red_flags(monkeypatch, ratios: dict) -> dict:
     """The Red Flags payload over a hand-built ratios dict (the
     ValuationService._ratios seam patched — deterministic, no DBs)."""
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.valuation import ValuationService
     monkeypatch.setattr(ValuationService, "_ratios",
                         lambda self, tk: dict(ratios))
     payload = ValuationService()._build_red_flags("TEST4")
@@ -2265,7 +2265,7 @@ def test_v2116_sustainability_computes_payout_locally(monkeypatch):
     Sustentabilidade screen read "Sem dados" forever. The payout is
     computed locally now — exactly like the Red Flags Payout row:
     payout = DPA ÷ LPA (None when LPA ≤ 0)."""
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.valuation import ValuationService
     svc = ValuationService()
     monkeypatch.setattr(
         ValuationService, "_fingerprint", staticmethod(lambda tk: None))
@@ -2788,7 +2788,7 @@ def _policy_memo_reset():
     """The classification is MEMOIZED per (data root, ticker) — start
     each fence test from a pristine memo (test_empresa_valuation.py's
     _reset_policy_memo contract)."""
-    from webui.services import issuer_policy
+    from webui.services.empresa import issuer_policy
     issuer_policy._MEMO.clear()
     yield
     issuer_policy._MEMO.clear()
@@ -2901,8 +2901,8 @@ def test_valuation_5a_fence_wiring():
     re-lists the bank keys itself)."""
     from pathlib import Path
     src = (Path(__file__).resolve().parents[2]
-           / "webui/services/historical.py").read_text(encoding="utf-8")
-    assert "from webui.services.issuer_policy import" in src
+           / "webui/services/empresa/historical.py").read_text(encoding="utf-8")
+    assert "from webui.services.empresa.issuer_policy import" in src
     assert "historical_valuation_v4" in src
     assert "fenced_labels" in src
     # ONE vocabulary home — issuer_policy.py owns the key/label sets
@@ -3155,7 +3155,7 @@ def test_export_5a_sheet_writes_numbers():
     assert "🧮 Como foi calculado?" not in tpl
     assert "{% if m.provenance %}" not in tpl
     # ...and so did the payload builder
-    with open("webui/services/valuation.py", encoding="utf-8") as _fh:
+    with open("webui/services/empresa/valuation.py", encoding="utf-8") as _fh:
         val = _fh.read()
     assert '"provenance":' not in val
 
@@ -3309,7 +3309,7 @@ class TestV2203ThesisRouteAndFco:
         """openai F6 — a 3-year decline where one year ALSO has
         positive profit + negative FCO: the structured cell keeps the
         accrual line (the v2.2.0.2 one dropped it)."""
-        from webui.services.financials import FinancialsService as RFS
+        from webui.services.empresa.financials import FinancialsService as RFS
         annual = []
         for y, fco, lucro in ((2023, -50.0, 100.0), (2022, 200.0, 50.0),
                               (2021, 300.0, -20.0)):
@@ -3339,7 +3339,7 @@ class TestTheV2215ScopedViews:
         _build_overview view param owns."""
         from core.config import cfg
         monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-        from webui.services.financials import FinancialsService
+        from webui.services.empresa.financials import FinancialsService
 
         calls = {}
 
@@ -3374,13 +3374,13 @@ class TestTheV2215ScopedViews:
         """The truth table itself — a missing section NEVER rides a
         view's payload (red_flags is full-only; ratios is
         full/risco-only; ttm is full/main-only)."""
-        from webui.services.financials import FinancialsService
+        from webui.services.empresa.financials import FinancialsService
 
         # [v2.2.1.6] openai/deepseek REVIEW-11 — the bare open().read()
         # leaked the file handle (ResourceWarning under -W error →
         # PytestUnraisableExceptionWarning → the two v2.2.1.5 fails
         # the user pasted); every src read in this file uses `with`.
-        with open("webui/services/financials.py", encoding="utf-8") as _fh:
+        with open("webui/services/empresa/financials.py", encoding="utf-8") as _fh:
             src = _fh.read()
         block = src.split('sec = {')[1].split('}')[0]
         assert '"red_flags": view == "full",' in block
@@ -3458,7 +3458,7 @@ class TestTheV2216Round:
         leaks its hand-out pin — ``__del__`` unpins a wrapper that was
         never entered (CPython's refcount makes the discard's pin
         release immediate)."""
-        from webui.services.financials import FinancialsService as S
+        from webui.services.empresa.financials import FinancialsService as S
         # isolate the class registry (the process's other tests share
         # it); every hand-out below stays REFERENCED until the test's
         # own `with`-es release them.
@@ -3506,8 +3506,8 @@ class TestTheV2216Round:
         debtor re-derived 100% debt for a company the engine refused
         to weight."""
         from pathlib import Path as _P
-        from webui.services.financials import FinancialsService
-        src = _P("webui/services/financials.py").read_text(
+        from webui.services.empresa.financials import FinancialsService
+        src = _P("webui/services/empresa/financials.py").read_text(
             encoding="utf-8")
         assert 'dw = w.get("d_weight")' in src
         assert "dw = (d / (d + e))" not in src
@@ -3559,7 +3559,7 @@ class TestTheV2216Round:
             "skills.cvm.calculations.engines.price.price_series",
             fake_series)
 
-        from webui.services.financials import FinancialsService
+        from webui.services.empresa.financials import FinancialsService
         annual = {"periods": [{"period": y} for y in
                   ("2021", "2022", "2023", "2024", "2025")]}
         out = FinancialsService._year_end_prices("AXIA3", annual)
@@ -3616,7 +3616,7 @@ class TestTheV2217Round:
         b.commit()
         b.close()
 
-        from webui.services.financials import FinancialsService
+        from webui.services.empresa.financials import FinancialsService
         sibs = FinancialsService._company_sibling_tickers("NEW3")
         assert sibs == ["OLDB3"], (
             "the cnpj match with a different cd_cvm must not ride "
@@ -3661,7 +3661,7 @@ class TestTheV2217Round:
             "skills.cvm.calculations.engines.price.price_series",
             fake_series)
 
-        from webui.services.financials import FinancialsService
+        from webui.services.empresa.financials import FinancialsService
         annual = {"periods": [{"period": y} for y in ("2024", "2025")]}
         out = FinancialsService._year_end_prices("NEW3", annual)
         # the CURRENT ticker's own year never overwritten
@@ -3700,7 +3700,7 @@ class TestTheV2217Round:
         # the manifest itself — the pane's six + roic ([v2.2.1.8] review
         # A3: the WACC what-if's verdict row reads ROIC vs WACC and the
         # scoped walk had silently dropped it) + the source wiring
-        from webui.services.financials import FinancialsService
+        from webui.services.empresa.financials import FinancialsService
         assert FinancialsService._RISCO_METRICS == (
             "wacc", "net_margin", "asset_turnover", "financial_leverage",
             "dupont", "altman_z", "roic")
@@ -3721,8 +3721,8 @@ class TestTheV2217Round:
         if src_fp is not None:
             assert src_fp != full_fp or "cot:" not in full_fp
             assert "cot:" not in (src_fp or "") and "div:" not in (src_fp or "")
-        from webui.services.financials import FinancialsService
-        with open("webui/services/financials.py",
+        from webui.services.empresa.financials import FinancialsService
+        with open("webui/services/empresa/financials.py",
                   encoding="utf-8") as _fh:
             src = _fh.read()
         assert "_fingerprint_statements" in src
@@ -3740,9 +3740,9 @@ class TestTheV2217Round:
         """The user's ask — the Trajetória subtab's Trimestral mode
         shows 20 periods: the view's quarterly read ships 20 quarters
         (main trims to 1, full keeps the 8-quarter default)."""
-        from webui.services.financials import FinancialsService as S
+        from webui.services.empresa.financials import FinancialsService as S
         assert S._QUARTERLY_PERIODS_TRAJ == 20
-        with open("webui/services/financials.py",
+        with open("webui/services/empresa/financials.py",
                   encoding="utf-8") as _fh:
             src = _fh.read()
         assert ("elif view == \"trajetoria\":\n"
@@ -3763,7 +3763,7 @@ class TestTheV2217Round:
                   encoding="utf-8") as _fh:
             ttm_src = _fh.read()
         assert "include_ttm=False" in ttm_src
-        with open("webui/services/financials.py",
+        with open("webui/services/empresa/financials.py",
                   encoding="utf-8") as _fh:
             src = _fh.read()
         assert "include_ttm=False" in src
@@ -3776,7 +3776,7 @@ class TestTheV2217Round:
         """One line per build on stderr — the user's 180s loads become
         diagnosable from the server log (which view, which ticker,
         how long the build took)."""
-        with open("webui/services/financials.py",
+        with open("webui/services/empresa/financials.py",
                   encoding="utf-8") as _fh:
             src = _fh.read()
         assert ("financials.overview({tk},{view}) built in"
@@ -3894,7 +3894,7 @@ class TestTheV2218PerfRound:
         """The overview build calls the ttm mode with windows='ends' and
         reads the year-ago from the 2-entry walk (the old >= 5 guard was
         for the 5-window walk)."""
-        with open("webui/services/financials.py",
+        with open("webui/services/empresa/financials.py",
                   encoding="utf-8") as _fh:
             src = _fh.read()
         assert 'windows="ends"' in src
@@ -3906,7 +3906,7 @@ class TestTheV2218PerfRound:
         with open("data_sources/_cache.py", encoding="utf-8") as _fh:
             src = _fh.read()
         assert "def get_webui_payload_stale" in src
-        with open("webui/services/financials.py",
+        with open("webui/services/empresa/financials.py",
                   encoding="utf-8") as _fh:
             src = _fh.read()
         assert "def _swr_serve" in src
@@ -3937,7 +3937,7 @@ def test_swr_kick_thread_start_failure_answers_error(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     import threading
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     def fake_build(self, tk, view="full", stage_writer=None):
         raise AssertionError("the build must never run")
@@ -3970,7 +3970,7 @@ def test_swr_failure_marker_peeks_and_ttl_covers_the_budget(tmp_path):
     spinning for its whole budget), and the TTL covers the client's
     ~12-min poll budget (240 x 3s + slack)."""
     import time
-    from webui.services.financials import FinancialsService as F
+    from webui.services.empresa.financials import FinancialsService as F
     assert F._SWR_FAILED_TTL_S >= 720.0          # the client budget
     assert 0 < F._SWR_FAILED_GRACE_S <= 60.0    # a short, sane window
     F._SWR_FAILED["nsX|TK1"] = (time.monotonic() - 1.0, "boom")
@@ -4026,7 +4026,7 @@ def test_swr_stale_serve_kick_failure_note_is_honest(tmp_path, monkeypatch):
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     import threading
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     # a recent row from a PREVIOUS fingerprint serves as the stale hit
     from data_sources import _cache as _dc
@@ -4054,7 +4054,7 @@ def test_swr_stale_serve_kick_failure_note_is_honest(tmp_path, monkeypatch):
         "financials_overview_main_v1", "PETR4")
     assert marker is not None and "thread" in marker[1]
     # the code pins: the stale path READS the kick's answer
-    with open("webui/services/financials.py", encoding="utf-8") as _fh:
+    with open("webui/services/empresa/financials.py", encoding="utf-8") as _fh:
         src = _fh.read()
     # [v2.2.1.16] ITEM 4 — the kick call grew the generalized kwargs
     # (key/lock_key/fp_fn/build — statements/red-flags ride it); the
@@ -4118,7 +4118,7 @@ def test_v2216_overview_single_fetch(tmp_path, monkeypatch):
     shared quarterly call. Was: 2 _fetch_all_statements_annual passes +
     annual()'s own + the dva mode's own + 2 quarterly() calls."""
     _ovr_env(tmp_path, monkeypatch)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     counts = {"fetch": 0, "quarterly": 0, "dva_mode": 0}
 
@@ -4170,7 +4170,7 @@ def test_v2216_overview_shared_quarterly_trims_to_section_depth(
     quarterly section while the TTM ride still gets its 8-quarter window
     (the single call asked max(1, 5+3))."""
     _ovr_env(tmp_path, monkeypatch)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     seen = {}
     import skills.cvm.financials.modes.quarterly as qmod
@@ -4194,7 +4194,7 @@ def test_v2216_statements_single_flight(tmp_path, monkeypatch):
     rides the first caller's stored row."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0}
     import threading as _th
@@ -4244,7 +4244,7 @@ def test_v2216_statements_swr_stale_serve(tmp_path, monkeypatch):
     increment until the gate opens, so both reads are deterministic."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
     import threading as _th
 
     calls = {"n": 0}
@@ -4285,7 +4285,7 @@ def test_v2216_red_flags_view_single_flight(tmp_path, monkeypatch):
     in-lock cache re-check)."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     calls = {"n": 0}
     import threading as _th
@@ -4328,7 +4328,7 @@ def test_v2216_red_flags_view_swr_stale_serve(tmp_path, monkeypatch):
     calls["n"]."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
     import threading as _th
 
     calls = {"n": 0}
@@ -4369,7 +4369,7 @@ def test_v2216_statements_moeda_note_and_dash(tmp_path, monkeypatch):
     payload shape — the next test)."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     # [v2.2.1.16] the seeded DFP/ITR pair (the skills-layer moeda tests'
     # own fixture pattern — tests/skills/cvm/financials/conftest.py:
@@ -4424,7 +4424,7 @@ def test_v2216_statements_real_only_payload_has_no_note(tmp_path, monkeypatch):
     only rebuilds; the shape never grows)."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    from webui.services.financials import FinancialsService
+    from webui.services.empresa.financials import FinancialsService
 
     # a REAL-only DB: the financials conftest DB minus the USD row
     # ([v2.2.1.16] the dir is created first — _make_dfp_db connects to

@@ -1931,8 +1931,14 @@ function valSectionsHtml(sections, panel) {
     // one-liner (the lending pair: equal card heights, the tables under
     // them align) carries the full rule text in chart_desc; the title
     // wears it as a native tooltip with a small info marker.
+    // [1.0.0.23] THE ACCESSIBLE TWIN (openai's P3 on the 1.0.0.22
+    // commit) — the native title attribute alone is invisible to
+    // screen readers and keyboard focus; the same text rides an
+    // aria-label on the title element (the native tooltip keeps its
+    // hover behavior for pointer users).
     var tipAttr = sec.chart_desc
       ? ' title="' + valEsc(String(sec.chart_desc)) + '" style="cursor:help"'
+        + ' aria-label="' + valEsc(String(sec.chart_desc)) + '"'
       : '';
     var tipMark = sec.chart_desc
       ? ' <span aria-hidden="true" style="opacity:.55;font-size:.85em">\u24d8</span>' : '';
@@ -1952,7 +1958,17 @@ function valSectionsHtml(sections, panel) {
     // [v2.2.1.5] the chart-less chart section (the honest empty
     // state — one session only): the title + description render, the
     // canvas box does not (nothing to draw, no blank rectangle).
-    if (!sec.chart_data) return h + '</div>';
+    // [1.0.0.23] THE CONTRACT-COMPLIANT EMPTY TWIN — the [1.0.0.23]
+    // empty states answer a WELL-FORMED empty chart ({type, data:
+    // {labels: [], datasets: []}}) instead of chart_data: null (the
+    // public-API chart contract — the user's own probe caught the
+    // nulls), so the canvas-skip reads the DATASETS: a chart_data
+    // with nothing to draw renders the title + description only,
+    // exactly the old null behavior.
+    var _cd = sec.chart_data;
+    var _empty = !_cd || !_cd.data ||
+                 !(_cd.data.datasets || []).length;
+    if (_empty) return h + '</div>';
     // [v2.0.10] The section's own chart height (px) — a server-side
     // ask ("increase the height of charts X and Y by 50%") that
     // rides as data instead of a new CSS rule per chart.

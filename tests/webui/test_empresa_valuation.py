@@ -270,8 +270,8 @@ def test_company_ratios_and_valuation_share_one_mode(monkeypatch):
     monkeypatch.setattr(
         "skills.cvm.valuation.modes.ratios.ratios", _fake_mode)
 
-    from webui.services.company import CompanyService
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.company import CompanyService
+    from webui.services.empresa.valuation import ValuationService
     via_company = CompanyService().ratios("PETR4")
     via_valuation = ValuationService()._ratios("PETR4")
     assert via_company["dpa"] == via_valuation["dpa"] == 1.85
@@ -291,7 +291,7 @@ def test_company_ratios_partial_path_shapes(monkeypatch):
     ValuationService._ratios shapes (a price-less ticker answers
     {"_error": Preço indisponível …} on BOTH paths)."""
     _patch_snapshot_deps(monkeypatch, price=None)
-    from webui.services.company import CompanyService
+    from webui.services.empresa.company import CompanyService
     out = CompanyService().ratios("PETR4")
     assert "_error" in out
     assert "Preço indisponível" in out["_error"]
@@ -380,7 +380,7 @@ def test_tab_card_and_engine_answer_the_same_dpa(tmp_path, monkeypatch):
     engine_dpa = dividends_at("UNIF4", today.isoformat())
     assert engine_dpa == pytest.approx(1.00 + 0.40)   # 1.00 + 0.40 gross
 
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     monkeypatch.setattr(
         ProventosService, "_price_map",
@@ -421,7 +421,7 @@ def test_tab_events_carry_the_model_fields(tmp_path, monkeypatch):
          "2026-02-10", 0.30, "", "2026-03-05", ""),
     ], [])
     from data_sources.b3.cotahist.query_engine import next_session_on_or_after
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     monkeypatch.setattr(
         ProventosService, "_price_map",
@@ -569,7 +569,7 @@ def test_the_data_ex_pair_when_the_calendar_resolves(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "data_sources.b3.cotahist.query_engine.next_session_on_or_after",
         lambda day: "2026-01-12")
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     monkeypatch.setattr(ProventosService, "_price_map",
                         staticmethod(lambda tk, a, b: ([], [])))
@@ -598,7 +598,7 @@ def test_the_data_ex_pair_when_the_calendar_cannot_see_the_session(
     monkeypatch.setattr(
         "data_sources.b3.cotahist.query_engine.next_session_on_or_after",
         lambda day: None)
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     monkeypatch.setattr(ProventosService, "_price_map",
                         staticmethod(lambda tk, a, b: ([], [])))
@@ -615,7 +615,7 @@ def test_the_data_ex_pair_when_the_calendar_cannot_see_the_session(
 
 # ══════════════════════════════════════════════════════════════════════════
 # 4. [1.0.0.19] THE ISSUER-CLASSIFICATION POLICY REGISTRY — the
-#    Bank/FII/BDR valuation policies round (webui/services/issuer_policy.py
+#    Bank/FII/BDR valuation policies round (webui/services/empresa/issuer_policy.py
 #    + the ValuationService gate on every ratio surface)
 # ══════════════════════════════════════════════════════════════════════════
 
@@ -626,7 +626,7 @@ def _reset_policy_memo():
     re-answers (the company_tabs._MEMO determinism contract; the
     cotahist instrument_class cache rides along — the suffix/cotahist
     rungs read it)."""
-    from webui.services import issuer_policy
+    from webui.services.empresa import issuer_policy
     from data_sources.b3.cotahist import query_engine as _cot_qe
     issuer_policy._MEMO.clear()
     _cot_qe._INSTRUMENT_CACHE.clear()
@@ -675,7 +675,7 @@ def test_policy_classification_ladder(database_root):
     the same root, the odd-lot M variant excluded), FUNDS → fii, SHARES →
     the corporate default with the catalog's own provenance."""
     _ZOO()
-    from webui.services.issuer_policy import issuer_policy_for
+    from webui.services.empresa.issuer_policy import issuer_policy_for
     bdr = issuer_policy_for("AAPL34")
     assert bdr["class"] == "bdr"
     assert bdr["source"] == "instruments:SctyCtgyNm=BDR"
@@ -706,7 +706,7 @@ def test_policy_bank_lane_is_the_marked_curated_roots(database_root):
     corporate. With NO catalog at all the lane still answers (an empty
     root is unknown, never an error verdict)."""
     _ZOO()
-    from webui.services.issuer_policy import issuer_policy_for
+    from webui.services.empresa.issuer_policy import issuer_policy_for
     itub = issuer_policy_for("ITUB4")
     assert itub["class"] == "bank"
     assert itub["source"] == "curated:bank-roots:ITUB"
@@ -727,7 +727,7 @@ def test_policy_cotahist_and_suffix_rungs(database_root, monkeypatch):
     BDI code (12 = FII · 34/35/36 = BDR, the same authoritative
     instrument_class the market-cap lane reads), then the shared BDR
     suffix predicate; and the fail-open floor when nothing resolves."""
-    from webui.services.issuer_policy import issuer_policy_for
+    from webui.services.empresa.issuer_policy import issuer_policy_for
     from data_sources.b3.cotahist import query_engine as _cot_qe
     monkeypatch.setattr(
         _cot_qe, "instrument_class",
@@ -759,7 +759,7 @@ def test_policy_never_raises_on_a_broken_catalog(database_root):
     p = db_path("instruments")
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b"not a sqlite database at all")
-    from webui.services.issuer_policy import issuer_policy_for
+    from webui.services.empresa.issuer_policy import issuer_policy_for
     assert issuer_policy_for("ITUB4")["class"] == "bank"
     assert issuer_policy_for("PETR4")["class"] == "corporate"
 
@@ -791,7 +791,7 @@ _FAKE_RATIOS = {
 def _fake_ratios_service(monkeypatch, ratios=None):
     """A ValuationService whose ratios walk answers the fake dict (and
     whose payload cache is OFF — the gate tests never touch the store)."""
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.valuation import ValuationService
     payload = dict(ratios if ratios is not None else _FAKE_RATIOS)
     monkeypatch.setattr(ValuationService, "_ratios",
                         lambda self, tk: dict(payload))
@@ -803,7 +803,7 @@ def _fake_ratios_service(monkeypatch, ratios=None):
 def _guard_ratios_service(monkeypatch):
     """The DFP-walk GUARD — the corporate ratios walk must NEVER run on
     a FII/BDR page (the roadmap's rule): _ratios raises if called."""
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.valuation import ValuationService
 
     def _boom(self, tk):
         raise AssertionError(
@@ -1022,7 +1022,7 @@ def test_the_cached_bank_payload_carries_the_fence(database_root,
     the issuer_policy field — a pre-gate cached row can never answer
     again (the namespace bumps own that, pinned in the wiring test)."""
     _ZOO()
-    from webui.services.valuation import ValuationService
+    from webui.services.empresa.valuation import ValuationService
     payload = dict(_FAKE_RATIOS)
     monkeypatch.setattr(ValuationService, "_ratios",
                         lambda self, tk: dict(payload))
@@ -1049,13 +1049,13 @@ def test_the_policy_wiring_contracts():
     def _read(rel):
         return (root / rel).read_text(encoding="utf-8")
 
-    val = _read("webui/services/valuation.py")
-    assert "from webui.services.issuer_policy import" in val
+    val = _read("webui/services/empresa/valuation.py")
+    assert "from webui.services.empresa.issuer_policy import" in val
     for ns in ("valuation_overview_v6", "valuation_multiples_v5",
                "valuation_intrinsic_v3", "valuation_fundamentals_v5",
                "valuation_all_v8", "valuation_red_flags_v5"):
         assert ns in val, ns
-    pol = _read("webui/services/issuer_policy.py")
+    pol = _read("webui/services/empresa/issuer_policy.py")
     # the curated lane is MARKED (the roadmap's last-resort contract)
     assert "curated:bank-roots:" in pol
     assert "FAIL-OPEN" in pol

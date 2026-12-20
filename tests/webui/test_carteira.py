@@ -20,12 +20,12 @@ Run:  python -m pytest tests/webui/test_carteira.py -v"""
 from __future__ import annotations
 
 from pathlib import Path
-from webui.services.portfolio import PortfolioService
+from webui.services.carteira.portfolio import PortfolioService
 import json
 import math
 import os
 import pytest
-import webui.services.portfolio as pfmod
+import webui.services.carteira.portfolio as pfmod
 
 from tests.webui.conftest import _fake_quotes_factory, _ladder, _raw, _seed, _tx
 
@@ -689,7 +689,7 @@ def test_v2114_allocation_mixed_book_labels_the_donut_basis(svc):
         svc._test_refdates[tk] = "2026-11-21"
     svc._quotes = None
     svc._quotes_seen = set()
-    from webui.services.portfolio_views import allocation_report
+    from webui.services.carteira.portfolio_views import allocation_report
     rep = allocation_report("all")
     # the disclosure line exists and names both alternative bases with
     # the module's own BRL formatting (1500 + 2000 · 1500 − 2000)
@@ -738,7 +738,7 @@ def test_v2114_allocation_long_only_book_reads_as_before(svc):
         svc._test_refdates[tk] = "2026-11-21"
     svc._quotes = None
     svc._quotes_seen = set()
-    from webui.services.portfolio_views import allocation_report
+    from webui.services.carteira.portfolio_views import allocation_report
     rep = allocation_report("all")
     assert "donut_basis" not in rep
     labels = {k["label"] for k in rep["kpis"]}
@@ -965,7 +965,7 @@ def test_funds_crud_roundtrip(svc):
     assert e["fund"]["kind"] == "withdraw"
     d = svc.delete_fund(fid)
     assert d["ok"]
-    from webui.services.portfolio_perf import funds_report
+    from webui.services.carteira.portfolio_perf import funds_report
     rep = funds_report("all")
     assert rep["ok"] and rep["movements"] == []
 
@@ -1009,7 +1009,7 @@ def test_overview_watch_columns_payload(svc, monkeypatch):
     home.watch_columns order + the catalog, every row carries the NEW
     Fech. Anterior / Abertura fields, and a stored subset reorders the
     table (the client renders from the list)."""
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     uid, aid = _seed(svc)
     assert svc.add_watch({"ticker": "PETR4"})["ok"]
     # the quotes_for fake with prev_close/open (the ⭐ columns' data)
@@ -1055,7 +1055,7 @@ def test_positions_yoc_12m_column(svc, monkeypatch):
     """The Posições YOC 12m: the last 12 months' proventos ÷ the
     position's cost, with the yield-ladder chip; the phantom-,00 qty
     fix rides the same row."""
-    import webui.services.portfolio_provents as pp
+    import webui.services.carteira.portfolio_provents as pp
     from datetime import date as _d, timedelta as _td
     import math
     _, aid = _seed(svc)
@@ -1094,7 +1094,7 @@ def test_positions_dividend_payback_column(svc, monkeypatch):
     12m window — both PAID, both attributed to the surviving lot) →
     30% covered; at the 12m pace of R$ 3.300/ano, the remaining
     R$ 23.100 takes 7,0 years to pay."""
-    import webui.services.portfolio_provents as pp
+    import webui.services.carteira.portfolio_provents as pp
     from datetime import date as _d, timedelta as _td
     _, aid = _seed(svc)
     _tx(svc, aid, quantity=3300, price=10.0, date="2024-01-05")
@@ -1145,7 +1145,7 @@ def test_positions_payback_pace_partial_sale(svc, monkeypatch):
     rides the SAME per-lot walk the numerator does (surviving-lot
     attribution, FIFO removal): 10 survivors × R$ 10 of remaining
     cost ÷ the surviving R$ 10/ano pace = 9,0 anos."""
-    import webui.services.portfolio_provents as pp
+    import webui.services.carteira.portfolio_provents as pp
     from datetime import date as _d, timedelta as _td
     _, aid = _seed(svc)
     _tx(svc, aid, quantity=100, price=10.0, date="2024-01-05")
@@ -1187,7 +1187,7 @@ def test_positions_payback_pace_jcp_net(svc, monkeypatch):
     own NET leg: 100 shares × R$ 1 gross of JCP inside 12m = R$ 85
     líquidos; the remaining (1.000 − 85) ÷ 85 = ~10,8 anos (the old
     gross pace read 9,2 — optimistic by exactly the 15% it never saw)."""
-    import webui.services.portfolio_provents as pp
+    import webui.services.carteira.portfolio_provents as pp
     from datetime import date as _d, timedelta as _td
     _, aid = _seed(svc)
     _tx(svc, aid, quantity=100, price=10.0, date="2024-01-05")
@@ -1220,7 +1220,7 @@ def test_overview_watch_rows_carry_raws_and_currency(svc, monkeypatch):
     click-sort reads numbers — sorting the PT-BR strings was the
     transações bug's exact class) and the Preço carries the currency
     ("R$ 40,87", the user's ask — adaptive decimals kept)."""
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     uid, aid = _seed(svc)
     assert svc.add_watch({"ticker": "PETR4"})["ok"]
     def _fake(tickers):
@@ -1266,8 +1266,8 @@ def test_watch_fundamentals_lazy_map(svc, monkeypatch):
                         "net_debt_ebitda": 0.4, "price_date": "2026-11-20"}
             return {"_error": "Preço indisponível — sem cotação"}
 
-    import webui.services.portfolio as pfmod
-    import webui.services.valuation as valmod
+    import webui.services.carteira.portfolio as pfmod
+    import webui.services.empresa.valuation as valmod
     monkeypatch.setattr(valmod, "ValuationService", _VS)
     pfmod._FUND_MEMO.clear()
     out = svc.watch_fundamentals()
@@ -1372,7 +1372,7 @@ def test_v212_darf_registry_survives_the_store_reload(tmp_path, monkeypatch):
     writes another test's store."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     monkeypatch.setattr(pfmod, "_quotes_for",
                         lambda tickers: {"status": "ok",
                                          "session_date": "2026-11-21",
@@ -1391,7 +1391,7 @@ def test_v212_darf_registry_survives_the_store_reload(tmp_path, monkeypatch):
     ):
         assert pf.create_tx(body)["ok"]
 
-    from webui.services.ir_helper import ir_report
+    from webui.services.carteira.ir_helper import ir_report
     rep = ir_report("all")
     month = next(m["month"] for mu in rep["users"] if mu["user_id"] == u["id"]
                  for m in mu["months"] if m.get("darfs"))
@@ -1433,7 +1433,7 @@ def test_v2116_unsafe_receipt_filename_never_touches_the_disk(client,
     uid = r.json()["user"]["id"]
     # a payment WITH a safe receipt + a hand-planted unsafe one — the
     # unsafe attachment must drop at the parse, the entries must keep
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     ps = pfmod._portfolio_service
     with ps._lock:
         ps._store.setdefault("ir_darf_payments", []).append({
@@ -1894,7 +1894,7 @@ def test_rights_bad_action_still_refused(svc):
 def test_ir_walk_rebases_corp_same_as_engine(svc):
     # The two walks must NEVER disagree (INSTRUCTIONS rule): a sell
     # after a split realizes against the POST-split PM.
-    from webui.services.ir_helper import _walk_account
+    from webui.services.carteira.ir_helper import _walk_account
     _, aid = _seed(svc)
     _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
     svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
@@ -2096,7 +2096,7 @@ class TestWatchTargets:
             {"portfolio.watch_targets": {"PETR4": 38.0}})["ok"]
         # home's watch card reads the portfolio SINGLETON — point it at
         # the fixture's instance (the store is the same tmp root anyway)
-        import webui.services.home as homemod
+        import webui.services.painel.home as homemod
         monkeypatch.setattr(
             homemod, "_proventos_service", lambda: _NoEventsSvc())
 
@@ -2123,7 +2123,7 @@ class TestWatchTargets:
         assert row["target_dir"] == "acima"
         assert row["target_hit"] is False
         # the catalog carries the Alvo column (after var_52, before pl)
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         keys = [k for k, _ in pfmod._WATCH_COLUMNS]
         assert keys.index("target") == keys.index("var_52") + 1
 
@@ -2152,9 +2152,9 @@ class TestWatchTargets:
         assert svc.add_alert({"ticker": "ABCD1", "op": "below",
                               "price": 10.0})["ok"]
         # the card reads the module SINGLETON — point it at the fixture
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
-        import webui.services.home as homemod
+        import webui.services.painel.home as homemod
         card = homemod.HomeService._price_alert_card()
         assert card["key"] == "watch"
         assert card["title"] == "⚠️ Alertas de preço"
@@ -2190,9 +2190,9 @@ class TestWatchTargets:
         svc._test_refdates["PETR4"] = "2026-12-05"
         assert svc.add_alert({"ticker": "PETR4", "op": "above",
                               "price": 55.0})["ok"]
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
-        import webui.services.home as homemod
+        import webui.services.painel.home as homemod
         card = homemod.HomeService._price_alert_card()
         assert card["items"] == []
         assert "disparado" in card["empty"]
@@ -2209,9 +2209,9 @@ class TestWatchTargets:
         _isolated_settings(tmp_path, monkeypatch)
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
-        import webui.services.home as homemod
+        import webui.services.painel.home as homemod
 
         # 1) the REFRESH failure — never an all-clear
         svc._test_quotes["PETR4"] = 40.00
@@ -2253,13 +2253,13 @@ class TestWatchTargets:
             self, tmp_path, monkeypatch):
         """[v2.2.1.10] the outer read failure — the honest answer says
         the card itself failed, never "nothing fired"."""
-        import webui.services.home as homemod
+        import webui.services.painel.home as homemod
 
         def boom():
             raise RuntimeError("snapshot read failed")
 
         # point the snapshot read at a raising portfolio service
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
 
         class _Boom:
             def _snapshot(self):
@@ -2392,12 +2392,12 @@ class TestAlvoDirection:
         card."""
         from tests.webui.conftest import _isolated_settings
         _isolated_settings(tmp_path, monkeypatch)
-        import webui.services.home as homemod
+        import webui.services.painel.home as homemod
         self._watch(svc, close=38.0)
         assert svc.add_alert({"ticker": "PETR4", "op": "below",
                               "price": 30.0})["ok"]
         # the card reads the module SINGLETON — point it at the fixture
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
         # [v2.2.1.9] nothing crossed yet — the card is EMPTY (the good
         # state; the waiting row stays with the ⚠️ manager)
@@ -2519,7 +2519,7 @@ class TestV2115LiveOverlay:
         own fields survive underneath; the stale flag never fires on a
         LIVE read (refdate = the last trade's date, today in-session,
         vs the synced session_date from yesterday)."""
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         _, aid = _seed(svc)
         _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
             date="2026-01-05")
@@ -2558,7 +2558,7 @@ class TestV2115LiveOverlay:
                                                      monkeypatch):
         """No live rows → the synced cotahist close answers unchanged
         (the honest degrade: no 🟢, the base price)."""
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         _, aid = _seed(svc)
         _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
             date="2026-01-05")
@@ -2583,7 +2583,7 @@ class TestV2115LiveOverlay:
         TradingView stayed unreachable on a historical-database
         outage (a live quote must never require a successful
         historical read)."""
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         _, aid = _seed(svc)
         _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
             date="2026-01-05")
@@ -2616,7 +2616,7 @@ class TestV2115LiveOverlay:
         the chain answers AND its own session is not OLDER than the
         base's: a Monday intraday price must not masquerade as
         Wednesday's current quote while Yahoo is blocked."""
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         _, aid = _seed(svc)
         _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
             date="2026-01-05")
@@ -2648,7 +2648,7 @@ class TestV2115LiveOverlay:
         """[v2.1.15.1] claude 1 — the overlay never outlives a dead
         chain: past the max age the rows RETIRE (the synced close
         answers) instead of freezing an intraday price as current."""
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         import time as _time
         _, aid = _seed(svc)
         _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
@@ -2691,7 +2691,7 @@ class TestV2115LiveOverlay:
         [v2.2.0.4] the universe is the OPEN book now (the user's
         "no live prices for finished transactions" ask) — the test
         plants one open position per TKA name so they're all eligible."""
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         held = {f"TKA{i:02d}" for i in range(45)}
         # seed the OPEN book: one standing buy per ticker
         svc._store["users"] = [
@@ -2728,7 +2728,7 @@ class TestV2115LiveOverlay:
         0,9500 if value is under 1 real, but there is no quotes with
         decimals with 4 digits to stocks" — a centavo-landing price
         reads 2 decimals; only a genuinely sub-cent value keeps 4."""
-        from webui.services.portfolio import _px
+        from webui.services.carteira.portfolio import _px
         assert _px(0.95) == "0,95"
         assert _px(0.5) == "0,50"
         assert _px(2.44) == "2,44"
@@ -2748,7 +2748,7 @@ class TestV2202Thesis:
         # position_detail reads portfolio_service() (the module
         # singleton) — point it at the fixture's instance (the fees
         # tests' own pattern).
-        import webui.services.portfolio as pfmod
+        import webui.services.carteira.portfolio as pfmod
         monkeypatch.setattr(pfmod, "_portfolio_service", svc)
         _, aid = _seed(svc)
         _tx(svc, aid, ticker="PETR4", quantity=10, price=38.0)
@@ -2763,7 +2763,7 @@ class TestV2202Thesis:
         assert res["ok"], res
         assert res["target"] == 42.5
         # the drawer payload carries it + the distance to target
-        from webui.services.portfolio_provents import position_detail
+        from webui.services.carteira.portfolio_provents import position_detail
         det = position_detail("all", "PETR4")
         th = det["thesis"]
         assert th["note"] == "Petrobras: dividend engine"
@@ -2804,7 +2804,7 @@ class TestV2202Thesis:
             "webui.services.settings.settings_service",
             lambda: ss)
         assert _real_ss() is ss or True
-        from webui.services import portfolio_provents as pp
+        from webui.services.carteira import portfolio_provents as pp
         scope = f"account:{aid}"
         # no map, no global → the dict rides with goal 0 (the ✏️ state)
         rep = pp.proventos_report(scope)
@@ -2851,8 +2851,8 @@ class TestFeeMirrorCorporateEdges:
     def _diff(self, txs):
         """consumed = realized_without − realized_with (the docstring's
         own convention) vs the mirror."""
-        from webui.services.portfolio import PortfolioService
-        from webui.services.portfolio_perf import _fees_recognized
+        from webui.services.carteira.portfolio import PortfolioService
+        from webui.services.carteira.portfolio_perf import _fees_recognized
         svc = PortfolioService.__new__(PortfolioService)
         zeroed = [dict(t, **({"fees": 0.0}
                              if t.get("type") in ("buy", "sell") else {}))
@@ -2944,7 +2944,7 @@ class TestFeeMirrorCorporateEdges:
         """mistral F6 — the docstring used to state the WRONG inplit
         formula (f × fees_cap — exactly the bug the round before
         fixed); a maintainer trusting it would reintroduce the drift."""
-        from webui.services import portfolio_perf
+        from webui.services.carteira import portfolio_perf
         doc = portfolio_perf._fees_recognized.__doc__
         assert "f × fees_cap" not in doc
         assert "WHOLE" in doc
@@ -2978,8 +2978,8 @@ class TestFeeMirror2206Vectors:
 
     def _diff(self, txs):
         import math
-        from webui.services.portfolio import PortfolioService
-        from webui.services.portfolio_perf import _fees_recognized
+        from webui.services.carteira.portfolio import PortfolioService
+        from webui.services.carteira.portfolio_perf import _fees_recognized
         svc = PortfolioService.__new__(PortfolioService)
         zeroed = [dict(t, **({"fees": 0.0}
                              if t.get("type") in ("buy", "sell") else {}))
@@ -3067,7 +3067,7 @@ class TestFeeMirror2206Vectors:
 
 class TestV2212ResumoScope:
     def test_resumo_report_reads_the_scopes(self, svc, monkeypatch):
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]           # 100 × R$ 10.00
         # a SECOND account the scope must exclude
@@ -3105,7 +3105,7 @@ class TestV2212ResumoScope:
         11 the Resultado (total) answers +R$ 150,00 — the old
         |qty|-weighted PM (32 on the net 50) answered −R$ 1.050,00 on
         the same book."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _u1, a1 = _seed(svc, "Ana", "Long")
         _u2, a2 = _seed(svc, "Beto", "Hedge")
         assert _tx(svc, a1, quantity=100, price=10.0)["ok"]
@@ -3126,7 +3126,7 @@ class TestV2212ResumoScope:
         (rights received for free): the position contributes close ×
         qty and the total stays COMPLETE, never "— preço médio
         indisponível"."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert svc.create_tx({
             "account_id": aid, "ticker": "VALE3", "type": "corp",
@@ -3147,8 +3147,8 @@ class TestV2212ResumoScope:
         """[v2.2.1.13] openai 3 — a failed ledger read answers "—"
         with its why, never a fake R$ 0,00 (a failed read disguised as
         a genuine zero balance)."""
-        import webui.services.portfolio_perf as perfmod
-        from webui.services.portfolio_perf import resumo_report
+        import webui.services.carteira.portfolio_perf as perfmod
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]
 
@@ -3176,7 +3176,7 @@ class TestV2212ResumoScope:
         the total answers "—" with its why while the day result keeps
         its OWN completeness (each cell owns its own flag — one bad PM
         never blankets the read)."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _u1, a1 = _seed(svc, "Ana", "Long")
         _u2, a2 = _seed(svc, "Beto", "Hedge")
         _u3, a3 = _seed(svc, "Caio", "Broken")
@@ -3201,7 +3201,7 @@ class TestV2212ResumoScope:
         # resumo_report resolves portfolio_service in ITS OWN module —
         # patch the binding the walk actually reads (the portfolio.py
         # attr alone would leave the real singleton serving the store)
-        import webui.services.portfolio_perf as perfmod
+        import webui.services.carteira.portfolio_perf as perfmod
         monkeypatch.setattr(perfmod, "portfolio_service", lambda: svc)
         rep = resumo_report("all")
         # held = +100 − 50 + 40 = 90 → patrimônio 990, day +45
@@ -3224,7 +3224,7 @@ class TestV2212ResumoScope:
         −100 @ 12 → basis −200 → the total answers the round trip's
         +R$ 200,00, COMPLETE — never a blanketing "—" over a net-zero
         book)."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _u1, a1 = _seed(svc, "Ana", "Long")
         _u2, a2 = _seed(svc, "Beto", "Short")
         assert _tx(svc, a1, quantity=100, price=10.0)["ok"]
@@ -3247,7 +3247,7 @@ class TestV2212ResumoScope:
         leg's PM missing (forced NaN through the replay wrapper): the
         value still reads R$ 0,00 (its own completeness) while the
         TOTAL answers "—" — the basis is genuinely incomplete."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _u1, a1 = _seed(svc, "Ana", "Long")
         _u2, a2 = _seed(svc, "Beto", "BrokenShort")
         assert _tx(svc, a1, quantity=100, price=10.0)["ok"]
@@ -3266,7 +3266,7 @@ class TestV2212ResumoScope:
             "status": "ok", "session_date": "2026-12-05",
             "symbols": [{"ticker": "PETR4", "close": 11.00,
                          "prev_close": 10.50, "refdate": "2026-12-05"}]})
-        import webui.services.portfolio_perf as perfmod
+        import webui.services.carteira.portfolio_perf as perfmod
         monkeypatch.setattr(perfmod, "portfolio_service", lambda: svc)
         rep = resumo_report("all")
         pat = next(i for i in rep["items"] if i["code"] == "Patrimônio")
@@ -3282,12 +3282,12 @@ class TestV2212ResumoScope:
         patrimônio its honest R$ 0,00 with its why — never the old
         "Posição zerada"/"Sem carteira ainda" empty that buried a
         funded balance behind "no book"."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert svc.create_fund({"account_id": aid, "kind": "deposit",
                                  "date": "2026-01-02", "amount": 1000.0,
                                  "note": "aporte"})["ok"]
-        import webui.services.portfolio_perf as perfmod
+        import webui.services.carteira.portfolio_perf as perfmod
         monkeypatch.setattr(perfmod, "portfolio_service", lambda: svc)
         rep = resumo_report("all")
         # the six-cell grid rides (the user's own order)
@@ -3365,7 +3365,7 @@ class TestV2214MarketSessionBaseline:
         carry) — the old read wanted the ticker's own 22nd print and
         answered the honest "—" over a paper that HAS a close near the
         session."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid, ticker="PETR4", quantity=2,
                    price=10.0)["ok"]
@@ -3403,7 +3403,7 @@ class TestV2214MarketSessionBaseline:
         to 2026-10-25 then goes silent still reads the close of the
         MARKET's baseline session (2026-10-09) — the same session PETR4
         reads — never its own 22nd-from-last print (2026-10-04)."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid, ticker="PETR4", quantity=2,
                    price=10.0)["ok"]
@@ -3438,7 +3438,7 @@ class TestV2214MarketSessionBaseline:
         AFTER the baseline session) has NO baseline close — the mês
         answers "—" with its why, never a baseline fabricated off the
         first print."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid, ticker="PETR4", quantity=2,
                    price=10.0)["ok"]
@@ -3470,7 +3470,7 @@ class TestV2214MarketSessionBaseline:
         """A fresh DB with only 10 sessions synced: the calendar cannot
         name the 21-sessions-back session, so the mês reads "—"
         (never a fallback to the ticker's own-22nd-print read)."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid, ticker="PETR4", quantity=2,
                    price=10.0)["ok"]
@@ -3493,7 +3493,7 @@ class TestV2214MarketSessionBaseline:
             self, svc, monkeypatch):
         """No cotahist.db under the root: the whole baseline read
             degrades alone — the mês cell answers "—" with its why."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]
         monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
@@ -3543,7 +3543,7 @@ class TestV2215BaselineGates:
         21-session return. The quote's own session gate answers "—"
         instead; the ANO cell keeps its own completeness (the quote is
         after its gate and its pre-Jan-1 close exists)."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid, quantity=2, price=10.0)["ok"]
         # LIQD4 prints the 30 sessions — the market's calendar names the
@@ -3590,7 +3590,7 @@ class TestV2215BaselineGates:
         return. The gates answer "—" — each cell its own gate (the mês
         reads "—" too: the stale quote is also before the baseline
         session)."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid, quantity=1, price=12.0)["ok"]
         # LIQD4 prints the 30 sessions — the market's calendar rolls to
@@ -3634,7 +3634,7 @@ class TestV2215BaselineGates:
         +R$ 66,00 (the old window silently dropped the baseline and the
         cell read "—"). The MÊS twin reads the carried close the same
         no-cutoff way (SUSP3's 2025-03-10 close flags the carry)."""
-        from webui.services.portfolio_perf import resumo_report
+        from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid, ticker="PETR4", quantity=2,
                    price=10.0)["ok"]
@@ -3782,7 +3782,7 @@ class TestV2216UserRound:
         result/caixa reads (its own resumo walk per scope — Resultado
         (dia/mês/ano/total) + Caixa disponível, each cell its own
         completeness note as the due_br tooltip)."""
-        from webui.services import portfolio as pfmod
+        from webui.services.carteira import portfolio as pfmod
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]           # 100 × R$ 10.00
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
@@ -3814,8 +3814,8 @@ class TestV2216UserRound:
         classic trio still renders, the missing cells simply don't (the
         failure's own surface is the resumo widget/route, never a
         half-dead directory)."""
-        from webui.services import portfolio as pfmod
-        import webui.services.portfolio_perf as pp
+        from webui.services.carteira import portfolio as pfmod
+        import webui.services.carteira.portfolio_perf as pp
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
@@ -3837,8 +3837,8 @@ class TestV2216UserRound:
         the user reported). directory() now calls resumo_batch ONCE
         for every scope: ONE baseline read shared across all of them,
         ONE batch call per directory() — never one walk per row."""
-        import webui.services.portfolio_perf as pp
-        from webui.services import portfolio as pfmod
+        import webui.services.carteira.portfolio_perf as pp
+        from webui.services.carteira import portfolio as pfmod
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]           # 100 × R$ 10.00
         monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
@@ -3877,8 +3877,8 @@ class TestV2216UserRound:
         UNION of tickers (the per-scope slicing is the report's own);
         a scope that FAILS answers its own ok:false, never poisons the
         others."""
-        import webui.services.portfolio_perf as pp
-        from webui.services import portfolio as pfmod
+        import webui.services.carteira.portfolio_perf as pp
+        from webui.services.carteira import portfolio as pfmod
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]
         monkeypatch.setattr(pp, "portfolio_service", lambda: svc)
@@ -3931,8 +3931,8 @@ class TestV2218UnionIsolation:
         isolation is per ACCOUNT now: the healthy accounts' tickers
         STAY in the union; the failing account's own scoped report
         still owns its error below."""
-        import webui.services.portfolio_perf as pp
-        from webui.services import portfolio as pfmod
+        import webui.services.carteira.portfolio_perf as pp
+        from webui.services.carteira import portfolio as pfmod
 
         # TWO accounts: A healthy (PETR4), B poisoned at replay time
         _uid, a_h = _seed(svc, user="Ana", account="Saudável")
@@ -4027,7 +4027,7 @@ class TestV2222InsidersRoute:
     400s, a service failure 500s honestly."""
 
     def test_the_endpoint_serves_the_scope(self, client, monkeypatch):
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         monkeypatch.setattr(
             InsiderService, "portfolio_clusters",
             lambda self, scope: {
@@ -4046,7 +4046,7 @@ class TestV2222InsidersRoute:
         assert "Escopo inválido" in r.json()["_error"]
 
     def test_service_failure_500s_honestly(self, client, monkeypatch):
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         monkeypatch.setattr(
             InsiderService, "portfolio_clusters",
             lambda self, scope: {"status": "error",
@@ -4065,7 +4065,7 @@ class TestV2223InsidersHonestContract:
     empty (openai F4's three-way split)."""
 
     def _holdings(self, monkeypatch):
-        import webui.services.portfolio as _pf
+        import webui.services.carteira.portfolio as _pf
 
         class _SVC:
             def positions(self, scope):
@@ -4075,7 +4075,7 @@ class TestV2223InsidersHonestContract:
 
     def test_the_timeline_reads_newest_first(self, monkeypatch):
         from datetime import date, timedelta
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         self._holdings(monkeypatch)
         _today = date.today()
         mondays = [_today - timedelta(days=_today.weekday())
@@ -4098,9 +4098,9 @@ class TestV2223InsidersHonestContract:
             return _rd
 
         monkeypatch.setattr(
-            "webui.services.insiders.purchases_window", _mk("compra"))
+            "webui.services.empresa.insiders.purchases_window", _mk("compra"))
         monkeypatch.setattr(
-            "webui.services.insiders.sales_window", _mk("venda"))
+            "webui.services.empresa.insiders.sales_window", _mk("venda"))
         out = InsiderService().portfolio_clusters("all")
         assert out["status"] == "ok"
         got = [r["week"] for r in out["rows"]]
@@ -4109,16 +4109,16 @@ class TestV2223InsidersHonestContract:
             "(the user's v2.2.2.3 ask)")
 
     def test_not_synced_owns_the_sync_hint(self, monkeypatch):
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         self._holdings(monkeypatch)
 
         def _ns(company, since_iso, **kw):
             return {"status": "not_synced", "error": "vlmo db not found"}
 
         monkeypatch.setattr(
-            "webui.services.insiders.purchases_window", _ns)
+            "webui.services.empresa.insiders.purchases_window", _ns)
         monkeypatch.setattr(
-            "webui.services.insiders.sales_window", _ns)
+            "webui.services.empresa.insiders.sales_window", _ns)
         out = InsiderService().portfolio_clusters("all")
         assert out["rows"] == []
         assert out.get("vlmo_not_synced") is True
@@ -4127,7 +4127,7 @@ class TestV2223InsidersHonestContract:
             "a missing VLMO db never wears the clean-empty costume")
 
     def test_not_found_stays_the_honest_silent_empty(self, monkeypatch):
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         self._holdings(monkeypatch)
 
         def _nf(company, since_iso, **kw):
@@ -4135,9 +4135,9 @@ class TestV2223InsidersHonestContract:
                     "error": f"Company '{company}' not found"}
 
         monkeypatch.setattr(
-            "webui.services.insiders.purchases_window", _nf)
+            "webui.services.empresa.insiders.purchases_window", _nf)
         monkeypatch.setattr(
-            "webui.services.insiders.sales_window", _nf)
+            "webui.services.empresa.insiders.sales_window", _nf)
         out = InsiderService().portfolio_clusters("all")
         assert out["rows"] == []
         assert "vlmo_not_synced" not in out
@@ -4201,14 +4201,14 @@ class TestThe10020DividendCashflowsWalk:
                             raising=False)
         monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
         os.environ["CVM_SKIP_SYNC"] = "1"
-        from webui.services import portfolio as pfmod
+        from webui.services.carteira import portfolio as pfmod
         monkeypatch.setattr(pfmod, "_quotes_for",
                             lambda tickers: {"status": "ok",
                                              "symbols": []})
         monkeypatch.setattr(pfmod.PortfolioService,
                             "_maybe_backfill_meta", lambda self: None)
         svc = pfmod.PortfolioService()
-        from webui.services.portfolio_perf import _dividend_cashflows
+        from webui.services.carteira.portfolio_perf import _dividend_cashflows
         snap = svc._snapshot()
         accounts = snap["accounts"]
         # a dividend for ONE traded ticker — 100 shares held → R$ 100
@@ -4218,7 +4218,7 @@ class TestThe10020DividendCashflowsWalk:
             "ex_date": "2024-06-01", "pay_date": "2024-06-10",
             "rate": 1.0, "type": "dividendo", "jcp_gross": False,
         }]
-        import webui.services.portfolio_provents as pp
+        import webui.services.carteira.portfolio_provents as pp
         monkeypatch.setattr(pp, "_events",
                             lambda ticker, offline=False:
                             events if ticker == tk else [], raising=True)
@@ -4242,18 +4242,18 @@ class TestThe10020DividendCashflowsWalk:
                             raising=False)
         monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
         os.environ["CVM_SKIP_SYNC"] = "1"
-        from webui.services import portfolio as pfmod
+        from webui.services.carteira import portfolio as pfmod
         monkeypatch.setattr(pfmod, "_quotes_for",
                             lambda tickers: {"status": "ok",
                                              "symbols": []})
         monkeypatch.setattr(pfmod.PortfolioService,
                             "_maybe_backfill_meta", lambda self: None)
-        import webui.services.portfolio_provents as pp
+        import webui.services.carteira.portfolio_provents as pp
         monkeypatch.setattr(pp, "_events",
                             lambda ticker, offline=False: [],
                             raising=True)
         svc = pfmod.PortfolioService()
-        from webui.services.portfolio_perf import _dividend_cashflows
+        from webui.services.carteira.portfolio_perf import _dividend_cashflows
         snap = svc._snapshot()
         calls: list[tuple[str, str]] = []
 

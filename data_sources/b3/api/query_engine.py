@@ -182,6 +182,24 @@ def _to_int(value) -> int:
         return 0
 
 
+def _to_float_or_none(value) -> float | None:
+    """[1.0.0.23] parse_br_number's None-aware twin — the CurQty legacy
+    fallback (the pure-THOUSANDS shape ``"1.358.721"`` that the
+    format-aware _strike_float refuses by design: no comma, and a dot
+    with three digits after it is thousands in the PT-BR convention,
+    exactly the string _strike_float must NOT read as 1.358721)."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        from data_sources.ddm._parsers import parse_br_number
+        f = parse_br_number(str(value))
+        return float(f) if f is not None else None
+    except Exception:
+        return None
+
+
 # [1.0.0.21 → 1.0.0.22] THE B3 PRICE PARSER (_strike_float) — format-
 # aware, numeric-first, per-source.
 # THE BUG (the user's read on the Evolução chart: "pmc calls and pmc
@@ -231,10 +249,20 @@ def _to_int(value) -> int:
 # the PT-BR parser: every BDI-sourced forward price on the 🧮 Termo
 # pane read 100× (133658.74 → 13365874). The three sites join the
 # strike sites on _strike_float; the format-aware rule reads both.
-_STRIKE_BOTH = re.compile(r"^[\d.]+,\d+$")
-_STRIKE_COMMA = re.compile(r"^\d+,\d*$")
-_STRIKE_DOT = re.compile(r"^\d+(?:\.(\d+))?$")
-_STRIKE_INT = re.compile(r"^\d+$")
+# [1.0.0.23] THE SHAPES TIGHTENED (openai P2 + deepseek P3 on the
+# 1.0.0.22 commit, together): the old `^[\d.]+,\d+$` accepted
+# "1..234,56" and "1.2.3,45" — malformed mixes the dot-strip would
+# silently read as thousands (123456 / 123.45); `\d` itself matched
+# UNICODE digits (z.ai's nit — float() accepts them, a lookalike
+# Arabic-Indic digit rode through). Every class now spells [0-9]
+# only, the both-separators shape demands EXACT groups of three
+# between the dots (the PT-BR thousands convention, deepseek's own
+# `^\d{1,3}(?:\.\d{3})*,\d+$`), and the float conversion sits in
+# its own defensive try (never a ValueError escaping the parser).
+_STRIKE_BOTH = re.compile(r"^[0-9]{1,3}(?:\.[0-9]{3})*,[0-9]+$")
+_STRIKE_COMMA = re.compile(r"^[0-9]+,[0-9]*$")
+_STRIKE_DOT = re.compile(r"^[0-9]+(?:\.([0-9]+))?$")
+_STRIKE_INT = re.compile(r"^[0-9]+$")
 
 
 def _strike_float(value) -> float | None:
@@ -257,16 +285,21 @@ def _strike_float(value) -> float | None:
     if not s or s[0] in "+-":
         # a sign is never a B3 price shape (negatives refused — B3's
         # minInclusive = 0; a leading "+" is not shipped either)
-        return None if s[:1] == "-" else None
-    if _STRIKE_BOTH.match(s):
-        f = float(s.replace(".", "").replace(",", "."))
-    elif _STRIKE_COMMA.match(s):
-        f = float(s.replace(",", "."))
-    elif _STRIKE_DOT.match(s):
-        f = float(s)
-    elif _STRIKE_INT.match(s):
-        f = float(s)
-    else:
+        return None
+    try:
+        if _STRIKE_BOTH.match(s):
+            f = float(s.replace(".", "").replace(",", "."))
+        elif _STRIKE_COMMA.match(s):
+            f = float(s.replace(",", "."))
+        elif _STRIKE_DOT.match(s):
+            f = float(s)
+        elif _STRIKE_INT.match(s):
+            f = float(s)
+        else:
+            return None
+    except ValueError:
+        # [1.0.0.23] the defensive belt — a shape that slipped the
+        # tightened regexes never escapes the parser as a ValueError
         return None
     return f if (_math.isfinite(f) and f >= 0) else None
 
@@ -961,7 +994,22 @@ def forward_positions(ticker: str = "") -> dict:
             refdate = (row["RptDt"] or "").strip()
 
         open_interest = _to_int(row["OpnIntrst"]) if "OpnIntrst" in row.keys() else 0
-        total_quantity = _to_int(row["CurQty"])    if "CurQty"    in row.keys() else 0
+        # [1.0.0.23] CURQTY RIDE THE FORMAT-AWARE PARSER (z.ai's P3 on
+        # the 1.0.0.22 commit — the live check found every CurQty on
+        # the real db is a PLAIN integer, so the 10× never fired in
+        # practice; the belt stays for the day a shape drifts): a
+        # dot-decimal CurQty ("12345.0") would read 123450 through
+        # parse_br_number's thousands rule — the same class the FwdPric
+        # fix owns. _strike_float owns the plain/dot-decimal/comma
+        # families FIRST; the legacy pure-THOUSANDS shape ("1.358.721"
+        # — no comma, which _strike_float refuses) falls to
+        # parse_br_number, its own honest rule.
+        _cq = None
+        if "CurQty" in row.keys():
+            _cq = _strike_float(row["CurQty"])
+            if _cq is None:
+                _cq = _to_float_or_none(row["CurQty"])
+        total_quantity = int(_cq) if _cq is not None else 0
         fwd_agg = _strike_float(row["FwdPric"])        if "FwdPric"   in row.keys() else None
 
         # Forward price per share = aggregate / total quantity (R$ per share).

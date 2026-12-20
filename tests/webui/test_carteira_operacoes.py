@@ -14,10 +14,10 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
-from webui.services.nota_import import br_to_float, parse_nota_text
-from webui.services.portfolio import PortfolioService
+from webui.services.carteira.nota_import import br_to_float, parse_nota_text
+from webui.services.carteira.portfolio import PortfolioService
 import pytest
-import webui.services.portfolio as pfmod
+import webui.services.carteira.portfolio as pfmod
 
 from tests.webui.conftest import _seed, _tx
 
@@ -372,7 +372,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
     import importlib.util
     spec = importlib.util.spec_from_file_location(
-        "webui_app_import_tests", Path(pfmod.__file__).parents[1] / "app.py")
+        "webui_app_import_tests", Path(pfmod.__file__).parents[2] / "app.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     from fastapi.testclient import TestClient
@@ -449,7 +449,7 @@ def test_clean_text_contract():
     """The sanitizer's own edges: None passes through (the payload's
     own '—' placeholders own the no-value case), control chars die,
     whitespace collapses, empty-after-clean becomes None."""
-    from webui.services.nota_import import _clean_text
+    from webui.services.carteira.nota_import import _clean_text
     assert _clean_text(None) is None
     assert _clean_text("  A\x00B\x1fC  D  ") == "ABC D"
     assert _clean_text("\x01\x02") is None
@@ -482,7 +482,7 @@ USER_CSV = (
 def test_sheet_parse_the_users_exact_csv():
     """The uploaded format verbatim: 'Ticket' (not Ticker), PT-BR dates,
     quantities, 'R$ x,xx' prices — every row OK, buys by default."""
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     out = preview_spreadsheet(_b64(USER_CSV.encode("utf-8")),
                               "Transaçoes.csv")
     assert out["ok"], out
@@ -504,7 +504,7 @@ def test_sheet_parse_xlsx_native_cells():
     """A real .xlsx (openpyxl-written): native dates/numerics + the
     Operação column flipping one row to a sell."""
     from openpyxl import Workbook
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     import datetime
     wb = Workbook()
     ws = wb.active
@@ -528,7 +528,7 @@ def test_sheet_parse_xlsx_native_cells():
 def test_sheet_parse_synonyms_delimiters_and_errors():
     """';'-delimited CSV + the synonym headers (Ticker, Data, Qtd,
     Preço) + EN decimal + per-row errors with sheet line numbers."""
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     csv_txt = (
         "Ticker;Data;Qtd;Preço\n"
         "PETR4;05/01/2026;100;38.50\n"
@@ -551,7 +551,7 @@ def test_sheet_parse_synonyms_delimiters_and_errors():
 
 
 def test_sheet_parse_refuses_the_unparseable():
-    from webui.services.sheet_import import preview_spreadsheet as prev
+    from webui.services.carteira.sheet_import import preview_spreadsheet as prev
     # header without the columns
     r = prev(_b64(b"A,B,C\n1,2,3\n"), "x.csv")
     assert r["ok"] is False and "Cabeçalho" in r["_error"]
@@ -568,7 +568,7 @@ def test_sheet_commit_dedup_and_undo(nota_svc):
     """The commit: all rows land as one atomic save, the nota tag rides
     ("planilha …"), the SAME file is refused (409), undo removes them
     all at once."""
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     _, aid = _seed_nota(nota_svc)
     p = preview_spreadsheet(_b64(USER_CSV.encode("utf-8")),
                             "Transaçoes.csv")
@@ -627,7 +627,7 @@ def test_sheet_commit_sell_side_books_a_short(nota_svc):
     supports shorts — v2.0.10's signed-qty round; the parse defaults to
     buys, but an Operação 'Venda' row rides the sell path through the
     SAME _validate_tx a manual sell rides)."""
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     _, aid = _seed_nota(nota_svc)
     csv_txt = ("Ticket,Data Compra,Quantidade,Valor Compra,Operação\n"
                "PETR4,05/01/2026,100,\"R$ 38,50\",Venda\n")
@@ -653,7 +653,7 @@ def test_sheet_parse_invalid_op_and_fees_are_row_errors():
     −5 imported as taxas 0 — the commit could no longer see the
     original value). EMPTY cells keep the defaults (a buys-only sheet
     with a half-filled Operação column still works)."""
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     csv_txt = (
         "Ticket,Data Compra,Quantidade,Valor Compra,Operação,Taxas\n"
         "PETR4,05/01/2026,100,38.50,Compra,\n"
@@ -685,7 +685,7 @@ def test_sheet_parse_refuses_over_5000_rows():
     commit registered the filename and the remaining rows were locked
     out. The preview now REFUSES with a clear message (the user splits
     the file in two)."""
-    from webui.services.sheet_import import preview_spreadsheet, _MAX_ROWS
+    from webui.services.carteira.sheet_import import preview_spreadsheet, _MAX_ROWS
     rows = ["Ticket,Data Compra,Quantidade,Valor Compra"]
     rows += [f"PETR4,05/01/2026,1,{i}.00" for i in range(_MAX_ROWS + 120)]
     out = preview_spreadsheet(
@@ -707,7 +707,7 @@ def test_sheet_parse_fractional_qty_previews_what_books():
     D-O3): the old ":,.0f" rounded 10,5 to "10" while the commit
     booked 10,5 — the preview lied about its own payload. Integral
     quantities keep the thousands dot."""
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     csv_txt = (
         "Ticket,Data Compra,Quantidade,Valor Compra\n"
         "PETR4,05/01/2026,10.5,38.50\n"
@@ -825,7 +825,7 @@ def test_sheet_parse_total_column_derives_the_price():
     always promised "a derivable total" that the code never derived
     (the preview refused it). The per-share price is now derived
     (total ÷ qty), flagged on the row for the client tooltip."""
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     csv_txt = (
         "Ticket,Data,Quantidade,Valor Total\n"
         "PETR4,05/01/2026,100,3850.00\n"
@@ -854,7 +854,7 @@ def test_sheet_price_reads_three_and_four_decimals():
     — "1.2345" is a 4-decimal fund/ETF unit price (not 12345), "0.123"
     is a 3-decimal fraction (not 123), and "1.234" keeps reading as the
     PT-BR thousands form (a R$ 1.234 stock price)."""
-    from webui.services.sheet_import import _clean_price
+    from webui.services.carteira.sheet_import import _clean_price
     assert _clean_price("1.2345") == 1.2345
     assert _clean_price("0.123") == 0.123
     assert _clean_price("1.234") == 1234.0
@@ -872,7 +872,7 @@ def test_sheet_operacao_rejections_and_exact_words():
     value it is the row error now; the column HEADER synonym stays),
     gained the plurals, and any reversal/negation word (estorno,
     cancel, devolução, não) rejects the row."""
-    from webui.services.sheet_import import _clean_type
+    from webui.services.carteira.sheet_import import _clean_type
     # the exact words
     assert _clean_type("Compra") == "buy"
     assert _clean_type("compras") == "buy"
@@ -892,7 +892,7 @@ def test_sheet_operacao_rejections_and_exact_words():
     assert _clean_type("C/V") is None
     assert _clean_type("cv") is None
     # the preview maps the rejection to the row error
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     csv_txt = (
         "Ticket,Data,Quantidade,Valor,Operação\n"
         "PETR4,05/01/2026,100,38.50,Estorno de compra\n"
@@ -910,7 +910,7 @@ def test_sheet_qty_renders_four_decimals_and_never_a_bare_zero():
     2-decimal clip), and a sub-centesimal fraction never renders a
     bare "0" (0,001 read "0" after the zero-trim while the commit
     booked it)."""
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     csv_txt = (
         "Ticker;Data;Qtd;Preço\n"
         "PETR4;05/01/2026;10,5;38.50\n"
@@ -932,7 +932,7 @@ def test_sheet_preview_carries_the_fees_column_and_sum():
     while the summary's Total includes them — the preview now says so:
     a per-row Taxas field + the summary's own fees sum + the client's
     "(com taxas)" label (checked in the static-assets test)."""
-    from webui.services.sheet_import import preview_spreadsheet
+    from webui.services.carteira.sheet_import import preview_spreadsheet
     csv_txt = (
         "Ticket,Data,Quantidade,Valor Compra,Taxas\n"
         "PETR4,05/01/2026,100,38.50,1.50\n"
@@ -1030,7 +1030,7 @@ def test_v2015_sub_unit_decimal_never_reads_thousands():
     digits: the v2.0.15 `> 2` twin still read a 4-decimal unit-scale
     quantity ("1.2345" cotas) as 12345 — a 10.000× position. A
     thousands separator always carries exactly 3 digits."""
-    from webui.services.sheet_import import _clean_num, _clean_price, _clean_int
+    from webui.services.carteira.sheet_import import _clean_num, _clean_price, _clean_int
     assert _clean_num("0.500") == 0.5
     assert _clean_num("1.500") == 1500.0
     assert _clean_num("12.500") == 12500.0
@@ -1052,7 +1052,7 @@ def test_v2016_both_separators_rightmost_is_decimal():
     With BOTH separators present the RIGHTMOST one is the decimal —
     EN "1,234.56" and pt-BR "1.234,56" both read right now, in BOTH
     the quantity and the price parsers."""
-    from webui.services.sheet_import import _clean_num, _clean_price
+    from webui.services.carteira.sheet_import import _clean_num, _clean_price
     assert _clean_num("1,234.56") == 1234.56
     assert _clean_price("1,234.56") == 1234.56
     assert _clean_num("1.234,56") == 1234.56
@@ -1256,7 +1256,7 @@ def test_recurrence_tx_market_price_and_fixed(svc, monkeypatch):
     """A market-mode tx books the occurrence-day close; fixed books the
     rule's own price."""
     _, aid = _seed(svc)
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     monkeypatch.setattr(
         pfmod.PortfolioService, "_price_at",
         lambda self, t, d: ((38.5, "cotahist") if t == "PETR4" else None))
@@ -1315,7 +1315,7 @@ def test_recurrence_stalled_flag_when_price_is_missing(svc, monkeypatch):
     (enabled + next_date in the PAST = stalled), instead of a silent
     "▶️ Ativo" that never books."""
     _, aid = _seed(svc)
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
                         lambda self, t, d: None)
     assert svc.create_recurrence({
@@ -1353,7 +1353,7 @@ def test_store_boundary_drops_a_malformed_rule(svc, monkeypatch):
     # a FRESH service re-reads the file from DISK (the in-memory one
     # already matches its own save): the bad rule is dropped at the
     # parse boundary, the good one survives and still materializes.
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     monkeypatch.setattr(pfmod.PortfolioService, "_spawn_meta_refresh",
                         # [v2.2.0.9] G14 — the sequencer passes its
                         # pinned origin_path; tolerate it.
@@ -1443,7 +1443,7 @@ def test_same_day_scheduled_aporte_books_before_the_buy(svc):
     assert fund["kind"] == "deposit" and tx["type"] == "buy"
     # the cash walk agrees: the day's buy is funded by the day's own
     # aporte — no implicit deposit invented
-    from webui.services.portfolio_perf import cash_ledger
+    from webui.services.carteira.portfolio_perf import cash_ledger
     led = cash_ledger("all")
     assert led["implicit_total"] == 0.0
     assert led["balance_today"] == 500.0 - 10 * 38.0
@@ -1482,7 +1482,7 @@ def test_same_day_aporte_books_before_the_retirada(svc):
     funds = [f for f in svc._snapshot()["funds"]
              if f["date"] == "2026-12-10"]
     assert [f["kind"] for f in funds] == ["deposit", "withdraw"]
-    from webui.services.portfolio_perf import cash_ledger
+    from webui.services.carteira.portfolio_perf import cash_ledger
     led = cash_ledger("all")
     assert led["implicit_total"] == 0.0
     assert led["balance_today"] == 300.0
@@ -1524,7 +1524,7 @@ def test_stalled_buy_does_not_block_other_rules(svc, monkeypatch):
     retries later WITHOUT holding back the day's other rules (the
     aporte still books; the buy's last_done stays put)."""
     _, aid = _seed(svc)
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
 
     calls = []
 
@@ -1562,7 +1562,7 @@ def test_run_recurrences_saves_inside_the_lock(svc, monkeypatch):
     import inspect
     import textwrap
 
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
 
     src = textwrap.dedent(
         inspect.getsource(pfmod.PortfolioService.run_recurrences))
@@ -1584,7 +1584,7 @@ def test_recurrence_preview_next_n_occurrences(svc, monkeypatch):
     same-day buy), the cash impact per account, and the ⚠️ underfunded
     warning (a buy with no covering cash). Nothing is booked, nothing
     moves (no tx, no fund, no last_done)."""
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
                         lambda self, t, d: (37.0, "cotação"))
     _, aid = _seed(svc)
@@ -1633,7 +1633,7 @@ def test_recurrence_preview_unknown_price_is_not_zero(svc, monkeypatch):
     honest warning, and the account's lane STAYS unknown until the
     quote exists (the old preview booked the buy as R$ 0,00 of cash
     impact and the projected balance sailed on as if it were free)."""
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
                         lambda self, t, d: None)   # no quote, ever
     _, aid = _seed(svc)
@@ -1660,7 +1660,7 @@ def test_recurrence_preview_walks_the_backlog(svc, monkeypatch):
     clock between statements, so a run straddling the UTC/BRT
     midnight boundary flipped backfill-vs-future mid-test (an
     order-dependent flake, verified identical at the parent commit)."""
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
                         lambda self, t, d: (37.0, "cotação"))
     _, aid = _seed(svc)
@@ -1689,7 +1689,7 @@ def test_preview_backlog_replays_the_historical_cash_lane(svc, monkeypatch):
     AFTER the missed buy can no longer fund it (the materializer books
     the buy at its own date and the ledger walk would need an implicit
     aporte) — the ⚠️ underfunded warning fires honestly."""
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     monkeypatch.setattr(pfmod.PortfolioService, "_price_at",
                         lambda self, t, d: (37.0, "cotação"))
     _, aid = _seed(svc)
@@ -1773,7 +1773,7 @@ def test_recurrence_business_day_tx_books_the_session_close(svc, monkeypatch):
     _price_at(Monday) reads Monday's close (the last close ≤ the
     session date), not Friday's."""
     import skills.b3.price.engines as eng
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
 
     monkeypatch.setattr(eng, "next_session_on_or_after",
                         lambda day: "2026-12-07" if str(day)[:10] >=

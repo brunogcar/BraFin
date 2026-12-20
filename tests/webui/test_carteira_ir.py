@@ -9,10 +9,10 @@ Run:  python -m pytest tests/webui/test_carteira_ir.py -v"""
 
 from __future__ import annotations
 
-from webui.services.ir_helper import _due_date, ir_report
-from webui.services.portfolio import PortfolioService
+from webui.services.carteira.ir_helper import _due_date, ir_report
+from webui.services.carteira.portfolio import PortfolioService
 import pytest
-import webui.services.portfolio as pfmod
+import webui.services.carteira.portfolio as pfmod
 
 from tests.webui.conftest import _seed, _tx
 
@@ -331,7 +331,7 @@ def test_due_dates():
 def test_ir_walk_inplit_then_sell(svc):
     """A RAIZ55 sell after the inplit realizes against the MIGRATED PM
     in the IR walk — same number as the engine (30 → sell 33 = +3/ação)."""
-    from webui.services.ir_helper import _walk_account
+    from webui.services.carteira.ir_helper import _walk_account
     _, aid = _seed(svc)
     _tx(svc, aid, ticker="RAIZ4", quantity=1_000_000, price=0.30,
         date="2026-01-05")
@@ -352,7 +352,7 @@ def test_ir_walk_inplit_then_sell(svc):
 def test_ir_walk_rights_full_profit(svc):
     """Free rights sold at market: 100% of the proceeds is swing profit
     (the cost basis is zero — the walk mirrors the engine)."""
-    from webui.services.ir_helper import _walk_account
+    from webui.services.carteira.ir_helper import _walk_account
     _, aid = _seed(svc)
     svc.create_tx({"account_id": aid, "ticker": "RAIZ1", "type": "corp",
                    "action": "rights", "quantity": 300,
@@ -369,7 +369,7 @@ def test_ir_walk_rights_full_profit(svc):
 def test_ir_walk_classic_path_unchanged(svc):
     """The restructure must not move the classic numbers: a plain buy
     and sell pin the same buckets the old per-ticker walk produced."""
-    from webui.services.ir_helper import _walk_account
+    from webui.services.carteira.ir_helper import _walk_account
     _, aid = _seed(svc)
     _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
     _tx(svc, aid, type="sell", quantity=60, price=12.0, date="2026-02-01")
@@ -475,7 +475,7 @@ def test_exemption_is_acao_only_fii_stays_taxed(svc, monkeypatch):
     ps._quotes = {"HGBS11": {"close": 110.0, "bdi_code": 12}}
     ps._quotes_seen = {"HGBS11"}
     ps._quotes_at = __import__("time").monotonic()
-    import webui.services.ir_helper as irh
+    import webui.services.carteira.ir_helper as irh
     irh._class_memo.clear()
 
     uid, acc = _ir_seed(svc)
@@ -543,7 +543,7 @@ def test_asset_class_fallback_never_memoizes(svc, monkeypatch):
     suffix, no quote row) is NOT memoized: once the quote map resolves
     (bdi 14 = ETF), the next read classifies the ticker correctly —
     the v2.0.19 cache froze the "Ação" fallback for the process life."""
-    import webui.services.ir_helper as irh
+    import webui.services.carteira.ir_helper as irh
     irh._class_memo.clear()
     ps = pfmod._portfolio_service
     ps._quotes, ps._quotes_seen, ps._quotes_at = {}, set(), 0
@@ -642,7 +642,7 @@ def test_v211_irrf_base_excludes_fii(svc, monkeypatch):
     ps._quotes = {"HGBS11": {"close": 100.0, "bdi_code": 12}}
     ps._quotes_seen = {"HGBS11"}
     ps._quotes_at = __import__("time").monotonic()
-    import webui.services.ir_helper as irh
+    import webui.services.carteira.ir_helper as irh
     irh._class_memo.clear()
 
     uid, acc = _ir_seed(svc)
@@ -707,7 +707,7 @@ def test_darf_under_10_accumulates_to_next_month(svc):
     accumulate into the next month's DARF (per código; December pays
     the rest). The old code emitted a R$ 8,50 DARF and the ladder read
     'vencido' forever for a tax that cannot be paid."""
-    import webui.services.ir_helper as irh
+    import webui.services.carteira.ir_helper as irh
     uid, acc = _ir_seed(svc)
     aid = acc()
     # gain of R$ 56,00 → 15% = R$ 8,40 (< 10 → accumulates)
@@ -801,7 +801,7 @@ def test_v2116_swing_pools_split_by_categoria(svc, monkeypatch):
                   "PETR4": {"close": 30.0, "bdi_code": 2}}
     ps._quotes_seen = {"HGBS11", "PETR4"}
     ps._quotes_at = __import__("time").monotonic()
-    import webui.services.ir_helper as irh
+    import webui.services.carteira.ir_helper as irh
     irh._class_memo.clear()
     try:
         uid, acc = _ir_seed(svc)
@@ -846,7 +846,7 @@ def test_v2116_fii_day_gain_taxes_at_fii_rate(svc):
                   "PETR4": {"close": 30.0, "bdi_code": 2}}
     ps._quotes_seen = {"HGBS11", "PETR4"}
     ps._quotes_at = __import__("time").monotonic()
-    import webui.services.ir_helper as irh
+    import webui.services.carteira.ir_helper as irh
     irh._class_memo.clear()
     try:
         uid, acc = _ir_seed(svc)

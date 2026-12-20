@@ -161,7 +161,7 @@ def _pristine_portfolio_singletons():
     Pure local resets (no network, no I/O); the per-test monkeypatched
     ``cfg.database_root`` makes the next read reload that test's own file.
     """
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     sing = pfmod._portfolio_service
     sing._store = pfmod._empty_store()
     sing._loaded_mtime = None
@@ -201,7 +201,7 @@ def _pristine_portfolio_singletons():
     sing._live_inflight = 0.0
     sing._live_meta = {}
     sing._live_eligible_cache = None
-    import webui.services.portfolio_provents as ppmod
+    import webui.services.carteira.portfolio_provents as ppmod
     ppmod._RECV12_CACHE.clear()
     ppmod._ADJ_CACHE.clear()
     # The settings singleton — same class of state (the reload
@@ -219,7 +219,7 @@ def _pristine_portfolio_singletons():
     # warning, generalized to the suite: 120s TTL spans ~6 tests).
     # [v2.2.0.10] _darf_cache is {root: {when, rows}} now (the
     # root-isolation sweep) — the reset clears every root's entry.
-    import webui.services.portfolio_perf as pfperf
+    import webui.services.carteira.portfolio_perf as pfperf
     pfperf._px_cache.clear()
     pfperf._cdi_cache.clear()
     pfperf._darf_cache.clear()
@@ -228,14 +228,14 @@ def _pristine_portfolio_singletons():
     # survives a test would serve the PREVIOUS root's payload inside
     # its TTL — the same determinism contract everything above keeps;
     # the keys carry the root, the reset kills the cross-TTL bleed).
-    import webui.services.proventos as provmod
+    import webui.services.empresa.proventos as provmod
     provmod._SPLIT_FACTOR_CACHE.clear()
     from data_sources.b3.cotahist import query_engine as _cotqe
     _cotqe._INSTRUMENT_CACHE.clear()
-    import webui.services.company as compmod
+    import webui.services.empresa.company as compmod
     compmod._HEADER_MEMO.clear()
     compmod._HEADER_INFLIGHT.clear()
-    import webui.services.ir_helper as irmod
+    import webui.services.carteira.ir_helper as irmod
     irmod._class_memo.clear()
     import skills.cvm.calculations.engines.dividends as diveng
     diveng._events_memo.clear()
@@ -263,7 +263,7 @@ def _no_live_overlay_network(monkeypatch):
     their own fake in the test body (a later setattr wins over this
     one); the intraday tests patch data_sources.quotes.live directly.
     """
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     monkeypatch.setattr(
         pfmod, "_live_b3",
         lambda t: {"status": "ok", "symbols": [], "missing": list(t)})
@@ -342,7 +342,7 @@ def client(tmp_path, monkeypatch):
     singleton get the no-op)."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     monkeypatch.setattr(pfmod, "_quotes_for", _fake_quotes_factory({}, {}))
     monkeypatch.setattr(pfmod.PortfolioService,
                         "_maybe_backfill_meta", lambda self: None)
@@ -386,7 +386,7 @@ def svc(tmp_path, monkeypatch):
     threads have no place in a deterministic money suite)."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    import webui.services.portfolio as pfmod
+    import webui.services.carteira.portfolio as pfmod
     quotes: dict[str, float] = {}
     refdates: dict[str, str] = {}
     calls: list = []
@@ -437,7 +437,7 @@ def _ladder(svc, aid, ticker):
 
 def _fake_prices(monkeypatch, series):
     """portfolio_perf._price_map over hand-set {ticker: [(date, close)]}."""
-    import webui.services.portfolio_perf as pp
+    import webui.services.carteira.portfolio_perf as pp
 
     def _pm(ticker, date_from, date_to):
         rows = [(d, c) for d, c in series.get(ticker, [])
@@ -451,7 +451,7 @@ def _fake_events(monkeypatch, events):
     """portfolio_provents._events over hand-set {ticker: [event]}.
     [v2.1.13.1] the fake accepts the offline kwarg (the grid paths now
     read events_for(offline=True) — see the v2.1.13.1 stall fix)."""
-    import webui.services.portfolio_provents as pp
+    import webui.services.carteira.portfolio_provents as pp
     monkeypatch.setattr(
         pp, "_events",
         lambda tk, offline=False: events.get(tk, []))
@@ -604,7 +604,7 @@ VALE_ENTRY = _entry(
 # [1.0.0.6] the 1.0.0.1 rename finally reached the test tree: the agent-era root attribute → cfg.database_root (the fixture param + the setattr targets — the raising=False no-ops were the silent half: isolation never happened and the suite read the REAL database/ tree)
 def _screened(database_root, monkeypatch, entries=None):
     """screen() with the engines faked — the bridge sector stays real."""
-    from webui.services.screener import ScreenerService
+    from webui.services.tools.screener import ScreenerService
     if entries is not None:
         monkeypatch.setattr(ScreenerService, "_fetch_all",
                             lambda self, peers: entries)
@@ -653,7 +653,7 @@ def _isolated_settings(tmp_path, monkeypatch):
     dedicated live-card test patches its own fake."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
-    import webui.services.home as homemod
+    import webui.services.painel.home as homemod
     monkeypatch.setattr(homemod, "_quotes_for",
                         lambda s: {"status": "not_synced"})
     monkeypatch.setattr(homemod, "_range_52w",

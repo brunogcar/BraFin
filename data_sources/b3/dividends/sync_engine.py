@@ -311,7 +311,7 @@ def _probe_source_alive() -> tuple[bool, str]:
 
 def _isin_cache_root() -> str:
     """[1.0.0.12 → 1.0.0.13] The root the ISIN map was built from (the
-    same identity webui/services/home.py's _data_root_key rides).
+    same identity webui/services/painel/home.py's _data_root_key rides).
     [1.0.0.13] the root now reads the RESOLVER chain (claude's
     1.0.0.12 P3-10): the old body read cfg.database_root alone, so a
     process walking two WEBUI_DATA_ROOTs (the test suite — one env

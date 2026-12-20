@@ -496,7 +496,7 @@ def test_the_height_read_boundary_accepts_ten_lines():
     (the ⚙️ select's loop, the grid clamp, the settings page's own
     loop) are pinned in test_static_assets.py; the string-form parse
     rides settings.py's own range check."""
-    from webui.services.home import _height_units
+    from webui.services.painel.home import _height_units
     assert _height_units({"section": "ticker", "height": 10}) == 10
     assert _height_units({"section": "ticker", "height": "10"}) == 10
     assert _height_units({"section": "ticker", "height": 9.5}) == 9.5
@@ -595,7 +595,7 @@ def test_the_first_run_seed_is_the_minimal_grid(tmp_path, monkeypatch):
     (_isolated_settings — a fresh store, no file → the REAL schema
     defaults; the seed helpers themselves are never patched)."""
     _isolated_settings(tmp_path, monkeypatch)
-    from webui.services.home import _seed_layout
+    from webui.services.painel.home import _seed_layout
     seed = _seed_layout()
     assert [e["id"] for e in seed] == [
         "macro:ibov", "macro:usd_brl",
@@ -703,8 +703,8 @@ def test_the_ranking_rows_carry_the_starred_flag(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "database_root", str(tmp_path),
                         raising=False)
     monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
-    import webui.services.home as home_mod
-    from webui.services.home import HomeService
+    import webui.services.painel.home as home_mod
+    from webui.services.painel.home import HomeService
 
     # a ⭐ account holding PETR4; a plain account holding VALE5
     (tmp_path / "webui_portfolio.json").write_text(json.dumps({

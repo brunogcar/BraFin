@@ -282,6 +282,20 @@ _SYNC_REGISTRY: dict[str, tuple[str, str, KwargsFn]] = {
                      lambda cy, py, co, ti: {"table": "derivatives_mtm", "force": True, "trace_id": ti}),
     "b3-api-derivatives-daily-average": ("data_sources.b3.api.sync_engine", "sync",
                      lambda cy, py, co, ti: {"table": "derivatives_daily_average", "force": True, "trace_id": ti}),
+    # [1.0.0.23] THE EXTRA FAMILIES' PER-DATE RECORD — the user's ask on
+    # the receipts/rights/warrants/block pages ("its not recording the
+    # entries by date, so we cant have evolution later"): the instruments
+    # catalog is a replaced snapshot, so the extra families' listings
+    # had NO per-date record anywhere. Two per-date append tables (the
+    # same engine, the same kwargs shape, the same 21-pregão backfill
+    # every per-date table rides): extra_catalog (receipts · rights ·
+    # warrants · block lots, from InstrumentsEquities — the ingest-side
+    # family filter bounds what lands) and futures_catalog (the stock
+    # futures' roll calendar per session, from InstrumentsDerivatives).
+    "b3-api-extra-catalog": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "extra_catalog", "force": True, "trace_id": ti}),
+    "b3-api-futures-catalog": ("data_sources.b3.api.sync_engine", "sync",
+                     lambda cy, py, co, ti: {"table": "futures_catalog", "force": True, "trace_id": ti}),
     # [1.0.0.6] INDEX + ISIN — index.db (the IBOV/SMLL constituents
     # the Painel's Top 10 cards and the BDRX seed read) and isin_index
     # .db (the CNPJ-resolution cache the bridge falls back to) sat in

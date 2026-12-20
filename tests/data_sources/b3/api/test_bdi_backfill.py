@@ -64,19 +64,26 @@ def test_the_history_flag_names_the_per_date_tables():
     """The bdi_history target rides every per-date BDI table the
     surfaces read for HISTORY: the lending family (the 🤝 page's
     tables + charts), the market-size trio (the day pickers list the
-    pregões) and the two CSV-rescued tables the 🧮 Termo history and
-    the 🌙 after-market sessions read. The per-trade TAPE (trades) and
-    the full-snapshot catalog tables stay OUT (a 21-day trades
-    backfill alone would be tens of millions of rows; the snapshot
-    tables have no per-date rows to fill)."""
+    pregões), the two CSV-rescued tables the 🧮 Termo history and the
+    🌙 after-market sessions read, and — [1.0.0.23] — the PRINTS'
+    own table (trades): the 1.0.0.20 walk left it out, so every Extra
+    family's "Evolução por pregão" chart read 1-2 sessions on a
+    fresh install (the user's report: "isnt recording the entries by
+    date, so we cant have evolution later"; ~12K rows/day — the
+    whole 21-pregão window is ~250K rows, nothing like the
+    per-trade tape the old docstring feared). The full-snapshot
+    catalog tables stay OUT (they have no per-date rows to fill);
+    the [1.0.0.23] catalog-history pair (extra_catalog ·
+    futures_catalog) rides the same 21 (the entries-by-date record)."""
     from data_sources.b3.api.catalog import B3_TABLES
     with_history = {"lending", "lending_balance", "lending_trades",
                     "lending_renewals", "investor_volume",
                     "derivatives_mtm", "derivatives_daily_average",
-                    "derivatives", "after_hours"}
+                    "derivatives", "after_hours", "trades",
+                    "extra_catalog", "futures_catalog"}
     for k in with_history:
         assert B3_TABLES[k].get("bdi_history") == 21, k
-    for k in ("trades", "instruments", "instruments_derivatives",
+    for k in ("instruments", "instruments_derivatives",
               "instrument_registration"):
         assert not B3_TABLES[k].get("bdi_history"), k
 
@@ -452,3 +459,182 @@ def test_a_foreign_date_answer_counts_as_a_silent_attempt(monkeypatch):
     conn.close()
     assert landed == 0
     assert len(calls) == se._BDI_BACKFILL_MAX_MISS   # the breaker saw it
+
+
+# ── [1.0.0.23] the CSV-first walk · the bdi_preferred skip · the filter ─────
+
+def test_the_csv_first_walk_prefers_the_legacy_file(monkeypatch):
+    """[1.0.0.23] A table with a legacy api_name AND a same-content
+    successor asks the legacy FILE for each missing date first (the
+    richer 15-column family, verified live: the file answers ANY
+    published date); the BDI ladder stays the fallback when the file
+    doesn't answer."""
+    import sqlite3
+    from data_sources.b3.api.catalog import B3_TABLES, connect, \
+        ensure_schema
+    # trades — the [1.0.0.23] per-date table whose legacy file is the
+    # same tape (an api_name + the ConsolidatedTradesEquities successor)
+    assert B3_TABLES["trades"].get("api_name")
+    assert not B3_TABLES["trades"].get("bdi_preferred")
+    cols = ["RptDt", "TckrSymb", "LastPric", "NtlFinVol"]
+    conn = connect("trades", read_only=False)
+    try:
+        ensure_schema(conn, "trades", cols)
+        conn.execute(
+            "INSERT INTO trades (RptDt, TckrSymb, LastPric, NtlFinVol)"
+            " VALUES ('2026-12-18', 'PETR4', '40,09', '1000')")
+        conn.commit()
+
+        csv_csv = ("Status do Arquivo: Final\n"
+                   "RptDt;TckrSymb;LastPric;NtlFinVol\n"
+                   "{d};PETR4;39,99;2000\n")
+
+        def _fake_token(api_name, date_str):
+            assert api_name == "TradeInformationConsolidated"
+            return "tok-" + str(date_str)
+
+        def _fake_csv(token):
+            d = token[4:]
+            return csv_csv.format(d=d)
+
+        ladder: list[str] = []
+
+        def _fake_ladder(table_name, date_str, max_back=5,
+                         on_progress=None):
+            ladder.append(str(date_str))
+            return None       # the file answers everything below
+
+        monkeypatch.setattr(se, "_get_download_token", _fake_token)
+        monkeypatch.setattr(se, "_download_csv", _fake_csv)
+        monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
+                            _fake_ladder)
+        landed = se._bdi_history_backfill(conn, "trades", "2026-12-18")
+        assert landed >= 18
+        # the file answered every missing pregão — the ladder never ran
+        assert ladder == []
+        # the landed dates carry the CSV's own values (39,99 — the
+        # file's shape, never the ladder's)
+        rows = conn.execute(
+            "SELECT RptDt, LastPric FROM trades"
+            " ORDER BY RptDt DESC").fetchall()
+        assert str(rows[0][0])[:10] == "2026-12-18"
+        assert str(rows[0][1]).replace(",", ".") == "40.09"
+        assert str(rows[1][1]).replace(",", ".") == "39.99"
+    finally:
+        conn.close()
+
+
+def test_the_bdi_preferred_table_never_asks_the_file(monkeypatch):
+    """[1.0.0.23] after_hours carries bdi_preferred: the legacy
+    TradeInformationConsolidatedAfterHours file is BACK live, but its
+    tape is the DERIVATIVES after-market (BGIF27 · CCMH27 — 55 rows/day
+    of futures), NOT the equities after-hours this table owns (~340
+    rows/day). Landing the file here would DELETE each date's equities
+    rows — the backfill (and the sync) never ask the file."""
+    from data_sources.b3.api.catalog import B3_TABLES, connect, \
+        ensure_schema
+    assert B3_TABLES["after_hours"].get("bdi_preferred") is True
+    cols = ["RptDt", "TckrSymb", "TradAvrgPric", "FinInstrmQty",
+            "NtlFinVol"]
+    conn = connect("after_hours", read_only=False)
+    try:
+        ensure_schema(conn, "after_hours", cols)
+        conn.execute(
+            "INSERT INTO after_hours (RptDt, TckrSymb, TradAvrgPric,"
+            " FinInstrmQty, NtlFinVol) VALUES"
+            " ('2026-12-18', 'PETR4', '40,73', '43900', '1788071')")
+        conn.commit()
+
+        def _fake_token(api_name, date_str):
+            pytest.fail("a bdi_preferred table never asks the file")
+
+        def _fake_ladder(table_name, date_str, max_back=5,
+                         on_progress=None):
+            return (date_str, list(cols),
+                    [(date_str, "PETR4", "39,80", "5800", "230876")])
+
+        monkeypatch.setattr(se, "_get_download_token", _fake_token)
+        monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
+                            _fake_ladder)
+        landed = se._bdi_history_backfill(conn, "after_hours",
+                                          "2026-12-18")
+        assert landed >= 18
+        dates = {str(r[0])[:10] for r in conn.execute(
+            "SELECT DISTINCT RptDt FROM after_hours")}
+        assert len(dates) >= 20
+    finally:
+        conn.close()
+
+
+def test_the_bdi_preferred_sync_skips_the_csv_walk(monkeypatch):
+    """The sync() flow itself routes a bdi_preferred table straight to
+    the portal (the born-BDI path) — the legacy CSV walk never runs
+    for after_hours, whatever the file's health."""
+    from data_sources.b3.api.catalog import B3_TABLES
+
+    def _fake_token(api_name, date_str):
+        pytest.fail("the sync never walks the legacy file here")
+
+    def _fake_ladder(table_name, date_str, max_back=5,
+                     on_progress=None):
+        return (date_str,
+                ["RptDt", "TckrSymb", "TradAvrgPric", "FinInstrmQty",
+                 "NtlFinVol"],
+                [(date_str, "PETR4", "40,73", "43900", "1788071")])
+
+    monkeypatch.setattr(se, "_get_download_token", _fake_token)
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
+                        _fake_ladder)
+    res = se.sync(table="after_hours", force=True,
+                 date_str="2026-12-18")
+    assert res["status"] == "ok"
+    assert B3_TABLES["after_hours"]["table"] == "after_hours"
+
+
+def test_the_family_filter_bounds_the_catalog_history(monkeypatch):
+    """[1.0.0.23] The ingest-side family filter — extra_catalog walks
+    the SAME whole-catalog pages the instruments snapshot rides but
+    RECORDS only its own families (receipts · rights · warrants ·
+    block), and futures_catalog only the stock futures: one landing
+    path (inside _upsert_table — no flow can forget it)."""
+    from data_sources.b3.api import sync_engine as _se
+
+    # the equities family filter
+    cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm", "MktNm",
+            "Asst"]
+    rows = [
+        ["2026-12-18", "BSLI10", "RECEIPTS", "CASH", "EQUITY-CASH",
+         "BSLI"],
+        ["2026-12-18", "PETR4", "SHARES", "CASH", "EQUITY-CASH",
+         "PETR"],
+        ["2026-12-18", "PETR4M", "SHARES",
+         "Equity Block Trading Lot", "EQUITY-CASH", "PETR"],
+        ["2026-12-18", "PETR4", "COMMON EQUITIES FORWARD", "FORWARD",
+         "EQUITY-CASH", "PETR"],
+        ["2026-12-18", "PETR4", "OPTION ON EQUITIES", "EQUITY CALL",
+         "EQUITY-DERIVATE", "PETR"],
+    ]
+    out = _se._bdi_row_filter_rows("extra_catalog", cols,
+                                   [list(r) for r in rows])
+    # the receipt + the block lot ride; the share, the forward and the
+    # option never do
+    assert [r[1] for r in out] == ["BSLI10", "PETR4M"]
+
+    # the derivatives family filter
+    out = _se._bdi_row_filter_rows(
+        "futures_catalog",
+        ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm", "MktNm"],
+        [["2026-12-18", "PETRPF27", "STOCK FUTURE", "FINANCIAL",
+          "FUTURE"],
+         ["2026-12-18", "PETRSZ26F27", "ROLLOVER", "FINANCIAL",
+          "FUTURE"]])
+    assert [r[1] for r in out] == ["PETRPF27"]
+
+    # an unflagged table keeps everything
+    out = _se._bdi_row_filter_rows("lending", cols,
+                                   [list(r) for r in rows])
+    assert len(out) == len(rows)
+    # a payload without the predicate's columns keeps everything
+    out = _se._bdi_row_filter_rows("extra_catalog", ["RptDt", "TckrSymb"],
+                                   [["2026-12-18", "PETR4"]])
+    assert len(out) == 1

@@ -648,7 +648,7 @@ class TestV2203ReviewFixes:
 
     def test_alert_value_unit_before_the_number(self):
         """minimax (low) — "R$ 12,00", never "12,00R$"."""
-        from webui.services.home import _alert_val_br
+        from webui.services.painel.home import _alert_val_br
         assert _alert_val_br(12.0, "R$") == "R$ 12,00"
         assert _alert_val_br(5.4, "%") == "5,40 %"
         assert _alert_val_br(6.1, None) == "6,10"
@@ -657,7 +657,7 @@ class TestV2203ReviewFixes:
         """openai F11 + mistral S6 — the docstring always claimed
         ". ; :" but the code split only "." and ";": a colon boundary
         now folds too (and the abbreviation guard holds)."""
-        from webui.services.financials import _rf_paragraph_lines
+        from webui.services.empresa.financials import _rf_paragraph_lines
         text = "Cenário: A empresa consumiu caixa. Lucro alto; mas o FCO caiu."
         lines = _rf_paragraph_lines(text)
         assert len(lines) >= 3

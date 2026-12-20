@@ -25,13 +25,17 @@ from tests.webui.conftest import PETR, _bridge, _seed_b3_events, fake_ddm
 from tests.webui.js_bundle import WEBUI_JS
 
 
-def _ev_key(ticker: str) -> tuple[str, str]:
+def _ev_key(ticker: str) -> tuple:
     """[v2.2.0.9] G15 — the events cache key is (resolved data root,
     ticker): the seeding sites below speak the SAME key
     ProventosService._events reads (a root switch is a miss, never a
-    cross-root hit)."""
-    from webui.services.proventos import _data_root_key
-    return (_data_root_key(), ticker)
+    cross-root hit).
+    [1.0.0.23] the key gained the events' own SOURCE SIGNATURE (the
+    three source files' mtimes — the cache serves a data-generation,
+    a sync bumps it): the seeding sites speak the full triple."""
+    from webui.services.empresa.proventos import _data_root_key, \
+        _events_source_sig
+    return (_data_root_key(), ticker, _events_source_sig())
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -96,7 +100,7 @@ def ipe_root(tmp_path, monkeypatch):
 def test_proventos_ipe_announcements_filter(ipe_root):
     """Only the proventos-family filings surface (the Assembleia row
     stays out); newest first; the bridge resolves PETR4 → CNPJ."""
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     rows = svc._ipe_announcements("PETR4")
     assert len(rows) == 2
@@ -107,7 +111,7 @@ def test_proventos_ipe_announcements_filter(ipe_root):
 def test_proventos_ipe_section_shape(ipe_root):
     """The section: link cell (opens the CVM PDF) + assunto tooltip on
     the date + the explanatory note."""
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     rows = svc._ipe_announcements("PETR4")
     sec = svc._ipe_section(rows)
@@ -128,7 +132,7 @@ def test_proventos_ipe_graceful_without_db(tmp_path, monkeypatch):
     cvm = tmp_path / "cvm"
     cvm.mkdir(parents=True, exist_ok=True)
     _bridge(tmp_path, [("PETR4", PETR)])
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     assert ProventosService()._ipe_announcements("PETR4") == []
 
 
@@ -141,7 +145,7 @@ def test_ddm_merge_adds_and_dedupes(tmp_path, monkeypatch, fake_ddm):
         ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
          "2026-05-02", 1.10, "", "2026-05-30", ""),
     ])
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     kinds = [(e["type"], e["ex_date"], round(e["rate"], 4), e["source"])
              for e in events]
@@ -163,7 +167,7 @@ def test_ddm_only_when_b3_missing(tmp_path, monkeypatch, fake_ddm):
         raise FileNotFoundError("no b3 dividends.db")
 
     monkeypatch.setattr(b3cat, "connect", _missing)
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     assert {e["source"] for e in events} == {"ddm"}
     assert len(events) == 3
@@ -181,7 +185,7 @@ def test_historico_source_counts(tmp_path, monkeypatch, fake_ddm):
         ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
          "2026-05-02", 1.10, "", "2026-05-30", ""),
     ])
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     out = ProventosService().historico("PETR4")
     assert out["status"] == "ok"
     # 2 B3 rows + 2 DDM-only rows (the duplicate JCP folded)
@@ -198,7 +202,7 @@ def test_proventos_six_decimals():
     """The user's comparability ask: per-share proventos values use ONE
     fixed 6-decimal form (R$ 1,130000 · R$ 0,994671) — service format,
     DDM helper format AND the client formatter."""
-    from webui.services.proventos import _fmt_rate
+    from webui.services.empresa.proventos import _fmt_rate
     from skills.ddm.dividends.helpers import format_brl
     assert _fmt_rate(1.13) == "R$ 1,130000"
     assert _fmt_rate(0.994671) == "R$ 0,994671"
@@ -213,7 +217,7 @@ def test_proventos_payload_carries_colors():
     rate_color (the DPA chip), the histórico ships type_colors (the
     badge set), corporate actions gain label_color (the eventos set)
     and the anual table cells carry {text, dpa}."""
-    from webui.services import proventos as ps
+    from webui.services.empresa import proventos as ps
 
     events = [
         {"type": "Dividendo", "type_key": "div", "rate": 1.13},
@@ -265,7 +269,7 @@ def test_proventos_resumo_rows_wear_their_chips():
     DPA ladder, Yield na data-ex the dividend-yield ladder — riding the
     same ``chip`` key the KPI cards use (valChipHtml renders them); the
     plain rows (dates, Relativo a) stay chip-less."""
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
 
     svc = ProventosService()
     svc._events = lambda tk: [
@@ -304,7 +308,7 @@ def test_proventos_anual_yield_column_wears_the_divyield_chip():
     dividend-yield ladder chip — the {text, chip} cell contract (the
     same scheme the KPI card and the two_column row wear); the other
     value cells keep the {text, dpa} shape they already had."""
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
 
     svc = ProventosService()
     svc._events = lambda tk: [
@@ -342,7 +346,7 @@ def test_events_carry_the_yield_color(tmp_path, monkeypatch):
         ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
          "2026-05-02", 1.10, "", "2026-05-30", ""),
     ])
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     monkeypatch.setattr(
         ProventosService, "_price_map",
@@ -365,7 +369,7 @@ def test_proventos_selfheal_once():
     """'Nenhum provento encontrado' self-heals: an empty ticker fires ONE
     b3-dividends sync attempt per process, then retries the read; a
     second visit never re-fires (the flag short-circuits)."""
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     calls = []
 
@@ -431,7 +435,7 @@ def _cls_rows():
 
 
 def test_pick_class_row_reads_the_full_suffix():
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     rows = _cls_rows()
     # 3 = ON → the OR row
     assert ProventosService._pick_class_row(rows, "PETR3") is rows[0]
@@ -464,7 +468,7 @@ def test_cvm_engine_pick_class_row_matches_the_proventos_rule():
     fallback is retired: the roadmap's P1).
     """
     from skills.cvm.calculations.engines import dividends as _div
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     rows = _cls_rows()
     # ...11 = UNIT with an OR+PR pair and no UN row → the COMBINED row
     # (1,00 ON + 2,00 PN = 3,00 per unit — the ON+PN combine, NOT max)
@@ -494,7 +498,7 @@ def test_ttm_excludes_future_ex_dates():
     """A dividend announced with a FUTURE ex-date stays out of the
     trailing 12M total (the old filter had only a lower bound)."""
     from datetime import timedelta
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     import time as _t
     svc = ProventosService()
     today = date.today()
@@ -518,7 +522,7 @@ def test_ttm_demands_a_real_ex_date():
     """An event whose event_date FELL BACK to a payment date (no
     ex-date shipped) stays OUT of the ex-date TTM window."""
     from datetime import timedelta
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     import time as _t
     svc = ProventosService()
     today = date.today()
@@ -545,7 +549,7 @@ def test_mensal_year_selector_payload():
     user's ask — "period selector of years, default is current year")."""
     from datetime import date as _d
     import time as _t
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     y = _d.today().year
     events = [
@@ -598,7 +602,7 @@ def test_anual_yoy_compares_with_the_previous_calendar_year():
     [v2.1.14] the FIRST recorded year (events from June) now reads its
     own COVERAGE flag "(parcial — dados a partir de jun/…)" — the
     source's window starts there, not the payer's calendar."""
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     import time as _t
     svc = ProventosService()
     # [v2.1.12] all three years sit in the FUTURE — none of them is the
@@ -627,7 +631,7 @@ def test_anual_current_year_is_parcial_with_no_yoy():
     """[v2.1.12] mistral 1 + deepseek 4 — the CURRENT calendar year is a
     running total: the row reads "(parcial)" and the Δ% reads "—"
     (never a half-built year against the previous full one)."""
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     import time as _t
     svc = ProventosService()
     today = date.today()
@@ -647,7 +651,7 @@ def test_anual_current_year_is_parcial_with_no_yoy():
 # ── the 5A average + the last PAID event (the v2.0.9 round) ───────────────────
 
 def test_5a_average_labels_the_event_bearing_years():
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     import time as _t
     svc = ProventosService()
     year = date.today().year + 1
@@ -667,7 +671,7 @@ def test_last_paid_event_is_chosen_by_payment_date():
     """Two paid events whose payment dates do NOT follow their ex-date
     order: the card names the LATEST cash that landed."""
     from datetime import timedelta
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     import time as _t
     svc = ProventosService()
     today = date.today()
@@ -701,7 +705,7 @@ def test_anual_tables_read_newest_first():
     DVA table and the month-ledger tables); the charts keep their own
     chronological axis and the YoY stays order-independent (each year vs
     its own previous calendar year)."""
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     import time as _t
     svc = ProventosService()
     year = date.today().year + 1
@@ -725,7 +729,7 @@ def test_v2015_dva_table_order_is_explicitly_oldest_first(monkeypatch):
     DESCENDING for the table, ASCENDING for the chart labels (a chart's
     x-axis is time, oldest → newest, left → right)."""
     import skills.cvm.dividends.modes.annual as annual_mode
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
 
     def _mk(order):
         periods = [
@@ -788,7 +792,7 @@ def test_v210_mensal_raw_fields_and_the_restored_overview_charts():
     year) + Sazonalidade dos Pagamentos (12 months over the whole
     history)."""
     import time as _t
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     from datetime import date as _d
     y = _d.today().year
@@ -901,7 +905,7 @@ def test_v211_overview_chart_order_and_the_pay_date_seasonality():
     later sat in the wrong month, against the house rule "cash credits
     on the payment date")."""
     import time as _t
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     from datetime import date as _d
     y = _d.today().year
     svc = ProventosService()
@@ -969,7 +973,7 @@ def test_v212_overview_seasonality_reads_the_r_value(monkeypatch):
     — the DVA chart's own presentation) whenever a share count exists;
     the R$/ação read is the FALLBACK only when none does."""
     import time as _t
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     from datetime import date as _d
     y = _d.today().year
     svc = ProventosService()
@@ -1021,7 +1025,7 @@ def test_v212_mensal_history_value_twin(monkeypatch):
     dont skip months if empty") — the year selector switches the third
     chart like its two siblings."""
     import time as _t
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     from datetime import date as _d
     y = _d.today().year
     svc = ProventosService()
@@ -1076,7 +1080,7 @@ def test_v212_mensal_history_value_fallback_without_shares():
     (the client renders the R$/ação series as the fallback — the chart
     never disappears; has_value False, no unit)."""
     import time as _t
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     from datetime import date as _d
     y = _d.today().year
     svc = ProventosService()
@@ -1098,7 +1102,7 @@ def test_v211_mensal_history_payload():
     "display just per year and dont skip months if empty") — the chart
     follows the year selector like its two siblings."""
     import time as _t
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     from datetime import date as _d
     y = _d.today().year
     svc = ProventosService()
@@ -1295,7 +1299,7 @@ def test_dpa_no_data_returns_none(div_root):
 
 def test_annualize_compounds_base_252():
     """0.05% a.d. → ~13.42% a.a. compounded, NOT the 12.60% simple d*252."""
-    from webui.services.macro import _annualize
+    from webui.services.macro.macro import _annualize
     assert _annualize(None) is None
     assert _annualize(0.0) == pytest.approx(0.0)
     # ((1 + 0.0005)^252 - 1) * 100 ≈ 13.4255%
@@ -1305,7 +1309,7 @@ def test_annualize_compounds_base_252():
 
 def test_skill_annualize_rate_matches_the_service():
     from skills.bcb.macro.helpers import annualize_rate
-    from webui.services.macro import _annualize
+    from webui.services.macro.macro import _annualize
     assert annualize_rate(0.04) == _annualize(0.04)
 
 
@@ -1313,7 +1317,7 @@ def test_skill_annualize_rate_matches_the_service():
 
 def test_rolling_12m_compounds():
     """Twelve months of 0.5% → 6.17% compounded (a plain sum read 6.00)."""
-    from webui.services.macro import _rolling_12m
+    from webui.services.macro.macro import _rolling_12m
     monthly = [{"ref_date": f"2025-{m:02d}", "value": 0.5}
                for m in range(1, 13)]
     out = _rolling_12m(monthly)
@@ -1324,7 +1328,7 @@ def test_rolling_12m_compounds():
 def test_rolling_12m_gap_poisons_the_window():
     """12 AVAILABLE observations spanning 13 calendar months (a missing
     month) are NOT a 12-month window — no silent bridging."""
-    from webui.services.macro import _rolling_12m
+    from webui.services.macro.macro import _rolling_12m
     monthly = ([{"ref_date": f"2024-{m:02d}", "value": 0.5}
                 for m in range(1, 13)]
                + [{"ref_date": f"2025-{m:02d}", "value": 0.5}
@@ -1348,7 +1352,7 @@ def test_skill_accumulate_12m_compounds_and_guards_gaps():
 def test_poup_12m_compounds_from_monthly_yields():
     """Flat 0.5%/month × 12 → 6.17% compounded — the same basis the CDI
     line uses (the source's summed field stays on the labeled KPI)."""
-    from webui.services.poupanca import _poup_12m
+    from webui.services.mercado.poupanca import _poup_12m
     obs = [{"ref_date": f"2025-{m:02d}", "month_value": 0.5}
            for m in range(1, 13)]
     assert _poup_12m(obs) == {"2025-12": pytest.approx(6.1678, abs=1e-3)}
@@ -1358,7 +1362,7 @@ def test_poup_12m_compounds_from_monthly_yields():
 
 
 def test_cdi_12m_requires_consecutive_months():
-    from webui.services.poupanca import _cdi_12m
+    from webui.services.mercado.poupanca import _cdi_12m
     obs = ([{"ref_date": f"2024-{m:02d}", "month_value": 12.0}
             for m in range(1, 13)]
            + [{"ref_date": f"2025-{m:02d}", "month_value": 12.0}
@@ -1504,7 +1508,7 @@ class TestBdrs:
         """[v2.1.10] openai 1.5 — a broken DDM source never renders as a
         BDR-only partial agenda: any non-ok status answers None (the
         family's own error path)."""
-        import webui.services.dividendos as dmod
+        import webui.services.mercado.dividendos as dmod
 
         def _broken(order_by="value", direction="desc", limit=0):
             return {"status": "error", "error": "corrupt db"}
@@ -1520,7 +1524,7 @@ class TestBdrs:
 
     def test_ok_empty_ddm_still_unions(self, monkeypatch):
         """An ok-but-empty DDM agenda is legitimate — the union applies."""
-        import webui.services.dividendos as dmod
+        import webui.services.mercado.dividendos as dmod
         monkeypatch.setattr(
             dmod, "_dividends_list",
             lambda order_by="value", direction="desc", limit=0:
@@ -1539,7 +1543,7 @@ class TestBdrs:
         payers at best. (v2.1.12.1: this was a literal
         `assert 365 == 365` no-op; it now reads the constant
         it documents.)"""
-        from webui.services import dividendos as dmod
+        from webui.services.mercado import dividendos as dmod
         assert dmod._BDR_UNION_WINDOW_DAYS == 365
 
 
@@ -1558,7 +1562,7 @@ class TestPartialYearDelta:
         """The Anual table's current-year row: "(parcial)" on the year
         cell, "—" on the Δ% — never a half-built year vs a full one."""
         from datetime import date as _d
-        import webui.services.proventos as pv
+        import webui.services.empresa.proventos as pv
         monkeypatch.setattr(
             pv.ProventosService, "_events",
             lambda self, tk, offline=False: [
@@ -1613,7 +1617,7 @@ class TestDividendosV2114:
         """[v2.1.14] openai P2 — "Valor Total" summed per-share amounts
         across events and read as cash: the label now says what it sums
         (DPA por evento), and the tooltip keeps the per-share warning."""
-        import webui.services.dividendos as dmod
+        import webui.services.mercado.dividendos as dmod
         monkeypatch.setattr(dmod, "_agenda", lambda: list(_DIV_NATIVES))
         import skills._freshness as fr
         monkeypatch.setattr(fr, "get_freshness",
@@ -1636,7 +1640,7 @@ class TestDividendosV2114:
         """[v2.1.14] openai P2 — the daily bars SUM per-share amounts
         across securities (DPA somado do dia), never cash paid: the
         y-axis says what it measures."""
-        import webui.services.dividendos as dmod
+        import webui.services.mercado.dividendos as dmod
         monkeypatch.setattr(dmod, "_agenda", lambda: list(_DIV_NATIVES))
         out = dmod.DividendosService().calendario()
         chart = [s for s in out["sections"] if s["type"] == "chart"][0]
@@ -1648,7 +1652,7 @@ class TestDividendosV2114:
         window, days[-1] is the LAST day with an event (a paid one): the
         KPI says "Último Pagamento" + the honest tooltip; a future-carrying
         agenda keeps the "Próximo" label."""
-        import webui.services.dividendos as dmod
+        import webui.services.mercado.dividendos as dmod
         # far-past payments only → upcoming is empty
         past = [dict(_DIV_NATIVES[0], payment_date="2020-01-10"),
                 dict(_DIV_NATIVES[1], payment_date="2020-02-15")]
@@ -1669,7 +1673,7 @@ class TestDividendosV2114:
         state: the seed count when the index read answers (the agenda
         covers the BDRX constituents), the softer "already-synced only"
         when it doesn't."""
-        import webui.services.dividendos as dmod
+        import webui.services.mercado.dividendos as dmod
         agenda = list(_DIV_NATIVES) + [
             {"ticker": "AAPL34", "tipo": "Dividendo", "value": 1.70,
              "record_date": "2026-11-01", "ex_date": "2026-11-05",
@@ -1695,7 +1699,7 @@ class TestDividendosV2114:
         """[v2.1.14] roadmap BDRX — an empty BDR agenda AND an empty
         seed: the degradation message says the next sync may STILL miss
         the universe (the honest "coverage may be incomplete")."""
-        import webui.services.dividendos as dmod
+        import webui.services.mercado.dividendos as dmod
         monkeypatch.setattr(dmod, "_agenda", lambda: list(_DIV_NATIVES))
         monkeypatch.setattr(
             "data_sources.b3.dividends.sync_engine._bdrx_tickers",
@@ -1752,7 +1756,7 @@ def _seed_b3_stock_dividends(tmp_path, monkeypatch, rows):
     monkeypatch.setattr(b3cat, "connect", _connect)
     # the chain caches per ticker per process — every test re-seeds its
     # own rows, so the cache must read them afresh
-    from webui.services import proventos as _ps
+    from webui.services.empresa import proventos as _ps
     _ps._SPLIT_FACTOR_CACHE.clear()
     return p
 
@@ -1783,7 +1787,7 @@ def test_v2114_split_adjusted_rate_chain(tmp_path, monkeypatch):
         ("GRUP4", "GRUPAMENTO", "BRGRUPCNOR1", "2026-05-01",
          "2026-06-01", 0.01, "BRGRUPCNOR1", ""),
     ])
-    from webui.services.proventos import (
+    from webui.services.empresa.proventos import (
         _split_factor_chain, _split_adjusted_rate)
 
     # the chains themselves: the deduped multipliers in date order (the
@@ -1835,7 +1839,7 @@ def test_v2114_anual_reads_the_split_adjusted_totals(tmp_path, monkeypatch):
         ("SPLT4", "DESDOBRAMENTO", "BRSPLACNOR1", f"{year - 1}-05-01",
          f"{year - 1}-06-01", 100.0, "BRSPLACNOR1", ""),
     ])
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     # year-2: two R$ 1,00 dividends PRE-split (→ 0,50 each adjusted,
     # total 1,00); year-1: one R$ 1,00 POST-split (total 1,00). The
@@ -1881,7 +1885,7 @@ def test_v2114_rest_excluded_from_ttm_income_and_payout(monkeypatch):
     excludes rest too (a yield on returned capital is not a yield)."""
     from datetime import timedelta
     import time as _t
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     today = date.today()
     rest_ev = _prov_event((today - timedelta(days=100)).isoformat(),
@@ -1953,7 +1957,7 @@ def test_v2114_unit_combines_class_rates_on_the_events_path(
         ("UNT11", "DIVIDENDO", "BRUNTTACNPR1", "2026-04-10",
          "2026-05-02", 1.00, "", "2026-05-30", ""),
     ])
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     monkeypatch.setattr(
         ProventosService, "_price_map",
         staticmethod(lambda tk, a, b: ([], [])))
@@ -2004,7 +2008,7 @@ def test_v2114_ddm_enriches_a_b3_null_rate(tmp_path, monkeypatch):
         ("PETR4", "DIVIDENDO", "BRPETRACNPR6", "2026-04-10",
          "2026-05-02", 1.10, "", "2026-05-30", ""),
     ])
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     monkeypatch.setattr(
         ProventosService, "_price_map",
         staticmethod(lambda tk, a, b: (["2026-06-01"], [10.0])))
@@ -2030,7 +2034,7 @@ def test_v2114_event_value_passes_the_class_suffix(monkeypatch):
     basis (the 2-arg call) — a class rate × issuer-wide shares overstated
     the R$ total ~3×."""
     import skills.cvm.calculations.engines.shares as shares_mod
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     calls = []
 
     def _spy(tk, ref, share_class=None):
@@ -2059,7 +2063,7 @@ def test_v2114_consistencia_partial_year_coverage_note():
     whose base year is 2023-with-10-months overstates the growth; a
     mid-history year with a late first event (2024's fevereiro) is just
     cadence and never flags; a January start never flags."""
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     cons = ProventosService._consistencia(
         {2023: 1.0, 2024: 2.0, 2025: 2.0}, [2023, 2024, 2025],
         {"div": 5.0, "jcp": 0.0},
@@ -2097,7 +2101,7 @@ def test_the_ddm_merge_never_substitutes_record_date(
         "'2026-11-15','2026-11-01')")
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     no_ex = [e for e in events
              if e["source"] == "ddm" and e["rate"] == 0.20]
@@ -2143,7 +2147,7 @@ def test_ddm_record_date_only_row_survives_and_com_dedupe(
                              # ex, a DIFFERENT pay date
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     kinds = [(e["type"], e["ex_date"], round(e["rate"], 4), e["source"])
              for e in events]
@@ -2208,7 +2212,7 @@ def test_two_distinct_same_com_ddm_declarations_survive(
         ])
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     trio = [e for e in events
             if e["source"] == "ddm" and e["rate"] == 0.40]
@@ -2253,7 +2257,7 @@ def test_a_distinct_ddm_declaration_survives_the_b3_bridge_first(
         ])
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.40]
     # only the TWIN merged; the distinct installment SURVIVES as its
@@ -2287,7 +2291,7 @@ def test_two_com_only_ddm_rows_merge_by_the_com_bridge(
         ])
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.10]
     assert len(ddm) == 1
@@ -2317,7 +2321,7 @@ def test_a_missing_pay_defers_to_the_bridge_partial_field_rule(
         ])
     conn.commit()
     conn.close()
-    from webui.services.proventos import ProventosService
+    from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.20]
     assert len(ddm) == 1

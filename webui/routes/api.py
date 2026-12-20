@@ -51,7 +51,7 @@
   names the data source (the company page owns proventos:*).
 [v1.19] GET /api/webui/home — the Painel landing payload (BCB SGS KPI
   row + 5 ranked ticker cards over b3-index + cotahist; see
-  webui/services/home.py). The dashboard's sync ribbon is GONE from
+  webui/services/painel/home.py). The dashboard's sync ribbon is GONE from
   the top — the page bottom now carries the compact /api/webui/sync/box
   (routes/sync.py) and the full table stays on the Sincronização page.
 
@@ -118,18 +118,18 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from webui.adapters.registry import dispatch, has as adapter_has
 from webui.i18n import negotiate_locale, t
-from webui.services.company import CompanyService
-from webui.services.home import HomeService
+from webui.services.empresa.company import CompanyService
+from webui.services.painel.home import HomeService
 from webui.services.price import PriceService
-from webui.services.financials import FinancialsService
-from webui.services.valuation import ValuationService
-from webui.services.proventos import ProventosService
-from webui.services.backtest import BacktestService
-from webui.services.governance import GovernanceService
-from webui.services.ipe import IpeService
-from webui.services.comparison import ComparisonService
-from webui.services.screener import ScreenerService
-from webui.services.tickers import TickersService
+from webui.services.empresa.financials import FinancialsService
+from webui.services.empresa.valuation import ValuationService
+from webui.services.empresa.proventos import ProventosService
+from webui.services.tools.backtest import BacktestService
+from webui.services.empresa.governance import GovernanceService
+from webui.services.empresa.ipe import IpeService
+from webui.services.tools.comparison import ComparisonService
+from webui.services.tools.screener import ScreenerService
+from webui.services.mercado.tickers import TickersService
 from webui.templating import templates
 # [v1.22] ONE ticker definition (webui/validators.py).
 from webui.validators import TICKER_PATTERN
@@ -159,7 +159,7 @@ _screener_service = _svc(ScreenerService)
 # its 30s section memo is shared by every request).
 _tickers_service = _svc(TickersService)
 # [v2.1.7] the Ferramentas → Correlação tool (ativos × macro).
-from webui.services.correlacao import correlate as _correlate
+from webui.services.tools.correlacao import correlate as _correlate
 
 # ── [WebUI v1.5] Ticker validation ──────────────────────────────────────────
 # B3 symbols: letter + 3-5 alphanumerics + 1-2 digits + optional
@@ -1160,7 +1160,7 @@ def company_tab_fragment(request: Request, ticker: Ticker, tab: str,
         # ONE batched existence probe, one connection per DB,
         # memoized). The panes stay unconditional: a deep link to a
         # hidden subtab keeps rendering its honest empty.
-        from webui.services.company_tabs import extra_sub_caps
+        from webui.services.empresa.company_tabs import extra_sub_caps
         ctx["extra_caps"] = extra_sub_caps(ticker)
         return templates.TemplateResponse(
             request,

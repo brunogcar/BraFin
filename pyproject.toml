@@ -1,4 +1,4 @@
-# pyproject.toml — BraFin 1.0.0.12
+# pyproject.toml — BraFin 1.0.0.23
 #
 # The agent repo carried webui/pyproject.toml as an INERT packaging seed
 # (SPINOFF.md §13.2 — "pinned BEFORE the cut, not discovered during it");
@@ -19,7 +19,7 @@ name = "brafin"
 # [1.0.0.7] THE ONE STAMP — kept in sync with core/version.py (the
 # importable source) by tests/webui/test_version_agreement.py; the
 # 1.0.0.5→.6 reviews' drift finding died with that pin.
-version = "1.0.0.22"
+version = "1.0.0.23"
 description = "BraFin — the Brazilian financial data WebUI (the agent repo's WebUI, spun off)"
 requires-python = ">=3.11"
 dependencies = [
@@ -48,7 +48,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest"]
+# [1.0.0.23] pyyaml joins the test extra (openai's P2 on the 1.0.0.22
+# commit): the suite's config loaders read YAML fixtures (the settings
+# schema's own tests), and a bare ``pip install .[test]`` answered an
+# ImportError — the extra now carries everything the suite needs.
+test = ["pytest", "pyyaml"]
 
 [tool.setuptools]
 include-package-data = true

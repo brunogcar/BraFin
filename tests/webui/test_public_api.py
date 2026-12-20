@@ -26,7 +26,7 @@ def _no_net(monkeypatch):
     exercise. A later setattr in a test body may re-arm a fake."""
     import data_sources.cvm._bridge as _bridge
     monkeypatch.setattr(_bridge, "_auto_sync_bridge", lambda tk: False)
-    import webui.services.home as homemod
+    import webui.services.painel.home as homemod
     monkeypatch.setattr(homemod, "_live_quotes",
                         lambda keys: {"status": "ok", "quotes": [],
                                       "missing": list(keys)})
@@ -49,7 +49,7 @@ def test_health_answers_the_machine_state(client):
     data = res.json()
     assert data["status"] == "ok"
     assert data["app"] == "BraFin"
-    assert data["version"] == "1.0.0.22"    # core/version.py — the one stamp (bumped per round)
+    assert data["version"] == "1.0.0.23"    # core/version.py — the one stamp (bumped per round)
     assert isinstance(data["data_root"], str) and data["data_root"]
     db = data["database"]
     assert db["status"] in ("ok", "warn", "fail")

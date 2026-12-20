@@ -30,6 +30,43 @@
 > The prune now runs verified: an item only leaves or stays on code
 > evidence.
 >
+> **[1.0.0.23] THE ENTRIES-BY-DATE ROUND** (the user's list + the
+> three 1.0.0.22 reviews — openai · deepseek · z.ai — answered on
+> code): (1) **the entries-by-date record** — the extra families'
+> listings are RECORDED per pregão now (extra_catalog ·
+> futures_catalog, the 21-pregão backfill, the per-subtab "Histórico
+> por pregão" with the Novos/Retirados deltas); trades itself joined
+> the bdi_history walk (the 1.0.0.20 prune left it out — every
+> evolution chart read 1-2 sessions on a fresh install) and the walk
+> prefers the legacy file per date (back live, richer and stabler
+> than the flaky portal export); (2) **the BDI-shape read fixed** —
+> the unconditional UndrlygTckrSymb1 leg crashed every extra subtab
+> empty on a BDI-born catalog; (3) **the stock futures' own home** —
+> the BDI split the catalog in two (the futures live in
+> instruments_derivatives — PETRPF27 · ABEVOG27), and after_hours
+> carries bdi_preferred (the legacy file's tape is the DERIVATIVES
+> after-market — landing it would delete the equities rows); (4) **the
+> after-hours rework** — the widgets are gone, the chart is the
+> user's own spec (Último line + Preço médio dashed + Qtd columns,
+> renamed), the OHLC columns answer the shape honestly (the equities
+> after-hours OHLC exists in NO source — dropped with the naming
+> note); (5) **the premium/moneyness rework** — PricFctr as the
+> confirmed ratio, the class parsed from the AsstDesc (a PN receipt
+> reads the PN close), the strikeless BNS warrants' premium variant;
+> (6) **the performance round** — the 💼 Carteira's 8.6s (the
+> baselines' whole-history pull → the MAX join), the proventos cards'
+> 2.3s (the mtime-stamped events cache), the cluster card's 2.4s (the
+> VLMO-mtime windowed memo); (7) **the reviews** — the strike shapes
+> tightened ([0-9] only; exact thousands groups; the defensive try),
+> the GLOB's own gaps (the '*' is any-sequence — the exact
+> re.fullmatch owns the vote), pyyaml in the test extra, the aria
+> twin, the one-line chart-grid descriptions, CurQty's format-aware
+> belt; (8) **the per-tab organization** — the 37 tab-owned services
+> moved into eight family folders (painel · carteira · mercado ·
+> macro · tools · empresa · opcoes · extra), every import path
+> rewritten, the suite green on the new layout (the user's ask
+> answered; the shared/infra services stay at the root by design).
+
 > **[1.0.0.22] THE ALIGNMENT + HARDENING PRUNE** (the user's list +
 > the FIVE 1.0.0.21 reviews — openai · deepseek · claude 1 · claude 2 ·
 > z.ai — every finding answered on code): (1) **the 🤝 Empréstimos
@@ -129,7 +166,7 @@
 > issuer_policy.py (the policy registry + the ladder instruments →
 > curated bank roots → cotahist BDI → BDR suffix, fail-open) + the
 > gate on every valuation surface incl. the Histórico 5A; (2) **the
-> instrument-family registry** — webui/services/instrument_families.py
+> instrument-family registry** — webui/services/mercado/instrument_families.py
 > (20 entries over the 22 live SctyCtgyNm values; TERM registered,
 > RENDA FIXA + FX/forward as the named gaps; the 🏷️ Ticker consults
 > it); (3) **short-covering breakdown** — the "fechou X de Y · abriu
@@ -250,7 +287,7 @@ Every entry answers the same three questions, always in this order:
 - [ ] **The issuer-policy ladder's next rungs** (the 1.0.0.19 round's own follow-ups) `[Mercado]`
   - **Status (1.0.0.19)**: 🔕 OPEN — three honest gaps the round named.
 
-  - **Where**: webui/services/issuer_policy.py (the ladder) + the bank/FII question sets.
+  - **Where**: webui/services/empresa/issuer_policy.py (the ladder) + the bank/FII question sets.
   - **What changes**: (a) the ETF class — `SctyCtgyNm = ETF *` lands corporate fail-open today (provenance named); an ETF policy would read its own question set (fee? index tracked? none of it is in the repo yet — the honest door is the instruments registry); (b) the bank NIM · cost-to-income reads render "DRE bancária — layout não mapeado no BraFin" (the DFP layout has no mapped engine — a mapping round of its own); (c) the curated bank-roots list (ITUB·BBDC·BBAS·SANB·BPAC·BPAN·BRSR·BIDI·BEES — named as curated) could retire behind a CVM CAD setor rung the day cad.db carries setor data.
   - **Result**: the ladder's every class answers its own question set — no bank, ETF or FII reads a corporate question again.
 
@@ -301,7 +338,7 @@ Every entry answers the same three questions, always in this order:
 - [ ] **The instrument-family registry's company-side adoption** (the 1.0.0.19 round's own follow-up) `[tickers]`
   - **Status (1.0.0.19)**: 🔕 OPEN — the registry landed with ONE choke point wired.
 
-  - **Where**: webui/services/instrument_families.py's consumers — the company Extra tab's buckets (`_EXTRA_BUCKETS`), the badge pass's predicate vocabulary, and the `extra:*` adapter registrations still carry their own literals.
+  - **Where**: webui/services/mercado/instrument_families.py's consumers — the company Extra tab's buckets (`_EXTRA_BUCKETS`), the badge pass's predicate vocabulary, and the `extra:*` adapter registrations still carry their own literals.
   - **What changes**: the company-side fences consult the registry the way tickers.py's `extra_section` already does (a thin lookup per surface); the no-drift pin (the registry metas == `_EXTRA_SUBS`) keeps the pair honest meanwhile.
   - **Result**: a new family lands in ONE place on every surface — the registry's own contract, company pages included.
 
@@ -410,7 +447,7 @@ lending chapter (BTBTrade + Renewals) already graduated to the
 - [ ] **SGS OData: the LONGER WINDOWS and what they still enable** (the v2.2.0.10 ask) `[dados]`
   - **Status (v2.2.1.15)**: 🔔 PARTIAL — see the item's own Shipped so far (the ~20y windows v2.2.0.10/0.11); full-history, more series, the Focus twin and meta-informação are open.
 
-  - **Where**: webui/services/macro.py (the subtab windows) + the Macro page.
+  - **Where**: webui/services/macro/macro.py (the subtab windows) + the Macro page.
   - **What changes** — the honest inventory of what the API can still add: (a) FULL-history since each series' inception (the 20y window is the fetcher's own cap, not the BCB's — PIB nominal starts 1990, salário mínimo 1994, USD/BRL ptax 1984); (b) MORE SERIES per family (the curated catalog carries 12; IBC-Br mensal, PNAD desemprego, Conta Nacional, dívida líquida do setor público, reservas internacionais are one catalog entry + one service row each once the UI door above picks their codes); (c) the Expectativas Focus OData twin (same paging, same wrapper) for indicators the Focus tab doesn't carry yet; (d) META-INFORMAÇÃO — the endpoint ships each series' own unit/last-value/periodicity, so the Indicadores Atuais UNIDADE column could read from the source.
   - **Shipped so far**: v2.2.0.10 — the subtabs' row caps went 10y → ~20y; v2.2.0.11 — the monthly tables follow the window (24 → 60 rows), every series subtab names the window its DB carries ("Janela SGS: dez/2006 → nov/2026 (≈20 anos)"), and sync_all logs a depth probe before fetching. NOTE: the resync only deepens when the sgs fetch succeeds — BCB blocks some networks outright (a datacenter IP gets 403), and the legacy transport's own 10y-per-request cap is chunked.
   - **Result**: the Macro page documents today's 20y window; the roadmap names the next doors the API opens.
@@ -418,7 +455,7 @@ lending chapter (BTBTrade + Renewals) already graduated to the
 - [ ] **The Macro "20 years" is a row cap, not a date window** (openai 1 — the v2.2.0.11 review) `[dados]`
   - **Status (v2.2.2.3)**: 🔔 PARTIAL — the DOCUMENTED route shipped (v2.2.2.3): `_DAYS`/`_MONTHS` are named OBSERVATION CAPS in the code (7305 daily rows ≈ 20y only for 7-days-a-week series; the SGS daily families are business-day ≈ 29y — a cap that never binds because the sync's own backfill fetches ~20y since 2006), and `_window_note`'s label derives its span from the SERVED SAMPLE's own first→last dates — the window named is the window served, never a rounded constant. The explicit date-boundary read stays open below.
 
-  - **Where**: webui/services/macro.py (`_DAYS = 7305`) + the window note.
+  - **Where**: webui/services/macro/macro.py (`_DAYS = 7305`) + the window note.
   - **What changes**: the residual (unbuilt): an explicit date boundary (a true 20-calendar-year read) instead of the observation cap, and the sample-vs-DB bounds question stays moot while the sync's backfill window (~20y) is never deeper than the cap.
   - **Result**: the label and the data agree — the window named is the window served.
 

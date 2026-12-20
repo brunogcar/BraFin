@@ -10,12 +10,12 @@ Run:  python -m pytest tests/webui/test_carteira_core.py -q"""
 
 from __future__ import annotations
 
-from webui.services.portfolio import PortfolioService
+from webui.services.carteira.portfolio import PortfolioService
 import json
 import math
 import os
 import pytest
-import webui.services.portfolio as pfmod
+import webui.services.carteira.portfolio as pfmod
 
 from tests.webui.conftest import _fake_quotes_factory, _ladder, _raw, _seed, _tx
 
@@ -457,7 +457,7 @@ def test_fund_edit_updates_in_place_both_kinds(svc, tmp_path):
     # the rows the edit's prefill READS (funds_report's movements) carry
     # the DISPLAY vocabulary — the prefill's translation source: an
     # 'aporte' row prefills 'deposit', a 'retirada' row prefills 'withdraw'
-    from webui.services.portfolio_perf import funds_report
+    from webui.services.carteira.portfolio_perf import funds_report
     rep = funds_report(f"account:{aid}")
     kinds = {m["id"]: m["kind"] for m in rep["movements"]}
     assert kinds[dep_id] == "aporte"

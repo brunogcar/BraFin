@@ -302,7 +302,7 @@ def test_cgvn_filings_exercicio_and_scores(database_root):
 # ── 3. GovernanceService.overview ───────────────────────────────────────────
 
 def test_overview_kpis_donut_evolution(database_root):
-    from webui.services.governance import GovernanceService
+    from webui.services.empresa.governance import GovernanceService
     d = GovernanceService().overview("PETR4")
     assert d["status"] == "ok" and "_error" not in d
     kpis = {k["label"]: k["value"] for k in d["kpis"]}
@@ -324,7 +324,7 @@ def test_overview_kpis_donut_evolution(database_root):
 
 
 def test_overview_nivel_thresholds():
-    from webui.services.governance import _compliance_label
+    from webui.services.empresa.governance import _compliance_label
     assert _compliance_label(0.8889) == "Alto"    # PETR4 real: 88,89%
     assert _compliance_label(0.80) == "Alto"
     assert _compliance_label(0.7999) == "Médio"
@@ -333,7 +333,7 @@ def test_overview_nivel_thresholds():
 
 
 def test_overview_degradation_no_cgvn(database_root):
-    from webui.services.governance import GovernanceService
+    from webui.services.empresa.governance import GovernanceService
     d = GovernanceService().overview("TEST4")
     assert "_error" in d and "CGVN" in d["_error"]
     assert "Sincronização" in d["_error"]          # the sync hint
@@ -342,7 +342,7 @@ def test_overview_degradation_no_cgvn(database_root):
 # ── 4. GovernanceService.practices ──────────────────────────────────────────
 
 def test_practices_default_latest_and_filters(database_root):
-    from webui.services.governance import GovernanceService
+    from webui.services.empresa.governance import GovernanceService
     svc = GovernanceService()
     d = svc.practices("PETR4")
     assert d["status"] == "ok"
@@ -374,7 +374,7 @@ def test_practices_default_latest_and_filters(database_root):
 # ── 5. IpeService.events + degradation (its own tab since v1.26 fix 1) ─────
 
 def test_events_chips_and_filters(database_root):
-    from webui.services.ipe import IpeService
+    from webui.services.empresa.ipe import IpeService
     d = IpeService().events("PETR4", categoria="Assembleia",
                             tipo="AGO", page=1, per_page=2)
     assert d["status"] == "ok" and d["total"] == 3
@@ -396,7 +396,7 @@ def test_events_degradation_not_synced(tmp_path, monkeypatch):
     tmp_path.mkdir(exist_ok=True)
     (tmp_path / "cvm").mkdir(exist_ok=True)
     # no ipe.db at all → FileNotFoundError → _error naming the source
-    from webui.services.ipe import IpeService
+    from webui.services.empresa.ipe import IpeService
     d = IpeService().events("PETR4")
     assert "_error" in d and "ipe" in d["_error"]
 
@@ -510,7 +510,7 @@ def test_sh_overview_dedup_snapshot_charts(monkeypatch):
     the controle × free float doughnut + the top-N concentration bar
     (quantities ÷ total emitido — NOT the double-countable % Total, and
     the FRE's own "Outros" aggregate row excluded from the tops)."""
-    import webui.services.shareholders as shm
+    import webui.services.empresa.shareholders as shm
 
     # 2 periods (DESC) — evolution data EXISTS, the overview just doesn't
     # repeat it anymore.
@@ -591,7 +591,7 @@ def test_sh_overview_snapshot_degrades_without_capital(monkeypatch):
     bar (it needs the total shares); no declared % circulação → no
     doughnut — but the KPIs + the two-column block keep the tab alive
     (same policy as every other subtab: degrade, never crash)."""
-    import webui.services.shareholders as shm
+    import webui.services.empresa.shareholders as shm
 
     ff = {"status": "ok", "periods": [
         {"data_referencia": "2024-12-31", "pct_total_circulacao": None,
@@ -681,7 +681,7 @@ def vlmo_root(tmp_path, monkeypatch):
 def test_insider_color_vocabulary():
     """The user's cargo/tipo lists each carry their own stable color;
     unknown values still get a deterministic one (hash fallback)."""
-    from webui.services.insiders import (
+    from webui.services.empresa.insiders import (
         CARGO_COLORS, TIPO_COLORS, cargo_color, tipo_color)
     for c in ("Controlador ou Vinculado", "Diretor ou Vinculado",
               "Conselho de Administração ou Vinculado",
@@ -721,7 +721,7 @@ def test_vlmo_by_tipo_engine(vlmo_root):
 def test_insiders_by_tipo_payload(vlmo_root):
     """The Por Tipo subtab: KPIs, the pill table (each tipo its color),
     and the per-tipo colored count chart."""
-    from webui.services.insiders import InsiderService, tipo_color
+    from webui.services.empresa.insiders import InsiderService, tipo_color
     svc = InsiderService()
     out = svc.by_tipo("TEST4")
     assert out["status"] == "ok"
@@ -753,7 +753,7 @@ def test_insiders_by_tipo_payload(vlmo_root):
 
 def test_insiders_tx_rows_pills(vlmo_root):
     """The Movimentações table cargo/tipo cells are {text, pill} cells."""
-    from webui.services.insiders import InsiderService, cargo_color
+    from webui.services.empresa.insiders import InsiderService, cargo_color
     svc = InsiderService()
     out = svc.transactions("TEST4")
     assert out["status"] == "ok"
@@ -782,7 +782,7 @@ def test_vlmo_by_ativo_engine(vlmo_root):
 def test_insiders_by_ativo_payload(vlmo_root):
     """The Por Ativo subtab: KPIs, the pill table (each class its color),
     and the per-class colored count chart — the by_tipo twin."""
-    from webui.services.insiders import InsiderService, ativo_color
+    from webui.services.empresa.insiders import InsiderService, ativo_color
     svc = InsiderService()
     out = svc.by_ativo("TEST4")
     assert out["status"] == "ok"
@@ -810,7 +810,7 @@ def test_insiders_by_ativo_payload(vlmo_root):
 def test_insiders_tx_rows_ativo_pill(vlmo_root):
     """The Movimentações tables render the ATIVO column as a pill too
     (the cargo/tipo twin — third pill of the row)."""
-    from webui.services.insiders import InsiderService, ativo_color
+    from webui.services.empresa.insiders import InsiderService, ativo_color
     svc = InsiderService()
     out = svc.transactions("TEST4")
     assert out["status"] == "ok"
@@ -912,7 +912,7 @@ def test_monthly_chart_gross_bars_plus_net_line(tmp_path, monkeypatch):
     bar goes DOWN) and the line is the CUMULATIVE running net — the
     title/legend renamed to "acumulado"."""
     _recent_vlmo_root(tmp_path, monkeypatch, 2)
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     out = InsiderService().monthly("TEST4")
     assert out["status"] == "ok"
     charts = [s for s in out["sections"] if s.get("type") == "chart"]
@@ -993,7 +993,7 @@ class TestChangesBlock:
         """Entrou / Saiu / Aumentou / Reduziu by normalized CPF/CNPJ,
         Δ in p.p. of % Total — and "Saiu" reads 'saiu da lista', never
         'vendeu tudo'."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         filings = [
             {"data_referencia": "2026-12-31", "shareholders": [
                 _sh("Previ", "123.456.789-01", 10.0),
@@ -1032,7 +1032,7 @@ class TestChangesBlock:
     def test_one_filing_reads_no_block(self):
         """The first filing year has no previous to diff — the block
         simply doesn't render."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         assert ShareholdersService._changes_block(
             [{"data_referencia": "2026-12-31",
               "shareholders": [_sh("Previ", "123", 10.0)]}]) is None
@@ -1048,7 +1048,7 @@ class TestFreeFloatTable:
     def test_the_qtde_column_and_the_inplit_annotation(self):
         """The Qtde Circ. column rides the table and a ≥ 2× consecutive
         quantity jump reads the ⚠️ provável inplit/desdobramento."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         periods = [
             {"data_referencia": "2026-12-31",
              "pct_on_circulacao": 30.0, "pct_pn_circulacao": 40.0,
@@ -1074,7 +1074,7 @@ class TestFreeFloatTable:
         """The latest row's % Total Circ. cell carries the ▼ X p.p. vs
         ano anterior decoration (openai's compromise — a cell read, NOT
         a Painel card)."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         periods = [
             {"data_referencia": "2026-12-31",
              "pct_on_circulacao": None, "pct_pn_circulacao": None,
@@ -1113,7 +1113,7 @@ class TestDisclosureLag:
     def test_the_declarado_em_and_lag_columns(self):
         """The table carries the delivery pair — "Declarado em" +
         "+Nd" — and a missing vlmo_documents reads the honest "—"."""
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         movements = [
             {"Data_Movimentacao": "2026-06-03", "Tipo_Cargo": "Diretor",
              "Tipo_Movimentacao": "Compra à vista", "Tipo_Ativo": "AÇÕES",
@@ -1137,7 +1137,7 @@ class TestDisclosureLag:
         assert rows[1][8]["text"] == "—"
 
     def test_the_lag_histogram_buckets(self):
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         movements = [
             {"Data_Movimentacao": "2026-06-03", "Data_Entrega": "2026-06-03"},
             {"Data_Movimentacao": "2026-06-01", "Data_Entrega": "2026-06-02"},
@@ -1158,7 +1158,7 @@ class TestDisclosureLag:
     def test_no_documents_no_histogram(self):
         """A vlmo.db synced without the documents table → the histogram
         honestly skips (None), never a fake all-zero read."""
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         movements = [{"Data_Movimentacao": "2026-06-01",
                       "Data_Entrega": None}]
         assert InsiderService()._lag_histogram(movements) is None
@@ -1177,7 +1177,7 @@ class TestV2113ChangesBlockFixes:
         rows in one filing (ON + PN) SUMS into one key: the old
         first-row-wins compared only the smaller row and could miss a
         real change."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         filings = [
             {"data_referencia": "2026-12-31", "shareholders": [
                 _sh("Dupla ON", "111", 6.0),
@@ -1200,7 +1200,7 @@ class TestV2113ChangesBlockFixes:
         the visible digits + the normalized name — the same person
         across filings reads ONE key (a false Saiu+Entrou pair is the
         bug)."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         filings = [
             {"data_referencia": "2026-12-31", "shareholders": [
                 _sh("Previ", "***.456.789-**", 10.0),
@@ -1236,7 +1236,7 @@ class TestV2113ChangesBlockFixes:
     def test_entrou_rows_rank_by_their_own_pct(self):
         """claude 4 — a 12% NEWCOMER ranks ABOVE a +0,10 p.p. mover
         (the old magnitude parse read Entrou's "—" as 0)."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         filings = [
             {"data_referencia": "2026-12-31", "shareholders": [
                 _sh("Novato Grande", "111", 12.0),
@@ -1254,7 +1254,7 @@ class TestV2113ChangesBlockFixes:
     def test_the_dilution_sentence_rides_the_description(self):
         """deepseek 2 — 'Aumentou/Reduziu' never says whether it was a
         trade or a dilution; the description now does."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         filings = [
             {"data_referencia": "2026-12-31",
              "shareholders": [_sh("A", "1", 10.0)]},
@@ -1382,8 +1382,8 @@ def test_v2113_fre_freshness_stamp(monkeypatch):
     the latest FRE ('último FRE ... há N mês(es)'), so annual data
     stops presenting itself as current."""
     from datetime import date, timedelta
-    import webui.services.shareholders as shm
-    from webui.services.shareholders import ShareholdersService
+    import webui.services.empresa.shareholders as shm
+    from webui.services.empresa.shareholders import ShareholdersService
 
     ff = {"status": "ok", "periods": [{
         "data_referencia": (date.today() - timedelta(days=95)).isoformat(),
@@ -1409,8 +1409,8 @@ def test_v2113_percent_of_free_float_bridge(monkeypatch):
     """deepseek Part-2 #4 — the holders table carries the BRIDGE
     column: the declared % of the total ÷ the same filing's % in
     circulation (the two '100%' bases reconcile in the tooltip)."""
-    import webui.services.shareholders as shm
-    from webui.services.shareholders import ShareholdersService
+    import webui.services.empresa.shareholders as shm
+    from webui.services.empresa.shareholders import ShareholdersService
     sh = {"status": "ok",
           "data_referencia": "2026-12-31",
           "shareholders": [_sh("Previ", "111", 25.0)]}
@@ -1447,7 +1447,7 @@ class TestV21131ShareholderReconciliation:
     must read as ONE person, not a false Saiu+Entrou pair."""
 
     def test_a_masked_new_filing_links_to_the_full_old_one(self):
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         cls = ShareholdersService
         filings = [
             {"data_referencia": "2026-09-30",
@@ -1473,7 +1473,7 @@ class TestV21131ShareholderReconciliation:
     def test_a_masked_doc_links_by_visible_digits_and_name(self):
         """The masked form (***.456.789-**) links to the full
         123.456.789-00 when the visible digits + the name agree."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         cls = ShareholdersService
         filings = [
             {"data_referencia": "2026-09-30",
@@ -1500,7 +1500,7 @@ class TestV21131ShareholderReconciliation:
         """openai P2 — the % do Free Float bridge column: a controlling
         block is outside the float by definition; the cell reads the
         honest '—', never a nonsensical 150%."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         rows = ShareholdersService._sh_rows(
             [{"acionista": "Controle", "cpf_cnpj": "",
               "tipo_pessoa": "PJ", "pct_on": None, "pct_pn": None,
@@ -1540,7 +1540,7 @@ class TestV2114MaskedReconciliationBeyondThePair:
         still diffs ONLY N vs N-1, but the transitive union makes all
         three keys ONE: no fake Saiu+Entrou pair, one honest mover row,
         and the N-2 filing never leaks a row of its own."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         cls = ShareholdersService
         filings = [
             {"data_referencia": "2026-12-31", "shareholders": [
@@ -1573,7 +1573,7 @@ class TestV2114MaskedReconciliationBeyondThePair:
         holder MASKED under different evolved names — no direct
         masked↔masked edge exists; only the full doc in filing N-2
         (outside the pair) proves they are one person."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         cls = ShareholdersService
         filings = [
             {"data_referencia": "2026-12-31", "shareholders": [
@@ -1606,7 +1606,7 @@ class TestV2114MaskedReconciliationBeyondThePair:
         """Same visible digits, EVOLVED name, stake stable within 0.5
         p.p. → ONE holder: a rename with a stable stake is the same
         position, not an exit+entry."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         cls = ShareholdersService
         filings = [
             {"data_referencia": "2026-12-31", "shareholders": [
@@ -1629,7 +1629,7 @@ class TestV2114MaskedReconciliationBeyondThePair:
         (> 0.5 p.p.): the window alone is not identity — two DIFFERENT
         holders read as the honest Entrou + Saiu pair (a false merge
         would be a lie, a false pair is merely annoying)."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         cls = ShareholdersService
         filings = [
             {"data_referencia": "2026-12-31", "shareholders": [
@@ -1650,7 +1650,7 @@ class TestV2114MaskedReconciliationBeyondThePair:
         """A None % on either side is UNVERIFIABLE — it is not
         'consistent' with anything, so an evolved name + a missing
         declaration must NOT link (the tolerance needs both pcts)."""
-        from webui.services.shareholders import ShareholdersService
+        from webui.services.empresa.shareholders import ShareholdersService
         cls = ShareholdersService
         filings = [
             {"data_referencia": "2026-12-31", "shareholders": [
@@ -1680,7 +1680,7 @@ class TestV2222InsiderClusterTwins:
     only."""
 
     def _svc(self):
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         return InsiderService()
 
     def test_compra_and_venda_twins(self):
@@ -1726,7 +1726,7 @@ class TestV2222InsiderClusterTwins:
         newest first"): the most recent cluster week leads each
         table."""
         from datetime import date, timedelta
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         svc = InsiderService()
         _today = date.today()
         # three cluster weeks anchored on their OWN Mondays (1 · 3 ·
@@ -1766,7 +1766,7 @@ class TestV2222InsiderClusterTwins:
         compra one carries pair_with_next (the side-by-side ride); with
         compras only, the section renders alone (no dangling pair)."""
         from datetime import date, timedelta
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         d0 = date.today() - timedelta(days=5)
 
         def _mv(side, n):
@@ -1785,17 +1785,17 @@ class TestV2222InsiderClusterTwins:
         # twins now (the genuinely date-bounded read — the 400-row cap
         # residue); the preview/movements read stays _vlmo_query
         monkeypatch.setattr(
-            "webui.services.insiders._vlmo_query",
+            "webui.services.empresa.insiders._vlmo_query",
             lambda company, limit=50, **kw: {
                 "status": "ok",
                 "movements": _mv("Compra", 3) + _mv("Venda", 4)})
         monkeypatch.setattr(
-            "webui.services.insiders.purchases_window",
+            "webui.services.empresa.insiders.purchases_window",
             lambda company, since_iso, **kw: {
                 "status": "ok",
                 "movements": _mv("Compra", 3)})
         monkeypatch.setattr(
-            "webui.services.insiders.sales_window",
+            "webui.services.empresa.insiders.sales_window",
             lambda company, since_iso, **kw: {
                 "status": "ok",
                 "movements": _mv("Venda", 4)})
@@ -1808,7 +1808,7 @@ class TestV2222InsiderClusterTwins:
         assert secs[0].get("pair_with_next") is True
         # compras only → one section, no pair flag
         monkeypatch.setattr(
-            "webui.services.insiders.sales_window",
+            "webui.services.empresa.insiders.sales_window",
             lambda company, since_iso, **kw: {
                 "status": "ok", "movements": []})
         out2 = InsiderService().overview("PETR4")
@@ -1832,12 +1832,12 @@ class TestV2222PortfolioInsidersTab:
                 return {"status": "ok", "positions": [
                     {"ticker": t, "qty": 10.0} for t in held]}
         monkeypatch.setattr(
-            "webui.services.portfolio.portfolio_service",
+            "webui.services.carteira.portfolio.portfolio_service",
             lambda: _FakeSvc())
 
     def test_rows_are_newest_first_with_both_sides(self, monkeypatch):
         from datetime import date, timedelta
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         self._patch_scope(monkeypatch, ["PETR4", "VALE3"])
         d = date.today() - timedelta(days=10)
         older = date.today() - timedelta(days=40)
@@ -1874,9 +1874,9 @@ class TestV2222PortfolioInsidersTab:
             return {"status": "ok", "movements": []}
 
         monkeypatch.setattr(
-            "webui.services.insiders.purchases_window", fake_purchases)
+            "webui.services.empresa.insiders.purchases_window", fake_purchases)
         monkeypatch.setattr(
-            "webui.services.insiders.sales_window", fake_sales)
+            "webui.services.empresa.insiders.sales_window", fake_sales)
         out = InsiderService().portfolio_clusters("account:1")
         assert out["status"] == "ok"
         rows = out["rows"]
@@ -1903,13 +1903,13 @@ class TestV2222PortfolioInsidersTab:
         """[v2.2.2.3] openai F4 — the not_synced answer owns the SYNC
         HINT, never the false "Nenhum cluster" (the v2.2.2.2 shape
         this test pinned was exactly the costume the review killed)."""
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         self._patch_scope(monkeypatch, ["PETR4"])
         monkeypatch.setattr(
-            "webui.services.insiders.purchases_window",
+            "webui.services.empresa.insiders.purchases_window",
             lambda company, since_iso: {"status": "not_synced"})
         monkeypatch.setattr(
-            "webui.services.insiders.sales_window",
+            "webui.services.empresa.insiders.sales_window",
             lambda company, since_iso: {"status": "not_synced"})
         out = InsiderService().portfolio_clusters("account:1")
         assert out["rows"] == []
@@ -1918,16 +1918,16 @@ class TestV2222PortfolioInsidersTab:
         assert "nenhum cluster" not in out["empty"].lower()
 
     def test_failed_reads_disclose_the_ticker(self, monkeypatch):
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         self._patch_scope(monkeypatch, ["PETR4"])
 
         def boom(company, since_iso):
             raise RuntimeError("vlmo exploded")
 
         monkeypatch.setattr(
-            "webui.services.insiders.purchases_window", boom)
+            "webui.services.empresa.insiders.purchases_window", boom)
         monkeypatch.setattr(
-            "webui.services.insiders.sales_window", boom)
+            "webui.services.empresa.insiders.sales_window", boom)
         out = InsiderService().portfolio_clusters("account:1")
         assert out["failed"] == ["PETR4"]
         assert out["rows"] == []
@@ -1962,18 +1962,18 @@ class TestTheV2224CompanyClusterHonesty:
         # answers ok (movements present — the page renders) but the
         # twins error — the sections hide, never understated
         monkeypatch.setattr(
-            "webui.services.insiders._vlmo_query",
+            "webui.services.empresa.insiders._vlmo_query",
             lambda company, limit=50, **kw: {
                 "status": "ok", "movements": movs})
         monkeypatch.setattr(
-            "webui.services.insiders.purchases_window",
+            "webui.services.empresa.insiders.purchases_window",
             lambda company, since_iso, **kw: {
                 "status": "error", "error": "boom"})
         monkeypatch.setattr(
-            "webui.services.insiders.sales_window",
+            "webui.services.empresa.insiders.sales_window",
             lambda company, since_iso, **kw: {
                 "status": "error", "error": "boom"})
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         out = InsiderService().overview("PETR4")
         titles = " | ".join(str(s.get("title", "")) for s in
                             out.get("sections", []))
@@ -1999,18 +1999,18 @@ class TestTheV2224CompanyClusterHonesty:
         # DATE-BOUNDED read, never the 400-row cap); the preview
         # reads its own feed as before
         monkeypatch.setattr(
-            "webui.services.insiders._vlmo_query",
+            "webui.services.empresa.insiders._vlmo_query",
             lambda company, limit=50, **kw: {
                 "status": "ok", "movements": movs})
         monkeypatch.setattr(
-            "webui.services.insiders.purchases_window",
+            "webui.services.empresa.insiders.purchases_window",
             lambda company, since_iso, **kw: {
                 "status": "ok", "movements": movs})
         monkeypatch.setattr(
-            "webui.services.insiders.sales_window",
+            "webui.services.empresa.insiders.sales_window",
             lambda company, since_iso, **kw: {
                 "status": "ok", "movements": []})
-        from webui.services.insiders import InsiderService
+        from webui.services.empresa.insiders import InsiderService
         out = InsiderService().overview("PETR4")
         titles = " | ".join(str(s.get("title", "")) for s in
                             out.get("sections", []))
@@ -2025,7 +2025,7 @@ def test_the_volume_cells_wear_the_side_color(tmp_path, monkeypatch):
     comprado, vol vendido and net volume" (the Mensal table) — the
     {text, cls} cells carry val-pos/val-neg, the generic renderer's own
     class contract."""
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     svc = InsiderService()
     movs = [
         {"Data_Movimentacao": "2026-12-01", "Tipo_Cargo": "Diretor",
@@ -2047,7 +2047,7 @@ def test_the_volume_cells_wear_the_side_color(tmp_path, monkeypatch):
 
     # the Mensal table's three volume columns: comprado green ·
     # vendido red · net by its sign (the _signed_vol_cell contract)
-    from webui.services.insiders import _signed_vol_cell
+    from webui.services.empresa.insiders import _signed_vol_cell
     assert _signed_vol_cell(10.0) == {"text": "R$ 10,00",
                                        "cls": "val-pos"}
     assert _signed_vol_cell(-4.5) == {"text": "R$ -4,50",
@@ -2062,7 +2062,7 @@ def test_the_monthly_table_volume_columns_carry_the_cls_cells(
     Comprado / Vol Vendido / Net Volume (the renderer wraps them in
     their own spans — the fonts the user asked to color)."""
     _recent_vlmo_root(tmp_path, monkeypatch, 2)
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     out = InsiderService().monthly("TEST4")
     tbl = [s for s in out["sections"] if s.get("type") == "table"][0]
     assert tbl["columns"] == ["Mês", "Transações", "Qtd Comprada",
@@ -2088,7 +2088,7 @@ def test_the_zero_volume_cells_wear_no_color():
     INVERTS the side colors — comprado negativo → RED, vendido
     negativo → GREEN — while the positive rules and the plain zero
     stay untouched."""
-    from webui.services.insiders import _side_vol_cell
+    from webui.services.empresa.insiders import _side_vol_cell
     assert _side_vol_cell(0.0, "compra") == "R$ 0,00"
     assert _side_vol_cell(0.0, "venda") == "R$ 0,00"
     assert _side_vol_cell(10.0, "compra") == {
@@ -2102,7 +2102,7 @@ def test_the_zero_volume_cells_wear_no_color():
         "text": "R$ -10,00", "cls": "val-pos"}
     assert _side_vol_cell(None, "compra") == "—"
     # the Movimentações rows: a ZERO-volume compra reads plain
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     svc = InsiderService()
     movs = [
         {"Data_Movimentacao": "2026-12-01", "Tipo_Cargo": "Diretor",
@@ -2131,9 +2131,9 @@ def test_the_portfolio_clusters_ship_week_c_and_vol(
             return {"status": "ok",
                     "positions": [{"ticker": "PETR4", "qty": 100}]}
     monkeypatch.setattr(
-        "webui.services.portfolio.portfolio_service",
+        "webui.services.carteira.portfolio.portfolio_service",
         lambda: _FakeSvc())
-    import webui.services.insiders as insmod
+    import webui.services.empresa.insiders as insmod
     monkeypatch.setattr(
         insmod, "purchases_window",
         lambda company, since_iso, **kw: {
@@ -2145,7 +2145,7 @@ def test_the_portfolio_clusters_ship_week_c_and_vol(
         insmod, "sales_window",
         lambda company, since_iso, **kw: {
             "status": "ok", "company": company, "movements": []})
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     out = InsiderService().portfolio_clusters("all")
     row = out["rows"][0]
     assert row["week_c"] == "07/12/26"
@@ -2159,7 +2159,7 @@ def test_the_by_role_volume_columns_carry_the_cls_cells(
     """The Por Cargo table matches (the "adapt the other tabs and
     tables as well" ask) and its chart's sold bars ride NEGATIVE."""
     _recent_vlmo_root(tmp_path, monkeypatch, 2)
-    from webui.services.insiders import InsiderService
+    from webui.services.empresa.insiders import InsiderService
     out = InsiderService().by_role("TEST4")
     tbl = [s for s in out["sections"] if s.get("type") == "table"][0]
     assert tbl["columns"][-3:] == ["Vol Comprado", "Vol Vendido",

@@ -68,33 +68,33 @@ INVENTORY: dict[str, set[str]] = {
     # and the seam imports them from their new home.
     "skills._base.formats": {"webui.ports"},
     # data_sources — ported wholesale at the cut
-    # [WebUI 2.0.3] + webui.services.historical — the 4 subtab payloads
+    # [WebUI 2.0.3] + webui.services.empresa.historical — the 4 subtab payloads
     # ride webui_payloads now (the every-visit rebuild fix; the same
     # _cached_payload pattern the valuation/financials tabs use).
-    "data_sources": {"webui.services.comparison",
-                     "webui.services.correlacao",
-                     "webui.services.financials",
-                     "webui.services.historical",
-                     "webui.services.screener",
-                     "webui.services.valuation"},
+    "data_sources": {"webui.services.tools.comparison",
+                     "webui.services.tools.correlacao",
+                     "webui.services.empresa.financials",
+                     "webui.services.empresa.historical",
+                     "webui.services.tools.screener",
+                     "webui.services.empresa.valuation"},
     # [v2.2.0.9] the root-isolation sweep (G15/G18): proventos' events
     # cache/self-heal keys and home's Painel payload memo signature
     # carry the resolved data root — the ONE chain lives here.
     # [v2.2.0.10] the sweep's continuation — every root-keyed cache
     # joins the chain: company's header memo/inflight, ir_helper's
     # asset-class memo and portfolio_perf's px/CDI/DARF caches.
-    "data_sources._base.catalog": {"webui.services.portfolio",
-                                    "webui.services.portfolio_provents",
+    "data_sources._base.catalog": {"webui.services.carteira.portfolio",
+                                    "webui.services.carteira.portfolio_provents",
                                     "webui.services.preflight",
-                                    "webui.services.proventos",
+                                    "webui.services.empresa.proventos",
                                     "webui.services.settings",
-                                    "webui.services.home",
+                                    "webui.services.painel.home",
                                     # [v2.2.1.0] the Extra tab's own
                                     # root-scoped capabilities memo.
-                                    "webui.services.extra",
-                                    "webui.services.company",
-                                    "webui.services.ir_helper",
-                                    "webui.services.portfolio_perf",
+                                    "webui.services.extra.extra",
+                                    "webui.services.empresa.company",
+                                    "webui.services.carteira.ir_helper",
+                                    "webui.services.carteira.portfolio_perf",
                                     # [v2.2.1.2] pages.py's own
                                     # _CAPS_MEMO data-root signature
                                     # (openai — a WEBUI_DATA_ROOT switch
@@ -106,13 +106,13 @@ INVENTORY: dict[str, set[str]] = {
                                     # signature (the batched Extra-
                                     # subtab probe rides the same
                                     # re-probe-immediately contract).
-                                    "webui.services.company_tabs",
+                                    "webui.services.empresa.company_tabs",
                                     # [1.0.0.19] THE ISSUER POLICIES —
                                     # issuer_policy's own memo root
                                     # signature (the Bank/FII/BDR
                                     # classification rides the same
                                     # re-probe-immediately contract).
-                                    "webui.services.issuer_policy",
+                                    "webui.services.empresa.issuer_policy",
                                     # [1.0.0.5] the casca's own builder set
                                     # (the /api/v1 + MCP shell's
                                     # health_payload answers the resolved
@@ -121,17 +121,17 @@ INVENTORY: dict[str, set[str]] = {
                                     # [v2.2.0.9] the 🏷️ Ticker page's section
                                     # memo rides the same root key (the
                                     # root-isolation sweep's own contract).
-                                    "webui.services.tickers"},
+                                    "webui.services.mercado.tickers"},
     # [v2.2.1.16] NEW — the 📡 Radar de resultados card's ticker→CNPJ
     # resolution (resolve_cnpj: the engine-cache layer's own FCA/bridge
     # resolution, in-process cached). SPINOFF.md's table row needs the
     # docs owner's twin update; the inventory here is the gate.
-    "data_sources._cache": {"webui.services.home"},
-    # [1.0.0.19] webui.services.investidores joins (the Mercado page's
+    "data_sources._cache": {"webui.services.painel.home"},
+    # [1.0.0.19] webui.services.mercado.investidores joins (the Mercado page's
     # Investidores family — the SharesInvesVolum surface reads the BDI
     # reader investor_volume, the same engine the options service rides).
-    "data_sources.b3.api.query_engine": {"webui.services.options",
-                                         "webui.services.investidores"},
+    "data_sources.b3.api.query_engine": {"webui.services.opcoes.options",
+                                         "webui.services.mercado.investidores"},
     # [v2.2.0.9] the 🏷️ Ticker page's 🔍 Busca pane — the instruments
     # catalog's own connect() (mode=ro, FileNotFoundError when the DB
     # is missing — the same contract the options engine rides).
@@ -139,47 +139,47 @@ INVENTORY: dict[str, set[str]] = {
     # instruments per company — the five buckets the tab's subtabs
     # read: stock futures / receipts / rights / warrants / block
     # trading).
-    "data_sources.b3.api.catalog": {"webui.services.tickers",
-                                    "webui.services.extra",
+    "data_sources.b3.api.catalog": {"webui.services.mercado.tickers",
+                                    "webui.services.extra.extra",
                                     # [1.0.0.19] THE ISSUER POLICIES —
                                     # issuer_policy's instruments read
                                     # (the SctyCtgyNm classification
                                     # consults the catalog's own
                                     # read-only connect).
-                                    "webui.services.issuer_policy",
+                                    "webui.services.empresa.issuer_policy",
                                     # [1.0.0.19] the empty-tab hides' own
                                     # batched existence probes (the same
                                     # read-only connects the panes' own
                                     # reads ride: instruments · derivatives
                                     # · after_hours · lending).
-                                    "webui.services.company_tabs"},
+                                    "webui.services.empresa.company_tabs"},
     # [v2.1.9] home's b3.api.catalog import left with the demonstrações
     # cards it fed (the proventos pair now reads through
     # ProventosService's own ddm/b3 dividends catalogs — the offline +
     # shared rework of the restored pair).
-    "data_sources.b3.cotahist.derivatives_query": {"webui.services.options"},
-    "data_sources.b3.cotahist.query_engine": {"webui.services.extra",
-                                                  "webui.services.home",
-                                              "webui.services.correlacao",
-                                              "webui.services.indexes",
-                                              "webui.services.options",
-                                              "webui.services.portfolio",
+    "data_sources.b3.cotahist.derivatives_query": {"webui.services.opcoes.options"},
+    "data_sources.b3.cotahist.query_engine": {"webui.services.extra.extra",
+                                                  "webui.services.painel.home",
+                                              "webui.services.tools.correlacao",
+                                              "webui.services.mercado.indexes",
+                                              "webui.services.opcoes.options",
+                                              "webui.services.carteira.portfolio",
                                               # [1.0.0.19] THE ISSUER
                                               # POLICIES — issuer_policy's
                                               # cotahist BDI lane
                                               # (FII=12 · BDR=34/35/36).
-                                              "webui.services.issuer_policy",
+                                              "webui.services.empresa.issuer_policy",
                                               # [v2.2.0.9] the 🏷️ Ticker
                                               # page's category rankings
                                               # + listings (market_snapshot,
                                               # EOD — no live overlay).
-                                              "webui.services.tickers",
+                                              "webui.services.mercado.tickers",
                                               # [v2.2.1.12] the 💼 Carteira
                                               # (resumo) widget's shared walk
                                               # (portfolio_perf.resumo_report)
                                               # reads daily_closes for the
                                               # mês/ano baselines.
-                                              "webui.services.portfolio_perf",
+                                              "webui.services.carteira.portfolio_perf",
                                               # [1.0.0.5] the casca's quote
                                               # builder — quotes_for, the
                                               # synced close the /api/v1 +
@@ -189,17 +189,17 @@ INVENTORY: dict[str, set[str]] = {
     # capabilities probe (the honest-visibility rule: the Opções link
     # only renders when the cotahist derivatives chain answers for
     # the underlying root).
-    # [v2.2.1.10] webui.services.extra joined the consumers — the
+    # [v2.2.1.10] webui.services.extra.extra joined the consumers — the
     # company Extra 🧮 Termo charts' Cotação series (cotahist.db's
     # à-vista closes per class, market_type 10).
     # [1.0.0.19] THE EMPTY-TAB HIDES — the Opções chain probe moved to
-    # webui/services/company_tabs.py (the ONE batched home; pages.py
+    # webui/services/empresa/company_tabs.py (the ONE batched home; pages.py
     # keeps its own memo but reads through the module now).
-    "data_sources.b3.cotahist.catalog": {"webui.services.correlacao",
-                                         "webui.services.portfolio_views",
-                                         "webui.services.extra",
-                                         "webui.services.company_tabs"},
-    # [v2.2.1.0] webui.services.extra (the Extra tab's RIGHTS subtab
+    "data_sources.b3.cotahist.catalog": {"webui.services.tools.correlacao",
+                                         "webui.services.carteira.portfolio_views",
+                                         "webui.services.extra.extra",
+                                         "webui.services.empresa.company_tabs"},
+    # [v2.2.1.0] webui.services.extra.extra (the Extra tab's RIGHTS subtab
     # reads the subscriptions history) + webui.routes.pages (the
     # Proventos link's own visibility probe) joined the dividends
     # catalog's consumers.
@@ -207,30 +207,30 @@ INVENTORY: dict[str, set[str]] = {
     # source probe (the subscriptions history lights the subtab even
     # with zero catalog rights).
     "data_sources.b3.dividends.catalog": {
-                                          "webui.services.dividendos",
-                                          "webui.services.extra",
-                                          "webui.services.home",
-                                          "webui.services.proventos",
-                                          "webui.services.screener",
+                                          "webui.services.mercado.dividendos",
+                                          "webui.services.extra.extra",
+                                          "webui.services.painel.home",
+                                          "webui.services.empresa.proventos",
+                                          "webui.services.tools.screener",
                                           "webui.routes.pages",
-                                          "webui.services.company_tabs"},
-    # [v2.1.14] + webui.services.dividendos (the BDRs subtab's BDRX seed
+                                          "webui.services.empresa.company_tabs"},
+    # [v2.1.14] + webui.services.mercado.dividendos (the BDRs subtab's BDRX seed
     # disclosure — roadmap) + webui.routes.sync (the sync status page's
     # live seed line under the b3_dividends row). Both read the OFFLINE
     # seed list only (sync_engine._bdrx_tickers — no network, guarded);
     # the SPINOFF.md table row needs the doc owner's twin update.
     "data_sources.b3.dividends.sync_engine": {"webui.routes.sync",
-                                               "webui.services.dividendos",
-                                               "webui.services.proventos"},
-    "data_sources.b3.index.catalog": {"webui.services.indexes"},
-    "data_sources.b3.index.query_engine": {"webui.services.home",
-                                            "webui.services.indexes",
-                                            "webui.services.portfolio_views"},
-    "data_sources.bcb.focus.query_engine": {"webui.services.focus",
-                                            "webui.services.macro"},
-    "data_sources.bcb.sgs.query_engine": {"webui.services.correlacao",
-                                          "webui.services.macro",
-                                          "webui.services.portfolio_perf"},
+                                               "webui.services.mercado.dividendos",
+                                               "webui.services.empresa.proventos"},
+    "data_sources.b3.index.catalog": {"webui.services.mercado.indexes"},
+    "data_sources.b3.index.query_engine": {"webui.services.painel.home",
+                                            "webui.services.mercado.indexes",
+                                            "webui.services.carteira.portfolio_views"},
+    "data_sources.bcb.focus.query_engine": {"webui.services.mercado.focus",
+                                            "webui.services.macro.macro"},
+    "data_sources.bcb.sgs.query_engine": {"webui.services.tools.correlacao",
+                                          "webui.services.macro.macro",
+                                          "webui.services.carteira.portfolio_perf"},
     # [v2.2.0.5] the 🩺 sys:sgs check — transport_status() + the
     # migration calendar constants (read-only; no network at render).
     "data_sources.bcb.sgs.catalog": {"webui.services.preflight"},
@@ -240,25 +240,25 @@ INVENTORY: dict[str, set[str]] = {
     # reads the ITR/DFP DBs read-only; auto_sync OFF).
     # [v2.1.9] home's consumer left with the demonstrações cards (the
     # restored proventos pair reads through ProventosService only).
-    "data_sources.cvm._bridge": {"webui.services.proventos"},
+    "data_sources.cvm._bridge": {"webui.services.empresa.proventos"},
     # [v2.2.1.6] financials joined — the Trajetória Anual price fill
     # reads bridge.db's ticker_map through cvm_db_path (the sibling
     # ticker resolution — same cd_cvm/CNPJ, the rename's old symbol).
-    "data_sources.cvm._db": {"webui.services.company",
-                             "webui.services.comparison",
-                             "webui.services.financials",
-                             "webui.services.proventos",
-                             "webui.services.screener"},
-    "data_sources.cvm.cgvn": {"webui.services.governance"},
-    "data_sources.cvm.fre.query_engine": {"webui.services.shareholders"},
-    "data_sources.cvm.ipe": {"webui.services.ipe"},
+    "data_sources.cvm._db": {"webui.services.empresa.company",
+                             "webui.services.tools.comparison",
+                             "webui.services.empresa.financials",
+                             "webui.services.empresa.proventos",
+                             "webui.services.tools.screener"},
+    "data_sources.cvm.cgvn": {"webui.services.empresa.governance"},
+    "data_sources.cvm.fre.query_engine": {"webui.services.empresa.shareholders"},
+    "data_sources.cvm.ipe": {"webui.services.empresa.ipe"},
     # [v2.1.13] home.py joined — the Painel's insider cluster-buy card
     # reads the VLMO movements directly (the same query the Insiders
     # tab reads; SPINOFF.md's table updated in step).
-    "data_sources.cvm.vlmo.query_engine": {"webui.services.home",
-                                           "webui.services.insiders"},
+    "data_sources.cvm.vlmo.query_engine": {"webui.services.painel.home",
+                                           "webui.services.empresa.insiders"},
     "data_sources.ddm.acoes.catalog": {"webui.app"},
-    "data_sources.ddm.acoes.query_engine": {"webui.services.acoes"},
+    "data_sources.ddm.acoes.query_engine": {"webui.services.mercado.acoes"},
     # [v2.2.1.0] webui.routes.pages joined (the Proventos visibility
     # probe's DDM-agenda fallback read — a B3-empty ticker with DDM
     # events keeps its tab). [v2.2.1.16] proventos LEFT with the
@@ -267,39 +267,39 @@ INVENTORY: dict[str, set[str]] = {
     # builder proventos.py delegates to; this service no longer opens
     # the DDM catalog itself).
     "data_sources.ddm.dividends.catalog": {
-                                          "webui.services.home",
+                                          "webui.services.painel.home",
                                           "webui.routes.pages"},
-    "data_sources.ddm.dividends.query_engine": {"webui.services.dividendos"},
-    "data_sources.ddm.fluxo.query_engine": {"webui.services.fluxo"},
-    "data_sources.ddm.focus.query_engine": {"webui.services.focus"},
-    "data_sources.ddm.inflation.query_engine": {"webui.services.home",
-                                                "webui.services.inflation",
-                                                "webui.services.poupanca"},
-    "data_sources.ddm.juros.query_engine": {"webui.services.home",
-                                            "webui.services.juros",
-                                            "webui.services.portfolio_perf",
-                                            "webui.services.poupanca"},
-    "data_sources.ddm.poupanca.query_engine": {"webui.services.home",
-                                                "webui.services.poupanca"},
+    "data_sources.ddm.dividends.query_engine": {"webui.services.mercado.dividendos"},
+    "data_sources.ddm.fluxo.query_engine": {"webui.services.mercado.fluxo"},
+    "data_sources.ddm.focus.query_engine": {"webui.services.mercado.focus"},
+    "data_sources.ddm.inflation.query_engine": {"webui.services.painel.home",
+                                                "webui.services.mercado.inflation",
+                                                "webui.services.mercado.poupanca"},
+    "data_sources.ddm.juros.query_engine": {"webui.services.painel.home",
+                                            "webui.services.mercado.juros",
+                                            "webui.services.carteira.portfolio_perf",
+                                            "webui.services.mercado.poupanca"},
+    "data_sources.ddm.poupanca.query_engine": {"webui.services.painel.home",
+                                                "webui.services.mercado.poupanca"},
     # [v2.0.18] the LIVE index/crypto chain (Yahoo → Stooq → brapi) —
     # the 📈 KPIs macro indices row reads it on every home payload.
     # [v2.1.15] the FX pair keys join home (the USD/BRL + EUR/BRL
     # live-first KPI cards) and the B3 overlay + intraday series join
     # the carteira (the live Valor Hoje + the 📅 Diário walk).
-    "data_sources.quotes.live": {"webui.services.home",
-                                 "webui.services.macro",
-                                 "webui.services.portfolio",
-                                 "webui.services.portfolio_perf"},
+    "data_sources.quotes.live": {"webui.services.painel.home",
+                                 "webui.services.macro.macro",
+                                 "webui.services.carteira.portfolio",
+                                 "webui.services.carteira.portfolio_perf"},
     # skills — ported wholesale at the cut
-    "skills._base": {"webui.services.backtest", "webui.services.company",
-                     "webui.services.comparison",
-                     "webui.services.financials",
-                     "webui.services.historical",
+    "skills._base": {"webui.services.tools.backtest", "webui.services.empresa.company",
+                     "webui.services.tools.comparison",
+                     "webui.services.empresa.financials",
+                     "webui.services.empresa.historical",
                      # [v2.0.19] portfolio joins (the ⭐ fundamentals map
                      # wraps vs._ratios in engine_cache_scope).
-                     "webui.services.portfolio",
-                     "webui.services.screener",
-                     "webui.services.valuation"},
+                     "webui.services.carteira.portfolio",
+                     "webui.services.tools.screener",
+                     "webui.services.empresa.valuation"},
     # [v2.0.10] freshness.py joins (the UTC→local sync stamp reads
     # _parse_sync_ts from the house parser).
     # [v2.1.15.7] routes/sync.py joins (the Último Sync column formats
@@ -308,129 +308,129 @@ INVENTORY: dict[str, set[str]] = {
                                 "webui.services.preflight",
                                 "webui.services.sync",
                                 "webui.routes.sync"},
-    "skills._colors.divyield": {"webui.services.comparison",
-                               "webui.services.historical",
+    "skills._colors.divyield": {"webui.services.tools.comparison",
+                               "webui.services.empresa.historical",
                                # [v2.0.19] the YOC 12m / DY 12m chips
                                # (portfolio.py's helper + the provents
                                # table's DY column).
-                               "webui.services.portfolio",
-                               "webui.services.portfolio_provents"},
-    "skills._colors.dpa": {"webui.services.comparison",
-                           "webui.services.dividendos",
+                               "webui.services.carteira.portfolio",
+                               "webui.services.carteira.portfolio_provents"},
+    "skills._colors.dpa": {"webui.services.tools.comparison",
+                           "webui.services.mercado.dividendos",
                            # [v2.0.20] the ⭐ fundamentals DPA column's
                            # ladder chip (portfolio._fund_chip).
-                           "webui.services.portfolio",
+                           "webui.services.carteira.portfolio",
                            # [v2.1.11] the proventos widgets' DPA chips
                            # (home._prov_dpa) + the 📅 Próximos
                            # pagamentos DPA column (portfolio_provents).
-                           "webui.services.home",
-                           "webui.services.portfolio_provents",
-                           "webui.services.proventos",
-                           "webui.services.valuation"},
-    "skills._colors.eventos": {"webui.services.proventos"},
+                           "webui.services.painel.home",
+                           "webui.services.carteira.portfolio_provents",
+                           "webui.services.empresa.proventos",
+                           "webui.services.empresa.valuation"},
+    "skills._colors.eventos": {"webui.services.empresa.proventos"},
     # [WebUI 2.0.2] The margins ladder (the user's upload/Margem-bruta-
     # liquida-ebit-ebitda.png sheet): the comparison grid's Marg. rows +
     # the screener's my/med cells ride it via _RANGE_ROWS (comparison's
     # import), and the financials Margens (TTM) chips ride it directly.
-    # [WebUI 2.0.4] + webui.services.historical — the Tendência tables'
+    # [WebUI 2.0.4] + webui.services.empresa.historical — the Tendência tables'
     # Atual cells (margens + crescimento rows).
-    "skills._colors.margins": {"webui.services.comparison",
-                                "webui.services.financials",
-                                "webui.services.historical",
+    "skills._colors.margins": {"webui.services.tools.comparison",
+                                "webui.services.empresa.financials",
+                                "webui.services.empresa.historical",
                                 # [v2.0.20] the ⭐ Marg. Líq./EBITDA chips.
-                                "webui.services.portfolio"},
+                                "webui.services.carteira.portfolio"},
     # [WebUI 2.0.3] The multiples family ladders (the five uploaded
     # sheets: pl-psr · p_vp family · vpa+EBIT/EBITDA family ·
     # dl_ebit-dl_ebitda · lpa): the comparison grid's P/L · PSR · P/VPA ·
     # P/EBIT · EV/EBITDA · Dívida Líq./EBITDA rows ride them via
     # _RANGE_ROWS (comparison's import), and the valuation all-metrics
     # rows ride the key router directly.
-    # [WebUI 2.0.4] + webui.services.historical — the Tendência tables'
+    # [WebUI 2.0.4] + webui.services.empresa.historical — the Tendência tables'
     # Atual cells (P/L · P/VPA · EV/EBITDA · Dív. Líq./EBITDA ·
     # crescimento rows).
-    "skills._colors.multiples": {"webui.services.comparison",
-                                  "webui.services.historical",
+    "skills._colors.multiples": {"webui.services.tools.comparison",
+                                  "webui.services.empresa.historical",
                                   # [v2.0.20] the ⭐ P/L · P/VP · VPA ·
                                   # DL/EBITDA · LPA chips.
-                                  "webui.services.portfolio",
-                                  "webui.services.valuation"},
+                                  "webui.services.carteira.portfolio",
+                                  "webui.services.empresa.valuation"},
     # [WebUI 2.0.4] The liquidity ladder (upload/liquidez corrente-
     # liquide imediata.png — the 4-band sheet covering Corrente +
     # Seca + Imediata): the all-metrics Liquidez rows ride it directly.
-    "skills._colors.liquidity": {"webui.services.portfolio",
-                                  "webui.services.valuation"},
+    "skills._colors.liquidity": {"webui.services.carteira.portfolio",
+                                  "webui.services.empresa.valuation"},
     # [WebUI 2.0.5] The leverage + market-risk family (Dívida/PL ·
     # FCO/Dívida · Multiplicador · Cobertura de Juros + COE · Beta —
     # the fundamentos Alavancagem round + the histórico Tendência/
     # all_metrics rows).
-    "skills._colors.leverage": {"webui.services.historical",
-                                "webui.services.valuation"},
+    "skills._colors.leverage": {"webui.services.empresa.historical",
+                                "webui.services.empresa.valuation"},
     # [WebUI 2.0.5] The efficiency family (the Giros + CapEx/Receita —
     # the Índices de Eficiência round + the histórico Tendência/
     # all_metrics rows).
-    "skills._colors.efficiency": {"webui.services.historical",
-                                  "webui.services.valuation"},
+    "skills._colors.efficiency": {"webui.services.empresa.historical",
+                                  "webui.services.empresa.valuation"},
     # [WebUI v2.0.7] The MACRO family ladders — the two uploaded
     # inflation sheets (mes + acumulado 12m; every 12m edge exactly 12x
     # the monthly one) on the Inflação family's every surface + the
     # poupança overview's IPCA cells + the Painel macro cards.
-    "skills._colors.inflation": {"webui.services.home",
-                                 "webui.services.inflation",
+    "skills._colors.inflation": {"webui.services.painel.home",
+                                 "webui.services.mercado.inflation",
                                  # [v2.0.14] the macro page's own KPIs
                                  # (the user's ask: the schemes reached
                                  # the Macro page + its subtabs).
-                                 "webui.services.macro",
-                                 "webui.services.poupanca"},
+                                 "webui.services.macro.macro",
+                                 "webui.services.mercado.poupanca"},
     # [WebUI v2.0.7] The juros stance ladder (the accumulated sheet's
     # edges reading rate levels — blues the 2020-21 trough, greens the
     # neutral corridor, reds the double-digit cycles) on the Juros
     # family's every surface + the Painel macro cards.
-    "skills._colors.juros": {"webui.services.home",
+    "skills._colors.juros": {"webui.services.painel.home",
                               # [v2.0.14] the macro page's own KPIs.
-                              "webui.services.juros",
-                              "webui.services.macro"},
+                              "webui.services.mercado.juros",
+                              "webui.services.macro.macro"},
     # [WebUI v2.0.7] The poupança own monotonic-up scheme (yield is
     # income — higher is better, the opposite read of the inflation
     # scales) on the Poupança family's every surface + the Painel.
-    "skills._colors.poupanca": {"webui.services.home",
-                                "webui.services.poupanca"},
+    "skills._colors.poupanca": {"webui.services.painel.home",
+                                "webui.services.mercado.poupanca"},
     # [WebUI v2.0.13] The TR own yield ladder (the user's ask: a color
     # scheme for the TR + 4 decimals — it is the poupança formula's own
     # base, so it wears the same monotonic-up reading) on the Painel's
     # TR card + the Macro page's Indicadores Atuais row + the Juros tab.
-    "skills._colors.tr": {"webui.services.home",
-                          "webui.services.macro"},
+    "skills._colors.tr": {"webui.services.painel.home",
+                          "webui.services.macro.macro"},
     # [v2.1.7] + portfolio_provents — the 🌱 Sustentabilidade Payout
     # column wears the payout ladder chip (the user's own sheets scheme).
-    "skills._colors.payout": {"webui.services.comparison",
-                               "webui.services.portfolio_provents"},
+    "skills._colors.payout": {"webui.services.tools.comparison",
+                               "webui.services.carteira.portfolio_provents"},
     "skills._colors.price": {"webui.adapters.contract",
-                             "webui.services.acoes"},
-    # [WebUI 2.0.1] + webui.services.financials — the Margens (TTM)
+                             "webui.services.mercado.acoes"},
+    # [WebUI 2.0.1] + webui.services.empresa.financials — the Margens (TTM)
     # ROE/ROA/ROIC chips (the user's ask; the profitability ladder the
     # comparison grid + the valuation Retornos grid already wear).
-    # [WebUI 2.0.4] + webui.services.historical — the Tendência tables'
+    # [WebUI 2.0.4] + webui.services.empresa.historical — the Tendência tables'
     # Atual cells (ROE · ROIC · ROA rows).
-    "skills._colors.profitability": {"webui.services.comparison",
-                                     "webui.services.financials",
-                                     "webui.services.historical",
+    "skills._colors.profitability": {"webui.services.tools.comparison",
+                                     "webui.services.empresa.financials",
+                                     "webui.services.empresa.historical",
                                      # [v2.0.20] the ⭐ ROE/ROA/ROIC chips.
-                                     "webui.services.portfolio",
-                                     "webui.services.valuation"},
-    "skills._colors.proventos": {"webui.services.dividendos",
-                                 "webui.services.portfolio_provents",
-                                 "webui.services.proventos"},
+                                     "webui.services.carteira.portfolio",
+                                     "webui.services.empresa.valuation"},
+    "skills._colors.proventos": {"webui.services.mercado.dividendos",
+                                 "webui.services.carteira.portfolio_provents",
+                                 "webui.services.empresa.proventos"},
     # [v2.2.0.10] tickers joined (the Busca vocab palette — the user's
     # ask: the MktNm/Categoria/Segmento colors ride the dropdowns and
     # the results table).
     # [v2.2.1.1] extra joined (the Extra tables' Segmento/Mercado/ISIN
     # vocabulary pills — the user's "apply color scheme" ask).
-    "skills._colors.vocab": {"webui.services.acoes",
-                             "webui.services.dividendos",
-                             "webui.services.extra",
-                             "webui.services.indexes",
-                             "webui.services.insiders",
-                             "webui.services.tickers"},
+    "skills._colors.vocab": {"webui.services.mercado.acoes",
+                             "webui.services.mercado.dividendos",
+                             "webui.services.extra.extra",
+                             "webui.services.mercado.indexes",
+                             "webui.services.empresa.insiders",
+                             "webui.services.mercado.tickers"},
     # [v2.0.9] The freshness round: home + the three DDM families
     # read get_freshness() for the inline 🛰️ lines.
     # [v2.0.10] freshness.py itself joins (the per-subtab lines read
@@ -439,51 +439,51 @@ INVENTORY: dict[str, set[str]] = {
     # [v2.1.14] + the four Mercado families that got their own 🛰️ line
     # (deepseek/openai freshness round — fluxo, focus, ações, dividendos
     # join juros/inflação/poupança's overview payloads).
-    "skills._freshness": {"webui.services.acoes",
-                          "webui.services.dividendos",
-                          "webui.services.fluxo",
-                          "webui.services.focus",
-                          "webui.services.historical", "webui.services.home",
+    "skills._freshness": {"webui.services.mercado.acoes",
+                          "webui.services.mercado.dividendos",
+                          "webui.services.mercado.fluxo",
+                          "webui.services.mercado.focus",
+                          "webui.services.empresa.historical", "webui.services.painel.home",
                           # [v2.1.15] mistral F2 — the Índices freshness
                           # line (the 8th and last Mercado family)
-                          "webui.services.indexes",
+                          "webui.services.mercado.indexes",
                           # [1.0.0.19] the Investidores family's own
                           # 🛰️ freshness line (the 9th Mercado family —
                           # the SharesInvesVolum surface).
-                          "webui.services.investidores",
-                          "webui.services.inflation",
-                          "webui.services.juros",
+                          "webui.services.mercado.investidores",
+                          "webui.services.mercado.inflation",
+                          "webui.services.mercado.juros",
                           # [v2.1.13.1] the macro freshness line (mistral
                           # F4 — every subtab payload now carries it)
-                          "webui.services.macro",
-                          "webui.services.poupanca",
+                          "webui.services.macro.macro",
+                          "webui.services.mercado.poupanca",
                           "webui.services.preflight",
                           "webui.services.sync"},
-    "skills.b3.index.helpers": {"webui.services.home",
-                                "webui.services.indexes"},
-    "skills.b3.options.helpers": {"webui.services.options"},
-    "skills.b3.options.modes.dashboard": {"webui.services.options"},
+    "skills.b3.index.helpers": {"webui.services.painel.home",
+                                "webui.services.mercado.indexes"},
+    "skills.b3.options.helpers": {"webui.services.opcoes.options"},
+    "skills.b3.options.modes.dashboard": {"webui.services.opcoes.options"},
     # [v2.0.10] portfolio.py joins (the ➕ Transação price lookup and
     # the 🔁 recurrence market price read ohlcv_series).
-    "skills.b3.price.engines": {"webui.services.portfolio",
+    "skills.b3.price.engines": {"webui.services.carteira.portfolio",
                                 "webui.services.price"},
-    "skills.cvm._shared_report.company_header": {"webui.services.company",
-                                                 "webui.services.portfolio",
+    "skills.cvm._shared_report.company_header": {"webui.services.empresa.company",
+                                                 "webui.services.carteira.portfolio",
                                                  # [1.0.0.5] the casca's
                                                  # company-profile builder
                                                  # (the canonical identity
                                                  # card as data).
                                                  "webui.services.public_api"},
-    "skills.cvm._shared_report.tooltips": {"webui.services.historical",
-                                           "webui.services.valuation"},
-    "skills.cvm.backtest.helpers": {"webui.services.backtest"},
+    "skills.cvm._shared_report.tooltips": {"webui.services.empresa.historical",
+                                           "webui.services.empresa.valuation"},
+    "skills.cvm.backtest.helpers": {"webui.services.tools.backtest"},
     # [v2.2.1.16] company LEFT with the ratios unification (the roadmap's
     # item 3): CompanyService.ratios routes through the valuation ratios
     # MODE now (the same snapshot basis the Valuation tab rides) — the
     # raw compute_all_ratios import is retired with the bypass it fed.
-    "skills.cvm.calculations._registry": {"webui.services.financials",
-                                          "webui.services.historical",
-                                          "webui.services.valuation"},
+    "skills.cvm.calculations._registry": {"webui.services.empresa.financials",
+                                          "webui.services.empresa.historical",
+                                          "webui.services.empresa.valuation"},
     # [1.0.0.5] THE CASCA — the ONE market snapshot (price · market cap
     # · EV · class prices) rides the profile door directly: the
     # company-header card carries its riders but NOT the enterprise
@@ -494,9 +494,9 @@ INVENTORY: dict[str, set[str]] = {
     # (the issuer-policy round: the FII's own question set reads the
     # canonical snapshot's shareholders/equity seams).
     "skills.cvm.calculations.snapshot": {"webui.services.public_api",
-                                         "webui.services.valuation"},
+                                         "webui.services.empresa.valuation"},
     "skills.cvm.calculations.engines.dre.earnings":
-        {"webui.services.proventos"},
+        {"webui.services.empresa.proventos"},
     # [v2.2.1.16] THE PROVENTOS × DPA UNIFICATION (the roadmap's P1 —
     # a CONSCIOUS new coupling, the process this inventory exists to
     # record): proventos.py delegates its event pipeline to the
@@ -512,97 +512,97 @@ INVENTORY: dict[str, set[str]] = {
     # (the issuer-policy round: a FII's Valuation answers P/VP · DY ·
     # NAV · vacância, and the DY lane reads the dividends engine).
     "skills.cvm.calculations.engines.dividends":
-        {"webui.services.home", "webui.services.proventos",
-         "webui.services.valuation"},
+        {"webui.services.painel.home", "webui.services.empresa.proventos",
+         "webui.services.empresa.valuation"},
     "skills.cvm.calculations.engines.price":
-        {"webui.services.backtest", "webui.services.company",
-         "webui.services.comparison", "webui.services.financials",
-         "webui.services.portfolio_perf", "webui.services.proventos",
-         "webui.services.screener"},
-    "skills.cvm.calculations.engines.shares": {"webui.services.proventos"},
-    "skills.cvm.calculations.metrics.altman_z": {"webui.services.historical"},
-    "skills.cvm.calculations.metrics.dupont": {"webui.services.historical"},
+        {"webui.services.tools.backtest", "webui.services.empresa.company",
+         "webui.services.tools.comparison", "webui.services.empresa.financials",
+         "webui.services.carteira.portfolio_perf", "webui.services.empresa.proventos",
+         "webui.services.tools.screener"},
+    "skills.cvm.calculations.engines.shares": {"webui.services.empresa.proventos"},
+    "skills.cvm.calculations.metrics.altman_z": {"webui.services.empresa.historical"},
+    "skills.cvm.calculations.metrics.dupont": {"webui.services.empresa.historical"},
     # [v2.1.7] + financials — the WACC what-if card's pre-fill reads
     # the registry's own component history.
-    "skills.cvm.calculations.metrics.wacc": {"webui.services.financials",
-                                             "webui.services.historical"},
-    "skills.cvm.comparison.fetchers": {"webui.services.comparison",
-                                       "webui.services.screener"},
-    "skills.cvm.comparison.helpers": {"webui.services.comparison"},
-    "skills.cvm.dividends.modes.annual": {"webui.services.proventos"},
-    "skills.cvm.dividends.modes.summary": {"webui.services.comparison"},
-    # [v2.2.1.16] + webui.services.home — the 📡 Radar de resultados
+    "skills.cvm.calculations.metrics.wacc": {"webui.services.empresa.financials",
+                                             "webui.services.empresa.historical"},
+    "skills.cvm.comparison.fetchers": {"webui.services.tools.comparison",
+                                       "webui.services.tools.screener"},
+    "skills.cvm.comparison.helpers": {"webui.services.tools.comparison"},
+    "skills.cvm.dividends.modes.annual": {"webui.services.empresa.proventos"},
+    "skills.cvm.dividends.modes.summary": {"webui.services.tools.comparison"},
+    # [v2.2.1.16] + webui.services.painel.home — the 📡 Radar de resultados
     # card (the painel roadmap item): the two latest ANNUAL DFP periods
     # per held ticker (the ONE _build_annual_summary pass the radar's
     # own seam reads — SPINOFF.md's table row needs the docs owner's
     # twin update; the inventory here is the gate that failed without
     # it).
-    "skills.cvm.financials.fetchers": {"webui.services.financials",
-                                        "webui.services.home"},
+    "skills.cvm.financials.fetchers": {"webui.services.empresa.financials",
+                                        "webui.services.painel.home"},
     "skills.cvm.financials.modes._statement_sections":
-        {"webui.services.financials"},
-    "skills.cvm.financials.modes.annual": {"webui.services.financials",
-                                           "webui.services.valuation"},
+        {"webui.services.empresa.financials"},
+    "skills.cvm.financials.modes.annual": {"webui.services.empresa.financials",
+                                           "webui.services.empresa.valuation"},
     # [v2.1.7] the DVA per-exercise payout table (the Financeiro
     # review pick) — the same statement-mode family the service
     # already reads.
-    "skills.cvm.financials.modes.dva": {"webui.services.financials"},
-    "skills.cvm.financials.modes.quarterly": {"webui.services.comparison",
-                                             "webui.services.financials"},
-    "skills.cvm.financials.modes.summary": {"webui.services.comparison"},
-    "skills.cvm.financials.modes.ttm": {"webui.services.financials",
-                                            "webui.services.portfolio"},
-    "skills.cvm.financials.report.analysis": {"webui.services.financials"},
-    "skills.cvm.historical.helpers": {"webui.services.historical"},
-    "skills.cvm.historical.modes.summary": {"webui.services.historical"},
-    "skills.cvm.historical.report": {"webui.services.historical"},
+    "skills.cvm.financials.modes.dva": {"webui.services.empresa.financials"},
+    "skills.cvm.financials.modes.quarterly": {"webui.services.tools.comparison",
+                                             "webui.services.empresa.financials"},
+    "skills.cvm.financials.modes.summary": {"webui.services.tools.comparison"},
+    "skills.cvm.financials.modes.ttm": {"webui.services.empresa.financials",
+                                            "webui.services.carteira.portfolio"},
+    "skills.cvm.financials.report.analysis": {"webui.services.empresa.financials"},
+    "skills.cvm.historical.helpers": {"webui.services.empresa.historical"},
+    "skills.cvm.historical.modes.summary": {"webui.services.empresa.historical"},
+    "skills.cvm.historical.report": {"webui.services.empresa.historical"},
     "skills.cvm.shareholders.modes.equity_structure":
-        {"webui.services.shareholders"},
-    # [v2.2.1.16] + webui.services.company — the ratios UNIFICATION
+        {"webui.services.empresa.shareholders"},
+    # [v2.2.1.16] + webui.services.empresa.company — the ratios UNIFICATION
     # (the roadmap's item 3): CompanyService.ratios routes through the
     # ratios MODE now (the same snapshot basis the Valuation tab rides;
     # the raw compute_all_ratios bypass is retired).
-    "skills.cvm.valuation.modes.ratios": {"webui.services.comparison",
-                                          "webui.services.valuation",
-                                          "webui.services.company",
+    "skills.cvm.valuation.modes.ratios": {"webui.services.tools.comparison",
+                                          "webui.services.empresa.valuation",
+                                          "webui.services.empresa.company",
                                           # [1.0.0.5] the casca's valuation
                                           # builder serves the MODE's own
                                           # dict (ratios + snapshot) to the
                                           # /api/v1 + MCP doors.
                                           "webui.services.public_api"},
-    "skills.cvm.valuation.report": {"webui.services.valuation"},
-    "skills.cvm.valuation.report._helpers": {"webui.services.valuation"},
-    "skills.cvm.valuation.report.efficiency": {"webui.services.valuation"},
+    "skills.cvm.valuation.report": {"webui.services.empresa.valuation"},
+    "skills.cvm.valuation.report._helpers": {"webui.services.empresa.valuation"},
+    "skills.cvm.valuation.report.efficiency": {"webui.services.empresa.valuation"},
     "skills.cvm.valuation.report.history_charts":
-        {"webui.services.valuation"},
-    "skills.cvm.valuation.report.intrinsic": {"webui.services.valuation"},
-    "skills.cvm.valuation.report.liquidity": {"webui.services.valuation"},
-    "skills.cvm.valuation.report.multiples": {"webui.services.valuation"},
-    "skills.cvm.valuation.report.overview": {"webui.services.valuation"},
+        {"webui.services.empresa.valuation"},
+    "skills.cvm.valuation.report.intrinsic": {"webui.services.empresa.valuation"},
+    "skills.cvm.valuation.report.liquidity": {"webui.services.empresa.valuation"},
+    "skills.cvm.valuation.report.multiples": {"webui.services.empresa.valuation"},
+    "skills.cvm.valuation.report.overview": {"webui.services.empresa.valuation"},
     "skills.cvm.valuation.report.profitability":
-        {"webui.services.valuation"},
-    "skills.ddm.acoes.helpers": {"webui.services.acoes"},
-    "skills.ddm.dividends.helpers": {"webui.services.dividendos",
-                                     "webui.services.home",
+        {"webui.services.empresa.valuation"},
+    "skills.ddm.acoes.helpers": {"webui.services.mercado.acoes"},
+    "skills.ddm.dividends.helpers": {"webui.services.mercado.dividendos",
+                                     "webui.services.painel.home",
                                      # [v2.2.0.9] the 🏷️ Ticker page's BDR
                                      # universe cut (the shared suffix
                                      # predicate — home.py's own rule).
-                                     "webui.services.tickers",
+                                     "webui.services.mercado.tickers",
                                      # [1.0.0.19] THE ISSUER POLICIES —
                                      # issuer_policy rides the same
                                      # shared BDR suffix predicate
                                      # (the bdr classification lane).
-                                     "webui.services.issuer_policy"},
-    "skills.ddm.fluxo.helpers": {"webui.services.fluxo"},
-    "skills.ddm.focus.helpers": {"webui.services.focus"},
-    "skills.ddm.inflation.helpers": {"webui.services.inflation",
-                                     "webui.services.poupanca"},
-    "skills.ddm.juros.helpers": {"webui.services.juros"},
+                                     "webui.services.empresa.issuer_policy"},
+    "skills.ddm.fluxo.helpers": {"webui.services.mercado.fluxo"},
+    "skills.ddm.focus.helpers": {"webui.services.mercado.focus"},
+    "skills.ddm.inflation.helpers": {"webui.services.mercado.inflation",
+                                     "webui.services.mercado.poupanca"},
+    "skills.ddm.juros.helpers": {"webui.services.mercado.juros"},
     # [v2.0.10] skills.ddm.juros.history is GONE — it never existed (the
     # CDI fallback's import was a latent v2.0.9 bug this round fixed);
     # portfolio_perf reads data_sources.ddm.juros.query_engine now (its
     # inventory row below gains the consumer).
-    "skills.ddm.poupanca.helpers": {"webui.services.poupanca"},
+    "skills.ddm.poupanca.helpers": {"webui.services.mercado.poupanca"},
 }
 
 # The ONE module allowed to import core.*/tools.* — [1.0.0.0 THE CUT]
@@ -620,13 +620,23 @@ SEAM_MODULE = "webui.ports"
 DYNAMIC_INVENTORY: dict[str, set[str]] = {
     "data_sources.b3.dividends.sync_engine": {"webui.services.sync"},
     "data_sources.cvm.bridge.sync_engine": {"webui.services.sync"},
+    # [1.0.0.23] THE EVENTS-CACHE'S OWN SOURCE SIGNATURE — the
+    # per-ticker events cache keys the three source files' mtimes
+    # (dividends.db · the DDM agenda · cotahist.db: the cache serves a
+    # data-generation, a sync bumps it and the next read walks fresh
+    # — the Painel's two proventos cards stop re-paying the whole
+    # held-tickers walk every 60s). The mtime probe reaches each
+    # catalog dynamically through importlib.
+    "data_sources.b3.dividends.catalog": {"webui.services.empresa.proventos"},
+    "data_sources.ddm.dividends.catalog": {"webui.services.empresa.proventos"},
+    "data_sources.b3.cotahist.catalog": {"webui.services.empresa.proventos"},
 }
 
 # [v1.28.12] Dynamic PREFIX loads — f-string imports (f"skills._colors.
 # {module}"): ANY module under the root can load. The root must be a
 # wholesale-moving subtree (SPINOFF.md §4.4) and the loader is pinned.
 DYNAMIC_PREFIX_INVENTORY: dict[str, set[str]] = {
-    "skills._colors": {"webui.services.proventos"},
+    "skills._colors": {"webui.services.empresa.proventos"},
 }
 
 # The shared cell formatters with ONE home: webui/services/_fmt.py.
@@ -637,17 +647,17 @@ FMT_NAMES = {"fmt_date", "br_month", "pct", "brl2", "brl4"}
 # (see _fmt.py's docstring — unifying them is a decision, not a dedup):
 # (module, def name) -> why it stays its own function.
 VARIANT_FMT_DEFS: dict[tuple[str, str], str] = {
-    ("webui.services.proventos", "_fmt_date"):
+    ("webui.services.empresa.proventos", "_fmt_date"):
         "None → '-' (a value placeholder, not a passthrough)",
-    ("webui.services.portfolio_perf", "_pct"):
+    ("webui.services.carteira.portfolio_perf", "_pct"):
         "None-PRESERVING percent (the chip pipeline's no-value contract)",
-    ("webui.services.governance", "_pct"):
+    ("webui.services.empresa.governance", "_pct"):
         "takes a FRACTION (0.8889 → '88,89%')",
-    ("webui.services.shareholders", "_pct"):
+    ("webui.services.empresa.shareholders", "_pct"):
         "takes an already-percent number (fmt_pct already_percent=True)",
-    ("webui.services.portfolio_views", "_pct_br"):
+    ("webui.services.carteira.portfolio_views", "_pct_br"):
         "None-PRESERVING percent (the chip pipeline's no-value contract)",
-    ("webui.services.portfolio_provents", "_pct_br"):
+    ("webui.services.carteira.portfolio_provents", "_pct_br"):
         "None-PRESERVING percent (the chip pipeline's no-value contract)",
 }
 

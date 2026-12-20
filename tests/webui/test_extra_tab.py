@@ -47,7 +47,7 @@ class TestTheExtraTabBackend(unittest.TestCase):
         self.NAV = _read("webui/nav.py")
         self.REG = _read("webui/adapters/registry.py")
         self.API = _read("webui/routes/api.py")
-        self.SVC = _read("webui/services/extra.py")
+        self.SVC = _read("webui/services/extra/extra.py")
 
     def test_the_extra_tab_entry(self):
         """The user's ask ("i want to add an Extra (actuall name) tab
@@ -137,7 +137,7 @@ class TestTheTickerExtraFamily(unittest.TestCase):
     and Block Trading create subtab for each")."""
 
     def setUp(self):
-        self.SVC = _read("webui/services/tickers.py")
+        self.SVC = _read("webui/services/mercado/tickers.py")
         self.TPL = _read("webui/templates/pages/ticker.html")
         self.JS = WEBUI_JS
 
@@ -168,7 +168,7 @@ class TestTheSimWidgetPerAccount(unittest.TestCase):
 
     def setUp(self):
         self.JS = WEBUI_JS
-        self.HOME = _read("webui/services/home.py")
+        self.HOME = _read("webui/services/painel/home.py")
         self.CSS = _read("webui/static/css/app.css")
 
     def test_the_card_carries_the_accounts(self):
@@ -358,11 +358,11 @@ class TestTheExtraRealDataPass(unittest.TestCase):
     def setUp(self):
         self.SYNC = _read("data_sources/b3/api/sync_engine.py")
         self.CAT = _read("data_sources/b3/api/catalog.py")
-        self.EXTRA = _read("webui/services/extra.py")
-        self.TK = _read("webui/services/tickers.py")
+        self.EXTRA = _read("webui/services/extra/extra.py")
+        self.TK = _read("webui/services/mercado/tickers.py")
         self.PAGES = _read("webui/routes/pages.py")
         self.JS = WEBUI_JS
-        self.VIEWS = _read("webui/services/portfolio_views.py")
+        self.VIEWS = _read("webui/services/carteira/portfolio_views.py")
 
     def test_the_full_snapshot_sync(self):
         """The instruments CSV is a WHOLE-catalog file each day — the
@@ -414,7 +414,7 @@ class TestTheExtraRealDataPass(unittest.TestCase):
     def test_the_money_parser(self):
         """The 100× exercise price (a dot-decimal '26.00' read
         R$ 2.600,00) — numeric-first, the comma-PT-BR string second."""
-        from webui.services.extra import _money_br
+        from webui.services.extra.extra import _money_br
         self.assertEqual(_money_br("26.00"), "R$ 26,00")
         self.assertEqual(_money_br("26,00"), "R$ 26,00")
         self.assertEqual(_money_br("1.234,56"), "R$ 1.234,56")
@@ -642,7 +642,7 @@ class TestTheExtraRealDataFunctional(unittest.TestCase):
 
     def test_the_dedup_the_fallbacks_and_the_fence(self):
         import tempfile
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             self._build_root(Path(td))
             os.environ["WEBUI_DATA_ROOT"] = td
@@ -667,15 +667,15 @@ class TestTheExtraRealDataFunctional(unittest.TestCase):
                 # [v2.2.1.10] THE NEW COLUMN SET (the user's ask):
                 # Ticker · Segmento · Categoria · Mercado · Vencimento
                 # · Ativo-objeto · ISIN · Início · Fim · Último ·
-                # Osc. · Vol. · Empresa (Exercício/Tipo/Estilo gone)
+                # Osc. · Vol. (Exercício/Tipo/Estilo gone)
                 # [v2.2.2.0] U6 — the futures' own MÊS column rides
                 # right after Vencimento (PETROQ26 → ago/26 — the
                 # month-code letter the ticker itself carries); every
                 # read after it shifts one cell.
+                # [1.0.0.23] the EMPRESA column is gone (the user's
+                # ask) — the last cell is the Vol. R$ now.
                 self.assertEqual(r0[5]["text"], "ago/26")  # Mês (Q26)
                 self.assertEqual(r0[6], "PETR4")  # ativo-objeto (Asst)
-                self.assertEqual(r0[-1],
-                                 "PETROLEO BRASILEIRO S.A. PETROBRAS")
                 # [v2.2.1.2] the Negociação split — Início/Fim on their
                 # own (the user's ask), the 31/12/9999 sentinel '—'
                 self.assertEqual(r0[8], "02/01/2026")   # Início
@@ -684,6 +684,11 @@ class TestTheExtraRealDataFunctional(unittest.TestCase):
                 self.assertEqual(r0[11]["text"], "1,69%")   # Osc.
                 self.assertEqual(r0[12]["text"], "150.000.000")  # Vol. R$
                 self.assertTrue(r0[10].get("price"))       # the palette
+                # [1.0.0.23] THE WIDGETS ARE GONE — the five catalog
+                # subtabs carry NO KPI row (the user's ask: "useless
+                # widget for all of those tabs — you can remove them
+                # all"); the tables own the story.
+                self.assertEqual(sf["kpis"], [])
                 # the WARRANT's dot-decimal exercise price read (the
                 # 100× bug — deepseek #2) left the table with the
                 # [v2.2.1.10] Exercício removal; the money parser's
@@ -713,7 +718,7 @@ class TestTheExtraRealDataFunctional(unittest.TestCase):
     def test_the_fail_open_on_a_missing_root(self):
         import shutil
         import tempfile
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         td = Path(tempfile.mkdtemp())
         os.environ["WEBUI_DATA_ROOT"] = str(td / "definitely-missing")
         try:
@@ -738,9 +743,9 @@ class TestTheV2212Round(unittest.TestCase):
     freshness)."""
 
     def setUp(self):
-        self.EXTRA = _read("webui/services/extra.py")
-        self.TK = _read("webui/services/tickers.py")
-        self.VIEWS = _read("webui/services/portfolio_views.py")
+        self.EXTRA = _read("webui/services/extra/extra.py")
+        self.TK = _read("webui/services/mercado/tickers.py")
+        self.VIEWS = _read("webui/services/carteira/portfolio_views.py")
         self.JS = WEBUI_JS
         self.SYNC = _read("data_sources/b3/api/sync_engine.py")
         self.DQ = _read("data_sources/b3/cotahist/derivatives_query.py")
@@ -751,7 +756,7 @@ class TestTheV2212Round(unittest.TestCase):
         joins the fence, and the futures branch tests the EXACT
         remainder (ONE class letter + month + YY after the known
         root), never a raw startswith."""
-        from webui.services.extra import _FUT_REST, _FUT_SHAPE, _norm_root, \
+        from webui.services.extra.extra import _FUT_REST, _FUT_SHAPE, _norm_root, \
             _row_in_root
         # Z (December) matches the shape now (openai's find)
         self.assertTrue(_FUT_SHAPE.match("ABEVOZ26"))
@@ -773,7 +778,7 @@ class TestTheV2212Round(unittest.TestCase):
     def test_the_d_and_e_suffixes(self):
         """deepseek #1 — a rights ticker's own D (direito) suffix never
         stopped the fence before: PETR4D's root stays PETR now."""
-        from webui.services.extra import _norm_root
+        from webui.services.extra.extra import _norm_root
         self.assertEqual(_norm_root("PETR4D"), "PETR")
         self.assertEqual(_norm_root("PETR11E"), "PETR")
         self.assertEqual(_norm_root("AGXY3M"), "AGXY")
@@ -782,7 +787,7 @@ class TestTheV2212Round(unittest.TestCase):
         """deepseek #4/openai — a single dot with exactly 3 digits after
         on a CURRENCY field reads PT-BR thousands ('1.234' → 1234);
         the plain numeric-first read stays for volumes/percentages."""
-        from webui.services.extra import _br_float, _money_br
+        from webui.services.extra.extra import _br_float, _money_br
         self.assertEqual(_br_float("1.234", thousands=True), 1234.0)
         self.assertEqual(_br_float("1.234"), 1.234)
         self.assertEqual(_br_float("26.00"), 26.0)
@@ -845,9 +850,9 @@ class TestTheV2212Round(unittest.TestCase):
         self.assertIn("if (a.watch) offered['account:' + a.id] = true;",
                       self.JS)
         self.assertIn('"user_name": str(usr.get("name") or ""),',
-                      _read("webui/services/home.py"))
+                      _read("webui/services/painel/home.py"))
         self.assertIn('card["users"] = sorted(users_out',
-                      _read("webui/services/home.py"))
+                      _read("webui/services/painel/home.py"))
 
     def test_the_stale_result_badge(self):
         """openai #2 — an EDIT kept the old result with a fresh-looking
@@ -953,7 +958,7 @@ class TestTheV2212Round(unittest.TestCase):
         class ISINs — BRBBDC… — still answer when the ticker path
         finds nothing)."""
         import tempfile
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
 
         def _build(td: str, with_ticker_rows: bool) -> None:
             import sqlite3
@@ -1058,7 +1063,7 @@ class TestTheV2213Round(unittest.TestCase):
     indicator-trend groups."""
 
     def setUp(self):
-        self.EXTRA = _read("webui/services/extra.py")
+        self.EXTRA = _read("webui/services/extra/extra.py")
         self.NAV = _read("webui/nav.py")
         self.REG = _read("webui/adapters/registry.py")
         self.TPL = _read("webui/templates/partials/tab_extra.html")
@@ -1155,7 +1160,7 @@ class TestTheV2213Round(unittest.TestCase):
         the Opções tab reads): the Asst ownership fence, the
         per-class symbol ({CLASS}T), the OI/quantidade/valor/preço
         columns, and the fail-open empty when the DB is absent."""
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         svc = ExtraService()
         # the honest empty (no derivatives rows for an unknown root)
         res = svc.termo("ZZZZ9")
@@ -1175,7 +1180,7 @@ class TestTheV2213Round(unittest.TestCase):
         link for AXIA3" — a sibling class, a fraction or a termo never
         rides the page), the latest-session KPIs, and the fail-open
         empty."""
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         svc = ExtraService()
         res = svc.after_hours("ZZZZ9")
         self.assertEqual(res["status"], "ok")
@@ -1253,7 +1258,7 @@ class TestTheV2215TermoFences(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -1327,16 +1332,23 @@ class TestTheV2216Round(unittest.TestCase):
     """The round's contracts (source pins + the behavioral state-3)."""
 
     def setUp(self):
-        self.EXTRA = Path("webui/services/extra.py").read_text(
+        self.EXTRA = Path("webui/services/extra/extra.py").read_text(
             encoding="utf-8")
 
     def test_the_own_quote_predicate_drops_qty(self):
         """openai 6.4 — the DISPLAY fields are Último · Osc. % · Vol.
         R$; a row with ONLY TradQty answered 'negotiated' while every
-        displayed column read '—'."""
-        self.assertIn('for k in ("last", "osc", "vol")', self.EXTRA)
+        displayed column read '—'.
+        [1.0.0.23] THE PREDICATE ITSELF IS GONE — it fed the
+        "Negociados (último pregão)" KPI, and the widgets are gone
+        from every catalog subtab (the user's ask: "useless widget for
+        all of those tabs — you can remove them all"); the display
+        columns' own '—' cells are the honest read now."""
+        self.assertNotIn('for k in ("last", "osc", "vol")',
+                         self.EXTRA)
         self.assertNotIn('for k in ("last", "osc", "vol", "qty")',
                          self.EXTRA)
+        self.assertNotIn('"Negociados (último pregão)"', self.EXTRA)
 
     def test_the_termo_dedup_deterministic_tie_break(self):
         """openai 6.3 — equal-OI duplicate rows answer a stable row
@@ -1365,9 +1377,14 @@ class TestTheV2216Round(unittest.TestCase):
     def test_the_zero_session_chart_note(self):
         """openai 6.6 — zero synced sessions answer their own sentence
         (the docstring promised it; the code returned None — the same
-        silence as the error path)."""
+        silence as the error path).
+        [1.0.0.23] THE CONTRACT-COMPLIANT EMPTY — the old
+        ``chart_data: None`` violated the public-API chart shape (the
+        user's own probe caught sections[2] of receipts/warrants);
+        the empty state now answers the well-formed EMPTY chart
+        (labels/datasets both empty — the client skips the canvas)."""
         import tempfile
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -1395,7 +1412,11 @@ class TestTheV2216Round(unittest.TestCase):
                 self.assertIsNotNone(out)
                 self.assertIn("Sem histórico sincronizado",
                               out["description"])
-                self.assertIsNone(out["chart_data"])
+                # the well-formed EMPTY chart — never None
+                self.assertIsInstance(out["chart_data"], dict)
+                self.assertEqual(out["chart_data"]["type"], "line")
+                self.assertEqual(out["chart_data"]["data"]["labels"], [])
+                self.assertEqual(out["chart_data"]["data"]["datasets"], [])
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 
@@ -1406,7 +1427,7 @@ class TestTheV2216Round(unittest.TestCase):
         live catalog, letting a well-formed sibling ISIN through."""
         import sqlite3
         import tempfile
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
 
         def _build(td: str) -> None:
             b3 = Path(td) / "b3"
@@ -1462,9 +1483,9 @@ class TestTheV22110Round(unittest.TestCase):
     fixture."""
 
     def setUp(self):
-        self.EXTRA = Path("webui/services/extra.py").read_text(
+        self.EXTRA = Path("webui/services/extra/extra.py").read_text(
             encoding="utf-8")
-        self.TK = Path("webui/services/tickers.py").read_text(
+        self.TK = Path("webui/services/mercado/tickers.py").read_text(
             encoding="utf-8")
         self.JS = WEBUI_JS
 
@@ -1567,7 +1588,7 @@ class TestTheV22110Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             self._build_termo_root(Path(td))
             os.environ["WEBUI_DATA_ROOT"] = td
@@ -1718,7 +1739,7 @@ class TestTheV22110Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             self._build_termo_root(Path(td))
             os.environ["WEBUI_DATA_ROOT"] = td
@@ -1777,9 +1798,9 @@ class TestTheV22111Round(unittest.TestCase):
     the RptDt join · the ratio guards)."""
 
     def setUp(self):
-        self.EXTRA = Path("webui/services/extra.py").read_text(
+        self.EXTRA = Path("webui/services/extra/extra.py").read_text(
             encoding="utf-8")
-        self.TK = Path("webui/services/tickers.py").read_text(
+        self.TK = Path("webui/services/mercado/tickers.py").read_text(
             encoding="utf-8")
 
     # ── the fixtures ─────────────────────────────────────────────────
@@ -1851,7 +1872,7 @@ class TestTheV22111Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -1920,7 +1941,7 @@ class TestTheV22111Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -1970,7 +1991,7 @@ class TestTheV22111Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2034,7 +2055,7 @@ class TestTheV22111Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2068,11 +2089,13 @@ class TestTheV22111Round(unittest.TestCase):
                 # chart Evolução do after-market por sessão before
                 # table Negócios da sessão pós-pregão") — the two
                 # sessions answer the chart, the table rides after it.
+                # [1.0.0.23] the chart renames itself after the new
+                # shape (preço × quantidade — the user's own spec).
                 self.assertEqual(out["sections"][0].get("type"),
                                  "chart")
                 self.assertEqual(
                     out["sections"][0]["title"],
-                    "Evolução do after-market por sessão")
+                    "Evolução do pós-pregão — preço × quantidade")
                 tab = [s for s in out["sections"]
                        if s.get("type") != "chart"][0]["rows"]
                 self.assertEqual({r[0]["text"] for r in tab},
@@ -2082,9 +2105,9 @@ class TestTheV22111Round(unittest.TestCase):
                 self.assertEqual(dates.count("26/08/2026"), 1)
                 # the dedup kept the largest-volume row (56, not 1)
                 self.assertEqual(len(tab), 2)
-                # the KPI counts the page's own ticker
-                kpis = {k["label"]: k["value"] for k in out["kpis"]}
-                self.assertEqual(kpis["Tickers no after-market"], "1")
+                # [1.0.0.23] THE WIDGETS ARE GONE — no KPI row on the
+                # after-hours page (the user's ask)
+                self.assertEqual(out["kpis"], [])
                 # the code pin — the (ticker × session) dedup
                 self.assertIn('_best[r["d"]] = r', self.EXTRA)
             finally:
@@ -2102,7 +2125,7 @@ class TestTheV22111Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2127,16 +2150,16 @@ class TestTheV22111Round(unittest.TestCase):
                 dates = [r[1]["text"] for r in tab]
                 self.assertEqual(dates.count("26/08/2026"), 1)
                 self.assertEqual(len(tab), 2)
-                # the CHART — the Σ Vol series reads the session ONCE
-                # (898685 at 26/08, never 898685 + 100000)
+                # the CHART — the QTD (quantidade) series reads the
+                # session ONCE ([1.0.0.23] the user's new chart shape:
+                # the preço médio line + the QTD bars — the winner's
+                # qty 56, never 56 + 10)
                 chart = out["sections"][0]
                 self.assertEqual(chart.get("type"), "chart")
-                vol = chart["chart_data"]["data"]["datasets"][0]["data"]
-                self.assertEqual(vol, [121071.0, 898685.0])
-                # the KPI — one row for the session, one volume
-                kpis = {k["label"]: k["value"] for k in out["kpis"]}
-                self.assertEqual(kpis["Volume pós-pregão"],
-                                 "898.685,00")
+                qty = chart["chart_data"]["data"]["datasets"][-1]["data"]
+                self.assertEqual(qty, [8.0, 56.0])
+                # [1.0.0.23] THE WIDGETS ARE GONE — no volume KPI
+                self.assertEqual(out["kpis"], [])
                 # the code pin — the [:10] normalization at the source
                 self.assertIn('"d": str(r[1] or "")[:10]', self.EXTRA)
             finally:
@@ -2153,7 +2176,7 @@ class TestTheV22111Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2191,14 +2214,18 @@ class TestTheV22111Round(unittest.TestCase):
                 caps = svc.capabilities("AXIA3")
                 self.assertEqual(caps["block_trading_count"], 2)
                 self.assertTrue(caps["block_trading"])
-                # the rendered table + its Instrumentos KPI agree
+                # the rendered table agrees ([1.0.0.23] the Instrumentos
+                # KPI is gone with every other widget — the table owns
+                # the count; the columns lost the Empresa cell too, so
+                # Início now rides one cell earlier)
                 out = svc.block_trading("AXIA3")
                 tab = out["sections"][0]["rows"]
                 self.assertEqual(len(tab), 2)
                 starts = {r[0]["text"]: r[7] for r in tab}
                 self.assertEqual(starts["AXIA3M"], "14/08/2026")
-                kpis = {k["label"]: k["value"] for k in out["kpis"]}
-                self.assertEqual(kpis["Instrumentos"], "2")
+                self.assertEqual(out["kpis"], [])
+                self.assertNotIn("Empresa",
+                                  out["sections"][0]["columns"])
                 # the code pins — the composite dedup + its rank
                 self.assertIn("def _listing_rank(", self.EXTRA)
                 self.assertIn("buckets[b[\"id\"]] = list(best.values())",
@@ -2217,7 +2244,7 @@ class TestTheV22111Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2281,7 +2308,7 @@ class TestTheV22111Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2352,7 +2379,7 @@ class TestTheV22111Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2402,7 +2429,7 @@ class TestTheV22111Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2446,8 +2473,8 @@ class TestTheV22112Round(unittest.TestCase):
     """The round's contracts — behavioral + the source pins."""
 
     def setUp(self):
-        self.EXTRA = _read("webui/services/extra.py")
-        self.TK = _read("webui/services/tickers.py")
+        self.EXTRA = _read("webui/services/extra/extra.py")
+        self.TK = _read("webui/services/mercado/tickers.py")
         self.JS = WEBUI_JS
         self.BASE = _read("webui/templates/base.html")
 
@@ -2490,7 +2517,7 @@ class TestTheV22112Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2539,7 +2566,7 @@ class TestTheV22112Round(unittest.TestCase):
                 # table's GROUP BY kept), the predicates from the ONE
                 # bucket vocabulary the table's listing reads
                 self.assertIn(
-                    'from webui.services.extra import _EXTRA_BUCKETS '
+                    'from webui.services.extra.extra import _EXTRA_BUCKETS '
                     'as _buckets', self.TK)
                 # [v2.2.1.15] deepseek 3 — the ONE-SCAN form: the five
                 # buckets ride COUNT(DISTINCT CASE WHEN … THEN
@@ -2589,7 +2616,7 @@ class TestTheV22112Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2628,7 +2655,7 @@ class TestTheV22112Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2665,7 +2692,7 @@ class TestTheV22112Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -2708,7 +2735,7 @@ class TestTheV22112Round(unittest.TestCase):
         malformed drift the docstring exists to reject; B3 issuer
         roots carry at least three letters (the mains map's own
         len>=3 cut)."""
-        from webui.services.extra import _is_termo_symbol
+        from webui.services.extra.extra import _is_termo_symbol
         self.assertTrue(_is_termo_symbol("PETR4T"))
         self.assertTrue(_is_termo_symbol("TIET11T"))
         self.assertFalse(_is_termo_symbol("A3T"))
@@ -2757,7 +2784,7 @@ class TestTheV22112Round(unittest.TestCase):
         # the company read rides them
         self.assertIn("_keep_ranked(best, (sym, r[\"d\"]),", self.EXTRA)
         # the market table + the market chart ride the SAME helpers
-        self.assertIn("from webui.services.extra import _keep_ranked, "
+        self.assertIn("from webui.services.extra.extra import _keep_ranked, "
                       "_termo_rank", self.TK)
         self.assertIn("_keep_ranked(best, sym,", self.TK)
         self.assertIn("_keep_ranked(\n                        ev, "
@@ -2779,7 +2806,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
     runs stay deterministic."""
 
     def setUp(self):
-        self.EXTRA = _read("webui/services/extra.py")
+        self.EXTRA = _read("webui/services/extra/extra.py")
 
     # ── the fixtures (the TestTheV22111Round static builders' pattern) ─
     @staticmethod
@@ -2914,7 +2941,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         import os
         import tempfile
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             self._build_futures_root(td)
             os.environ["WEBUI_DATA_ROOT"] = td
@@ -2959,7 +2986,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         import os
         import tempfile
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             self._build_futures_root(td)
             os.environ["WEBUI_DATA_ROOT"] = td
@@ -3004,7 +3031,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         import os
         import tempfile
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True, exist_ok=True)
@@ -3083,7 +3110,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         import tempfile
         from webui.services._fmt import fmt_num as _fmt
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             self._build_futures_root(td)
             os.environ["WEBUI_DATA_ROOT"] = td
@@ -3150,7 +3177,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         import tempfile
         from webui.services._fmt import fmt_num as _fmt
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True, exist_ok=True)
@@ -3239,7 +3266,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         import os
         import tempfile
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True, exist_ok=True)
@@ -3279,7 +3306,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         import os
         import tempfile
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True, exist_ok=True)
@@ -3329,7 +3356,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         import tempfile
         from webui.services._fmt import fmt_num as _fmt
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True, exist_ok=True)
@@ -3378,7 +3405,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         import os
         import tempfile
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True, exist_ok=True)
@@ -3432,7 +3459,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         import tempfile
         from webui.services._fmt import fmt_num as _fmt
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True, exist_ok=True)
@@ -3470,7 +3497,7 @@ class TestTheV2218Round(unittest.TestCase):
     own lots only — the PETR3 page never shows PETR4's lots)."""
 
     def setUp(self):
-        self.EXTRA = _read("webui/services/extra.py")
+        self.EXTRA = _read("webui/services/extra/extra.py")
         self.CONTRACT = _read("webui/adapters/contract.py")
         self.JS = WEBUI_JS
         self.CSS = _read("webui/static/css/app.css")
@@ -3523,7 +3550,7 @@ class TestTheV2221Round(unittest.TestCase):
     after-hours Preço médio dashed line with its honest gap."""
 
     def setUp(self):
-        self.EXTRA = _read("webui/services/extra.py")
+        self.EXTRA = _read("webui/services/extra/extra.py")
 
     @staticmethod
     def _trades(b3: Path, rows: list[tuple]) -> None:
@@ -3557,7 +3584,7 @@ class TestTheV2221Round(unittest.TestCase):
         jan/27 (the year rollover), and a ticker without the future
         shape answers '' (the table's own Mês cell renders the honest
         '—' for it)."""
-        from webui.services.extra import _fut_month_label
+        from webui.services.extra.extra import _fut_month_label
         self.assertEqual(_fut_month_label("PETROQ26"), "ago/26")
         self.assertEqual(_fut_month_label("PETRX26"), "nov/26")
         self.assertEqual(_fut_month_label("PETRZ26"), "dez/26")
@@ -3582,7 +3609,7 @@ class TestTheV2221Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -3660,7 +3687,7 @@ class TestTheV2221Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -3984,8 +4011,8 @@ class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
     the Termo payload borrows them through the cross-service import."""
 
     def setUp(self):
-        self.EXTRA = _read("webui/services/extra.py")
-        self.OPTIONS = _read("webui/services/options.py")
+        self.EXTRA = _read("webui/services/extra/extra.py")
+        self.OPTIONS = _read("webui/services/opcoes/options.py")
 
     # the seed — the live-verified shapes (the data task's own
     # test_bdi_market_size.py pins the same values): 3 series of the
@@ -4072,7 +4099,7 @@ class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             # the env var FIRST — the catalog seeding resolves the
@@ -4141,7 +4168,7 @@ class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             self._seed_termo(root)
@@ -4169,7 +4196,7 @@ class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
         payload borrows them through the cross-service import: one
         home, no forked copies."""
         self.assertIn(
-            "from webui.services.options import ("
+            "from webui.services.opcoes.options import ("
             "\n    derivatives_market_size_section,"
             "\n    derivatives_mtm_kpi,\n)", self.EXTRA)
         self.assertNotIn("from data_sources.b3.api.query_engine import",
@@ -4181,3 +4208,444 @@ class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
         self.assertIn("res = _safe(_derivatives_daily_average)",
                       self.OPTIONS)
         self.assertIn("res = _safe(_derivatives_mtm)", self.OPTIONS)
+
+
+class TestTheEntriesByDate10023Round(unittest.TestCase):
+    """[1.0.0.23] THE ENTRIES-BY-DATE + BDI-SHAPE ROUND — the user's
+    own list: the extra families recorded PER DATE (the extra_catalog/
+    futures_catalog tables + the per-pregão Histórico section), the
+    BDI-born catalog's read fixed (the UndrlygTckrSymb1 leg no longer
+    sinks every subtab), the stock futures read from the DERIVATIVES
+    chapter they actually live in, the underlying CLASS parsed from
+    the BDI's own AsstDesc, PricFctr as the confirmed ratio, the
+    strikeless warrants' premium variant, and the after-hours honest
+    shape (widgets gone · chart redone · the OHLC columns dropped when
+    the source owns none)."""
+
+    def setUp(self):
+        self.EXTRA = _read("webui/services/extra/extra.py")
+
+    @staticmethod
+    def _bdi_catalog(b3: Path, rows: list[tuple]) -> None:
+        """A BDI-SHAPE instruments.db — the columns the portal's
+        InstrumentsEquities pages actually answer (NO UndrlygTckrSymb1;
+        AsstDesc + PricFctr are the BDI's own family)."""
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "instruments.db"))
+        c.execute("CREATE TABLE instruments ("
+                  "TckrSymb TEXT, CrpnNm TEXT, Asst TEXT, AsstDesc TEXT,"
+                  " PricFctr TEXT, ISIN TEXT, SctyCtgyNm TEXT,"
+                  " SgmtNm TEXT, MktNm TEXT, ExrcPric TEXT,"
+                  " XprtnDt TEXT, TradgStartDt TEXT, TradgEndDt TEXT)")
+        c.executemany(
+            "INSERT INTO instruments VALUES (" +
+            ",".join("?" * 13) + ")", rows)
+        c.commit()
+        c.close()
+
+    def test_the_bdi_shape_catalog_reads(self):
+        """[1.0.0.23] THE CRASH FIX — a BDI-born catalog grows NO
+        UndrlygTckrSymb1, and the old WHERE asked it unconditionally:
+        the whole SELECT raised "no such column" under the blanket net
+        and EVERY subtab rendered empty over a catalog full of rows.
+        The read now rides only the columns the probed shape owns."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._bdi_catalog(b3, [
+                # the company's own share + a receipt + a warrant, all
+                # in the BDI shape (no UndrlygTckrSymb1 anywhere)
+                ("BSLI3", "BRB BCO DE BRASILIA S.A.", "BSLI",
+                 "BRB BANCO   ON  REC", "1", "BRBSLIR05OR1",
+                 "SHARES", "CASH", "EQUITY-CASH", "", "",
+                 "2026-04-28", "9999-12-31"),
+                ("BSLI3", "BRB BCO DE BRASILIA S.A.", "BSLI",
+                 "BRB BANCO   ON  REC", "1", "BRBSLIR05OR1",
+                 "RECEIPTS", "CASH", "EQUITY-CASH", "", "",
+                 "2026-04-28", "9999-12-31"),
+                ("BSLI10", "BRB BCO DE BRASILIA S.A.", "BSLI",
+                 "BRB BANCO   PN  REC", "1", "BRBSLIR04PR1",
+                 "RECEIPTS", "CASH", "EQUITY-CASH", "", "",
+                 "2026-06-05", "9999-12-31"),
+                ("AMER11", "AMERICANAS S.A", "AMER",
+                 "AMERICANAS  BNS ORD NM", "1", "BRAMERN01OR0",
+                 "WARRANT", "CASH", "EQUITY-CASH", "", "",
+                 "2024-08-27", "2027-03-16"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                xs = ExtraService()
+                caps = xs.capabilities("BSLI3")
+                # the read ANSWERED over the BDI shape (the old code
+                # answered the false empty — the crash under the net)
+                self.assertTrue(caps["db_ok"])
+                self.assertTrue(caps["any"])
+                self.assertEqual(caps["receipts_count"], 2)
+                out = xs._subtab("BSLI3", "receipts")
+                self.assertEqual(len(out["sections"][0]["rows"]), 2)
+                # the ativo-objeto reads the CLASS the desc carries
+                # (PN REC → BSLI4, ON REC → BSLI3 — the old walk
+                # always read root+3)
+                rows = {r[0]["text"]: r for r in
+                        out["sections"][0]["rows"]}
+                # the ativo-objeto cell carries the desc tooltip when
+                # the catalog owns one (the class parse + its source)
+                self.assertEqual(rows["BSLI10"][5]["text"], "BSLI4")
+                self.assertEqual(rows["BSLI3"][5]["text"], "BSLI3")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_underlying_class_parse(self):
+        """The BDI desc's own vocabulary — the class token (ON/PN/UNT)
+        and the full-ticker token ('Contrato Futuro de PETR4') both
+        resolve; nothing resolves → '' (the caller's candidates)."""
+        from webui.services.extra.extra import _underlying_of
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "BRB BANCO   PN  REC"},
+                           "BSLI"), "BSLI4")
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "BRB BANCO   ON  REC"},
+                           "BSLI"), "BSLI3")
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "Contrato Futuro de PETR4"},
+                           "PETR"), "PETR4")
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "FUTURO DE ABEV3"}, "ABEV"),
+            "ABEV3")
+        # the legacy column still wins when it carries a real ticker
+        self.assertEqual(
+            _underlying_of({"UndrlygTckrSymb1": "PETR4"}, "PETR"),
+            "PETR4")
+        # the Asst root alone is NOT a share (PETRP — the BDI futures'
+        # asset code); a digit-ending Asst IS
+        self.assertEqual(
+            _underlying_of({"Asst": "PETRP"}, "PETR"), "")
+        self.assertEqual(
+            _underlying_of({"Asst": "PETR4"}, "PETR"), "PETR4")
+        # nothing to parse → ''
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "ASSAI       DO    7,52"},
+                           "ASAI"), "")
+
+    def test_the_futures_live_in_the_derivatives_chapter(self):
+        """[1.0.0.23] THE STOCK-FUTURE READ — the BDI split the catalog
+        in two and the futures live in instruments_derivatives; the
+        equities half answers no future at all (the user's report:
+        'either instruments are not complete or we are querying it
+        wrong' — we were querying the wrong half)."""
+        import os
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            # an EMPTY equities catalog + the derivatives chapter's
+            # own PETRP futures
+            self._bdi_catalog(b3, [])
+            d = sqlite3.connect(str(b3 / "instruments.db"))
+            d.execute("CREATE TABLE instruments_derivatives ("
+                      "TckrSymb TEXT, Asst TEXT, AsstDesc TEXT,"
+                      " SgmtNm TEXT, MktNm TEXT, SctyCtgyNm TEXT,"
+                      " XprtnDt TEXT, XprtnCd TEXT, ISIN TEXT,"
+                      " TradgStartDt TEXT, TradgEndDt TEXT)")
+            d.executemany(
+                "INSERT INTO instruments_derivatives VALUES (" +
+                ",".join("?" * 11) + ")", [
+                    ("PETRPF27", "PETRP", "Contrato Futuro de PETR4",
+                     "FINANCIAL", "FUTURE", "STOCK FUTURE",
+                     "2027-01-15T00:00:00", "F27", "BRPETR410099",
+                     "2026-11-16T00:00:00", "2027-01-15T00:00:00"),
+                    ("PETRPZ26", "PETRP", "Contrato Futuro de PETR4",
+                     "FINANCIAL", "FUTURE", "STOCK FUTURE",
+                     "2026-12-18T00:00:00", "Z26", "BRPETR4Z0070",
+                     "2026-10-13T00:00:00", "2026-12-18T00:00:00"),
+                    # the rollover spread — NOT a stock future
+                    ("PETRSZ26F27", "PETRS", "Rolagem de PETR4",
+                     "FINANCIAL", "FUTURE", "ROLLOVER",
+                     "2026-12-18T00:00:00", "Z6F7", "BRPETRR402L0",
+                     "2026-11-17T00:00:00", "2026-12-18T00:00:00"),
+                ])
+            d.commit()
+            d.close()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                xs = ExtraService()
+                caps = xs.capabilities("PETR4")
+                self.assertTrue(caps["stock_futures"])
+                self.assertEqual(caps["stock_futures_count"], 2)
+                out = xs._subtab("PETR4", "stock_futures")
+                rows = out["sections"][0]["rows"]
+                self.assertEqual(len(rows), 2)
+                r0 = {r[0]["text"]: r for r in rows}
+                # the derivatives shape rides the same table: the Mês
+                # column reads the XprtnCd's own letter, the
+                # ativo-objeto the desc's own ticker
+                self.assertEqual(r0["PETRPF27"][5]["text"], "jan/27")
+                self.assertEqual(r0["PETRPF27"][6]["text"], "PETR4")
+                # the ROLLOVER never rides the stock-future bucket
+                self.assertNotIn("PETRSZ26F27", r0)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_pricfctr_ratio_and_the_strikeless_warrants(self):
+        """PricFctr is the BDI's own CONFIRMED factor (the premium
+        tables compute on BDI shapes now), and the strikeless WARRANT
+        family (the BNS) rides the PREMIUM variant — the moneyness
+        columns can never compute without a strike."""
+        import os
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            b3 = root / "b3"
+            b3.mkdir(parents=True)
+            self._bdi_catalog(b3, [
+                ("AMER3", "AMERICANAS S.A", "AMER",
+                 "AMERICANAS  ORD NM", "1", "BRAMERACNOR3",
+                 "SHARES", "CASH", "EQUITY-CASH", "", "",
+                 "2024-01-01", "9999-12-31"),
+                ("AMER11", "AMERICANAS S.A", "AMER",
+                 "AMERICANAS  BNS ORD NM", "1", "BRAMERN01OR0",
+                 "WARRANT", "CASH", "EQUITY-CASH", "", "",
+                 "2024-08-27", "2027-03-16"),
+            ])
+            # the trades session — the warrant's own print
+            t = sqlite3.connect(str(b3 / "trades.db"))
+            t.execute("CREATE TABLE trades (RptDt TEXT, TckrSymb TEXT,"
+                      " LastPric TEXT, OscnPctg TEXT, NtlFinVol TEXT,"
+                      " TradQty TEXT)")
+            t.execute("INSERT INTO trades VALUES"
+                      " ('2026-12-18T00:00:00','AMER11','2,10',"
+                      "'0,50','1000000','480000')")
+            t.commit()
+            t.close()
+            # the cotahist close — the underlying's leg
+            c = sqlite3.connect(str(b3 / "cotahist.db"))
+            c.execute("CREATE TABLE cotahist (refdate TEXT,"
+                      " symbol TEXT, market_type INTEGER, bdi_code"
+                      " INTEGER, close REAL)")
+            c.execute("INSERT INTO cotahist VALUES"
+                      " ('2026-12-18','AMER3',10,12,0.90)")
+            c.commit()
+            c.close()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                xs = ExtraService()
+                out = xs._subtab("AMER3", "warrants")
+                titles = [s.get("title") for s in out["sections"]]
+                # the STRIKELESS variant — the premium table, never
+                # the moneyness one
+                self.assertIn("Prêmio vs subjacente (multiplicador)",
+                              titles)
+                self.assertNotIn("Moneyness vs subjacente", titles)
+                sec = [s for s in out["sections"]
+                       if s.get("title") ==
+                       "Prêmio vs subjacente (multiplicador)"][0]
+                self.assertEqual(sec["columns"], [
+                    "Ticker", "Último (mercado)", "Subjacente (fech.)",
+                    "Multiplicador", "Paridade (R$)",
+                    "Prêmio/desconto"])
+                r0 = sec["rows"][0]
+                # Último 2,10 × paridade 0,90 × 1 → prêmio +133,33%
+                self.assertEqual(r0[0]["text"], "AMER11")
+                self.assertEqual(r0[1]["text"], "2,10")
+                self.assertEqual(r0[2]["text"], "0,90")
+                self.assertEqual(r0[3]["text"], "1,00")
+                self.assertEqual(r0[4]["text"], "0,90")
+                self.assertEqual(r0[5]["text"], "133,33%")
+                self.assertEqual(r0[5]["cls"], "val-pos")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_per_date_record_section(self):
+        """The entries-by-date record — the Histórico por pregão table
+        answers the pregão's own listings, the Novos/Retirados deltas
+        and the Σ Vol. R$ the family printed that session (the user's
+        ask: 'its not recording the entries by date, so we cant have
+        evolution later')."""
+        import os
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            b3 = root / "b3"
+            b3.mkdir(parents=True)
+            self._bdi_catalog(b3, [
+                ("BSLI3", "BRB BCO DE BRASILIA S.A.", "BSLI",
+                 "BRB BANCO   ON  REC", "1", "BRBSLIR05OR1",
+                 "SHARES", "CASH", "EQUITY-CASH", "", "",
+                 "2026-04-28", "9999-12-31"),
+                ("BSLI9", "BRB BCO DE BRASILIA S.A.", "BSLI",
+                 "BRB BANCO   ON  REC", "1", "BRBSLIR05OR1",
+                 "RECEIPTS", "CASH", "EQUITY-CASH", "", "",
+                 "2026-06-05", "9999-12-31"),
+                ("BSLI10", "BRB BCO DE BRASILIA S.A.", "BSLI",
+                 "BRB BANCO   PN  REC", "1", "BRBSLIR04PR1",
+                 "RECEIPTS", "CASH", "EQUITY-CASH", "", "",
+                 "2026-06-05", "9999-12-31"),
+            ])
+            # the per-date record itself — two sessions, one NOVO on
+            # the second (BSLI10) and one RETIRADO (BSLI9 on the
+            # second... the record: 17/12 carries BSLI9+BSLI10, 18/12
+            # only BSLI10)
+            e = sqlite3.connect(str(b3 / "extra_catalog.db"))
+            e.execute("CREATE TABLE extra_catalog ("
+                      "TckrSymb TEXT, SctyCtgyNm TEXT, SgmtNm TEXT,"
+                      " MktNm TEXT, Asst TEXT, RptDt TEXT)")
+            e.executemany(
+                "INSERT INTO extra_catalog VALUES (" +
+                ",".join("?" * 6) + ")", [
+                    ("BSLI9", "RECEIPTS", "CASH", "EQUITY-CASH",
+                     "BSLI", "2026-12-17T00:00:00"),
+                    ("BSLI10", "RECEIPTS", "CASH", "EQUITY-CASH",
+                     "BSLI", "2026-12-17T00:00:00"),
+                    ("BSLI10", "RECEIPTS", "CASH", "EQUITY-CASH",
+                     "BSLI", "2026-12-18T00:00:00"),
+                ])
+            e.commit()
+            e.close()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                xs = ExtraService()
+                out = xs._subtab("BSLI3", "receipts")
+                sec = [s for s in out["sections"] if s.get("title") ==
+                       "Histórico por pregão (registro por data)"]
+                self.assertTrue(sec, "the record section must ride")
+                rows = sec[0]["rows"]
+                # newest first: 18/12 (1 instrument, BSLI9 RETIRADO),
+                # then 17/12 (2 instruments, both NOVOS — the first
+                # recorded pregão reads its own deltas against nothing)
+                self.assertEqual(rows[0][0]["text"], "18/12/2026")
+                self.assertEqual(rows[0][1]["text"], "1")
+                self.assertEqual(rows[0][3]["tooltip"].split(":")[-1]
+                                 .strip().strip(), "BSLI9")
+                self.assertEqual(rows[1][0]["text"], "17/12/2026")
+                self.assertEqual(rows[1][1]["text"], "2")
+                # the Σ Vol. cell — no trades history answers '—'
+                self.assertEqual(rows[0][4], "—")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_after_hours_honest_shape(self):
+        """[1.0.0.23] THE AFTER-HOURS SHAPE — the equities after-hours
+        OHLC exists in NO source (the BDI successor serves the
+        average-price family only; the legacy file's tape is the
+        DERIVATIVES after-market): a db with no OHLC row DROPS the
+        four columns (never a table of permanent '—') and the note
+        names the why; a legacy-era db keeps them (those rows
+        answer)."""
+        import json
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            # the BDI shape — no OHLC anywhere
+            import sqlite3
+            c = sqlite3.connect(str(b3 / "after_hours.db"))
+            c.execute("CREATE TABLE after_hours (TckrSymb TEXT,"
+                      " RptDt TEXT, TradAvrgPric TEXT,"
+                      " FinInstrmQty TEXT, NtlFinVol TEXT)")
+            c.execute("INSERT INTO after_hours VALUES"
+                      " ('PETR4','2026-12-18','40,73','43900',"
+                      "'1788071')")
+            c.execute("INSERT INTO after_hours VALUES"
+                      " ('PETR4','2026-12-11','39,80','5800',"
+                      "'230876')")
+            c.commit()
+            c.close()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().after_hours("PETR4")
+                # no widgets (the user's ask)
+                self.assertEqual(out["kpis"], [])
+                tab = [s for s in out["sections"]
+                       if s.get("type") == "table"][0]
+                # the OHLC columns DROPPED — the avg family stays
+                self.assertEqual(
+                    tab["columns"],
+                    ["Ticker", "Pregão", "Preço médio", "Qtd",
+                     "Vol. (R$)"])
+                self.assertNotIn("Último", tab["columns"])
+                # the note names the why
+                self.assertIn("não existem nesta fonte", tab["note"])
+                # the chart — the renamed price × quantidade shape
+                # (Preço médio line + Qtd bars; the Último line rides
+                # only when the shape owns OHLC)
+                chart = out["sections"][0]
+                self.assertEqual(chart["title"],
+                                 "Evolução do pós-pregão — preço × "
+                                 "quantidade")
+                labels = [d["label"] for d in
+                          chart["chart_data"]["data"]["datasets"]]
+                self.assertNotIn("Último — PETR4", labels)
+                self.assertIn("Preço médio — PETR4", labels)
+                self.assertIn("Qtd (negócios) — PETR4", labels)
+                # the QTD dataset is the BAR column (the user's spec)
+                qd = [d for d in
+                      chart["chart_data"]["data"]["datasets"]
+                      if d["label"].startswith("Qtd")][0]
+                self.assertEqual(qd.get("type"), "bar")
+                self.assertEqual(qd["data"], [5800.0, 43900.0])
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_after_hours_legacy_shape_keeps_the_ohlc_columns(self):
+        """A LEGACY-era db (real OHLC rows) keeps the four columns —
+        the shape answers the data the db actually owns."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            import sqlite3
+            c = sqlite3.connect(str(b3 / "after_hours.db"))
+            c.execute("CREATE TABLE after_hours (TckrSymb TEXT,"
+                      " RptDt TEXT, LastPric TEXT, OscnPctg TEXT,"
+                      " MinPric TEXT, MaxPric TEXT, TradAvrgPric TEXT,"
+                      " TradQty TEXT, NtlFinVol TEXT)")
+            c.execute("INSERT INTO after_hours VALUES"
+                      " ('PETR4','2026-12-18','40,73','0,50','40,70',"
+                      "'40,80','40,73','43900','1788071')")
+            c.execute("INSERT INTO after_hours VALUES"
+                      " ('PETR4','2026-12-11','39,81','0,10','39,70',"
+                      "'39,90','39,80','5800','230876')")
+            c.commit()
+            c.close()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().after_hours("PETR4")
+                tab = [s for s in out["sections"]
+                       if s.get("type") == "table"][0]
+                self.assertIn("Último", tab["columns"])
+                self.assertIn("Osc.", tab["columns"])
+                self.assertIn("Mín", tab["columns"])
+                self.assertIn("Máx", tab["columns"])
+                # the Último line rides the chart when the shape owns
+                # the family
+                chart = out["sections"][0]
+                labels = [d["label"] for d in
+                          chart["chart_data"]["data"]["datasets"]]
+                self.assertIn("Último — PETR4", labels)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)

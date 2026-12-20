@@ -41,7 +41,7 @@ class TestV22010MacroPagePins:
 
     # ── u6: the CDI daily + the 20y windows ──────────────────────────
     def test_the_cdi_reads_daily_everywhere(self):
-        src = (REPO / "webui" / "services" / "macro.py"
+        src = (REPO / "webui" / "services" / "macro" / "macro.py"
                ).read_text(encoding="utf-8")
         assert '"CDI (diária)"' in src
         assert '"CDI (anualizada)"' not in src
@@ -54,7 +54,7 @@ class TestV22010MacroPagePins:
         assert "def juros_daily_range_color" in jsrc
 
     def test_the_20y_windows(self):
-        src = (REPO / "webui" / "services" / "macro.py"
+        src = (REPO / "webui" / "services" / "macro" / "macro.py"
                ).read_text(encoding="utf-8")
         assert "_DAYS = 7305" in src
         assert "_MONTHS = 240" in src
@@ -69,7 +69,7 @@ class TestV22010MacroPagePins:
 
     # ── u7: the atividade side-by-side pairs ─────────────────────────
     def test_atividade_pairs_charts_and_tables(self):
-        src = (REPO / "webui" / "services" / "macro.py"
+        src = (REPO / "webui" / "services" / "macro" / "macro.py"
                ).read_text(encoding="utf-8")
         assert 'pib_table["layout"] = "side-by-side"' in src
         assert 'sal_table["layout"] = "side-by-side"' in src
@@ -88,7 +88,7 @@ class TestV22010MacroPagePins:
         # the legacy trio keeps its pane + adapter (old bookmarks)
         assert '"macro:focus"' in self.REGISTRY
         assert 'id="tab-macro-focus"' in self.MACRO
-        src = (REPO / "webui" / "services" / "macro.py"
+        src = (REPO / "webui" / "services" / "macro" / "macro.py"
                ).read_text(encoding="utf-8")
         assert "def focus_ipca(self)" in src
         assert "def focus_selic(self)" in src
@@ -109,7 +109,7 @@ class TestV22010MacroBehavioral:
     monkeypatched sources (the test_painel.py macro-fake pattern)."""
 
     def test_atividade_composes_charts_first_then_tables(self, monkeypatch):
-        import webui.services.macro as mm
+        import webui.services.macro.macro as mm
 
         def _fake_series(code, days=7305):
             if code == 4380:   # PIB nominal trimestral (R$ mi)
@@ -137,7 +137,7 @@ class TestV22010MacroBehavioral:
         assert "Salário" in rep["sections"][1]["title"]
 
     def test_focus_ipca_renders_only_the_ipca_set(self, monkeypatch):
-        import webui.services.macro as mm
+        import webui.services.macro.macro as mm
 
         def _fake_focus(indicador, frequency):
             assert indicador in ("IPCA", "Selic", "Câmbio")
@@ -158,7 +158,7 @@ class TestV22010MacroBehavioral:
         assert len(rep["kpis"]) == 1
 
     def test_focus_selic_and_cambio_too(self, monkeypatch):
-        import webui.services.macro as mm
+        import webui.services.macro.macro as mm
 
         def _fake_focus(indicador, frequency):
             return {"status": "ok", "observations": [
@@ -176,7 +176,7 @@ class TestV22010MacroBehavioral:
             assert len(rep["kpis"]) == 1
 
     def test_the_daily_cdi_kpi_and_table_row(self, monkeypatch):
-        import webui.services.macro as mm
+        import webui.services.macro.macro as mm
 
         def _fake_last(code):
             val = {11: 0.05, 12: 0.05, 432: 13.75, 433: 0.14, 189: 1.47,

@@ -85,7 +85,7 @@ class TestV2209TickerTab:
         """tickers.py: the four cards (ids/titles), the _MIN_TRADES
         liquidity gate, the shared is_bdr predicate, the listing's RAW
         floats, the (category, root) instance memo + the 30s TTL."""
-        src = (REPO / "webui" / "services" / "tickers.py"
+        src = (REPO / "webui" / "services" / "mercado" / "tickers.py"
                ).read_text(encoding="utf-8")
         assert '("altas", "Maiores Altas")' in src
         assert '("baixas", "Maiores Baixas")' in src
@@ -178,7 +178,7 @@ class TestV2209TickerServiceBehavior:
     keep their shape even degraded; the memo is root-keyed."""
 
     def test_section_carries_the_four_cards(self):
-        from webui.services.tickers import TickersService, _CARDS
+        from webui.services.mercado.tickers import TickersService, _CARDS
         svc = TickersService()
         r = svc.section("fii")
         assert r["status"] == "ok"
@@ -200,7 +200,7 @@ class TestV2209TickerServiceBehavior:
                 assert row["stale"] is False
 
     def test_an_unknown_category_is_a_payload(self):
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         r = TickersService().section("xyz")
         assert r["status"] == "error"
         assert "Categoria desconhecida" in r["error"]
@@ -209,7 +209,7 @@ class TestV2209TickerServiceBehavior:
         """A data-root switch is a memo MISS (never the previous
         root's payload inside the TTL window)."""
         from data_sources._base import catalog
-        from webui.services.tickers import TickersService, _SECTION_TTL
+        from webui.services.mercado.tickers import TickersService, _SECTION_TTL
 
         svc = TickersService()
         # seed the memo under rootA with a sentinel payload
@@ -263,7 +263,7 @@ class TestV22010TickersService:
         """Fix c — a missing/corrupt cotahist answers the error-cards
         pane but stores NOTHING: a sync that fixes the DB shows up on
         the very next request (never after a full 30s TTL)."""
-        import webui.services.tickers as tk
+        import webui.services.mercado.tickers as tk
         svc = tk.TickersService()
         calls = {"n": 0}
 
@@ -285,7 +285,7 @@ class TestV22010TickersService:
         categories used to mean 4 market_snapshot() walks per page
         load; the SHARED snapshot memo makes it ONE walk per (root,
         TTL window)."""
-        import webui.services.tickers as tk
+        import webui.services.mercado.tickers as tk
         svc = tk.TickersService()
         calls = {"n": 0}
 
@@ -309,7 +309,7 @@ class TestV22010TickersService:
         None too (openai's follow-up: the client's null-last
         comparator finally sees the None the backend used to zero —
         an ascending sort had put the missing rows FIRST)."""
-        import webui.services.tickers as tk
+        import webui.services.mercado.tickers as tk
         svc = tk.TickersService()
         monkeypatch.setattr(tk, "_market_snapshot",
                             lambda: _v22010_snap(null_volume=True))
@@ -332,7 +332,7 @@ class TestV22010TickersService:
         payloads. filters keeps "ok" (loadFilters throws on status !=
         ok); search answers the error shape runSearch renders."""
         import sqlite3
-        import webui.services.tickers as tk
+        import webui.services.mercado.tickers as tk
 
         def _corrupt(*a, **kw):
             raise sqlite3.OperationalError("database disk image is malformed")
@@ -352,7 +352,7 @@ class TestV22010TickersService:
         """The route contract end-to-end: a corrupt instruments DB
         answers 200 JSON (the pane degrades), never an HTTP 500."""
         import sqlite3
-        import webui.services.tickers as tk
+        import webui.services.mercado.tickers as tk
 
         def _corrupt(*a, **kw):
             raise sqlite3.OperationalError("database is locked")
@@ -371,7 +371,7 @@ class TestV22010TickersService:
         key) and re-verified after the build; a root that moved
         mid-walk is answered but never memoized (either memo)."""
         from data_sources._base import catalog
-        import webui.services.tickers as tk
+        import webui.services.mercado.tickers as tk
         root_a, root_b = tmp_path / "A", tmp_path / "B"
         monkeypatch.setattr(
             catalog, "resolve_data_root", lambda: (root_a, "t"))
@@ -394,7 +394,7 @@ class TestV22010TickersService:
         """Fix b's prune — past the root cap the OLDEST entries drop,
         so a long-lived process (or a test-heavy root churn) can never
         grow the memo unbounded."""
-        import webui.services.tickers as tk
+        import webui.services.mercado.tickers as tk
         svc = tk.TickersService()
         monkeypatch.setattr(tk, "_market_snapshot",
                             lambda: _v22010_snap())
@@ -459,7 +459,7 @@ class TestV22010TickerListingPins:
         nulls keep None in BOTH the display ("—") and the raw sort
         field (deepseek 2 + openai's follow-up, the v2.2.0.12
         review)."""
-        src = (REPO / "webui" / "services" / "tickers.py").read_text(
+        src = (REPO / "webui" / "services" / "mercado" / "tickers.py").read_text(
             encoding="utf-8")
         assert 'from webui.adapters.contract import price_pill as _pill' \
             in src
@@ -475,7 +475,7 @@ class TestV22010TickerListingPins:
         fix mirrored: a None trade_count reads "—" (a MISSING column
         never reads as a fabricated "0"), and the raw field keeps None
         so the null-last sort contract actually works."""
-        import webui.services.tickers as tk
+        import webui.services.mercado.tickers as tk
 
         snap = _v22010_snap()
         for s in snap["symbols"]:
@@ -490,7 +490,7 @@ class TestV22010TickerListingPins:
         assert rows["PETR4"]["trades_br"] == "88.000"
 
     def test_the_busca_vocab_palette_and_isin(self):
-        src = (REPO / "webui" / "services" / "tickers.py"
+        src = (REPO / "webui" / "services" / "mercado" / "tickers.py"
                ).read_text(encoding="utf-8")
         assert '"mkt_colors"' in src
         assert '"ctgy_colors"' in src
@@ -540,7 +540,7 @@ class TestThe10019AfterHoursPaperRead:
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -607,7 +607,7 @@ class TestThe10019AfterHoursPaperRead:
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        import webui.services.tickers as tk
+        import webui.services.mercado.tickers as tk
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -625,7 +625,7 @@ class TestThe10019AfterHoursPaperRead:
                 assert out["rows"][0]["d"] == "2026-08-15"
                 assert out["rows"][-1]["d"] == "2026-08-04"
                 # the read's own contract pins (the cheap query)
-                src = (REPO / "webui" / "services" / "tickers.py"
+                src = (REPO / "webui" / "services" / "mercado" / "tickers.py"
                        ).read_text(encoding="utf-8")
                 assert "_AH_ROW_CAP = 120" in src
                 assert ("FROM after_hours WHERE TckrSymb LIKE ?"
@@ -643,7 +643,7 @@ class TestThe10019AfterHoursPaperRead:
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / "b3").mkdir(parents=True)
             self._after_hours(Path(td) / "b3", [
@@ -733,7 +733,7 @@ class TestThe10019VocabularyTwin:
             assert gone not in js30, gone
 
     def test_the_market_termo_chart_reads_like_the_tables(self):
-        src = (REPO / "webui" / "services" / "tickers.py"
+        src = (REPO / "webui" / "services" / "mercado" / "tickers.py"
                ).read_text(encoding="utf-8")
         assert '{"label": "Contratos (Σ qtd)",' in src
         assert "Contratos (Σ OI)" not in src
@@ -775,7 +775,7 @@ class TestThe10019AfterHoursBdiShape:
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -819,7 +819,7 @@ class TestThe10019AfterHoursBdiShape:
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.extra import ExtraService
+        from webui.services.extra.extra import ExtraService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -875,7 +875,7 @@ class TestThe10020AfterHoursMixedShape:
         c.close()
 
     def test_the_sniff_coalesces_the_qty_on_a_mixed_table(self):
-        from webui.services.extra import _ah_read_columns
+        from webui.services.extra.extra import _ah_read_columns
         import sqlite3
         import tempfile
         from pathlib import Path
@@ -902,7 +902,7 @@ class TestThe10020AfterHoursMixedShape:
         import tempfile
         from pathlib import Path
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
-        from webui.services.tickers import TickersService
+        from webui.services.mercado.tickers import TickersService
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)
@@ -950,7 +950,7 @@ class TestThe10020AfterHoursMixedShape:
         import sqlite3
         import tempfile
         from pathlib import Path
-        from webui.services.extra import _ah_read_columns, _ah_row
+        from webui.services.extra.extra import _ah_read_columns, _ah_row
         with tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True)

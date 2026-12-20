@@ -33,7 +33,7 @@ families only, no subtabs):
   only: this template carries no JS of its own.
 
 Data: GET /api/webui/ticker/section/{category} + /ticker/filters +
-/ticker/search (webui/services/tickers.py — EOD cotahist for the
+/ticker/search (webui/services/mercado/tickers.py — EOD cotahist for the
 rankings/listing, instruments.db for the search). #}
 <div class="page-ticker tab-ticker" id="ticker-root" x-data="{ family: '{{ ticker_family or 'acoes' }}' }" data-family="{{ ticker_family or 'acoes' }}">
   {# ── The intro box (mercado.html's own .macro-header shape — the
