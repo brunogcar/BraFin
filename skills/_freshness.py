@@ -274,7 +274,23 @@ def get_freshness() -> dict[str, str]:
                             ("derivatives_mtm",
                              "b3-api-derivatives-mtm"),
                             ("derivatives_daily_average",
-                             "b3-api-derivatives-daily-average")):
+                             "b3-api-derivatives-daily-average"),
+                            # [1.0.0.25] THE CATALOG-HISTORY PAIR JOINS THE
+                            # PROBE — the two 1.0.0.23 per-date tables
+                            # (extra_catalog · futures_catalog) were never
+                            # added HERE, so their rows read "—" and
+                            # "desatualizado" FOREVER on the Sync page (the
+                            # user's report: the two new sources "are not
+                            # synced at all" — a successful sync stamped
+                            # sync_state, the walk never read it) and the
+                            # Diagnóstico's "Fontes jamais sincronizadas"
+                            # could never name them either (the panel reads
+                            # this same dict). Both ride extra_catalog.db,
+                            # each its own (database, table_name) key.
+                            ("extra_catalog",
+                             "b3-api-extra-catalog"),
+                            ("futures_catalog",
+                             "b3-api-futures-catalog")):
             try:
                 result[_key] = _check_db_freshness(
                     _b3_api_db(_tbl), table_name=_tbl)
@@ -292,7 +308,10 @@ def get_freshness() -> dict[str, str]:
                      # [1.0.0.19] the BDI market-size trio
                      "b3-api-investor-volume",
                      "b3-api-derivatives-mtm",
-                     "b3-api-derivatives-daily-average"):
+                     "b3-api-derivatives-daily-average",
+                     # [1.0.0.25] the catalog-history pair
+                     "b3-api-extra-catalog",
+                     "b3-api-futures-catalog"):
             result.setdefault(_key, "")
 
     # b3-index — the IBOV/SMLL constituents db (the Painel's Top 10

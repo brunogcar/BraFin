@@ -238,6 +238,37 @@ def test_a_reversed_retired_wall_rides_verbatim(tmp_path, monkeypatch):
     assert svc.get("home.cards") == reversed_wall
 
 
+def test_a_markerless_reordered_tab_list_rides_verbatim(tmp_path, monkeypatch):
+    """[1.0.0.25] THE deepseek 1.0.0.24 P2-verify, pinned (the pre-marker
+    migration edge): an agent-era settings file (NO ``_saved_keys`` — the
+    marker only exists since BraFin 1.0.0.7) carrying a deliberately
+    DRAGGED v2.2.0.9 six-tab order must ride VERBATIM under the
+    1.0.0.24 drawer reorder — the permutation branch keeps the user's
+    own order and appends only keys the old default didn't know (none:
+    the six are the same set), so the deliberate drag survives first
+    load; only an UNTOUCHED copy of the retired default upgrades to the
+    new order."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    from webui.services.settings import settings_service
+    svc = settings_service()
+
+    old_default = ["dashboard", "carteira", "mercado", "ticker",
+                   "macro", "tools"]
+    dragged = ["mercado", "ticker", "dashboard", "carteira", "macro",
+               "tools"]
+    # the markerless store — exactly what an agent-era file carries
+    _write_settings_file(tmp_path, {"ui.tabs": dragged})
+    svc._loaded_mtime = None
+    assert svc.get("ui.tabs") == dragged
+
+    # and the untouched copy of the retired default upgrades, as ever
+    _write_settings_file(tmp_path, {"ui.tabs": old_default})
+    svc._loaded_mtime = None
+    from webui.nav import default_tab_ids
+    assert svc.get("ui.tabs") == default_tab_ids()
+
+
 def test_the_box_save_echo_does_not_mark_the_keys(tmp_path, monkeypatch):
     """[1.0.0.7] The box-save decision rule — the ⚙️ save PUTs ALL its
     keys (home.kpis / ticker_kpis / cards ride the layout): an UNCHANGED

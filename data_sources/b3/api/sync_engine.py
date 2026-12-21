@@ -322,19 +322,31 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
     # the upgrade walk), so no landing can forget it.
     # [1.0.0.24] THE FILTERED-EMPTY LANDING GUARD (the 1.0.0.23
     # reviews' shared P2 — the silent wipe): a flagged table whose
-    # filter answers ``None`` (a required column is missing — the
-    # fail-closed verdict) or ``[]`` (rows came but none belong to
-    # the family) NEVER reaches the DELETE — the old order would have
-    # wiped the date and landed ZERO rows as an honest-looking "ok"
-    # (row_count=0 in sync_state, every read after it empty). Both
-    # verdicts answer skipped_partial with the day PRESERVED; the
-    # anomaly surfaces in the log, the next sync retries. The
-    # unflagged tables keep the plain append/replace contract (a
-    # published day with zero rows is a legitimate landing there —
-    # the trades family's holiday, the full-snapshot branch's own
-    # Final/non-empty guard standing ahead of this one).
+    # filter answers ``None`` NEVER reaches the DELETE — the old order
+    # would have wiped the date and landed ZERO rows as an honest-
+    # looking "ok" (row_count=0 in sync_state, every read after it
+    # empty). The fail-closed verdict (missing filter columns — and
+    # [1.0.0.25] a zero-row payload at all) answers skipped_partial
+    # with the day PRESERVED; the anomaly surfaces in the log, the
+    # next sync retries. The unflagged tables keep the plain
+    # append/replace contract (a published day with zero rows is a
+    # legitimate landing there — the trades family's holiday, the
+    # full-snapshot branch's own Final/non-empty guard standing ahead
+    # of this one).
+    # [1.0.0.25] THE HONEST ZERO-LISTING SESSION (the 1.0.0.24
+    # reviews' shared P2, the second half — "preserving old data and
+    # recording a valid empty session are two different
+    # requirements"): a flagged table whose filter answers ``[]``
+    # (the VALID-EMPTY verdict — the columns were there, the rows
+    # came, none belong to the family) now FALLS THROUGH and lands
+    # the day as a recorded row_count=0 session — the per-date delete
+    # (the day's stale rows go, the honest empty replaces them) + the
+    # sync_state row. The history can answer "what was listed on that
+    # pregão" with the recorded zero, the final Retirados event
+    # survives, and the backfill's have-gate (which reads the
+    # row_count=0 sync_state rows too, this round) never re-walks it.
     rows = _bdi_row_filter_rows(table, columns, rows)
-    if B3_TABLES[table].get("bdi_row_filter") and not rows:
+    if B3_TABLES[table].get("bdi_row_filter") and rows is None:
         _progress(
             f"[b3_sync] Keeping previous {table} for {actual_date} — "
             f"the family filter emptied the payload.")
@@ -346,9 +358,10 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
             "status": "skipped_partial",
             "table": table, "date": actual_date,
             "rows": (existing["row_count"] if existing else 0),
-            "message": ("A flagged table never lands an empty filtered "
-                        "payload — the filter's verdict (columns missing "
-                        "or no family rows) preserved the day."),
+            "message": ("A flagged table never lands a payload it cannot "
+                        "filter — the fail-closed verdict (columns "
+                        "missing, or the catalog answered no rows at all) "
+                        "preserved the day."),
         }
 
     # [v2.2.1.1] FULL-SNAPSHOT TABLES DELETE EVERYTHING — the B3
@@ -678,11 +691,17 @@ _BDI_BACKFILL_MAX_MISS = 3       # consecutive silent attempts → breaker
 def _bdi_row_filter_rows(table: str, columns: list[str],
                          rows: list[list[str]]
                          ) -> list[list[str]] | None:
-    """[1.0.0.23 → 1.0.0.24] The ingest-side family predicate — returns
-    the KEPT rows, ``[]`` when the payload has rows but none belong to
-    the family, or ``None`` when the payload CANNOT be filtered (a
-    required column is absent — the fail-closed verdict; the callers
-    must not land such a payload).
+    """[1.0.0.23 → 1.0.0.24 → 1.0.0.25] The ingest-side family predicate
+    — returns the KEPT rows, ``[]`` when the payload has rows but none
+    belong to the family (the VALID-EMPTY verdict — a legitimate
+    zero-listing session: _upsert_table lands it as a recorded
+    row_count=0 day), or ``None`` when the payload CANNOT be filtered
+    or is itself empty (a required column is absent — the fail-closed
+    verdict; a flagged table's catalog answering ZERO rows — the
+    portal-anomaly verdict: the whole InstrumentsEquities /
+    InstrumentsDerivatives catalog is never empty, an empty answer is
+    a transport shape, never the family's honest zero). The callers
+    must not land a ``None``.
 
     [1.0.0.24] THE FAIL-CLOSED TURN (the 1.0.0.23 reviews' shared P2):
     the first cut kept EVERYTHING when the category/segment columns
@@ -699,8 +718,15 @@ def _bdi_row_filter_rows(table: str, columns: list[str],
     stock_future spec needs SCTYCTGYNM alone.
     """
     spec = (B3_TABLES.get(table) or {}).get("bdi_row_filter")
-    if not spec or not rows:
+    if not spec:
         return rows
+    if not rows:
+        # [1.0.0.25] an EMPTY payload on a FLAGGED table is the
+        # fail-closed verdict too — the catalog the filter rides is
+        # never empty (79K rows the equities half, 9.6K the derivatives
+        # one); a zero-row answer is a portal anomaly, never the
+        # family's honest zero (that verdict is the [] below).
+        return None
     names = [str(c or "").upper() for c in columns]
     ci = names.index("SCTYCTGYNM") if "SCTYCTGYNM" in names else None
     si = names.index("SGMTNM") if "SGMTNM" in names else None
@@ -736,6 +762,9 @@ def _bdi_row_filter_rows(table: str, columns: list[str],
     if len(out) != len(rows):
         _progress(f"[b3_sync] {table}: filtro de família "
                   f"({spec}) — {len(out):,} de {len(rows):,} linhas")
+    if not out:
+        _progress(f"[b3_sync] {table}: sessão de listagem ZERO no pregão "
+                  f"({spec} — o registro por data grava o vazio honesto)")
     return out
 
 
@@ -780,6 +809,17 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
             f"SELECT DISTINCT RptDt FROM {db_table}").fetchall()}
     except Exception:
         return 0          # unknown table shape — never a wedge
+    # [1.0.0.25] THE SYNC_STATE DATES JOIN THE HAVE-GATE — a recorded
+    # ZERO-LISTING session (the honest empty a flagged table's filter
+    # lands as row_count=0) owns NO table row, so the DISTINCT RptDt
+    # read alone would re-walk the date on every sync forever — the
+    # recorded-day gate reads the zero-row sync_state rows too.
+    try:
+        have |= {str(r[0])[:10] for r in conn.execute(
+            "SELECT DISTINCT date FROM sync_state"
+            " WHERE table_name=? AND row_count=0", (table,)).fetchall()}
+    except Exception:
+        pass              # no sync_state shape — the table rows carry it
     try:
         d = datetime.strptime(str(actual)[:10], "%Y-%m-%d")
     except ValueError:
@@ -835,9 +875,18 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
 
     def _land(a2: str, columns: list, rows: list) -> bool:
         """One date's landing through the shared upsert (the filter ·
-        the inject · the per-date replace all ride it)."""
+        the inject · the per-date replace all ride it).
+
+        [1.0.0.25] a FLAGGED table's valid-empty day lands as the
+        recorded zero-row session (the caller pre-asked the predicate
+        and passed the RAW rows — the upsert filters once, lands the
+        honest zero); an unflagged empty answer stays the non-landing
+        it always was (the ladder never answers an unflagged empty
+        anyway — the CSV arm requires rows, the BDI sentinel exits
+        as None)."""
         columns, rows = _bdi_inject_rptdt(table, columns, rows, a2)
-        if not rows:
+        if not rows and not (B3_TABLES.get(table) or {}).get(
+                "bdi_row_filter"):
             return False
         res = _upsert_table(conn, table, columns, rows, a2)
         if not (isinstance(res, dict) and res.get("status") == "ok"):
@@ -923,20 +972,23 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
             # ran on ANY non-None answer — before this guard — so a
             # foreign-date answer could never trip the breaker)
             misses = 0
-            # [1.0.0.24] THE FILTERED-EMPTY GUARD, WALK SIDE — the
-            # guard inside _upsert_table preserves the day, but a
-            # filter-empty verdict landing through _land would read as
-            # a WRITE FAILURE and stop the walk; the walk asks the
-            # predicate itself first (a flagged table whose answer
-            # lacks the filter columns — fail-closed None — or whose
-            # rows all fail it — []): the date is NOT a landing, it
-            # counts as a silent attempt, and the older dates ride.
+            # [1.0.0.24 → 1.0.0.25] THE FILTER VERDICTS, WALK SIDE —
+            # the walk asks the predicate itself first so the landing
+            # can never read as a WRITE FAILURE: the FAIL-CLOSED
+            # verdict (``None`` — the answer lacks the filter columns,
+            # or the catalog answered no rows at all) is a silent
+            # attempt (the breaker sees it; the date retries next
+            # sync); the VALID-EMPTY verdict (``[]`` — the columns
+            # were there, the family genuinely had nothing listed)
+            # rides THROUGH to _land and records the zero-listing
+            # session (the raw rows pass — the upsert filters once
+            # and lands the honest row_count=0 day).
             # The probe runs on the PRE-inject columns — the filter
             # reads SCTYCTGYNM/SGMTNM, never the injected RptDt.
             if (B3_TABLES.get(table) or {}).get("bdi_row_filter"):
                 _probe = _bdi_row_filter_rows(table, columns, rows)
-                if not _probe:
-                    if _miss("filtro vazio"):
+                if _probe is None:
+                    if _miss("filtro fechado"):
                         break
                     continue
             if _land(a2, columns, rows):

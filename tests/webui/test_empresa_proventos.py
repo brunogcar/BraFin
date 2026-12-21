@@ -782,7 +782,7 @@ def test_v2015_dva_table_order_is_explicitly_oldest_first(monkeypatch):
 
 # ── [v2.1.0] the mensal charts' raw fields + the restored overview charts ──────
 
-def test_v210_mensal_raw_fields_and_the_restored_overview_charts():
+def test_v210_mensal_raw_fields_and_the_restored_overview_charts(monkeypatch):
     """[v2.1.0] (1) The Mensal rows carry the RAW numbers the charts read
     (div/jcp/rend/total in R$/ação + yield as the raw fraction — the
     client used to re-parse the PT-BR chip strings; the 12-month axis
@@ -790,8 +790,24 @@ def test_v210_mensal_raw_fields_and_the_restored_overview_charts():
     user's call: "restore charts to visao geral, as they are ment to
     ALL period recorded") — Proventos por Ano (stacked, every recorded
     year) + Sazonalidade dos Pagamentos (12 months over the whole
-    history)."""
+    history).
+
+    [1.0.0.25] THE HERMETIC SIGNATURE (the user's own local failure —
+    the only red in their 1591-test run, green on a clean clone): the
+    events-cache key carries the source files' WAL-aware mtimes, and
+    THIS test uniquely seeds the cache, calls ``mensal()`` and THEN
+    ``overview()`` — on a machine with a real ``database/`` (the user's
+    checkout — CI's clean clone has none) the intermediate reads touch
+    the live dividends/cotahist sidecars, the signature drifts between
+    the two calls, the seeded key misses, the real fetch answers empty
+    and overview() returns the error shape with no "sections" (the
+    KeyError the run showed). The signature is frozen for the test's
+    whole body now — the seeded key is the key every read computes,
+    whatever the live files do mid-test.
+    """
     import time as _t
+    from webui.services.empresa import proventos as _pv
+    monkeypatch.setattr(_pv, "_events_source_sig", lambda: "frozen-test-sig")
     from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     from datetime import date as _d

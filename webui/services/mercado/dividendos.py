@@ -165,11 +165,17 @@ def _classe_rows(agenda: list[dict[str, Any]],
     An unknown classe value falls back to the DEFAULT ("b3") — the
     picker only ever sends its own three, but a hand-typed ?classe=
     must land somewhere honest, never an empty page.
+    [1.0.0.25] A VALID-but-EMPTY class never borrows the other one's
+    rows (the 1.0.0.24 reviews' P2 — `groups.get(classe) or
+    groups["b3"]` made a B3-only agenda under ?classe=bdrs display the
+    NATIVE B3 events as if they were BDR rows: the honest empty state
+    owns that page instead). The unknown-value fallback keeps its
+    dict default; only genuinely unknown keys redirect.
     """
     if classe == "todas":
         return list(agenda)
     groups = _by_classe(agenda)
-    return groups.get(classe) or groups["b3"]
+    return groups.get(classe, groups["b3"])
 
 
 def _by_ex_desc(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

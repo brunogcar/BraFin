@@ -33,7 +33,9 @@ from webui.services.sync import SyncService, syncable_sources
 from webui.templating import templates
 # [v2.1.15.7] the freshness family's own tz-aware parser (UTC → local)
 # — one definition of the timestamp, shared with the staleness math.
-from skills._base.sync_guard import _parse_sync_ts
+# [1.0.0.25] _SYNC_REGISTRY joins — the coverage column reads the
+# registry's own kwargs to name each b3-api row's portal table.
+from skills._base.sync_guard import _parse_sync_ts, _SYNC_REGISTRY
 
 router = APIRouter(prefix="/api/webui/sync", tags=["webui-sync"])
 
@@ -61,12 +63,18 @@ def _fmt_ts(ts: str) -> str:
 
 
 def _bdrx_seed_note() -> str:
-    """[v2.1.14] The live BDRX seed disclosure for the b3_dividends row
-    (roadmap): how many constituents the dividends bulk sync seeds from —
-    an OFFLINE index.db read (sync_engine._bdrx_tickers, the same list
-    sync_all unions its targets with). try/except guards: a broken
-    index db must never break the status table ("BDRX indisponível" is
-    the honest worst case, the same wording the BDRs subtab wears)."""
+    """[v2.1.14] The live BDRX seed disclosure (roadmap): how many
+    constituents the dividends bulk sync seeds from — an OFFLINE
+    index.db read (sync_engine._bdrx_tickers, the same list sync_all
+    unions its targets with). try/except guards: a broken index db
+    must never break the status table ("BDRX indisponível" is the
+    honest worst case, the same wording the BDRs subtab wears).
+
+    [1.0.0.25] the note rides the COVERAGE COLUMN now (the user's own
+    ask — "either remove it, or expand to the other ones, but with new
+    column after font": the muted line under the row retired; the
+    coverage every source owns is the column beside it).
+    """
     try:
         from data_sources.b3.dividends.sync_engine import _bdrx_tickers
         tks = _bdrx_tickers()
@@ -77,8 +85,98 @@ def _bdrx_seed_note() -> str:
     return "BDRX indisponível"
 
 
+# [1.0.0.25] THE COVERAGE COLUMN — the user's ask ("either remove it, or
+# expand to the other ones, but with new column after font"): every row
+# of the table now discloses WHAT the source actually reads — the B3 API
+# family names its own BDI portal table (derived from the registry's own
+# kwargs → the catalog's own entry — never a second hand-maintained
+# list), the CVM/BCB/DDM rows name their own file family, and
+# b3_dividends carries the live BDRX seed the old under-row note owned
+# (the targeted universe disclosure, now a column citizen).
+_COVERAGE: dict[str, str] = {
+    "dfp":   "CVM — DFP (anuais)",
+    "itr":   "CVM — ITR (trimestrais)",
+    "fre":   "CVM — FRE",
+    "fca":   "CVM — FCA",
+    "ipe":   "CVM — IPE (proventos)",
+    "cad":   "CVM — CAD (cadastral)",
+    "vlmo":  "CVM — VLMO",
+    "cgvn":  "CVM — CGVN",
+    "bridge": "CVM — ponte ISIN↔CNPJ",
+    "cotahist": "B3 — COTAHIST (pregões anuais)",
+    "b3-index": "B3 — índices (IBOV · SMLL · BDRX…)",
+    "b3-isin":  "B3 — cache ISIN→CNPJ",
+    "sgs":   "BCB — SGS (séries)",
+    "focus": "BCB — Boletim Focus",
+    "ddm-inflation": "DDM — inflação (IGP-M · IPCA · INPC)",
+    "ddm-juros": "DDM — juros (Selic · CDI)",
+    "ddm-poupanca": "DDM — poupança",
+    "ddm-acoes": "DDM — ações B3",
+    "ddm-focus": "DDM — boletim Focus",
+    "ddm-fluxo": "DDM — fluxo B3",
+    "ddm-dividends": "DDM — proventos",
+    "b3_dividends": "",        # the live BDRX seed note owns this cell
+}
+
+
+def _coverage_of(source: str) -> str:
+    """The row's coverage label — the B3 API family's own portal table
+    (from the registry's kwargs → the catalog entry), the static map
+    for the rest, the BDRX seed note for b3_dividends."""
+    if source.startswith("b3-api-"):
+        entry = _SYNC_REGISTRY.get(source)
+        if entry:
+            module_path, _fn, kwargs_fn = entry
+            if module_path == "data_sources.b3.api.sync_engine":
+                try:
+                    table = kwargs_fn(2026, 2025, None, "")["table"]
+                except Exception:
+                    table = ""
+                from data_sources.b3.api.catalog import B3_TABLES
+                spec = B3_TABLES.get(table) or {}
+                bdi = spec.get("bdi_table")
+                if bdi:
+                    return f"BDI — {bdi}"
+                return f"B3 — {spec.get('api_name') or table}"
+        return ""
+    if source == "b3_dividends":
+        return "B3 — proventos por emissor · " + _bdrx_seed_note()
+    return _COVERAGE.get(source, "")
+
+
+# [1.0.0.25] THE GROUPS — the table reads in its own story order (the
+# freshness walk's own: CVM → B3 → BCB → DDM), each family under its
+# own header row (the user's ask: "you can align the best way to
+# organize them all by groups" — the two new catalog-history sources
+# land inside the B3 family, right after b3-api-derivatives-daily-
+# average, exactly where the walk probes them).
+_GROUPS: dict[str, str] = {
+    "CVM": ("dfp", "itr", "fre", "ipe", "cad", "vlmo", "cgvn", "fca",
+            "bridge"),
+    "B3":  ("b3_dividends", "cotahist", "b3-index", "b3-isin"),
+    "BCB": ("sgs", "focus"),
+    "DDM": ("ddm-inflation", "ddm-juros", "ddm-poupanca", "ddm-acoes",
+            "ddm-focus", "ddm-fluxo", "ddm-dividends"),
+}
+
+
+def _group_of(source: str) -> str:
+    """The row's group — the B3 API family rides B3, the rest by its
+    own key set; anything the maps don't know lands in the catch-all
+    tail group (never mislabeled)."""
+    if source.startswith("b3-api-"):
+        return "B3"
+    for g, keys in _GROUPS.items():
+        if source in keys:
+            return g
+    return "Outras fontes"
+
+
 def _status_rows() -> list[dict]:
-    """Freshness rows for the status partial (source, badge, last sync).
+    """Freshness rows for the status partial (source, coverage, badge,
+    last sync) — one DATA row per source (the group headers are the
+    template's own render: the rows carry their ``group``, the partial
+    bands them; the banner/box counters keep counting rows as sources).
 
     [1.0.0.6] THE UNION WITH THE REGISTRY — the rows used to iterate
     the freshness dict alone, so a source the walk doesn't probe (no
@@ -88,29 +186,32 @@ def _status_rows() -> list[dict]:
     is the whole point). Every syncable source now rides the table:
     the freshness order first (the walk's own CVM→B3→BCB→DDM story),
     then any registry key the walk still doesn't know, sorted — a
-    never-synced row reads "—" and carries the button all the same."""
+    never-synced row reads "—" and carries the button all the same.
+    [1.0.0.25] THE COVERAGE COLUMN after Fonte (every row's own real
+    source — the BDI table the b3-api family reads, the seed note the
+    dividends row owns) + the GROUP the partial bands the rows under
+    (the two new catalog-history sources land inside the B3 block,
+    right after the daily-average row: the user's own placement ask).
+    """
     fresh = _sync_service.freshness()
     syncable = set(syncable_sources())
-    rows = []
+    rows: list[dict] = []
     for source, info in fresh.items():
-        row = {
+        rows.append({
             "source": source,
+            "group": _group_of(source),
+            "coverage": _coverage_of(source),
             "last_sync": _fmt_ts(info.get("last_sync", "")),
             "stale": bool(info.get("stale")),
             "can_sync": source in syncable,
-        }
-        # [v2.1.14] The b3_dividends row carries the live BDRX seed
-        # count as a muted line under it (the partial renders row.note)
-        # — the coverage the bulk sync will run with, visible before
-        # the first click.
-        if source == "b3_dividends":
-            row["note"] = _bdrx_seed_note()
-        rows.append(row)
+        })
     # [1.0.0.6] the registry keys the freshness walk doesn't serve yet —
     # the never-synced sources get their row (and their button).
     for source in sorted(syncable - set(fresh)):
         rows.append({
             "source": source,
+            "group": "Outras fontes",
+            "coverage": _coverage_of(source),
             "last_sync": "—",
             "stale": True,
             "can_sync": True,

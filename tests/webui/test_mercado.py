@@ -3724,6 +3724,41 @@ def test_empresas_scopes_to_the_classe(prov_fx):
     assert mix["chart_data"]["options"]["scales"]["x"]["stacked"] is True
 
 
+def test_an_empty_bdr_class_never_borrows_the_b3_rows(prov_fx, monkeypatch):
+    """[1.0.0.25] THE EMPTY-CLASS EDGE (the 1.0.0.24 reviews' P2): an
+    agenda carrying B3 events but ZERO BDR events under ?classe=bdrs
+    must answer the honest EMPTY — the old `groups.get(classe) or
+    groups["b3"]` made the empty BDR slice fall back to the NATIVE B3
+    rows (the wrong class masquerading as the honest empty state)."""
+    # a B3-ONLY agenda (the *34 half stripped)
+    b3_only = [dict(d) for d in _PROV_AGENDA
+               if not str(d.get("ticker", "")).endswith("34")]
+    monkeypatch.setattr(prov_fx, "_agenda", lambda: b3_only)
+    svc = prov_fx.DividendosService()
+    # the honest empty verdict — the canonical error shape owns the
+    # page (adapters/contract.py's {ticker, _error}; every renderer
+    # shows data._error verbatim)
+    bdrs = svc.empresas(classe="bdrs")
+    assert "Sem proventos desta classe" in bdrs.get("_error", "")
+    tbls = [s for s in bdrs.get("sections") or []
+            if s["type"] == "table"]
+    assert all(not t["rows"] for t in tbls)      # never B3's rows
+    # the mirrored edge: a BDR-only agenda under ?classe=b3 answers
+    # its own honest empty too
+    bdr_only = [dict(d) for d in _PROV_AGENDA
+                if str(d.get("ticker", "")).endswith("34")]
+    monkeypatch.setattr(prov_fx, "_agenda", lambda: bdr_only)
+    b3 = prov_fx.DividendosService().empresas(classe="b3")
+    assert "Sem proventos desta classe" in b3.get("_error", "")
+    # and a genuinely unknown class still lands on the default (the
+    # honest landing a hand-typed ?classe= owns)
+    monkeypatch.setattr(prov_fx, "_agenda", lambda: b3_only)
+    fall = prov_fx.DividendosService().empresas(classe="zzz")
+    tbl_fall = [s for s in fall["sections"]
+                if s["type"] == "table"][0]
+    assert len(tbl_fall["rows"]) == 3          # the B3 natives
+
+
 def test_calendario_scopes_to_the_classe_and_reworks_the_chart(prov_fx):
     """Calendário reads the ?classe= param too, and the chart became
     the LIFECYCLE calendar: FOUR datasets (Anunciado · Data ex · Pago

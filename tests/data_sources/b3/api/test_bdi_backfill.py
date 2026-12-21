@@ -648,13 +648,18 @@ def test_the_family_filter_bounds_the_catalog_history(monkeypatch):
     assert out is None
 
 
-def test_the_filtered_empty_guard_preserves_the_day(monkeypatch):
-    """[1.0.0.24] THE SILENT WIPE, closed — a flagged table whose
-    payload's every row fails the family predicate (or whose payload
-    lacks the filter's columns) never reaches the DELETE:
-    _upsert_table answers skipped_partial with the date's existing
-    rows standing, and the anomaly says so in the log — never a
-    zero-row "ok" landing (the 1.0.0.23 reviews' shared P2)."""
+def test_the_filtered_empty_verdicts_split_their_landings(monkeypatch):
+    """[1.0.0.24 → 1.0.0.25] THE SILENT WIPE, closed — and the honest
+    zero-listing session OPENED (the 1.0.0.24 reviews' shared P2, the
+    two halves): (a) a flagged table whose payload CARRIED rows but
+    none belong to the family is the VALID-EMPTY day — it lands as a
+    recorded row_count=0 session now: the per-date delete takes the
+    day's stale rows (the honest empty replaces them), sync_state
+    carries the zero-row record, and the status is "ok" — the history
+    can answer "what was listed that pregão" with the recorded empty.
+    (b) a payload the filter CANNOT trust (its columns missing —
+    fail-closed) still never reaches the DELETE: skipped_partial, the
+    day's rows standing, the next sync retries."""
     from data_sources.b3.api.catalog import connect, ensure_schema
     cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
     conn = connect("extra_catalog", read_only=False)
@@ -665,18 +670,37 @@ def test_the_filtered_empty_guard_preserves_the_day(monkeypatch):
             "SgmtNm) VALUES ('2026-12-18', 'BSLI10', 'RECEIPTS', 'CASH')")
         conn.commit()
 
-        # (a) rows came but none belong to the family — the day survives
+        # (a) rows came but none belong to the family — the VALID-EMPTY
+        # day: the stale 12-18 row goes (the honest empty replaces it),
+        # the zero-listing session is RECORDED (row_count=0, status ok)
         res = se._upsert_table(conn, "extra_catalog", cols,
                                [["2026-12-18", "PETR4", "SHARES", "CASH"]],
                                "2026-12-18")
+        assert res["status"] == "ok"
+        assert res["rows"] == 0
+        assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
+                .fetchone()[0]) == 0
+        zero = conn.execute(
+            "SELECT row_count FROM sync_state WHERE table_name="
+            "'extra_catalog' AND date='2026-12-18'").fetchone()
+        assert zero and zero[0] == 0
+
+        # (b) the filter's columns are gone — fail-closed, day survives
+        conn.execute(
+            "INSERT INTO extra_catalog (RptDt, TckrSymb, SctyCtgyNm, "
+            "SgmtNm) VALUES ('2026-12-18', 'BSLI10', 'RECEIPTS', 'CASH')")
+        conn.commit()
+        res = se._upsert_table(conn, "extra_catalog",
+                               ["RptDt", "TckrSymb"],
+                               [["2026-12-18", "PETR4"]], "2026-12-18")
         assert res["status"] == "skipped_partial"
         assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
                 .fetchone()[0]) == 1
 
-        # (b) the filter's columns are gone — fail-closed, day survives
-        res = se._upsert_table(conn, "extra_catalog",
-                               ["RptDt", "TckrSymb"],
-                               [["2026-12-18", "PETR4"]], "2026-12-18")
+        # (c) [1.0.0.25] a FLAGGED table's EMPTY payload is the fail-
+        # closed verdict too (the catalog is never empty — a zero-row
+        # answer is a portal anomaly, never the family's honest zero)
+        res = se._upsert_table(conn, "extra_catalog", cols, [], "2026-12-18")
         assert res["status"] == "skipped_partial"
         assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
                 .fetchone()[0]) == 1
@@ -684,23 +708,34 @@ def test_the_filtered_empty_guard_preserves_the_day(monkeypatch):
         conn.close()
 
 
-def test_the_walk_counts_a_filter_empty_date_as_a_miss(monkeypatch):
-    """[1.0.0.24] THE WALK SIDE — a date whose answer's rows all fail
-    the family filter is neither a landing nor a write failure: it
-    counts as a silent attempt (the breaker's own vocabulary) and the
-    OLDER dates keep walking — the date retries next sync."""
+def test_the_walk_records_the_valid_empty_day_and_misses_the_closed(monkeypatch):
+    """[1.0.0.24 → 1.0.0.25] THE WALK SIDE — the two verdicts: (a) a
+    date whose answer's rows all fail the family filter is the
+    VALID-EMPTY day — the walk LANDS it as the recorded zero-listing
+    session (no table row, a row_count=0 sync_state record — the
+    "what was listed that pregão" answer is the honest zero) and the
+    OLDER dates keep walking; the have-gate reads the sync_state
+    record, so the next walk never re-fetches the recorded empty.
+    (b) a fail-closed answer (the filter's columns missing) counts as
+    the silent attempt it always did — never a landing."""
     from data_sources.b3.api.catalog import connect, ensure_schema
     cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
+    thin = ["RptDt", "TckrSymb"]
 
     def _fake_ladder(table_name, date_str, max_back=5, on_progress=None):
-        # 12-17 answers rows that ALL fail the family predicate; 12-16
-        # carries a receipts row; every other date answers nothing
+        # 12-17 answers rows that ALL fail the family predicate (the
+        # valid-empty day); 12-16 carries a receipts row; 12-15 answers
+        # a payload WITHOUT the filter columns (fail-closed); every
+        # other date answers nothing
         if str(date_str) == "2026-12-17":
             return (date_str, list(cols),
                     [(date_str, "PETR4", "SHARES", "CASH")])
         if str(date_str) == "2026-12-16":
             return (date_str, list(cols),
                     [(date_str, "BSLI10", "RECEIPTS", "CASH")])
+        if str(date_str) == "2026-12-15":
+            return (date_str, list(thin),
+                    [(date_str, "PETR4")])
         return None
 
     monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
@@ -714,15 +749,37 @@ def test_the_walk_counts_a_filter_empty_date_as_a_miss(monkeypatch):
         conn.commit()
         landed = se._bdi_history_backfill(conn, "extra_catalog",
                                           "2026-12-18")
-        assert landed == 1          # 12-16 landed; 12-17 never did
+        # 12-16 landed a row; 12-17 landed the RECORDED ZERO session —
+        # both count (both are recorded pregões); 12-15's fail-closed
+        # answer never landed
+        assert landed == 2
         dates = {str(r[0])[:10] for r in conn.execute(
             "SELECT DISTINCT RptDt FROM extra_catalog")}
         assert "2026-12-16" in dates
         assert "2026-12-17" not in dates
-        # the filter-empty date left NO row behind (the silent wipe's
-        # own footprint would have been a landed-but-empty 12-17)
-        assert conn.execute(
-            "SELECT COUNT(*) FROM extra_catalog WHERE RptDt LIKE "
-            "'2026-12-17%'").fetchone()[0] == 0
+        # the valid-empty day left NO table row (the honest zero) but
+        # its sync_state record carries it — the recorded session
+        rec = conn.execute(
+            "SELECT row_count FROM sync_state WHERE table_name="
+            "'extra_catalog' AND date='2026-12-17'").fetchone()
+        assert rec and rec[0] == 0
+
+        # the have-gate reads the record: a SECOND walk never re-fetches
+        # 12-17 (the recorded zero is a have-date) — only the still-open
+        # older dates walk
+        calls = []
+
+        def _counting_ladder(table_name, date_str, max_back=5,
+                             on_progress=None):
+            calls.append(str(date_str))
+            return _fake_ladder(table_name, date_str, max_back,
+                                on_progress)
+        monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
+                            _counting_ladder)
+        landed2 = se._bdi_history_backfill(conn, "extra_catalog",
+                                           "2026-12-18")
+        assert landed2 == 0
+        assert "2026-12-17" not in calls
+        assert "2026-12-16" not in calls
     finally:
         conn.close()

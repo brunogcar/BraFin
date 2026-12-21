@@ -168,15 +168,17 @@ from skills._colors.vocab import (
     TERMO_COLOR as _TERMO_COLOR,
 )
 
-# [1.0.0.19] THE DERIVATIVES MARKET-SIZE CONTEXT — the two shared
-# "Tamanho do mercado" builders (the daily-averages régua table + the
-# MtM curve's one-line headline) live in the Opções service: the
-# spin-off boundary's ONE licensed home for the query_engine reader
-# doors they call. The 🧮 Termo payload borrows them through this
-# cross-service import — one home, no forked copies.
+# [1.0.0.19] THE DERIVATIVES MARKET-SIZE CONTEXT — the shared
+# "Tamanho do mercado" builder (the daily-averages régua table) lives in
+# the Opções service: the spin-off boundary's ONE licensed home for the
+# query_engine reader doors it calls. The 🧮 Termo payload borrows it
+# through this cross-service import — one home, no forked copies.
+# [1.0.0.25] the MtM KPI builder left this import (the KPI row it
+# served left the termo page with the widgets — the user's own
+# verdict); the builder stays exported for the Opções family's own
+# KPI rows.
 from webui.services.opcoes.options import (
     derivatives_market_size_section,
-    derivatives_mtm_kpi,
 )
 
 
@@ -1128,6 +1130,16 @@ def _underlying_of(row: dict[str, Any], root: str) -> str:
             classes.add(d)
     if len(classes) == 1 and root:
         return root + classes.pop()
+    if len(classes) > 1:
+        # [1.0.0.25] THE CONFLICT IS THE UNCONDITIONAL AMBIGUITY (the
+        # 1.0.0.24 reviews' P3): the docstring always said conflicting
+        # tokens answer '' — but the code fell through to the Asst leg
+        # below, so a row carrying BOTH an 'ON PN' description and a
+        # digit-ending Asst answered the Asst anyway (the ambiguity
+        # verdict was conditional on the Asst's own shape). The '' is
+        # absolute now: a conflicting description is a coin-flip the
+        # read refuses, whatever else the row carries.
+        return ""
     asst = str(row.get("Asst") or "").strip().upper()
     if asst and asst[-1:].isdigit() and asst != (root or ""):
         return asst
@@ -2070,12 +2082,19 @@ class ExtraService:
         # tickers), INTERSECTED with each date's own listing set
         # ([1.0.0.24] — a print only sums to the pregões the instrument
         # was listed on, never the whole union's volume on a date)
+        # [1.0.0.25] THE DISTINCT-TICKER SUM (the 1.0.0.24 reviews' P2:
+        # the loop rode the COMPOSITE listing set, so a ticker carrying
+        # two listings on one date had its ONE trades.db volume counted
+        # TWICE — the listing COUNT is the composite's, the volume's
+        # never was: Σ Vol. sums the DISTINCT tickers of the date's
+        # set — the composite count and the distinct-ticker tooltips
+        # keep their own contracts).
         syms = sorted({t for s in by_date.values()
                        for (t, _sg, _mk) in s})
         hist = self._trades_history(syms) if syms else {}
         vol_by_date = {
             d: sum((hist.get(d) or {}).get(t, {}).get("vol") or 0.0
-                   for (t, _sg, _mk) in by_date[d])
+                   for t in {t for (t, _sg, _mk) in by_date[d]})
             for d in dates}
         trows: list[list[Any]] = []
         for i in range(len(dates) - 1, -1, -1):
@@ -3335,11 +3354,10 @@ class ExtraService:
             deduped[sym].sort(key=lambda r: r["d"], reverse=True)
         rows_by_sym = deduped
         if not rows_by_sym:
-            return {"ticker": tk, "status": "ok", "kpis": [
-                        kpi("Contratos em aberto", "—",
-                            "Nenhuma posição a termo em aberto para a "
-                            "classe " + (page_t or tk) + " da página "
-                            "na última leitura da fonte. " + db_note)],
+            # [1.0.0.25] the widget row left the page (the user's own
+            # verdict — the KPI restated the empty state the table's
+            # own note already owns); the honest empty table stays.
+            return {"ticker": tk, "status": "ok", "kpis": [],
                     "sections": [table_section(
                         "Termo (posições em aberto)",
                         ["Termo", "Classe", "Pregão", "Contratos (qtd)",
@@ -3401,66 +3419,18 @@ class ExtraService:
                 cot.close()
         except Exception:
             spot_by_cls = {}
-        # the page's OWN class first (PETR4 on the PETR4 page), else
-        # the largest-OI class — the KPI's price/share reads it
-        page_sym = tk + "T" if tk[-1].isdigit() else None
-        main = latest_by_sym.get(page_sym or "")
-        if main is None:
-            main = max(latest_by_sym.values(),
-                       key=lambda r: r["oi"]) if latest_by_sym else None
-        tot_oi = sum(r["oi"] for r in latest_by_sym.values())
-        tot_val = sum((r["val"] or 0.0) for r in latest_by_sym.values())
-        # [v2.2.1.10] THE RATIO READ (the uploaded termo 2.png's own
-        # metric): PM ÷ Cotação of the MAIN symbol's latest session —
-        # the termo premium over the spot (100% = paridade).
-        # [v2.2.1.11] openai 3 — STRICTLY POSITIVE INPUTS ONLY (the
-        # old truthiness checks accepted a zero/negative close or PM:
-        # two negative prices answered a POSITIVE premium — a lying
-        # point); a non-positive side answers the honest '—'.
-        ratio_txt = "—"
-        ratio_tip = ("PM ÷ Cotação do termo principal no último pregão "
-                     "(a cotação à vista da classe-objeto lê o cotahist "
-                     "do mesmo pregão ou do último anterior).")
-        if main and main.get("per") and main["per"] > 0:
-            _cls = main["sym"][:-1]
-            _spot = spot_by_cls.get(_cls) or {}
-            _c = _spot.get(main.get("d") or "")
-            if _c is None:
-                _cands = [d2 for d2 in _spot
-                          if main.get("d") and d2 <= main["d"]]
-                if _cands:
-                    _c = _spot[max(_cands)]
-            if _c is not None and _c > 0:
-                ratio_txt = (_fmt_num(main["per"] / _c * 100.0,
-                                      decimals=1) + "%")
-                ratio_tip = (
-                    "FwdPric ÷ CurQty ÷ a cotação à vista de " + _cls +
-                    " (" + _fmt_num(_c, decimals=2) + ") — o prêmio do "
-                    "termo sobre a vista (100% = paridade; acima, o "
-                    "custo de carregamento embutido; abaixo, desconto).")
-        kpis = [
-            # [v2.2.1.11] the own-class read — the page's ticker + T is
-            # the one symbol this page owns (1 when trading, 0 never
-            # renders — the empty state answers instead).
-            kpi("Termos em aberto", str(len(latest_by_sym)),
-                "A classe da página (" + (page_t or tk) + ") tem "
-                "contratos a termo em aberto no último pregão da fonte ("
-                + _iso2br(latest) + ")."),
-            kpi("Contratos em aberto", _fmt_num(tot_oi, decimals=0),
-                "Σ OpnIntrst da classe da página (" + (page_t or tk)
-                + ") no último pregão (" + _iso2br(latest) + ")."),
-            kpi("Valor financeiro", _fmt_num(tot_val, decimals=2),
-                "Σ FwdPric (o valor financeiro das posições a termo em "
-                "aberto, em R$) no último pregão."),
-            kpi("Preço a termo",
-                _fmt_num(main["per"], decimals=2) if main and main["per"]
-                else "—",
-                "FwdPric ÷ CurQty — o preço a termo por ação da classe "
-                + (main["sym"] if main else "") + " no último pregão (o "
-                "spot + o custo de carregamento até o vencimento)."),
-            # [v2.2.1.10] the user's termo 2.png metric
-            kpi("PM ÷ Cotação", ratio_txt, ratio_tip),
-        ]
+        # [1.0.0.25] THE WIDGETS ARE GONE (the user's own verdict on the
+        # single-tab page — "the widgets are useless as there is just
+        # one tab, delete them"): the own-class fence means the page
+        # carries ONE termo symbol, so the KPI row restated the one
+        # table row's own numbers five ways. The page renders
+        # table-first now (the snapshot table, the user's two chart
+        # pairs, the market-size régua, the Histórico); the premium
+        # the PM ÷ Cotação KPI used to carry lives in the chart's own
+        # read — the vão between the PM (vermelho) and the Cotação
+        # (azul) lines of "Ações × Cotação × PM" IS the premium over
+        # the spot.
+        kpis: list[dict[str, Any]] = []
         snap_rows = []
         for sym in sorted(latest_by_sym):
             r = latest_by_sym[sym]
@@ -3511,10 +3481,10 @@ class ExtraService:
             + (page_t or tk) + ") no último pregão sincronizado ("
             + _iso2br(latest) + "). " + db_note))
         # the HISTORY — every (symbol × session), newest first
-        hist_rows: list[list[Any]] = []
+        hist_pairs: list[tuple[str, list[Any]]] = []
         for sym in sorted(rows_by_sym):
             for r in rows_by_sym[sym]:
-                hist_rows.append([
+                hist_pairs.append((r["d"], [
                     # [v2.2.1.9] the T rule here too — one hue for
                     # every termo ticker on the history table.
                     _pill(sym, _TERMO_COLOR,
@@ -3527,8 +3497,16 @@ class ExtraService:
                     _fmt_num(r["val"], decimals=2),
                     (_fmt_num(r["per"], decimals=2)
                      if r["per"] is not None else "—"),
-                ])
-        hist_rows.sort(key=lambda row: str(row[1]["text"]), reverse=True)
+                ]))
+        # [1.0.0.25] THE SORT RIDES THE RAW ISO DATE (the user's report:
+        # "Histórico por pregão table is sorted by pregão oldest to
+        # newer — i want newer to oldest"): the old key was the PT-BR
+        # CELL STRING ("DD/MM/YYYY"), whose lexicographic order sorts by
+        # DAY-OF-MONTH first — "31/12/2026" rode above "02/01/2027" and
+        # the months interleaved. The pairs carry the ISO date; the
+        # sort descends on it — the true newest-first.
+        hist_pairs.sort(key=lambda pair: pair[0], reverse=True)
+        hist_rows: list[list[Any]] = [row for _d, row in hist_pairs]
         # [v2.2.1.12] THE CHARTS FIRST (the user's ask: "move charts
         # AXIA3T — Ações × Cotação × PM and AXIA3T — Contratos × Ratio
         # before the table Histórico por pregão") — the per-class pair
@@ -3625,8 +3603,10 @@ class ExtraService:
             # how many shares each open contract carries, CurQty ÷
             # OpnIntrst per session). The Paridade (10.000) reference
             # line retired with it (10.000 only meant parity of the
-            # price-ratio — it says nothing about a quantity). The PM
-            # ÷ Cotação KPI keeps the premium's own home above.
+            # price-ratio — it says nothing about a quantity). The
+            # premium's own home is the chart's own read ([1.0.0.25]
+            # the PM ÷ Cotação KPI left with the widget row — the vão
+            # between the twin chart's PM and Cotação lines).
             # Strictly positive sides only, the family's guard: a
             # missing or non-positive OI or qty answers None (a gap).
             qnt_ratio: list[float | None] = []
@@ -3652,7 +3632,8 @@ class ExtraService:
                         "eixo dir. — a quantidade de ações (CurQty) ÷ os "
                         "contratos em aberto (OpnIntrst) de cada pregão: "
                         "quantas ações cada contrato a termo carrega). "
-                        "A razão PM ÷ Cotação segue no KPI acima."
+                        "O prêmio PM ÷ Cotação lê-se no vão entre as "
+                        "linhas PM e Cotação do gráfico gêmeo."
                     ),
                     "chart_data": {"type": "line",
                         "data": {"labels": dates, "datasets": [
@@ -3704,14 +3685,15 @@ class ExtraService:
         # reads de posição em aberto — a régua que diz se o seu
         # termo/opção é gota ou oceano"): the market-WIDE daily
         # averages table lands between the position charts and the
-        # Histórico — beside the position reads it sizes — and the MtM
-        # curve's own headline rides the KPI row as the one-line Σ
-        # Valor de mercado (the curve itself never gets a second table:
-        # the section stays compact). ONE reader call per build each;
+        # Histórico, beside the position reads it sizes. [1.0.0.25] the
+        # MtM curve's own headline (the one-line Σ Valor de mercado the
+        # KPI row used to carry) left WITH the widget row — the
+        # régua's own numbers (com/sem minis, per período) carry the
+        # market-size context; the curve itself never owned a second
+        # table and now owns no headline. ONE reader call per build;
         # the honest empty states name the fontes inside the builders.
         sections.append(derivatives_market_size_section(
             "o termo da página"))
-        kpis.append(derivatives_mtm_kpi())
         # the Histórico table AFTER the charts (the user's own order)
         sections.append(hist_section)
         return {"ticker": tk, "status": "ok", "kpis": kpis,
@@ -4079,14 +4061,14 @@ class ExtraService:
         # name what the payload carries, and it carries two sources).
         counts = {"lending": len(rows), "lending_balance": 0}
         if not rows:
+            # [1.0.0.25] the widget row left this page too (the user's
+            # own verdict — the honest empty table's own note owns the
+            # empty state the card used to carry)
             return {"ticker": tk, "status": "ok",
                     "sub": sub, "label": label, "rows": [],
                     "session_br": None, "db_missing": db_missing,
                     "src_note": src_note, "counts": counts,
-                    "kpis": [kpi("Saldo em empréstimo", "—",
-                                 "Nenhuma posição de empréstimo de ativos "
-                                 "em aberto para " + tk + " na última "
-                                 "leitura da fonte. " + db_note)],
+                    "kpis": [],
                     "sections": [table_section(
                         "Empréstimos de ativos (posições em aberto)",
                         # [1.0.0.21] the Empresa column left (the user's
@@ -4156,87 +4138,19 @@ class ExtraService:
         # rides the table's own footer.
         latest_components = [r for r in latest_rows
                              if _norm_market(r["market"]) != "total"]
+        # the shared Total-row resolution of the LATEST session — the
+        # table note's own conflict disclosure rides it (total_note)
         total_row, total_note = _resolve_lending_total(latest_rows)
-        if total_row is not None:
-            tot_val = total_row["val"] or 0.0
-            tot_qty = total_row["qty"] or 0.0
-        else:
-            tot_val = sum((r["val"] or 0.0) for r in latest_components)
-            tot_qty = sum((r["qty"] or 0.0) for r in latest_components)
-        # [1.0.0.11 → 1.0.0.12] THE PM — the user's own rule, verbatim
-        # ("calculate the preço médio from Neg. Eletrônica D+0 - Neg.
-        # Eletrônica D+1 - Registro from preço médio e qnt (ações) as
-        # total has -"): Σ(preço médio × qtd) ÷ Σ(qtd) over the
-        # component rows when the set is COMPLETE (the BDI's Total row
-        # ships AvgPric EMPTY — the price is computed, never read);
-        # [1.0.0.12] an INCOMPLETE set reads the resolved TOTAL row's
-        # own saldo ÷ qtd (openai's P2: a partial weighted average
-        # must never wear the total's face — verified live, the Total
-        # IS the sum of the three components for qtd and saldo, so
-        # the ratio is the true weighted price); the tooltip names the
-        # exact rule + components that fed it (the honest guard).
-        pm, pm_rule = _lending_pm(latest_components, total_row)
-        if pm is None and tot_qty:
-            pm = (tot_val / tot_qty) if tot_qty else None
-            pm_rule = "total-ratio"
-        pm_src = _lending_pm_sources(latest_components)
-        pm_rule_note = (
-            "a média ponderada de Neg. Eletrônica D+0 · D+1 · Registro "
-            "pelo qtd (ações)"
-            if pm_rule == "components" else
-            ("o TOTAL do BDI ÷ qtd (componentes incompletos no pregão: "
-             + pm_src + ")" if pm_rule == "total-ratio"
-             else "a média parcial das linhas presentes ("
-             + pm_src + ")"))
-        # the loan-balance aggregates (latest session, own-ticker)
-        lb_latest = [r for r in lb_rows if r["d"] == latest]
-        contracts = sum((r["contracts"] or 0.0) for r in lb_latest)
-        # [1.0.0.11] THE TAXA DOADOR (MÉD.) — the user's simplification
-        # ("taxa to simplify lets use taxa doador (méd.)"): the
-        # session's DnrAvrgRate SIMPLE mean (was the contract-weighted
-        # average).
-        taxa = _lending_taxa_med(lb_latest)
-
-        # [1.0.0.8] THE HONEST THREE (the after_hours family ships KPIs —
-        # the lending read ships its own): Σ Saldo R$ and Σ quantidade
-        # read the LATEST session only (never a sum across sessions — a
-        # two-session sum would double the balance); nº de registros
-        # counts every session record the read owns.
-        # [1.0.0.9] THE TAXA HALF — PM, taxa média a.a. (ponderada pelos
-        # contratos do dia) e nº de contratos join the cards when the
-        # loan_balances source has landed rows (its own honest "—" when
-        # it has not — the card's tooltip names the source).
-        kpis = [
-            kpi("Saldo (R$)", _fmt_num(tot_val, decimals=2),
-                "Σ Balance de " + tk + " no último pregão da fonte ("
-                + str(session_br) + ") — o valor financeiro das "
-                "posições de empréstimo em aberto."),
-            kpi("Quantidade (ações)", _fmt_num(tot_qty, decimals=0),
-                "Σ StockBalance de " + tk + " no último pregão ("
-                + str(session_br) + ") — as ações emprestadas/tomadas "
-                "em aberto."),
-            kpi("Preço médio (R$)",
-                _fmt_num(pm, decimals=2) if pm is not None else "—",
-                "O preço médio total da posição emprestada no último "
-                "pregão — " + pm_rule_note + " (a linha Total do BDI "
-                "traz o AvgPric vazio, o preço é calculado). Fontes "
-                "do PM: " + pm_src + "."),
-            kpi("Taxa doador (méd.)",
-                _fmt_num(taxa * 100.0, decimals=2) + "%"
-                if taxa is not None else "—",
-                "A taxa doador MÉDIA (DnrAvrgRate) do último pregão — "
-                "a média simples das taxas do dia (BTBLoanBalance, o "
-                "'Empréstimos registrados' do BDI — fonte "
-                "b3-api-lending-balance)."),
-            kpi("Contratos", _fmt_num(contracts, decimals=0)
-                if contracts else "—",
-                "Σ QtyCtrctsDay do último pregão — os contratos "
-                "registrados no dia (BTBLoanBalance)."),
-            kpi("Registros", str(len(rows)),
-                "O número de registros de " + tk + " que a leitura "
-                "carrega (um por pregão/tipo/mercado sincronizado — "
-                "BTBLendingOpenPosition)."),
-        ]
+        # [1.0.0.25] THE WIDGETS ARE GONE (the user's own verdict on the
+        # single-tab page — "the widgets are useless as there is just
+        # one tab, delete them"): the six KPI cards restated what the
+        # tables below say one honest row at a time (the TOTAL row's
+        # saldo/qtd, the components-weighted PM, the day's contracts
+        # and taxa — the positions table and the registrations table
+        # own every number). The KPI-only aggregates (the latest
+        # session's PM/taxa/contratos sums) left with the row; the
+        # per-session reads the table/chart own are untouched.
+        kpis: list[dict[str, Any]] = []
         # [1.0.0.11] THE TABLE SHOWS ONLY THE TOTAL ROWS (the user's
         # ask: "just display the entries with column mercado = TOTAL,
         # but will need to calculate the preço médio from Neg.
@@ -4493,7 +4407,7 @@ class ExtraService:
                 "(eixo esquerdo). Linha vermelha: o preço médio da "
                 "posição; linha azul: a cotação (eixo R$ à direita). "
                 "Linha verde tracejada: a taxa doador (méd.) — escala "
-                "honesta no KPI e na tabela de registrados. " + note_taxa
+                "honesta na tabela de registrados. " + note_taxa
                 + " O PM de cada pregão segue a regra de completude "
                 "(média ponderada de Neg. Eletrônica D+0 · D+1 · "
                 "Registro pelo qtd quando o pregão traz os três "
@@ -4588,8 +4502,8 @@ class ExtraService:
                     "registrados no dia — o gêmeo de empréstimo do "
                     "gráfico Contratos × Ratio da aba Termo: quantas "
                     "ações cada contrato do pregão carrega, em "
-                    "média. A taxa doador segue nos KPIs e na "
-                    "tabela abaixo (o KPI Taxa doador (méd.))."
+                    "média. A taxa doador segue na "
+                    "tabela abaixo (a coluna Taxa doador (méd.))."
                 )
                 sec_b["chart_height"] = 375
                 # [1.0.0.21] the twin + the registrations table share

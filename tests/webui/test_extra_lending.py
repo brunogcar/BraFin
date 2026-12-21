@@ -108,24 +108,18 @@ def test_the_own_ticker_read_and_the_fence():
     assert r0["val_br"] == "3.834.000,00"
 
 
-def test_the_honest_three_kpis_and_the_flat_half():
-    """The KPIs read the LATEST session only (a cross-session sum would
-    double the balance); the FLAT half (kpis + sections) is the company
-    page's generic-renderer contract the registry binding dispatches."""
+def test_the_flat_half_and_the_retired_widget_row():
+    """[1.0.0.25] THE WIDGET ROW IS GONE (the user's own verdict on the
+    single-tab page — "the widgets are useless as there is just one tab,
+    delete them"): the payload ships NO KPI row (the positions table, the
+    chart and the registrations table own every number the six cards used
+    to restate); the FLAT half (kpis + sections) keeps the company page's
+    generic-renderer contract the registry binding dispatches."""
     _mk_db("lending", LEND_COLS, LEND_ROWS)
     from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
-    kpis = {k["label"]: k["value"] for k in out["kpis"]}
-    assert kpis["Saldo (R$)"] == "3.834.000,00"       # 16/12 only
-    assert kpis["Quantidade (ações)"] == "108.000"    # 16/12 only
-    assert kpis["Registros"] == "2"                   # the whole read
-    # [1.0.0.9] THE TAXA HALF — PM rides the cards (Σ Balance ÷
-    # Σ StockBalance of the latest session: 3.834.000 ÷ 108.000 =
-    # 35,50); taxa/contratos answer their honest "—" (no loan_balances
-    # table in this seed — the second source's own degrade).
-    assert kpis["Preço médio (R$)"] == "35,50"
-    assert kpis["Taxa doador (méd.)"] == "—"
-    assert kpis["Contratos"] == "—"
+    # [1.0.0.25] the honest empty row — no card, whatever the seed
+    assert out["kpis"] == []
     # the src_note + counts contribution (the sub-pill badge)
     assert "lending.db" in out["src_note"]
     assert "BTBLendingOpenPosition" in out["src_note"]
@@ -150,6 +144,11 @@ def test_the_honest_three_kpis_and_the_flat_half():
     assert len(sec["rows"]) == 2
     assert sec["rows"][0][4] == "108.000"            # Qtd (ações)
     assert sec["rows"][0][6] == "3.834.000,00"       # Saldo (R$)
+    # [1.0.0.25] the LATEST session's numbers the KPI row used to
+    # restate live in the TABLE row itself: the 16/12 TOTAL row owns
+    # the saldo (3.834.000,00) and the PM cell the components' own
+    # weighted price (35,50 — the [1.0.0.11] rule the cell carries)
+    assert sec["rows"][0][5]["text"] == "35,50"
     assert "Empresa" not in sec["columns"]
     assert sec.get("sortable") is True
     assert "lending.db" in sec["note"]
@@ -167,7 +166,9 @@ def test_the_db_missing_path_is_the_honest_empty():
     assert out["counts"] == {"lending": 0, "lending_balance": 0}
     assert "lending.db" in out["src_note"]
     # the FLAT half answers the honest empty too
-    assert out["kpis"] and out["kpis"][0]["value"] == "—"
+    # [1.0.0.25] the widget row left the page — the empty table's own
+    # note owns the empty state the card used to carry
+    assert out["kpis"] == []
     assert out["sections"][0]["type"] == "table"
     assert out["sections"][0]["rows"] == []
 
@@ -256,11 +257,10 @@ def test_the_loan_balance_half_taxas_and_the_chart():
     _mk_db("lending_balance", LB_COLS, LB_ROWS)
     from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
-    kpis = {k["label"]: k["value"] for k in out["kpis"]}
-    # the latest-session aggregates: Σ contratos, taxa ponderada ×100
-    assert kpis["Contratos"] == "2.352"
-    assert kpis["Taxa doador (méd.)"] == "0,49%"
-    assert kpis["Preço médio (R$)"] == "35,50"
+    # [1.0.0.25] the KPI row is gone (the user's widget verdict) — the
+    # taxa/contratos numbers the cards used to carry live in the
+    # registrations table + the twin chart below
+    assert out["kpis"] == []
     assert out["counts"] == {"lending": 2, "lending_balance": 3}
     # the sections: positions table + THE TWO CHARTS + the contracts table
     kinds = [s["type"] for s in out["sections"]]
@@ -313,8 +313,9 @@ def test_the_loan_balance_half_taxas_and_the_chart():
         "Ações (qtd)": "y", "Cotação (R$)": "y1", "PM (R$)": "y1",
         "Taxa %": "y1"}
     assert "options" not in cd or "scales" not in (cd.get("options") or {})
-    assert "Contratos" not in ds   # retired from the chart (the KPI +
-    # the registered-loans table own the contracts)
+    assert "Contratos" not in ds   # retired from the chart (the
+    # registered-loans table owns the contracts — [1.0.0.25] the KPI
+    # row left with the widgets)
     # Taxa: the weighted rate ×100 per day (0.31 | 0.49)
     assert ds["Taxa %"] == [0.31, 0.49]
     # PM: Σ Balance ÷ Σ StockBalance per day (34.00 | 35.50)
@@ -407,8 +408,9 @@ def test_the_users_own_three_market_session_the_2716_fixture():
     _mk_db("lending_balance", LB_COLS, rows)
     from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
-    kpis = {k["label"]: k["value"] for k in out["kpis"]}
-    assert kpis["Contratos"] == "2.716"
+    # [1.0.0.25] the KPI row is gone — the fixture's own numbers ride
+    # the summarized registrations line + the twin chart's bars
+    assert out["kpis"] == []
     lb = out["sections"][-1]
     assert len(lb["rows"]) == 1                     # ONE line, not three
     r = lb["rows"][0]
@@ -446,27 +448,32 @@ TOT_ROWS = [
 ]
 
 
-def test_the_total_row_owns_the_kpis_the_pm_is_the_components_average():
+def test_the_total_row_owns_the_table_the_pm_is_the_components_average():
     """[1.0.0.10] THE USER'S OWN RULE ("display just from column total
     and so average from Neg. Eletrônica D+1 and Registro with qtd
     (ações) to find total preço médio"): the session's rows carry the
     components PLUS the BDI's Total row — the OLD code summed EVERY
     row (components + Total = DOUBLE: 216.000 shares, R$ 7.678.000);
-    the KPIs now read the TOTAL row's own numbers (108.000 · R$
-    3.839.000,00), and the PM is the components' quantity-weighted
-    average (D+0 + D+1 + Registro: 3.841.000 ÷ 108.000 = 35,565 — the
-    Total row's own AvgPric ships EMPTY, the price is computed).
+    the TABLE row now reads the TOTAL row's own numbers (108.000 ·
+    R$ 3.839.000,00), and the PM cell is the components'
+    quantity-weighted average (D+0 + D+1 + Registro: 3.841.000 ÷
+    108.000 = 35,565 — the Total row's own AvgPric ships EMPTY, the
+    price is computed). [1.0.0.25] the assertions moved from the
+    retired KPI row to the position table's own cells.
     """
     _mk_db("lending", LEND_COLS, TOT_ROWS)
     from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
-    kpis = {k["label"]: k["value"] for k in out["kpis"]}
+    assert out["kpis"] == []
+    sec = next(s for s in out["sections"] if s["type"] == "table"
+               and s["title"].startswith("Empréstimos de ativos"))
+    row = sec["rows"][0]
     # the TOTAL row owns the saldo/quantidade (never the doubled sum)
-    assert kpis["Quantidade (ações)"] == "108.000"
-    assert kpis["Saldo (R$)"] == "3.839.000,00"
-    # the PM — the components' weighted average (39.000 + 3.550.000 +
-    # 252.000) ÷ (1.000 + 100.000 + 7.000) = 35,56 (rounded)
-    assert kpis["Preço médio (R$)"] == "35,56"
+    assert row[4] == "108.000"
+    assert row[6] == "3.839.000,00"
+    # the PM cell — the components' weighted average (39.000 +
+    # 3.550.000 + 252.000) ÷ (1.000 + 100.000 + 7.000) = 35,56
+    assert row[5]["text"] == "35,56"
 
 
 # ── [1.0.0.9] THE TAB PLACEMENT — the main company tab bar ───────────────────
@@ -527,7 +534,7 @@ def test_an_incomplete_component_set_reads_the_total_ratio():
     """A session MISSING one of the three markets (D+0 absent — the
     partial-publish shape) with a Total row: the PM is the TOTAL's own
     saldo ÷ qtd — never a plausible-but-partial weighted average
-    wearing the total's face; the KPI's tooltip NAMES the rule."""
+    wearing the total's face; the PM cell's tooltip NAMES the rule."""
     _mk_db("lending", LEND_COLS, [
         # 16/12: D+1 and Registro only (D+0 missing) + the Total row
         ("2026-12-16", "PETR4", "PETROLEO BRASILEIRO S.A.", "DRN",
@@ -548,13 +555,9 @@ def test_an_incomplete_component_set_reads_the_total_ratio():
     # the PM reads the TOTAL's own ratio (4.400.000 ÷ 120.000 =
     # 36,67) — NOT the partial weighted average
     # ((34×100000 + 44×20000) ÷ 120000 = 35,67).
-    kpis = {k["label"]: k for k in out["kpis"]}
-    assert kpis["Preço médio (R$)"]["value"] == "36,67"
-    assert "incompletos" in kpis["Preço médio (R$)"]["tooltip"]
-    # the table's own PM cell rides the same rule — [1.0.0.13] the
-    # cell is a {text, tooltip} carrying the SESSION's own rule
-    # (openai's 1.0.0.12 P3: a table mixing complete and incomplete
-    # sessions must disclose each line's own verdict)
+    # [1.0.0.25] the KPI row is gone — the table's own cells carry the
+    # verdict (the cell's tooltip NAMES the rule)
+    assert out["kpis"] == []
     sec = out["sections"][0]
     assert sec["rows"][0][5] == {
         "text": "36,67",
@@ -577,10 +580,12 @@ def test_the_complete_set_keeps_the_users_weighted_rule():
                 if (r["market"] or "").strip().lower() == "total")
     assert _lending_pm_complete(comps) is True
     # the weighted rule owns the cell: (39.000 + 3.550.000 +
-    # 252.000) ÷ 108.000 = 35,56
-    kpis = {k["label"]: k for k in out["kpis"]}
-    assert kpis["Preço médio (R$)"]["value"] == "35,56"
-    assert "média ponderada" in kpis["Preço médio (R$)"]["tooltip"]
+    # 252.000) ÷ 108.000 = 35,56 — [1.0.0.25] the table's own PM cell
+    # carries the verdict (the KPI row left with the widgets)
+    assert out["kpis"] == []
+    sec = out["sections"][0]
+    assert sec["rows"][0][5]["text"] == "35,56"
+    assert "média ponderada" in sec["rows"][0][5]["tooltip"]
 
 
 def test_a_complete_set_with_an_unpriced_component_reads_the_total_ratio():
@@ -609,10 +614,13 @@ def test_a_complete_set_with_an_unpriced_component_reads_the_total_ratio():
     assert len(comps) == 3                       # all three PRESENT…
     assert _lending_pm_complete(comps) is False  # …but one is unpriced
     # the PM reads the TOTAL's own ratio (3.788.000 ÷ 108.000 =
-    # 35,07) — never the two-market weighted average 35,54
-    kpis = {k["label"]: k for k in out["kpis"]}
-    assert kpis["Preço médio (R$)"]["value"] == "35,07"
-    assert "incompletos" in kpis["Preço médio (R$)"]["tooltip"]
+    # 35,07) — never the two-market weighted average 35,54; the
+    # table's own cell carries the verdict ([1.0.0.25] the KPI row
+    # left with the widgets)
+    assert out["kpis"] == []
+    sec = out["sections"][0]
+    assert sec["rows"][0][5]["text"] == "35,07"
+    assert "incompletos" in sec["rows"][0][5]["tooltip"]
 
 
 def test_market_name_variants_still_count_nfc_and_spacing():
@@ -638,9 +646,10 @@ def test_market_name_variants_still_count_nfc_and_spacing():
     comps = [r for r in out["rows"]
              if (r["market"] or "").strip().lower() != "total"]
     assert _lending_pm_complete(comps) is True    # the variants all count
-    kpis = {k["label"]: k for k in out["kpis"]}
-    assert kpis["Preço médio (R$)"]["value"] == "35,56"  # the weighted rule
-    assert "média ponderada" in kpis["Preço médio (R$)"]["tooltip"]
+    assert out["kpis"] == []
+    sec = out["sections"][0]
+    assert sec["rows"][0][5]["text"] == "35,56"   # the weighted rule
+    assert "média ponderada" in sec["rows"][0][5]["tooltip"]
 
 
 # ── [1.0.0.13] THE TAPE LEFT (the user's ask: the BTBTrade + Renewals
@@ -661,11 +670,14 @@ def test_identical_duplicate_total_rows_collapse():
     _mk_db("lending", LEND_COLS, [tuple(r) for r in dup])
     from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
-    kpis = {k["label"]: k["value"] for k in out["kpis"]}
-    assert kpis["Quantidade (ações)"] == "108.000"     # not 216.000
-    assert kpis["Saldo (R$)"] == "3.839.000,00"        # not 7.678.000
+    # the resolved table row carries 108.000 · R$ 3.839.000 — never
+    # the doubled 216.000 · R$ 7.678.000 ([1.0.0.25] the KPI row left
+    # with the widgets; the cell is the verdict's own home now)
+    assert out["kpis"] == []
     sec = out["sections"][0]
     assert len(sec["rows"]) == 1                        # ONE session row
+    assert sec["rows"][0][4] == "108.000"             # not 216.000
+    assert sec["rows"][0][6] == "3.839.000,00"        # not 7.678.000
 
 
 def test_conflicting_duplicate_total_rows_pick_the_greatest():
@@ -680,12 +692,13 @@ def test_conflicting_duplicate_total_rows_pick_the_greatest():
     _mk_db("lending", LEND_COLS, rows_)
     from webui.services.extra.extra import ExtraService
     out = ExtraService().lending("PETR4")
-    kpis = {k["label"]: k["value"] for k in out["kpis"]}
-    # the greatest (qty, val) wins — 150.000 · R$ 5.000.000
-    assert kpis["Quantidade (ações)"] == "150.000"
-    assert kpis["Saldo (R$)"] == "5.000.000,00"
-    # the disclosure note rides the table
+    assert out["kpis"] == []
+    # the greatest (qty, val) wins — 150.000 · R$ 5.000.000 — in the
+    # resolved table row's own cells
     sec = out["sections"][0]
+    assert sec["rows"][0][4] == "150.000"
+    assert sec["rows"][0][6] == "5.000.000,00"
+    # the disclosure note rides the table
     assert "conflitantes" in sec["note"]
 
 
@@ -783,14 +796,16 @@ def test_identical_duplicate_total_rows_across_types_collapse():
         tuple(t), tuple(t2)]
     _mk_db("lending", LEND_COLS, rows_)
     from webui.services.extra.extra import ExtraService, _resolve_lending_total
-    sess = [r for r in ExtraService().lending("PETR4")["rows"]]
+    out = ExtraService().lending("PETR4")
+    sess = [r for r in out["rows"]]
     trow, note = _resolve_lending_total(sess)
     assert trow is not None
     assert note == ""                        # identical twins — no conflict
-    kpis = {k["label"]: k["value"] for k in
-            ExtraService().lending("PETR4")["kpis"]}
-    assert kpis["Quantidade (ações)"] == "108.000"   # collapsed
-    assert kpis["Saldo (R$)"] == "3.839.000,00"      # never doubled
+    # [1.0.0.25] the KPI row left with the widgets — the resolved table
+    # row carries the collapsed numbers (never doubled)
+    sec = out["sections"][0]
+    assert sec["rows"][0][4] == "108.000"     # collapsed
+    assert sec["rows"][0][6] == "3.839.000,00"  # never doubled
 
 
 def test_the_two_column_layout_pairs_each_chart_with_its_table(

@@ -94,6 +94,20 @@ pip install -r requirements.txt
 python run.py                  # → http://127.0.0.1:8000/webui
 ```
 
+**Windows launchers** ([1.0.0.25]) — `run.ps1` / `run.bat` at the root
+wrap `run.py` with the sdnext-style conveniences: venv discovery
+(`.venv` → `venv` → `py -3` → `python`), a dependency gate (uvicorn
+probed before the boot; a missing dependency auto-installs
+`requirements.txt` — the first run sets itself up), and full arg
+passthrough. Double-click `run.bat`, or from a terminal:
+
+```powershell
+.\run.ps1                      # → http://127.0.0.1:8000/webui
+.\run.ps1 -Port 7860 -Reload   # custom port + dev mode
+.\run.ps1 -Setup               # (re)install requirements.txt
+run.bat --port 7860            # the .bat twin (args ride verbatim)
+```
+
 A fresh clone boots immediately against an empty data root — every
 surface degrades honestly and tells you what to sync. On the
 **Sincronização** page, sync **cotahist** first: the ticker quotes
@@ -137,12 +151,13 @@ The full contracts: [docs/webui/API.md](docs/webui/API.md) ·
   [DETAILS — the data root](docs/DETAILS.md#the-data-root-database).
 - **`.env`** — optional, machine-local, no secrets; every knob in
   [DETAILS — configuration](docs/DETAILS.md#configuration-env).
-- **Tests + lint** — `python -m pytest -q` (1585 passed / 6 skipped
-  on a fresh clone, at 1.0.0.24 — the 6 §16 pins run when the synced
-  DBs exist; the 1.0.0.23 tree answered 1572 — this round's thirteen
-  new pins: the proventos classe contract, the fluxo investidores
-  rewrite, the filtered-empty guards, the ratio NULL skip and the
-  lettered-class parity parse) and `ruff check .` (the CI
+- **Tests + lint** — `python -m pytest -q` (1593 passed / 6 skipped
+  on a fresh clone, at 1.0.0.25 — the 6 §16 pins run when the synced
+  DBs exist; this round's pins: the two new sources riding the
+  freshness walk, the zero-listing session record, the column-aware
+  belt, the empty-BDR-class page, the distinct-ticker volume, the
+  unconditional ambiguity verdict, the markerless reorder and the
+  Windows launchers) and `ruff check .` (the CI
   twin — [1.0.0.22] pyyaml joined requirements.txt: the lint-gates pin
   imports it and the CI pytest job died without it). [1.0.0.21] the CI-gates pins (`tests/test_lint_gates.py`)
   and the repo-shape pins (`tests/test_repo_hygiene.py`) JOIN the

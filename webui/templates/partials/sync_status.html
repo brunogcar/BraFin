@@ -2,24 +2,42 @@
 
 [WebUI v1.5] Rendered by GET /api/webui/sync/status for BOTH consumers
 (Sync page table + Dashboard ribbon — they swap with hx-swap=innerHTML,
-so this must be HTML, not JSON). Each row: source, last sync (DD/MM/YYYY
-HH:MM), fresh/stale badge, and a "Sincronizar" button for sources in the
-sync_guard allow-list. Button clicks are handled by the delegated listener
-in app.js (initSyncStatus); live progress lands in the SSE log.
+so this must be HTML, not JSON). Each row: source, coverage, last sync
+(DD/MM/YYYY HH:MM), fresh/stale badge, and a "Sincronizar" button for
+sources in the sync_guard allow-list. Button clicks are handled by the
+delegated listener in app.js (initSyncStatus); live progress lands in
+the SSE log.
 
-[v2.1.14] An optional row.note renders as a muted line UNDER its own
-row — the b3_dividends row carries the live BDRX seed count there
-(roadmap: "semente BDRX: N tickers" / "BDRX indisponível" — the
-coverage the bulk sync will run with).
+[1.0.0.25] THE COVERAGE COLUMN + THE GROUP BANDS (the user's own
+round): "Fonte | Cobertura | Último Sync | Status" — the coverage cell
+names WHAT the source actually reads (the B3 API family's own BDI
+portal table — derived from the catalog, never hand-listed; the live
+BDRX seed note the b3_dividends row owns — the [v2.1.14] muted under-
+row line retired into the column, per the user's "either remove it, or
+expand to the other ones, but with new column after font"), and the
+rows band under their group headers (CVM · B3 · BCB · DDM — the story
+order the freshness walk already walks; the two new catalog-history
+sources land inside the B3 block right after the daily-average row,
+the user's own placement ask). The rows themselves stay ONE data row
+per source (the banner/box counters count them as sources); the bands
+are this partial's own render — a namespace tracks the running group.
 #}
+{% set ns = namespace(last="") %}
 <table class="sync-table">
   <thead>
-    <tr><th>Fonte</th><th>Último Sync</th><th>Status</th><th></th></tr>
+    <tr><th>Fonte</th><th>Cobertura</th><th>Último Sync</th><th>Status</th><th></th></tr>
   </thead>
   <tbody>
     {% for row in rows %}
+    {% if row.group and row.group != ns.last %}
+    <tr class="sync-group-row">
+      <td colspan="5" class="sync-group-label">{{ row.group }}</td>
+    </tr>
+    {% set ns.last = row.group %}
+    {% endif %}
     <tr data-source="{{ row.source }}">
       <td class="sync-source">{{ row.source }}</td>
+      <td class="sync-coverage">{{ row.coverage or "—" }}</td>
       <td class="sync-ts">{{ row.last_sync }}</td>
       <td>
         <span class="badge {{ 'badge-stale' if row.stale else 'badge-fresh' }}">
@@ -35,13 +53,6 @@ coverage the bulk sync will run with).
         {% endif %}
       </td>
     </tr>
-    {# [v2.1.14] the muted disclosure line under its own row (see the
-       header note) — only rows that carry one render it. #}
-    {% if row.note %}
-    <tr class="sync-row-note" data-source="{{ row.source }}">
-      <td colspan="4" class="muted sync-note-line">{{ row.note }}</td>
-    </tr>
-    {% endif %}
     {% endfor %}
   </tbody>
 </table>

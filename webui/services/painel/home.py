@@ -2255,6 +2255,16 @@ class HomeService:
                 "ticker": tk,
                 "name": name,
                 "kind": kind,
+                # [1.0.0.25] THE COMPANY ICON (the user's ask: "add company
+                # icon image like was added to company header, on the left
+                # side, before") — the SAME icones-b3 derived URL the
+                # identity card wears (the community base of B3 company/
+                # ETF/FII logos, https://github.com/thefintz/icones-b3):
+                # the client paints it beside the ticker line and a ticker
+                # the base doesn't carry degrades to the icon-less card it
+                # always was (onerror hides the <img>).
+                "icon_url": ("https://raw.githubusercontent.com/thefintz/"
+                              "icones-b3/main/icones/" + tk + ".png"),
                 "value": _quote_text(close),
                 "price": _price_pill(close),
                 "variation": _signed_pct(q.get("variation_pct")),

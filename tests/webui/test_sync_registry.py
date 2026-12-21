@@ -122,6 +122,64 @@ def test_every_registry_key_rides_the_sync_page_table():
         f"source the Sync page can trigger but never shows")
 
 
+def test_the_catalog_history_pair_rides_the_freshness_walk():
+    """[1.0.0.25] THE TWO 1.0.0.23 SOURCES JOIN THE PROBE (the user's
+    report: b3-api-extra-catalog / b3-api-futures-catalog "are not
+    synced at all" — the keys never rode skills/_freshness's B3 API
+    loop, so a successful sync stamped sync_state the walk never read:
+    the rows read "—" and "desatualizado" FOREVER, and the Diagnóstico's
+    "Fontes jamais sincronizadas" (the same dict) could never name them
+    either). The walk now covers EVERY registry key — the pin holds
+    that full coverage."""
+    from skills._freshness import get_freshness
+    fresh = get_freshness()
+    assert "b3-api-extra-catalog" in fresh
+    assert "b3-api-futures-catalog" in fresh
+    # the full-coverage contract: no registry key is invisible to the
+    # walk (a key in NEITHER is the 1.0.0.6 blind spot reborn)
+    missing = set(_SYNC_REGISTRY) - set(fresh)
+    assert not missing, sorted(missing)
+
+
+def test_the_status_table_carries_the_coverage_column_and_the_groups():
+    """[1.0.0.25] THE COVERAGE COLUMN after Fonte (the user's ask:
+    "either remove it, or expand to the other ones, but with new column
+    after font") + the GROUP bands ("you can align the best way to
+    organize them all by groups"): every row carries WHAT the source
+    actually reads — the b3-api family its own BDI portal table
+    (derived from the catalog, never a hand list), b3_dividends the
+    live BDRX seed note the old under-row line owned — and the rows
+    band CVM · B3 · BCB · DDM in the walk's own story order, the two
+    new catalog-history sources inside the B3 band right after the
+    daily-average row (the user's own placement ask)."""
+    from webui.routes.sync import _status_rows
+    rows = _status_rows()
+    by_src = {r["source"]: r for r in rows}
+    # the coverage column: every registry row carries one
+    for src in _SYNC_REGISTRY:
+        assert src in by_src, src
+    # the b3-api rows name their own BDI table (from the catalog)
+    assert "BDI — InstrumentsEquities" in \
+        by_src["b3-api-extra-catalog"]["coverage"]
+    assert "BDI — InstrumentsDerivatives" in \
+        by_src["b3-api-futures-catalog"]["coverage"]
+    assert "BDI — BTBLendingOpenPosition" in \
+        by_src["b3-api-lending"]["coverage"]
+    # the dividends row carries the seed note in the column
+    cov = by_src["b3_dividends"]["coverage"]
+    assert "semente BDRX" in cov or "BDRX indisponível" in cov
+    # the groups: the story order bands, B3 owning the b3-api family
+    groups = [r["group"] for r in rows]
+    assert set(groups) == {"CVM", "B3", "BCB", "DDM"}
+    assert groups == sorted(groups, key=["CVM", "B3", "BCB", "DDM"].index)
+    # the placement: the catalog-history pair lands right after the
+    # daily-average row (inside the B3 band)
+    order = [r["source"] for r in rows]
+    i_avg = order.index("b3-api-derivatives-daily-average")
+    assert order[i_avg + 1] == "b3-api-extra-catalog"
+    assert order[i_avg + 2] == "b3-api-futures-catalog"
+
+
 def test_the_lending_pair_freshness_is_keyed_by_table():
     """[1.0.0.11] THE (DATABASE, TABLE_NAME) KEY (the combined review's
     startup finding): b3-api-lending and b3-api-lending-balance BOTH

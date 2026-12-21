@@ -1714,13 +1714,13 @@ class TestTheV22110Round(unittest.TestCase):
                     ["Segmento", "Categoria", "Mercado", "Pregão",
                      "Contratos (qtd)", "Qtd (ações)", "Valor (R$)",
                      "Preço/ação"])
-                # the Ratio KPI (termo 2.png's own metric)
-                kpi_labels = [k["label"] for k in out["kpis"]]
-                self.assertIn("PM ÷ Cotação", kpi_labels)
-                ratio_kpi = [k for k in out["kpis"]
-                             if k["label"] == "PM ÷ Cotação"][0]
-                # 385000÷14000 = 27.5 ÷ 27.0 = 101,9%
-                self.assertEqual(ratio_kpi["value"], "101,9%")
+                # [1.0.0.25] THE WIDGET ROW IS GONE (the user's own
+                # single-tab verdict): the PM ÷ Cotação KPI left with it
+                # — the premium lives in the chart's own read (the vão
+                # between the PM and Cotação lines of the twin chart);
+                # the 101,9% the card used to carry is the same
+                # 27,5 ÷ 27,0 the two lines read
+                self.assertEqual(out["kpis"], [])
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 
@@ -1919,9 +1919,21 @@ class TestTheV22111Round(unittest.TestCase):
                     self.assertNotIn("AXIA3T", ch["title"])
                 # the sibling class NEVER rode anything
                 self.assertNotIn("AXIA7T", blob)
-                # the KPI reads the own-class contract
-                kpis = {k["label"]: k["value"] for k in out["kpis"]}
-                self.assertEqual(kpis["Termos em aberto"], "1")
+                # [1.0.0.25] THE WIDGETS ARE GONE (the user's own verdict
+                # on the single-tab page): the KPI row is empty — the
+                # snapshot table, the chart pairs and the Histórico own
+                # every number the row used to restate
+                self.assertEqual(out["kpis"], [])
+                # [1.0.0.25] THE HISTÓRICO RIDES NEWEST-FIRST (the user's
+                # report: "sorted by pregão oldest to newer — i want
+                # newer to oldest"): the sort rides the RAW ISO date (the
+                # old key was the PT-BR "DD/MM/YYYY" cell string, whose
+                # lexicographic order sorted by DAY-OF-MONTH first)
+                hist = [s for s in out["sections"]
+                        if s.get("title") == "Histórico por pregão"][0]
+                self.assertEqual(
+                    [r[1]["text"] for r in hist["rows"]],
+                    ["28/11/2026", "27/11/2026", "26/11/2026"])
                 # the code pins — the own-class fence
                 self.assertIn("if page_t is None or sym != page_t:",
                               self.EXTRA)
@@ -1970,9 +1982,10 @@ class TestTheV22111Round(unittest.TestCase):
                 # the Cotação series JOINED (not a dead legend entry)
                 self.assertEqual(ds["Cotação (R$)"]["data"],
                                  [25.0, 24.6])
-                # the ratio KPI computed off the normalized join
-                kpis = {k["label"]: k["value"] for k in out["kpis"]}
-                self.assertNotEqual(kpis["PM ÷ Cotação"], "—")
+                # [1.0.0.25] the KPI row left with the widgets
+                # (the user's own verdict) — the normalized join's
+                # proof lives in the chart's Cotação dataset above
+                self.assertEqual(out["kpis"], [])
                 # the code pin — the normalized build key
                 self.assertIn('"d": str(r[2] or "")[:10],', self.EXTRA)
             finally:
@@ -1985,8 +1998,8 @@ class TestTheV22111Round(unittest.TestCase):
         answer a positive premium out of two negative prices. [1.0.0.17]
         the CHART's ratio became the QNT (ações ÷ contratos) — its own
         guard reads the OI and the qty (a zero-contracts session answers
-        None, a gap), while the PM ÷ Cotação KPI keeps the price guard
-        (a zero latest close answers the honest '—')."""
+        None, a gap); [1.0.0.25] the PM ÷ Cotação KPI row left with the
+        widgets (the user's own verdict), its price guard with it."""
         import os
         import tempfile
         from pathlib import Path
@@ -1997,7 +2010,7 @@ class TestTheV22111Round(unittest.TestCase):
             b3.mkdir(parents=True)
             # the middle session carries a ZERO OI (a zero-contracts
             # day — the qnt ratio answers a gap, never a division by
-            # zero); the latest close is 0.0 (the KPI's own guard)
+            # zero); the latest close is 0.0 (the honest raw line)
             self._derivatives(b3, [
                 ("AXIA3T", "AXIA", "2026-11-26", 10.0, 10000.0,
                  260000.0, "EQUITY FORWARD"),
@@ -2006,8 +2019,8 @@ class TestTheV22111Round(unittest.TestCase):
                 ("AXIA3T", "AXIA", "2026-11-28", 15.0, 14000.0,
                  385000.0, "EQUITY FORWARD"),
             ])
-            # a NEGATIVE middle close and a ZERO latest close — neither
-            # may feed the PM ÷ Cotação KPI
+            # a NEGATIVE middle close and a ZERO latest close — the
+            # raw Cotação line paints them, no derived ratio lies
             self._cotahist(b3, [
                 ("AXIA3", "2026-11-26", 25.0),
                 ("AXIA3", "2026-11-27", -24.6),
@@ -2016,9 +2029,6 @@ class TestTheV22111Round(unittest.TestCase):
             os.environ["WEBUI_DATA_ROOT"] = td
             try:
                 out = ExtraService().termo("AXIA3")
-                # the KPI — the latest close is 0 → the honest '—'
-                kpis = {k["label"]: k["value"] for k in out["kpis"]}
-                self.assertEqual(kpis["PM ÷ Cotação"], "—")
                 charts = [s for s in out["sections"]
                           if s.get("type") == "chart"]
                 b = charts[1]["chart_data"]
@@ -2036,10 +2046,9 @@ class TestTheV22111Round(unittest.TestCase):
                       charts[0]["chart_data"]["data"]["datasets"]}
                 self.assertEqual(da["Cotação (R$)"]["data"],
                                  [25.0, -24.6, 0.0])
-                # the code pins — strictly positive guards (the KPI's
-                # price sides + the chart's own OI/qty sides)
-                self.assertIn('main["per"] > 0:', self.EXTRA)
-                self.assertIn("if _c is not None and _c > 0:", self.EXTRA)
+                # the code pins — strictly positive guards (the chart's
+                # own OI/qty sides — the price-guard pair left with the
+                # KPI row the widgets took)
                 self.assertIn("oi is not None and oi > 0", self.EXTRA)
                 self.assertIn("qty is not None and qty > 0", self.EXTRA)
             finally:
@@ -4092,9 +4101,10 @@ class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
         market-WIDE daily averages table lands BETWEEN the position
         charts and the Histórico (beside the position reads it sizes —
         the section order the round's ask described), 9 periods R$
-        formatted in the reader's own ColOrder, and the MtM curve's
-        one-line headline rides the KPI row as the Σ Valor de mercado
-        (49.257,50 + 49.057,18 + 48.843,37 = 147.158,05)."""
+        formatted in the reader's own ColOrder. [1.0.0.25] the MtM
+        curve's one-line headline left WITH the KPI row (the user's
+        own widget verdict) — the régua's own numbers carry the
+        market-size context now."""
         import os
         import tempfile
         from pathlib import Path
@@ -4145,25 +4155,24 @@ class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
                 self.assertIn("DailyAverageDerivatives2", sec["note"])
                 self.assertIn("DerivativesMtM", sec["note"])
                 self.assertIn("18/12/2026", sec["note"])
-                # the MtM curve's one-line headline — the Σ MktVal on
-                # the KPI row (a ONE-LINE KPI, never a second table:
-                # no "curva" section rides the payload)
-                kpis = {k["label"]: k for k in out["kpis"]}
-                self.assertIn("MtM da curva (R$)", kpis)
-                self.assertEqual(kpis["MtM da curva (R$)"]["value"],
-                                 "147.158,05")
-                self.assertIn("Σ Valor de mercado (MktVal)",
-                              kpis["MtM da curva (R$)"]["tooltip"])
+                # [1.0.0.25] THE WIDGET ROW IS GONE (the user's own
+                # verdict): no KPI rides the payload — and no MtM
+                # headline anywhere (the Σ number the row used to carry
+                # left with it; the section's régua stays the context)
+                self.assertEqual(out["kpis"], [])
                 self.assertEqual(
                     [t for t in titles if "MtM" in t or "curva" in t], [])
+                self.assertNotIn("147.158,05",
+                                 json.dumps(out, default=str))
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 
     def test_the_termo_market_size_empty_state_names_the_fontes(self):
         """No derivatives_summary.db → the section still renders (rows
-        empty) with the honest note naming BOTH fontes, and the MtM
-        headline answers the honest "—" — the context degrades alone,
-        the position reads above it keep their own numbers."""
+        empty) with the honest note naming BOTH fontes — the context
+        degrades alone, the position reads above it keep their own
+        numbers. [1.0.0.25] the KPI row is gone with the widgets: the
+        empty state rides the section's own note."""
         import os
         import tempfile
         from pathlib import Path
@@ -4184,8 +4193,8 @@ class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
                 self.assertIn("b3-api-derivatives-daily-average",
                               sec[0]["note"])
                 self.assertIn("não foi sincronizada", sec[0]["note"])
-                kpis = {k["label"]: k["value"] for k in out["kpis"]}
-                self.assertEqual(kpis["MtM da curva (R$)"], "—")
+                # [1.0.0.25] the KPI row left with the widgets
+                self.assertEqual(out["kpis"], [])
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 
@@ -4194,11 +4203,14 @@ class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
         boundary's ONE licensed home for the query_engine reader doors
         — extra.py must NOT import query_engine itself) and the Termo
         payload borrows them through the cross-service import: one
-        home, no forked copies."""
+        home, no forked copies. [1.0.0.25] derivatives_mtm_kpi left
+        extra.py's import list (the termo KPI row is gone — the user's
+        own widget verdict); the builder stays exported for the
+        Opções family's own rows."""
         self.assertIn(
             "from webui.services.opcoes.options import ("
-            "\n    derivatives_market_size_section,"
-            "\n    derivatives_mtm_kpi,\n)", self.EXTRA)
+            "\n    derivatives_market_size_section,\n)", self.EXTRA)
+        self.assertNotIn("derivatives_mtm_kpi", self.EXTRA)
         self.assertNotIn("from data_sources.b3.api.query_engine import",
                          self.EXTRA)
         self.assertIn(
@@ -4350,6 +4362,18 @@ class TestTheEntriesByDate10023Round(unittest.TestCase):
         # never a coin flip on token order)
         self.assertEqual(
             _underlying_of({"AsstDesc": "CIA ON PN REC"}, "TEST"), "")
+        # [1.0.0.25] THE CONFLICT IS UNCONDITIONAL (the 1.0.0.24
+        # reviews' P3 — the old code fell through to the Asst leg, so a
+        # row carrying BOTH a conflicting desc and a digit-ending Asst
+        # answered the Asst anyway; the openai review's exact case):
+        # whatever else the row carries, the conflict is ''
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "CIA ON PN REC", "Asst": "TEST4"},
+                           "TEST"), "")
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "CIA ON PN REC",
+                           "UndrlygTckrSymb1": "TEST4"}, "TEST"),
+            "TEST4")   # the explicit legacy column still outranks all
         # agreeing synonyms still confirm (ON + ORD are both 3)
         self.assertEqual(
             _underlying_of({"AsstDesc": "CIA ORD ON NM"}, "TEST"),
@@ -4585,6 +4609,67 @@ class TestTheEntriesByDate10023Round(unittest.TestCase):
                 self.assertEqual(rows[1][1]["text"], "2")
                 # the Σ Vol. cell — no trades history answers '—'
                 self.assertEqual(rows[0][4], "—")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_volume_read_sums_distinct_tickers_not_listings(self):
+        """[1.0.0.25] THE DISTINCT-TICKER VOLUME (the 1.0.0.24 reviews'
+        P2 — the composite listing key double-counted the volume): a
+        ticker carrying TWO listings on one date (two segments — the
+        composite set counts TWO) has its ONE trades.db print summed
+        ONCE — the Instrumentos count is the composite's, the Σ Vol.
+        R$ is the distinct tickers'."""
+        import os
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            b3 = root / "b3"
+            b3.mkdir(parents=True)
+            self._bdi_catalog(b3, [
+                ("BSLI3", "BRB BCO DE BRASILIA S.A.", "BSLI",
+                 "BRB BANCO   ON  REC", "1", "BRBSLIR05OR1",
+                 "SHARES", "CASH", "EQUITY-CASH", "", "",
+                 "2026-04-28", "9999-12-31"),
+            ])
+            e = sqlite3.connect(str(b3 / "extra_catalog.db"))
+            e.execute("CREATE TABLE extra_catalog ("
+                      "TckrSymb TEXT, SctyCtgyNm TEXT, SgmtNm TEXT,"
+                      " MktNm TEXT, Asst TEXT, RptDt TEXT)")
+            # ONE ticker, TWO composite listings (two segments) on the
+            # same date — the count reads 2, the volume must read ONE
+            # print (10.000), never the doubled 20.000
+            e.executemany(
+                "INSERT INTO extra_catalog VALUES (" +
+                ",".join("?" * 6) + ")", [
+                    ("BSLI9", "RECEIPTS", "CASH", "EQUITY-CASH",
+                     "BSLI", "2026-12-17T00:00:00"),
+                    ("BSLI9", "RECEIPTS", "BICEX", "EQUITY-CASH",
+                     "BSLI", "2026-12-17T00:00:00"),
+                ])
+            e.commit()
+            e.close()
+            t = sqlite3.connect(str(b3 / "trades.db"))
+            t.execute("CREATE TABLE trades (RptDt TEXT, TckrSymb TEXT,"
+                      " LastPric TEXT, NtlFinVol TEXT)")
+            t.execute("INSERT INTO trades VALUES"
+                      " ('2026-12-17', 'BSLI9', '2,10', '10000')")
+            t.commit()
+            t.close()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("BSLI3", "receipts")
+                sec = [s for s in out["sections"] if s.get("title") ==
+                       "Histórico por pregão (registro por data)"]
+                rows = sec[0]["rows"]
+                # the composite count: TWO listings of ONE ticker
+                self.assertEqual(rows[0][1]["text"], "2")
+                # the Σ Vol.: the ONE distinct ticker's print — the
+                # composite loop would have doubled it (20.000,00)
+                self.assertEqual(rows[0][4]["text"], "10.000,00")
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 

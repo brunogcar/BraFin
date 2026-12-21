@@ -14,6 +14,9 @@ Storage: database/b3/cotahist.db
 
 from __future__ import annotations
 
+import re as _re
+import sys as _sys
+
 
 # ── URL ──────────────────────────────────────────────────────────────────────
 
@@ -104,12 +107,15 @@ CREATE INDEX IF NOT EXISTS idx_cotahist_symbol ON cotahist(symbol);
 CREATE INDEX IF NOT EXISTS idx_cotahist_refdate ON cotahist(refdate);
 CREATE INDEX IF NOT EXISTS idx_cotahist_isin ON cotahist(isin);
 CREATE INDEX IF NOT EXISTS idx_cotahist_symbol_date ON cotahist(symbol, refdate);
--- [1.0.0.24] THE COMPOSITE FOR THE SESSION-CALENDAR READS — the slow
--- 💼 Carteira (resumo) card traced to `next_session_on_or_after`
--- (the proventos data-ex resolution, called once per holding per
--- render — ×7 on a 7-line portfolio): market_type + bdi_code equality
--- with a refdate range/ORDER rides (market_type, bdi_code, refdate) —
--- a covering index seek instead of a full-table scan per call.
+-- [1.0.0.24 → 1.0.0.25 wording] THE COMPOSITE FOR THE SESSION-CALENDAR
+-- READS — the slow 💼 Carteira (resumo) card traced to
+-- `next_session_on_or_after` (the proventos data-ex resolution, called
+-- once per holding per render — ×7 on a 7-line portfolio):
+-- market_type + bdi_code equality with a refdate range/ORDER rides
+-- (market_type, bdi_code, refdate) — an index-accelerated seek
+-- instead of a full-table scan per call (the read still filters
+-- spec_code in the table itself: the composite bounds the scan, it is
+-- not a covering index).
 CREATE INDEX IF NOT EXISTS idx_cotahist_mt_bdi_date
     ON cotahist(market_type, bdi_code, refdate);
 """
@@ -185,9 +191,55 @@ def connect(read_only: bool = True):
     return _base_connect(db_path(), "COTAHIST", read_only)
 
 
+def _run_index_belt(conn, table: str, sql: str, table_label: str) -> list[str]:
+    """[1.0.0.25] ONE INDEX BELT RUN, COLUMN-AWARE — the 1.0.0.24
+    `ensure_indexes` checked only that the TABLE existed, then executed
+    the whole script: a PARTIAL/legacy table (born with `regtype`,
+    `RptDt`-era columns, but no `symbol` — `ensure_schema` only
+    recreates when `regtype` itself is absent) made the first CREATE
+    INDEX raise ``no such column: symbol``, and because the cotahist
+    half ran FIRST a perfectly valid `cotahist_derivatives` table got
+    none of its own indexes either (the 1.0.0.24 review's reproduced
+    OperationalError). Each CREATE INDEX statement now runs only when
+    EVERY column it indexes exists on the live table shape
+    (PRAGMA table_info, per statement); a partial table skips only the
+    indexes it cannot build (a loud stderr line each — the operator
+    sees the shape) and the belt continues. Returns the indexes BUILT
+    (names) — run.py's WAL-pass hook prints them.
+    """
+    cols = {r[1] for r in conn.execute(
+        f"PRAGMA table_info({table})").fetchall()}
+    built: list[str] = []
+    for stmt in (s.strip() for s in sql.split(";") if s.strip()):
+        # the fragment may carry leading `--` comment lines (the
+        # composite's own rationale block) — the SQL is the fragment
+        # minus them, and only a real CREATE INDEX runs
+        sql_lines = [ln for ln in stmt.splitlines()
+                     if not ln.lstrip().startswith("--")]
+        stmt_sql = " ".join(ln.strip() for ln in sql_lines if ln.strip())
+        m = _re.match(
+            r"CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+ON\s+"
+            r"\w+\s*\(([^)]+)\)", stmt_sql, _re.IGNORECASE)
+        if not m:            # a comment-only fragment — nothing to run
+            continue
+        name, col_list = m.group(1), m.group(2)
+        need = [c.strip() for c in col_list.split(",")]
+        missing = [c for c in need if c not in cols]
+        if missing:
+            print(f"[b3_catalog] AVISO: índice {name} em {table_label} "
+                  f"pulado — colunas ausentes na tabela "
+                  f"({', '.join(missing)}); o sync recria a tabela completa",
+                  file=_sys.stderr, flush=True)
+            continue
+        conn.execute(stmt_sql)
+        built.append(name)
+    return built
+
+
 def ensure_indexes(conn) -> None:
-    """[1.0.0.24] Run the cotahist.db index belt — BOTH tables' indexes,
-    unconditionally (IF NOT EXISTS: idempotent, ~µs when all exist).
+    """[1.0.0.24 → 1.0.0.25] Run the cotahist.db index belt — BOTH
+    tables' indexes, unconditionally (IF NOT EXISTS: idempotent, ~µs
+    when all exist), each statement gated on its OWN columns.
 
     THE SLOW-CARD ROOT CAUSE this closes: the CREATE INDEX statements
     used to ride the table-creation script only — a cotahist.db whose
@@ -205,13 +257,17 @@ def ensure_indexes(conn) -> None:
     must not error; the belt's job is indexes on tables that ARE
     there, and the WAL-pass hook in run.py calls it on whatever the
     live db happens to carry).
+    [1.0.0.25] COLUMN-AWARE per statement (the 1.0.0.24 reviews' P2 —
+    `_run_index_belt` above): a partial/legacy table shape skips only
+    the indexes it cannot build and never aborts the sibling belt.
     """
     _tables = {r[0] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     if "cotahist" in _tables:
-        conn.executescript(COTAHIST_INDEX_SQL)
+        _run_index_belt(conn, "cotahist", COTAHIST_INDEX_SQL, "cotahist")
     if "cotahist_derivatives" in _tables:
-        conn.executescript(DERIVATIVES_INDEX_SQL)
+        _run_index_belt(conn, "cotahist_derivatives", DERIVATIVES_INDEX_SQL,
+                        "cotahist_derivatives")
     conn.commit()
 
 

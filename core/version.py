@@ -1,4 +1,88 @@
-"""core/version.py — [1.0.0.24] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.25] THE ONE VERSION STAMP.
+
+[1.0.0.25] THE DATA_SOURCES/BDI ROUND — the user's own focus ("lets
+now focus on the data_sources/ as we introduced BDI … find bugs, edge
+cases, things we missed") + the backlog the 1.0.0.24 reviews left:
+(1) **THE TWO NEW SOURCES FINALLY READ** — b3-api-extra-catalog and
+b3-api-futures-catalog never joined skills/_freshness's B3 API probe
+loop: a successful sync stamped a sync_state the walk never read, so
+the Sync page's rows answered "—" and "desatualizado" FOREVER (the
+user's report: "are not synced at all") and the Diagnóstico's
+"Fontes jamais sincronizadas" — the same dict — could never name them
+either. The walk now covers every registry key (pinned: no registry
+key invisible to the freshness dict). (2) **THE HONEST ZERO-LISTING
+SESSION** (the 1.0.0.24 reviews' shared P2 — "preserving old data and
+recording a valid empty session are two different requirements"):
+the family filter's verdicts split — ``None`` (fail-closed: the
+filter's columns are missing, or the catalog answered no rows at all —
+a portal anomaly, the catalogs are never empty) keeps the day
+preserved and skipped_partial; ``[]`` (the columns were there, the
+family genuinely had nothing listed that session) LANDS as a
+recorded row_count=0 session — the per-date delete takes the day's
+stale rows, sync_state carries the zero-row record, the history can
+answer "what was listed that pregão" with the honest empty, the final
+Retirados event survives, and the backfill's have-gate (which now
+reads the row_count=0 sync_state rows too) never re-walks a recorded
+empty. (3) **THE INDEX BELT GOES COLUMN-AWARE** (openai's P2 — the
+reproduced ``no such column: symbol``): each CREATE INDEX statement
+runs only when every column it indexes exists on the live table shape
+(PRAGMA table_info, per statement) — a partial/legacy cotahist table
+skips only the indexes it cannot build (a loud stderr line each) and
+never aborts the cotahist_derivatives belt it used to take down with
+it; the composite's "covering index" wording retired with the truth
+(the read still filters spec_code in the table — the composite bounds
+the scan). (4) **THE PROVENTOS EMPTY-CLASS EDGE** (openai's P2 —
+`groups.get(classe) or groups["b3"]`): a valid-but-empty BDR class
+now answers the honest empty page, never the NATIVE B3 rows
+masquerading as BDRs (the unknown-value fallback keeps its dict
+default). (5) **THE DISTINCT-TICKER VOLUME** (openai's P2): Σ Vol.
+per pregão sums the DISTINCT tickers of the date's composite listing
+set — a double-listed ticker's ONE trades.db print counted once, the
+listing COUNT staying the composite's. (6) **THE UNCONDITIONAL
+AMBIGUITY** (openai's P3): a conflicting class-token description
+answers '' whatever else the row carries (the old fall-through let a
+digit-ending Asst overrule the conflict — the review's exact case,
+pinned with it). (7) **THE PARENT-REPOSITORY GUARD** (deepseek's P3 —
+`git rev-parse --show-toplevel` must BE this repo before ``git
+ls-files`` is trusted; a different root is the no-git fallback,
+fail-closed). (8) **THE USER'S UI BACKLOG**: the 🤝 Empréstimos and 🧮
+Termo pages' KPI rows deleted (the single-tab verdict — the tables,
+charts and market-size régua own every number; the MtM headline left
+with the termo row), the Termo "Histórico por pregão" sorted on the
+RAW ISO date (the old PT-BR string key sorted by day-of-month — the
+true newest-first the user asked for), the Sync page's COVERAGE
+column after Fonte (every row names what it actually reads — the
+b3-api family its own BDI portal table derived from the catalog, the
+b3_dividends row the live BDRX seed note the old under-row line
+carried) + the CVM · B3 · BCB · DDM group bands (the two new sources
+land inside B3, right after the daily-average row — the user's own
+placement ask), the 📊 KPIs tickers cards carrying the icones-b3
+company icon left of the ticker line (the identity card's own base,
+onerror-degraded), and the Windows launchers (run.ps1 + run.bat — the
+sdnext vocabulary: venv discovery, the uvicorn dependency gate with
+auto-install, arg passthrough; README's Quick start documents them).
+(9) **THE HERMETIC PROVENTOS TEST** (the user's own local failure —
+the only red in their 1591-test run, green on CI's clean clone): the
+events-cache key carries the source files' WAL-aware mtimes, and the
+failing test uniquely seeded the cache then called mensal() AND
+overview() — on a machine with a real database/ the signature drifts
+between the two calls, the seeded key misses, the real fetch answers
+empty and overview() returns the error shape (the KeyError 'sections').
+The signature is frozen for the test's body (monkeypatched constant).
+(10) **THE ROUND'S OWN CLOSURE** (the seven loose ends the unverified
+mid-round stamp left, answered before the commit): the health pin
+re-agreed with the one stamp (1.0.0.25), the coverage column's two
+seam edges inventoried (the catalog import into INVENTORY + the
+registry's module_path string into DYNAMIC_INVENTORY — SPINOFF.md
+§4.6's own twin row), the two stale Termo tests followed the KPI
+row's deletion (the chart's own OI/qty guards stay pinned; the
+price-guard pair left with the row), the MtM builder's name left
+the comment the one-home pin forbids, and the empty-class pin read
+the canonical error shape ({ticker, _error} — never the status/error
+pair the service never owned). Tests: 1593 passed / 6 skipped —
+verified on BOTH the clean clone and the synced tree (the
+machine-independent green the hermetic round owns) · ruff clean ·
+JS ?v=212 / app.css ?v=201.
 
 [1.0.0.24] THE SKILLS-DOCS + MENU + B3-CLASSES ROUND (the user's own
 list + the five LLM reviews of 1.0.0.23 answered): (1) **THE
@@ -632,4 +716,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.24"
+__version__ = "1.0.0.25"

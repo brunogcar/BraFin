@@ -3857,6 +3857,17 @@ function homeTickerCard(tc, width) {
   // and the STALE variant (deepseek 3) wears gray when the memo-served
   // quote is 60–150s old.
   var liveDot = liveDotHtml(tc);
+  // [1.0.0.25] THE COMPANY ICON (the user's ask: "add company icon image
+  // like was added to company header, on the left side, before" — the
+  // icones-b3 community base the company page's identity card wears):
+  // painted LEFT of the ticker line, a 28px box beside the live dot; a
+  // ticker the base doesn't carry degrades to the icon-less card (the
+  // onerror hide) — the layout never reserves a broken-image box.
+  var iconHtml = tc.icon_url
+    ? '<img class="home-tk-icon" src="' + valEsc(tc.icon_url) +
+      '" alt="" loading="lazy" width="28" height="28"' +
+      ' onerror="this.style.display=\'none\'">'
+    : '';
   // [v2.0.19] GRID GROUNDWORK — data-painel-id (the globally unique
   // identity the flat grid layout keys on; the local key stays).
   // [v2.1.0] the bucket class (the layout entry's `width`).
@@ -3872,11 +3883,14 @@ function homeTickerCard(tc, width) {
     '<div class="home-tk-stack">' +
       '<div class="home-tk-head">' +
         '<div class="home-tk-head-id">' +
+          iconHtml +
+          '<div class="home-tk-head-text">' +
           '<div class="home-tk-tkline">' + liveDot + tkPillHtml(tc.ticker) +
             (tc.kind ? '<span class="home-tk-kind">' + valEsc(tc.kind) + '</span>' : '') +
           '</div>' +
           (tc.name ? '<div class="home-tk-name" title="' + valEsc(tc.name) + '">' +
             valEsc(tc.name) + '</div>' : '<div class="home-tk-name">&nbsp;</div>') +
+          '</div>' +
         '</div>' +
         '<div class="home-tk-head-quote">' +
           '<div class="home-tk-quote">' + priceHtml + '</div>' +

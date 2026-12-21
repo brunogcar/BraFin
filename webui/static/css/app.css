@@ -773,7 +773,16 @@ a.tab-btn.active:hover, a.tab-btn.active:focus-visible,
   display: flex; justify-content: space-between; align-items: flex-start;
   gap: var(--space-3);
 }
-.home-tk-head-id { min-width: 0; }
+.home-tk-head-id { min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
+/* [1.0.0.25] THE COMPANY ICON (the user's ask — icones-b3, the identity
+   card's own base): a 28px box left of the ticker block; a hidden
+   (onerror) icon leaves the flex pair intact — the text block keeps its
+   own column. */
+.home-tk-icon {
+  width: 28px; height: 28px; flex-shrink: 0; object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+.home-tk-head-text { min-width: 0; }
 .home-tk-head-quote {
   display: flex; flex-direction: column; align-items: flex-end;
   gap: 4px; flex-shrink: 0; text-align: right;
@@ -2702,13 +2711,23 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .sync-table tr:last-child td { border-bottom: none; }
 .sync-source { font-family: var(--font-mono); font-weight: 600; }
 .sync-ts { color: var(--color-text-sec); }
-/* [v2.1.14] The muted disclosure line UNDER a source's own row
-   (partials/sync_status.html — the b3_dividends row's live BDRX seed
-   count): tight padding, small type — a footnote, not a second row of
-   data. Rides its own <tr> so the badge/button columns stay aligned. */
-.sync-row-note td {
-  padding: 0 var(--space-3) var(--space-2);
-  font-size: 11px;
+/* [1.0.0.25] THE COVERAGE COLUMN — what the source actually reads (the
+   BDI portal table the b3-api family reads · the live BDRX seed note
+   the b3_dividends row owns): muted, one ellipsis line, never louder
+   than the font key beside it. */
+.sync-coverage {
+  color: var(--color-text-sec); font-size: 12px; max-width: 220px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* [1.0.0.25] THE GROUP HEADER ROWS — the family bands (CVM · B3 · BCB ·
+   DDM) the story order already walked, named at last: a full-width
+   label row, the app's brand tint, tracked spacing. */
+.sync-group-row td {
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-brand); border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg-card);
 }
 .badge {
   display: inline-block; padding: 2px 8px; border-radius: 10px;

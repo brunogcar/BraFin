@@ -152,7 +152,12 @@ INVENTORY: dict[str, set[str]] = {
                                     # read-only connects the panes' own
                                     # reads ride: instruments · derivatives
                                     # · after_hours · lending).
-                                    "webui.services.empresa.company_tabs"},
+                                    "webui.services.empresa.company_tabs",
+                                    # [1.0.0.25] THE COVERAGE COLUMN — the
+                                    # Sincronização page's own B3_TABLES
+                                    # read (the b3-api-* rows name their
+                                    # own BDI portal table per row).
+                                    "webui.routes.sync"},
     # [v2.1.9] home's b3.api.catalog import left with the demonstrações
     # cards it fed (the proventos pair now reads through
     # ProventosService's own ddm/b3 dividends catalogs — the offline +
@@ -627,6 +632,13 @@ DYNAMIC_INVENTORY: dict[str, set[str]] = {
     # — the Painel's two proventos cards stop re-paying the whole
     # held-tickers walk every 60s). The mtime probe reaches each
     # catalog dynamically through importlib.
+    # [1.0.0.25] THE COVERAGE COLUMN'S REGISTRY STRING — routes/sync
+    # resolves the b3-api-* rows' own portal table by comparing the
+    # _SYNC_REGISTRY entry's module_path against the engine's dotted
+    # name (a string comparison, never an import on this site; the
+    # registry's own importlib door lives in skills/_base/sync_guard,
+    # outside the webui walk).
+    "data_sources.b3.api.sync_engine": {"webui.routes.sync"},
     "data_sources.b3.dividends.catalog": {"webui.services.empresa.proventos"},
     "data_sources.ddm.dividends.catalog": {"webui.services.empresa.proventos"},
     "data_sources.b3.cotahist.catalog": {"webui.services.empresa.proventos"},

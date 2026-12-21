@@ -38,11 +38,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
 # the top-level entries a BraFin checkout legitimately carries
+# [1.0.0.25] run.ps1 + run.bat — the Windows launchers (the user's own
+# ask, the sdnext-inspired pair; EXPECTED_TOP owns the shape contract).
 EXPECTED_TOP = {
     ".env.example", ".github", ".gitignore", "LICENSE", "README.md",
     "core", "data_sources", "database", "docs", "mcp_server.py",
     "pyproject.toml", "pytest.ini", "requirements.txt", "ruff.toml",
-    "run.py", "skills", "tests", "webui",
+    "run.py", "run.ps1", "run.bat", "skills", "tests", "webui",
 }
 
 # the per-OS cleanup lines the warnings carry (the user's side of the
@@ -54,7 +56,29 @@ _DEL = ("PowerShell:  del .git-commit-message.txt, <zip>  ·  "
 def _tracked() -> set[str] | None:
     """[1.0.0.24] The committed tree (``git ls-files``) — or None when
     there is no git metadata at all (the caller falls back to the
-    filesystem walk and treats everything as committed: fail-closed)."""
+    filesystem walk and treats everything as committed: fail-closed).
+
+    [1.0.0.25] THE PARENT-REPOSITORY GUARD (the 1.0.0.24 reviews' P3 —
+    deepseek's finding): ``git ls-files`` succeeds inside ANY enclosing
+    repository, so a BraFin checkout nested in another git repo answered
+    the PARENT's tracked paths — relative to the parent's root, compared
+    against BraFin's own top-level names — and a tracked BraFin stray
+    could read as untracked local scratch (or vice versa). The toplevel
+    is asked and must BE this repo before the ls-files answer is
+    trusted; a different root is the no-git case (the filesystem walk,
+    fail-closed)."""
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=REPO,
+            capture_output=True, text=True, timeout=30, check=True,
+        ).stdout.strip()
+    except Exception:
+        return None
+    try:
+        if Path(top).resolve() != REPO.resolve():
+            return None        # a PARENT repository — never our tree
+    except Exception:
+        return None
     try:
         out = subprocess.run(
             ["git", "ls-files"], cwd=REPO, capture_output=True,
@@ -172,3 +196,28 @@ def test_the_top_level_shape_is_the_known_one():
                 continue
             unknown.add(p.name)
     assert not unknown, f"unknown top-level entries: {sorted(unknown)}"
+
+
+def test_the_windows_launchers_boot_run_py():
+    """[1.0.0.25] THE LAUNCHER PAIR (the user's own ask — the sdnext
+    vocabulary): run.ps1 carries the interpreter ladder (.venv → venv →
+    py -3 → python), the dependency gate (uvicorn probed, requirements
+    auto-installed on the first run — the installer.py move) and the
+    run.py passthrough; run.bat boots it with ExecutionPolicy Bypass
+    and keeps its own no-PowerShell ladder. The pins hold the lines
+    that make each contract work."""
+    ps1 = REPO / "run.ps1"
+    bat = REPO / "run.bat"
+    assert ps1.exists() and bat.exists()
+    ps1_txt = ps1.read_text(encoding="utf-8")
+    bat_txt = bat.read_text(encoding="utf-8")
+    # the ps1 ladder + the gate + the passthrough
+    assert ".venv\\Scripts\\python.exe" in ps1_txt
+    assert "py\", \"-3" in ps1_txt or "@(\"py\", \"-3\")" in ps1_txt
+    assert "requirements.txt" in ps1_txt
+    assert "run.py" in ps1_txt
+    assert "--no-sync" in ps1_txt
+    # the bat twin: the Bypass call + its own no-PowerShell fallback
+    assert "ExecutionPolicy Bypass" in bat_txt
+    assert "run.ps1" in bat_txt
+    assert "py -3 run.py" in bat_txt

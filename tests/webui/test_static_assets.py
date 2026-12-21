@@ -82,22 +82,27 @@ def test_css_and_asset_versions():
     the [1.0.0.19]-era investidores comment — and app.css's own
     .val-subnav2 dashed-underline rule, the second pill row's own
     look)."""
-    assert "00-bootstrap.js?v=211" in _BASE
-    assert "app.css?v=200" in _BASE
+    # [1.0.0.25] the JS family v=211 → v=212 AND app.css v=200 → v=201
+    # (the data_sources/BDI round: 30-ticker-tools.js — the ticker
+    # cards' icones-b3 company icon; app.css — the .home-tk-icon pair,
+    # the Sync page's .sync-coverage column + the .sync-group-row
+    # bands).
+    assert "00-bootstrap.js?v=212" in _BASE
+    assert "app.css?v=201" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap"):
-        assert f"{name}.js?v=211" in _BASE
+        assert f"{name}.js?v=212" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=200" in base
-    assert "00-bootstrap.js?v=211" in base
+    assert "app.css?v=201" in base
+    assert "00-bootstrap.js?v=212" in base
     # the stale versions never ride a live tag
-    assert "app.css?v=199\"" not in base
-    assert "00-bootstrap.js?v=210\"" not in base
+    assert "app.css?v=200\"" not in base
+    assert "00-bootstrap.js?v=211\"" not in base
     assert "00-bootstrap.js?v=205\"" not in base
 
 
@@ -117,9 +122,9 @@ def test_the_changed_module_is_explicitly_pinned():
     mercado one — 00-bootstrap.js (the classe param + the fluxo
     investidores seat) and 10-flight-charts.js (applyMercadoState —
     the classe pill row survives subtab switches)."""
-    assert "00-bootstrap.js?v=211" in _BASE
+    assert "00-bootstrap.js?v=212" in _BASE
     assert "00-bootstrap.js?v=210\"" not in _BASE
-    assert "10-flight-charts.js?v=211" in _BASE
+    assert "10-flight-charts.js?v=212" in _BASE
     assert "10-flight-charts.js?v=210\"" not in _BASE
 
 
@@ -616,3 +621,43 @@ class TestThe10020PainelRound:
         assert (".subtab-nav a.subtab-btn.active:hover," in _CSS)
         assert ("color-mix(in srgb, var(--color-brand) 12%, transparent)"
                 in _CSS)
+
+
+class TestTheTickerCardCompanyIcon:
+    """[1.0.0.25] THE 📊 KPIs TICKERS CARDS' COMPANY ICON (the user's ask:
+    "add company icon image like was added to company header, on the left
+    side, before ● IVVB11 ETF"): the card payload carries the icones-b3
+    derived URL (the identity card's own base — the community logos
+    repo), the client paints it left of the ticker line inside a
+    .home-tk-head-text block, and a ticker the base doesn't carry
+    degrades to the icon-less card (onerror hides the <img>)."""
+
+    @staticmethod
+    def _home() -> str:
+        return (REPO / "webui" / "services" / "painel" / "home.py"
+                ).read_text(encoding="utf-8")
+
+    @staticmethod
+    def _js30() -> str:
+        return (REPO / "webui" / "static" / "js" / "modules"
+                / "30-ticker-tools.js").read_text(encoding="utf-8")
+
+    def test_the_payload_carries_the_icones_b3_url(self):
+        py = self._home()
+        assert "icones-b3" in py
+        assert ('"icon_url": ("https://raw.githubusercontent.com/thefintz/"'
+                in py)
+        assert 'icones/" + tk + ".png"' in py
+
+    def test_the_client_paints_the_icon_left_of_the_ticker_line(self):
+        js = self._js30()
+        assert "home-tk-icon" in js
+        assert "tc.icon_url" in js
+        # the degrade contract: a ticker the base doesn't carry hides
+        # the <img> (the JS escapes the inner quotes)
+        assert "onerror=" in js and "this.style.display=" in js
+        # the icon rides BEFORE the text block (the user's "on the left
+        # side, before"), the text block wrapping the old pair
+        assert "iconHtml" in js and "home-tk-head-text" in js
+        assert ".home-tk-head-text { min-width: 0; }" in _CSS
+        assert ".home-tk-icon {" in _CSS
