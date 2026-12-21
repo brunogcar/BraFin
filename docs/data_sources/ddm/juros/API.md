@@ -2,7 +2,7 @@
 
 Sub-domain: **`juros`**
 Source: <https://www.dadosdemercado.com.br/indices/{slug}> (HTML scrape)
-Storage: `memory_db/ddm/juros.db`
+Storage: `database/ddm/juros.db`
 
 ## Catalog (3 indices)
 

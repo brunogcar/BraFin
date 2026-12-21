@@ -27,10 +27,10 @@ data_sources/ddm/fluxo/
 
 ## Database
 
-`memory_db/ddm/fluxo.db` (SQLite, per-subdomain DB pattern).
+`database/ddm/fluxo.db` (SQLite, per-subdomain DB pattern).
 
 Lives in the **same parent folder** as `inflation.db` + `juros.db` +
-`poupanca.db` + `acoes.db` + `focus.db` (`memory_db/ddm/`) - all 6 are
+`poupanca.db` + `acoes.db` + `focus.db` (`database/ddm/`) - all 6 are
 per-subdomain DBs under the ddm domain folder, NOT under their own
 subdomain folder. This keeps the ddm folder tidy (`inflation.db` +
 `juros.db` + `poupanca.db` + `acoes.db` + `focus.db` + `fluxo.db`
@@ -65,7 +65,7 @@ CREATE TABLE sync_state (
 - the agent-era root attribute is read from `core.config.cfg.database_root` when available
   (mirrors `bcb/sgs/catalog.bcb_data_dir` + `ddm/inflation` + `ddm/juros`
   + `ddm/poupanca` + `ddm/acoes` + `ddm/focus`).
-- Fallback: `memory_db/ddm/` relative to cwd.
+- Fallback: `database/ddm/` relative to cwd.
 - `ensure_schema()` is idempotent — runs `CREATE TABLE IF NOT EXISTS` on
   every connect-for-write.
 
@@ -152,13 +152,13 @@ sync_all(force)
 | Cumulative queries    | None (snapshot, no time series)                    | `monthly_cumulative` + `annual_cumulative`           |
 | ref_date granularity  | `YYYY-MM-DD` (sync date — Focus is weekly)         | `YYYY-MM-DD` (trading day — daily)                   |
 | Sync concurrency      | Single HTTP call (no executor)                     | Single HTTP call (no executor)                       |
-| DB file               | `memory_db/ddm/focus.db`                           | `memory_db/ddm/fluxo.db`                             |
+| DB file               | `database/ddm/focus.db`                           | `database/ddm/fluxo.db`                             |
 
 Both sub-domains share the same:
 - File layout (6 .py files)
 - 5-min fetcher cache + `Semaphore(5)` HTTP concurrency
 - `INSERT OR REPLACE` idempotency on the primary key
-- DB location (`memory_db/ddm/` shared parent folder)
+- DB location (`database/ddm/` shared parent folder)
 - 8-mode API surface (sync_all, sync_index, <read-mode>, ..., status)
 - Full Chrome 127 browser headers (CloudFront bypass)
 

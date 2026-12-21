@@ -145,7 +145,7 @@ DDM sub-domain from a single dict (now 5 keys: `ddm`, `ddm-juros`,
 
 ### Tests
 
-- `tests/data_sources/ddm/focus/test_fetcher.py` — 18 tests covering
+- `agent-repo:tests/data_sources/ddm/focus/test_fetcher.py` — 18 tests covering
   `_parse_int` (basic, suffix-strip, missing values),
   `_normalize_comparison` (up/down/flat glyphs, word fallbacks, empty),
   `_strip_html` (anchor + tag stripping),
@@ -153,7 +153,7 @@ DDM sub-domain from a single dict (now 5 keys: `ddm`, `ddm-juros`,
   `parse_focus_tables` (rows per table, year extraction, value-string
   preservation, currency preservation, comparison normalization, empty
   HTML, malformed-row skip, header-repeat skip, h3 year heading).
-- `tests/skills/ddm/focus/test_dashboard.py` — 24 tests covering tab
+- `agent-repo:tests/skills/ddm/focus/test_dashboard.py` — 24 tests covering tab
   structure (13 tabs: 1 Focus + 12 indicators), tab groups (Boletim /
   Indicadores), Focus tab 4 year subtabs, indicator tab 3 time-window
   subtabs + chart, KPI promotion (4 top-level KPIs), year table

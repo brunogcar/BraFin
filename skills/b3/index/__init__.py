@@ -19,7 +19,14 @@ from skills.b3.index._registry import MODES  # noqa: F401
 
 auto_discover_modes(__name__)
 
-REQUIRED_SOURCES = ["index"]
+# [1.0.0.24] THE REGISTRY'S OWN KEY (the reviews' find): the sync
+# registry + the freshness walk key this source "b3-index" (the
+# sync_guard's own docstring: "Must match the strings skills declare
+# in their REQUIRED_SOURCES list") — the ["index"] spelling never
+# matched, so the route() wrapper's ensure_fresh could never resolve
+# the source and the skill force-synced on every dispatch (or skipped
+# the guard, depending on the guard's miss path).
+REQUIRED_SOURCES = ["b3-index"]
 
 MANIFEST = {
     "sub_domain":  "index",

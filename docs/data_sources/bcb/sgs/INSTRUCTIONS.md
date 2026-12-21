@@ -13,7 +13,7 @@ Rules for AI agents editing the BCB SGS data source. Follow these to avoid break
 5. **NEVER store raw `DD/MM/YYYY` dates** in the DB. The fetcher normalizes to `YYYY-MM-DD` at the ingest boundary — keep it that way.
 6. **NEVER use em-dashes (—) or en-dashes (–)** in Python strings. Use ASCII hyphens (-). The test suite runs with `-W error` which turns `DeprecationWarning` into errors; some linters also flag non-ASCII in source.
 7. **NEVER add `__init__.py` to test directories.** Tests use `--import-mode=importlib` semantics; `__init__.py` in test dirs causes package-name collisions with the real `data_sources`/`skills` packages.
-8. **NEVER add a root-level `conftest.py`** (at `/home/z/bcb-sgs-v3/conftest.py`). Only `tests/data_sources/bcb/sgs/conftest.py` is allowed.
+8. **NEVER add a root-level `conftest.py`** (at the repo root's conftest.py). Only the suite's own conftest.py is allowed (`agent-repo:tests/data_sources/bcb/sgs/conftest.py` — never shipped in the BraFin spin-off).
 9. **NEVER mock the DB in the `sgs_db` fixture** — it must create a REAL temp SQLite DB with real test data (per CRITICAL RULE 9).
 
 ## ALWAYS DO
@@ -33,14 +33,14 @@ Rules for AI agents editing the BCB SGS data source. Follow these to avoid break
 ```text
 tests/
 ├── data_sources/bcb/sgs/
-│   ├── conftest.py        # sgs_db fixture (real temp DB)
+│   ├── conftest.py        # sgs_db fixture (real temp DB) [agent-repo layout]
 │   ├── test_catalog.py    # SERIES_CATALOG + schema tests
 │   └── test_query.py      # query_engine tests (uses sgs_db)
 └── skills/bcb/macro/
     └── test_modes.py      # macro skill modes (mocks query_engine)
 ```
 
-**NO `__init__.py` anywhere in `tests/`.** The conftest.py is only in `tests/data_sources/bcb/sgs/` — there is no root-level conftest.py.
+**NO `__init__.py` anywhere in `tests/`.** The conftest.py lives only in the sgs tests folder of the source repo — there is no root-level conftest.py.
 
 ---
 

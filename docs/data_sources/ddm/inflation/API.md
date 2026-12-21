@@ -2,7 +2,7 @@
 
 Sub-domain: **`inflation`**
 Source: <https://www.dadosdemercado.com.br/indices/{slug}> (HTML scrape)
-Storage: `memory_db/ddm/inflation/inflation.db`
+Storage: `database/ddm/inflation/inflation.db`
 
 ## Catalog (3 indices)
 

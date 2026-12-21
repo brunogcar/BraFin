@@ -2,7 +2,7 @@
 
 Sub-domain: **`acoes`**
 Source: <https://www.dadosdemercado.com.br/acoes> (HTML scrape)
-Storage: `memory_db/ddm/acoes.db`
+Storage: `database/ddm/acoes.db`
 
 ## Page shape
 

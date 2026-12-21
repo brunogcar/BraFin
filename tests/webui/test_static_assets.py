@@ -73,24 +73,32 @@ def test_css_and_asset_versions():
     company-identity page tag in 50-grid-system.js — and app.css's
     own is-neg spark palette + the tk-star + the port card's
     width-aware font + the menu's deepened active hover on every
-    family)."""
-    assert "00-bootstrap.js?v=210" in _BASE
-    assert "app.css?v=199" in _BASE
+    family).
+    [1.0.0.24] the JS family v=210 → v=211 AND app.css v=199 → v=200
+    (the menu-reorder + proventos-B3 + investidores-into-fluxo round:
+    00-bootstrap.js's mercado loader — the classe param + the fluxo
+    investidores seat; 10-flight-charts.js's applyMercadoState — the
+    classe pill row survives subtab switches; 20-company-charts.js —
+    the [1.0.0.19]-era investidores comment — and app.css's own
+    .val-subnav2 dashed-underline rule, the second pill row's own
+    look)."""
+    assert "00-bootstrap.js?v=211" in _BASE
+    assert "app.css?v=200" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap"):
-        assert f"{name}.js?v=210" in _BASE
+        assert f"{name}.js?v=211" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=199" in base
-    assert "00-bootstrap.js?v=210" in base
+    assert "app.css?v=200" in base
+    assert "00-bootstrap.js?v=211" in base
     # the stale versions never ride a live tag
-    assert "app.css?v=196\"" not in base
+    assert "app.css?v=199\"" not in base
+    assert "00-bootstrap.js?v=210\"" not in base
     assert "00-bootstrap.js?v=205\"" not in base
-    assert "00-bootstrap.js?v=206\"" not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
@@ -105,11 +113,14 @@ def test_the_changed_module_is_explicitly_pinned():
     eager catalog + the 1×1 default + the drag's own claim).
     [1.0.0.20] the changed set is the painel one — 30-ticker-tools.js
     (the day-colored chart + the ⭐ badge) and 50-grid-system.js (the
-    boot reset + the page tag)."""
-    assert "50-grid-system.js?v=210" in _BASE
-    assert "50-grid-system.js?v=206\"" not in _BASE
-    assert "30-ticker-tools.js?v=210" in _BASE
-    assert "30-ticker-tools.js?v=206\"" not in _BASE
+    boot reset + the page tag). [1.0.0.24] the changed set is the
+    mercado one — 00-bootstrap.js (the classe param + the fluxo
+    investidores seat) and 10-flight-charts.js (applyMercadoState —
+    the classe pill row survives subtab switches)."""
+    assert "00-bootstrap.js?v=211" in _BASE
+    assert "00-bootstrap.js?v=210\"" not in _BASE
+    assert "10-flight-charts.js?v=211" in _BASE
+    assert "10-flight-charts.js?v=210\"" not in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

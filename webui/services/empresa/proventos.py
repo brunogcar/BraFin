@@ -291,17 +291,31 @@ def _events_source_sig() -> str:
     entry served over new data), while an unchanged signature serves
     the built events for the long stable TTL — the Painel's two
     proventos cards stop re-paying the whole held-tickers walk every
-    60s (the user's 2.3s card)."""
-    import os
+    60s (the user's 2.3s card).
+
+    [1.0.0.24] WAL-AWARE (the 1.0.0.23 reviews' shared finding): the
+    plain st_mtime of a WAL-mode db never moves while a sync's writes
+    ride the -wal sidecar (only a checkpoint moves the main file), so
+    the signature could hold a stale mtime over freshly-synced data
+    and the events cache would serve the old generation for the long
+    stable TTL. Every leg now rides wal_aware_mtime_ns — the shared
+    _base/catalog seam (the max mtime of the db + its -wal/-shm
+    sidecars), the stamp that never misses a write."""
+    import importlib
+    try:
+        from data_sources._base.catalog import wal_aware_mtime_ns
+    except Exception:                       # pragma: no cover — the seam is local
+        wal_aware_mtime_ns = None
     parts: list[str] = []
     for mod in ("data_sources.b3.dividends.catalog",
                 "data_sources.ddm.dividends.catalog",
                 "data_sources.b3.cotahist.catalog"):
         try:
-            import importlib
             m = importlib.import_module(mod)
             p = m.db_path()
-            parts.append(str(os.stat(p).st_mtime_ns))
+            stamp = (wal_aware_mtime_ns(p)
+                     if wal_aware_mtime_ns is not None else p.stat().st_mtime_ns)
+            parts.append(str(stamp))
         except Exception:
             parts.append("?")
     return ":".join(parts)

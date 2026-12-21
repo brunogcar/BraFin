@@ -32,7 +32,7 @@ data_source(domain="b3", sub_domain="dividends", mode="status")
 
 | Storage | Path |
 |---------|------|
-| Dividends DB | `memory_db/b3/dividends.db` |
+| Dividends DB | `database/b3/dividends.db` |
 
 | Source | URL |
 |--------|-----|
@@ -44,10 +44,10 @@ data_source(domain="b3", sub_domain="dividends", mode="status")
 
 ```powershell
 # Sync dividends for a single ticker
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.dividends.sync_engine import sync; print(sync(ticker='PETR4'))"
+python -c "from data_sources.b3.dividends.sync_engine import sync; print(sync(ticker='PETR4'))"
 
 # Force re-download (ignore cache)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.dividends.sync_engine import sync; print(sync(ticker='PETR4', force=True))"
+python -c "from data_sources.b3.dividends.sync_engine import sync; print(sync(ticker='PETR4', force=True))"
 ```
 
 ## 📁 Subfile Directory

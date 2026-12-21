@@ -26,10 +26,10 @@ data_sources/ddm/poupanca/
 
 ## Database
 
-`memory_db/ddm/poupanca.db` (SQLite, per-subdomain DB pattern).
+`database/ddm/poupanca.db` (SQLite, per-subdomain DB pattern).
 
 Lives in the **same parent folder** as `inflation.db` + `juros.db`
-(`memory_db/ddm/`) - all are per-subdomain DBs under the ddm domain
+(`database/ddm/`) - all are per-subdomain DBs under the ddm domain
 folder, NOT under their own subdomain folder. This keeps the ddm
 folder tidy (`inflation.db` + `juros.db` + `poupanca.db` side-by-side).
 
@@ -69,7 +69,7 @@ CREATE TABLE sync_state (
 
 - the agent-era root attribute is read from `core.config.cfg.database_root` when available
   (mirrors `bcb/sgs/catalog.bcb_data_dir` + `ddm/inflation` + `ddm/juros`).
-- Fallback: `memory_db/ddm/` relative to cwd.
+- Fallback: `database/ddm/` relative to cwd.
 - `ensure_schema()` is idempotent — runs `CREATE TABLE IF NOT EXISTS` +
   `INSERT OR REPLACE` for catalog rows on every connect-for-write.
 
@@ -181,7 +181,7 @@ No new third-party packages required.
 | Numeric fields        | `month_value`, `media_no_ano`, `media_12m`    | `month_value`, `acumulado_no_ano`, `acumulado_12m`    |
 | Unit                  | `% a.a.` (annualized daily rate)              | `%` (monthly yield)                                   |
 | Indices               | Selic, Meta Selic, CDI (3 indices)            | Poupanca (1 index)                                    |
-| DB file               | `memory_db/ddm/juros.db`                      | `memory_db/ddm/poupanca.db`                           |
+| DB file               | `database/ddm/juros.db`                      | `database/ddm/poupanca.db`                           |
 | Catalog category      | `Juros`                                       | `Renda Fixa`                                          |
 | Tables per page       | 1 (matrix only)                               | 1 (matrix only)                                       |
 | "Ano" column          | No                                            | No                                                    |
@@ -192,7 +192,7 @@ Both sub-domains share the same:
 - 5-min fetcher cache + `Semaphore(5)` HTTP concurrency
 - `ThreadPoolExecutor(max_workers=3)` sync concurrency
 - `(slug, ref_date)` primary key + `INSERT OR REPLACE` idempotency
-- DB location (`memory_db/ddm/` shared parent folder)
+- DB location (`database/ddm/` shared parent folder)
 - 8-mode API surface (sync_all, sync_index, series, last, matrix, search,
   summary, status)
 

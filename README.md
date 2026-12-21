@@ -137,11 +137,12 @@ The full contracts: [docs/webui/API.md](docs/webui/API.md) ·
   [DETAILS — the data root](docs/DETAILS.md#the-data-root-database).
 - **`.env`** — optional, machine-local, no secrets; every knob in
   [DETAILS — configuration](docs/DETAILS.md#configuration-env).
-- **Tests + lint** — `python -m pytest -q` (1572 passed / 6 skipped
-  on a fresh clone, at 1.0.0.23 — the 6 §16 pins run when the synced
-  DBs exist; the 1.0.0.22 tree answered 1561, its docs said 1561 —
-  the 1.0.0.23 entries-by-date round added the per-date record's own
-  eleven) and `ruff check .` (the CI
+- **Tests + lint** — `python -m pytest -q` (1585 passed / 6 skipped
+  on a fresh clone, at 1.0.0.24 — the 6 §16 pins run when the synced
+  DBs exist; the 1.0.0.23 tree answered 1572 — this round's thirteen
+  new pins: the proventos classe contract, the fluxo investidores
+  rewrite, the filtered-empty guards, the ratio NULL skip and the
+  lettered-class parity parse) and `ruff check .` (the CI
   twin — [1.0.0.22] pyyaml joined requirements.txt: the lint-gates pin
   imports it and the CI pytest job died without it). [1.0.0.21] the CI-gates pins (`tests/test_lint_gates.py`)
   and the repo-shape pins (`tests/test_repo_hygiene.py`) JOIN the
@@ -164,6 +165,7 @@ The full contracts: [docs/webui/API.md](docs/webui/API.md) ·
 | [docs/webui/API.md](docs/webui/API.md) | The `/api/v1` JSON surface |
 | [docs/webui/MCP.md](docs/webui/MCP.md) | The MCP door (8 tools) |
 | [docs/DETAILS.md](docs/DETAILS.md) | The network story, data root, config, tests, contributing, lineage |
+| [docs/skills/SKILLS.md](docs/skills/SKILLS.md) | The skills layer — how each data skill is used, family by family (B3, BCB, CVM, DDM), one page each |
 | [docs/webui/ROADMAP.md](docs/webui/ROADMAP.md) | What's next |
 | [docs/webui/CHANGELOG.md](docs/webui/CHANGELOG.md) | The version lineage |
 | [docs/webui/SPINOFF.md](docs/webui/SPINOFF.md) | The multi-round plan that produced this repo |

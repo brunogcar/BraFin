@@ -67,9 +67,9 @@ No bridge-specific env vars. Uses `MEMORY_ROOT` (shared with all CVM data source
 
 | Storage | Path |
 |---------|------|
-| Bridge DB | `memory_db/cvm/bridge.db` |
-| FCA DB (primary resolver) | `memory_db/cvm/fca.db` |
-| ISIN index cache | `memory_db/b3/isin_index.db` (24h TTL) |
+| Bridge DB | `database/cvm/bridge.db` |
+| FCA DB (primary resolver) | `database/cvm/fca.db` |
+| ISIN index cache | `database/b3/isin_index.db` (24h TTL) |
 
 ---
 
@@ -77,16 +77,16 @@ No bridge-specific env vars. Uses `MEMORY_ROOT` (shared with all CVM data source
 
 ```powershell
 # Sync bridge for a single ticker (fetches dividends + CAD lookup)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.bridge.sync_engine import sync; print(sync(ticker='PETR4'))"
+python -c "from data_sources.cvm.bridge.sync_engine import sync; print(sync(ticker='PETR4'))"
 
 # Sync multiple tickers at once
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.bridge.sync_engine import sync; print(sync(tickers=['PETR4','VALE3','ITUB4']))"
+python -c "from data_sources.cvm.bridge.sync_engine import sync; print(sync(tickers=['PETR4','VALE3','ITUB4']))"
 
 # Force re-sync (re-fetch dividends + re-join CAD)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.bridge.sync_engine import sync; print(sync(ticker='PETR4', force=True))"
+python -c "from data_sources.cvm.bridge.sync_engine import sync; print(sync(ticker='PETR4', force=True))"
 
 # Sync ISIN index (B3 ISIN ZIP — 300k entries, 24h cache)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.bridge.isin_fetcher import sync; print(sync())"
+python -c "from data_sources.cvm.bridge.isin_fetcher import sync; print(sync())"
 ```
 
 ## 📁 Subfile Directory

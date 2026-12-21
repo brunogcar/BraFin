@@ -19,7 +19,7 @@ Rules of engagement for the DDM dividends sub-domain. Read before editing.
    - The site is server-rendered HTML with a stable shape; a regex parser
      is sufficient and keeps the dependency surface minimal.
 
-3. **NEVER write to `memory_db/ddm/dividends.db` from a query mode.** Query
+3. **NEVER write to `database/ddm/dividends.db` from a query mode.** Query
    modes (`dividends`, `last`, `search`, `ticker`, `summary`, `status`)
    open connections with `read_only=True` (SQLite URI `mode=ro`). Writes
    happen only in `sync_engine.py`.

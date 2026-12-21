@@ -32,7 +32,7 @@ data_source(domain="cvm", sub_domain="ipe", mode="query", params='{"keyword":"di
 
 | Storage | Path |
 |---------|------|
-| IPE DB | `memory_db/cvm/ipe.db` |
+| IPE DB | `database/cvm/ipe.db` |
 
 | Source | URL |
 |--------|-----|
@@ -44,10 +44,10 @@ data_source(domain="cvm", sub_domain="ipe", mode="query", params='{"keyword":"di
 
 ```powershell
 # Sync IPE (material events — all years, ~5 min)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.ipe.sync_engine import sync; print(sync())"
+python -c "from data_sources.cvm.ipe.sync_engine import sync; print(sync())"
 
 # Sync specific year only (~5s)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.ipe.sync_engine import sync; print(sync(years=[2024]))"
+python -c "from data_sources.cvm.ipe.sync_engine import sync; print(sync(years=[2024]))"
 ```
 
 ## 📁 Subfile Directory

@@ -27,10 +27,10 @@ data_sources/ddm/acoes/
 
 ## Database
 
-`memory_db/ddm/acoes.db` (SQLite, per-subdomain DB pattern).
+`database/ddm/acoes.db` (SQLite, per-subdomain DB pattern).
 
 Lives in the **same parent folder** as `inflation.db` + `juros.db` +
-`poupanca.db` (`memory_db/ddm/`) - all 4 are per-subdomain DBs under the
+`poupanca.db` (`database/ddm/`) - all 4 are per-subdomain DBs under the
 ddm domain folder, NOT under their own subdomain folder. This keeps the
 ddm folder tidy (`inflation.db` + `juros.db` + `poupanca.db` +
 `acoes.db` side-by-side).
@@ -65,7 +65,7 @@ CREATE TABLE sync_state (
 - the agent-era root attribute is read from `core.config.cfg.database_root` when available
   (mirrors `bcb/sgs/catalog.bcb_data_dir` + `ddm/inflation` + `ddm/juros`
   + `ddm/poupanca`).
-- Fallback: `memory_db/ddm/` relative to cwd.
+- Fallback: `database/ddm/` relative to cwd.
 - `ensure_schema()` is idempotent — runs `CREATE TABLE IF NOT EXISTS` on
   every connect-for-write.
 
@@ -181,7 +181,7 @@ No new third-party packages required.
 | ref_date granularity  | `YYYY-MM` (monthly)                            | `YYYY-MM-DD` (scrape date — DDM doesn't expose a "data do pregao") |
 | Sync concurrency      | `ThreadPoolExecutor(max_workers=3)` per index  | Single HTTP call (no executor)                       |
 | Variation sign        | Always present (positive/negative)             | Always present (+/- in the source HTML)              |
-| DB file               | `memory_db/ddm/inflation.db` / `juros.db` / `poupanca.db` | `memory_db/ddm/acoes.db`                  |
+| DB file               | `database/ddm/inflation.db` / `juros.db` / `poupanca.db` | `database/ddm/acoes.db`                  |
 | Catalog category      | `Inflacao` / `Juros` / `Renda Fixa`            | (no catalog — flat list)                             |
 | Per-index query modes | `series`, `last`, `matrix`, `search`, `summary` | `stocks`, `last`, `ticker`, `search`, `summary`     |
 
@@ -189,7 +189,7 @@ All 4 sub-domains share the same:
 - File layout (6 .py files)
 - 5-min fetcher cache + `Semaphore(5)` HTTP concurrency
 - `INSERT OR REPLACE` idempotency on the primary key
-- DB location (`memory_db/ddm/` shared parent folder)
+- DB location (`database/ddm/` shared parent folder)
 - 8-mode API surface (sync_all, sync_index, <read-mode>, ..., status)
 
 ## See also

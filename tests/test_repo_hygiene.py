@@ -11,10 +11,28 @@ clone carried it.
 These pins keep the tree flat: no nested project copy, no zip artifacts
 at the root, no stray delivery files after the apply step.
 
+[1.0.0.24] THE USER-SIDE FALSE POSITIVES (the user's own report: three
+failures in THEIR checkout right after applying 1.0.0.23 — a fresh
+clone passes, their tree fails): the pins read the FILESYSTEM, so the
+apply step's own local leftovers — the downloaded ``.zip``, the
+``.git-commit-message.txt`` the commit-message helper writes, even a
+``BraFin/`` folder the zip happened to extract into — all landed as
+test failures on a tree whose COMMIT is perfectly clean. THE CONTRACT
+SPLIT: what the pins police is the COMMITTED tree (``git ls-files`` —
+what ships to every clone is what must be flat); what the user's apply
+step leaves behind UNTRACKED is their local scratch, and the honest
+verdict is a WARNING with the cleanup command attached, never a
+failure. A TRACKED stray still fails hard (the 1.0.0.20 accident —
+``git rm`` territory). No ``.git`` at all (a zip extracted bare, no
+clone): the filesystem walk stays the source of truth and everything
+is treated as committed — the fail-closed read.
+
 Run:  python -m pytest tests/test_repo_hygiene.py -q
 """
 from __future__ import annotations
 
+import subprocess
+import warnings
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -27,45 +45,130 @@ EXPECTED_TOP = {
     "run.py", "skills", "tests", "webui",
 }
 
+# the per-OS cleanup lines the warnings carry (the user's side of the
+# contract — PowerShell on Windows, rm everywhere else)
+_DEL = ("PowerShell:  del .git-commit-message.txt, <zip>  ·  "
+        "bash:  rm .git-commit-message.txt <zip>")
+
+
+def _tracked() -> set[str] | None:
+    """[1.0.0.24] The committed tree (``git ls-files``) — or None when
+    there is no git metadata at all (the caller falls back to the
+    filesystem walk and treats everything as committed: fail-closed)."""
+    try:
+        out = subprocess.run(
+            ["git", "ls-files"], cwd=REPO, capture_output=True,
+            text=True, timeout=30, check=True,
+        ).stdout
+    except Exception:
+        return None
+    return {line for line in out.splitlines() if line}
+
+
+def _warn_local(name: str, what: str) -> None:
+    """The UNTRACKED verdict: a warning (never a failure) naming the
+    leftover and the cleanup line — the apply step's scratch is the
+    user's business, the repo's pins only own the committed tree."""
+    warnings.warn(
+        f"arquivo local (não commitado) na raiz: {name} — {what}. "
+        f"Limpe quando quiser: {_DEL}", UserWarning)
+
+
+def _is_tracked(tracked: set[str] | None, p: Path) -> bool:
+    """In git mode: tracked iff git names it. In the no-git fallback
+    every path counts as committed (the fail-closed read)."""
+    if tracked is None:
+        return True
+    return p.name in tracked or any(
+        t == p.name or t.startswith(f"{p.name}/") for t in tracked)
+
 
 def test_no_nested_project_copy_at_the_root():
     """The repo never carries a second copy of itself under a top-level
     ``BraFin/`` (or any case variant) — the 1.0.0.20 accident."""
+    tracked = _tracked()
     names = {p.name for p in REPO.iterdir() if p.is_dir()}
     nested = {n for n in names if n.lower() == "brafin"}
-    assert not nested, (
-        f"nested project copy at the root: {sorted(nested)} — run "
-        "`git rm -r <name>` (the delivery zip extracts OVER the root)")
+    if nested:
+        for name in sorted(nested):
+            if _is_tracked(tracked, REPO / name):
+                raise AssertionError(
+                    f"nested project copy COMMITTED at the root: {name} — "
+                    "run `git rm -r --cached <name>` + delete the folder "
+                    "(the delivery zip extracts OVER the root)")
+            _warn_local(name, "cópia do projeto extraída do zip")
     # and the copy's tell-tale shape — a pyproject inside a subfolder
     # that is not a package — never rides any subfolder
     for sub in REPO.iterdir():
         if not sub.is_dir() or sub.name.startswith("."):
             continue
-        if (sub / "pyproject.toml").exists():
-            assert sub.name != "BraFin", sub
+        if (sub / "pyproject.toml").exists() and sub.name != "BraFin":
+            # a tracked stray pyproject rides the commit (fail); an
+            # untracked local extract only warns (the apply scratch)
+            if _is_tracked(tracked, sub / "pyproject.toml"):
+                raise AssertionError(
+                    f"stray pyproject.toml inside {sub.name}/ — a nested "
+                    "project copy shape; run `git rm -r --cached "
+                    f"{sub.name}/` and delete the folder")
 
 
 def test_no_delivery_artifacts_at_the_root():
     """The delivery zip / the commit-message file / the proof
     screenshots never ride the committed tree (the apply step's own
     `del .git-commit-message.txt` is the user's side; this pin guards
-    the repo's side — a zip extracted INTO the tree would land here)."""
+    the repo's side — a zip extracted INTO the tree would land here).
+
+    [1.0.0.24] the user's local copy of the zip and the apply step's
+    .git-commit-message.txt are UNTRACKED scratch — warning + the
+    cleanup line, never a failure (the committed tree is the pin's
+    contract)."""
+    tracked = _tracked()
     for p in REPO.iterdir():
-        assert p.suffix.lower() not in (".zip", ".7z", ".tar", ".gz"), p
-        assert not p.name.startswith("brafin-1.0.0."), p
-    assert not (REPO / ".git-commit-message.txt").exists()
+        if p.suffix.lower() in (".zip", ".7z", ".tar", ".gz"):
+            if _is_tracked(tracked, p):
+                raise AssertionError(
+                    f"delivery artifact COMMITTED at the root: {p.name} — "
+                    "run `git rm --cached "
+                    f"{p.name}` (the zip never rides the repo)")
+            _warn_local(p.name, "arquivo de entrega baixado")
+            continue
+        if p.name.startswith("brafin-1.0.0."):
+            if _is_tracked(tracked, p):
+                raise AssertionError(
+                    f"delivery artifact COMMITTED at the root: {p.name} — "
+                    "run `git rm --cached "
+                    f"{p.name}` (the zip never rides the repo)")
+            _warn_local(p.name, "arquivo de entrega baixado")
+    msg = REPO / ".git-commit-message.txt"
+    if msg.exists():
+        if _is_tracked(tracked, msg):
+            raise AssertionError(
+                ".git-commit-message.txt COMMITTED at the root — run "
+                "`git rm --cached .git-commit-message.txt` (the apply "
+                "step's scratch never rides the repo)")
+        _warn_local(".git-commit-message.txt",
+                    "scratch do passo de apply do zip")
 
 
 def test_the_top_level_shape_is_the_known_one():
     """Every top-level entry is a known project entry — an unknown
-    folder at the root is the shape a nested extract leaves behind."""
+    folder at the root is the shape a nested extract leaves behind.
+
+    [1.0.0.24] an unknown entry the user's apply step left UNTRACKED
+    warns (local scratch, cleanup line attached); one that rides the
+    COMMIT still fails (the fresh-clone contract). No .git → the
+    filesystem walk is the truth and everything is treated as
+    committed (an extracted zip folder is flagged here, never silently
+    accepted)."""
+    tracked = _tracked()
     unknown = set()
     for p in REPO.iterdir():
         if p.name in {"__pycache__", ".pytest_cache", ".ruff_cache",
                       ".venv", "node_modules", "database"}:
             continue
         if p.name not in EXPECTED_TOP and not p.name.startswith("."):
+            if not _is_tracked(tracked, p):
+                _warn_local(p.name, "entrada desconhecida (não commitada)")
+                continue
             unknown.add(p.name)
-    # local-only trees (an extracted zip folder) are flagged here,
-    # never silently accepted
     assert not unknown, f"unknown top-level entries: {sorted(unknown)}"

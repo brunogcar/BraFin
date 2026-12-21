@@ -31,16 +31,16 @@ B3's official historical trade data. Annual ZIP files contain every daily quote 
 
 ```powershell
 # Sync a single year (~5-30s)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(year=2025))"
+python -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(year=2025))"
 
 # Sync multiple years
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(years=[2023,2024,2025]))"
+python -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(years=[2023,2024,2025]))"
 
 # Sync full history (2010-present, ~5 min total)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engine import sync_full_history; print(sync_full_history())"
+python -c "from data_sources.b3.cotahist.sync_engine import sync_full_history; print(sync_full_history())"
 
 # Query PETR4 historical OHLCV
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.query_engine import query; r=query(ticker='PETR4', year=2025, limit=5); [print(row['refdate'], row['close']) for row in r.get('rows',[])]"
+python -c "from data_sources.b3.cotahist.query_engine import query; r=query(ticker='PETR4', year=2025, limit=5); [print(row['refdate'], row['close']) for row in r.get('rows',[])]"
 ```
 
 ---
@@ -49,13 +49,13 @@ D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.query_eng
 
 ```powershell
 # Sync single year
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(year=2025))"
+python -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(year=2025))"
 
 # Sync all years 2010-present
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engine import sync_full_history; print(sync_full_history())"
+python -c "from data_sources.b3.cotahist.sync_engine import sync_full_history; print(sync_full_history())"
 
 # Force re-sync (re-download + re-parse)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(year=2025, force=True))"
+python -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(year=2025, force=True))"
 ```
 
 ---
@@ -64,7 +64,7 @@ D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engi
 
 | Storage | Path |
 |---------|------|
-| COTAHIST DB | `memory_db/b3/cotahist.db` |
+| COTAHIST DB | `database/b3/cotahist.db` |
 
 | Source | URL |
 |--------|-----|

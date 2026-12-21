@@ -1,24 +1,25 @@
-"""webui/services/mercado/investidores.py — Mercado page / Investidores family data
-service (B3 BDI).
+"""webui/services/mercado/investidores.py — Mercado page / Fluxo family,
+"Participação B3" sub data service (B3 BDI).
 
-[1.0.0.19] The Investidores family of the ``/webui/mercado`` page — the
-SharesInvesVolum SURFACE, the user's own BDI pick (quoted): "a
-participação por investidor no Mercado … o volume por tipo de investidor
-— um dado que NENHUMA fonte atual do repo tem. Alimenta o item aberto
-'participação por tipo de investidor' (hoje só o FRE por empresa); aqui
-é o MERCADO inteiro, todo pregão." The house rule made it a card:
-"fonte sem superfície não entra — a card É a superfície" — this service
-is what let the b3-api-investor-volume source into the repo.
+[1.0.0.19] The Investidores surface — the SharesInvesVolum read, the
+user's own BDI pick (quoted): "a participação por investidor no
+Mercado … o volume por tipo de investidor — um dado que NENHUMA fonte
+atual do repo tem. Alimenta o item aberto 'participação por tipo de
+investidor' (hoje só o FRE por empresa); aqui é o MERCADO inteiro, todo
+pregão." The house rule made it a card: "fonte sem superfície não
+entra — a card É a superfície" — this service is what let the
+b3-api-investor-volume source into the repo.
 
-Ninth family of the Mercado page (focus v1.12, fluxo v1.13, índices
-v1.14, inflação v1.15, juros v1.16, ações v1.17, proventos v1.18,
-poupança v1.23), closing the pill bar after Proventos: the BDI
-market-size newcomer, after the eight DDM-scrape families. The
-investor-type PAIR lives one pill earlier — Fluxo reads the same five
-types through the DDM scrape as a NET FLOW (compras − vendas, one line
-per type); this family reads the portal's own per-day snapshot as the
-SHARE (a fatia de cada tipo no volume TOTAL do pregão — compras e
-vendas, o número que responde "quem move este mercado?").
+[1.0.0.24] THE MOVE INTO FLUXO (the user's ask: Investidores is a
+Fluxo view) — the ninth family retired and its single pane became
+Fluxo's FIFTH sub, "Participação B3" (nav.py's fluxo entry;
+/webui/mercado/fluxo/investidores — the OLD family URLs 302 there,
+?date= preserved; the adapter's old key answers as an alias). The
+investor-type PAIR reads one pill earlier still: Fluxo reads the same
+five types through the DDM scrape as a NET FLOW (compras − vendas, one
+line per type); this sub reads the portal's own per-day snapshot as
+the SHARE (a fatia de cada tipo no volume do pregão — quem move este
+mercado?).
 
 The data grain (live-verified 2026-12-19 by the data task): 5 rows per
 pregão, one per investor type — Institucionais · Instituições
@@ -28,34 +29,41 @@ reuses column ids across tables); the semantics pinned here:
 
   TckrSymb  the investor TYPE (the portal reuses the ticker column)
   Purchase  compras — the R$ buy financial volume
-  Sales     particip. compras (%) — Purchase's share of the day's TOTAL
-            turnover (compras + vendas; Purchase/737M ≈ 13,48% on the
-            verified day — the name says "Sales", the number is a %)
+  Sales     particip. compras (%) — Purchase's share of the day's
+            BILATERAL total (compras + vendas; Purchase/737M ≈
+            13,48% on the verified day — the name says "Sales", the
+            number is a PERCENT of the buy side, never a volume)
   Partmil   vendas — the R$ sell financial volume
   PartPer   particip. vendas (%) — Partmil's share of the same total
 
-The surface renames every column by what it IS (the task's own table:
-tipo de investidor · compras (R$) · vendas (R$) · particip. compras (%)
-· particip. vendas (%)) and pins the odd naming in a note — the user
-reading the source's own page would otherwise read "Sales 13,48" as
-thirteen reais of sales.
+[1.0.0.24] THE PER-SIDE RECALCULATION — the portal's two % columns are
+shares of the BILATERAL total, so each side sums to ~50% (13,48 + 1,46
++ 28,92 + 5,66 + 0,48 = 50,00 on the verified day), a number that
+reads as "half the market is missing". The table's two Particip.
+columns are RECALCULATED from the R$ volumes as REAL per-side
+percentages — buy share = Purchase/ΣPurchase, sell share =
+Partmil/ΣPartmil — so each column sums to 100% (the honest "fatia do
+lado", not the portal's odd bilateral read); the raw percentages stay
+pinned in the note below (the reader consulting the source's own page
+would otherwise read "Sales 13,48" as thirteen reais of sales).
 
-Single-sub family — the DAY is the view. The reader owns the
+Single-pane sub — the DAY is the view. The reader owns the
 one-snapshot contract (``date`` honored exactly when given, max(RptDt)
 otherwise — one honest pregão per render, never a per-day query fan);
 the ``dates`` list is the MENU: the collapsed "Pregões sincronizados"
 table below the day's reads links each pregão through
-``/webui/mercado/investidores?date=YYYY-MM-DD`` (the deep-link query
-param the page route forwards and the pane's fetch rides — newest by
-default, a picked day stays in the URL for the bookmark).
+``/webui/mercado/fluxo/investidores?date=YYYY-MM-DD`` (PANE_URL — the
+deep-link query param the page route forwards and the pane's fetch
+rides — newest by default, a picked day stays in the URL for the
+bookmark).
 
 Every method returns the v1.7 FLAT contract payload
 (``{"status": "ok", "kpis"?, "sections"}``) and renders through the
 SAME generic renderer as every family (valKpisHtml + valSectionsHtml +
-mountValCharts in app.js — the mercadoLoader factory loads the pane;
-the family's seat at bootPageTabs' fns table is its ONLY client code,
-no ninth window.load* global: the js_bundle top-name pin owns the
-count).
+mountValCharts in app.js — fluxo's own loadFluxoSubtab loads the pane
+(mercadoLoader('fluxo'), the pane id tab-fluxo-investidores); the
+family's seat at bootPageTabs' fns table is fluxo's own row, no ninth
+window.load* global).
 
 Data layer = the SAME query engine the skill's own surface would run
 (read-only; no SQL duplication in the WebUI):
@@ -65,10 +73,10 @@ Data layer = the SAME query engine the skill's own surface would run
 Formatting = the page's own homes: ``webui/services/_fmt.py``
 (``brl_compact`` "R$ 99,4 mi" + the full ``brl2`` in the tooltip,
 ``pct`` "13,48%", ``fmt_date`` dd/mm/yyyy) and the Fluxo family's own
-investor-type palette (``webui/services/mercado/fluxo.py`` ``_INVESTORS`` —
-the SAME type wears the SAME color in both families: Estrangeiro blue
-in the Fluxo lines AND in this family's doughnut; one definition, no
-forked colors).
+investor-type palette (``webui/services/mercado/fluxo.py``
+``_INVESTORS`` — the SAME type wears the SAME color in both surfaces:
+Estrangeiro blue in the Fluxo lines AND in this sub's doughnut; one
+definition, no forked colors).
 
 Degradation: missing db / empty day / a picked day the fonte never
 retained → PT-BR ``_error`` naming the ``b3-api-investor-volume``
@@ -119,6 +127,11 @@ _BDI_TYPE_COLOR = {
     "Investidores Individuais": _FLUXO_COLOR.get("pessoa_fisica", _GRAY),
     "Outros": _FLUXO_COLOR.get("outros", _GRAY),
 }
+
+# [1.0.0.24] the pane's OWN deep-link home — the day picker links each
+# pregão here (the [1.0.0.19] family URL 302s to it in routes/pages.py;
+# the picker itself must point at the live pane, not the redirect).
+PANE_URL = "/webui/mercado/fluxo/investidores"
 
 _ERR = (
     "Participação por investidor indisponível — sincronize a fonte "
@@ -173,37 +186,65 @@ def _vol_cell(v: float | None) -> Any:
     return {"text": _brl_compact(v), "tooltip": _brl2(v)}
 
 
+def _side_share(value: float | None, side_total: float | None) -> float | None:
+    """[1.0.0.24] The REAL per-side percentage — one side's volume over
+    that SIDE's total (Purchase/ΣPurchase for buys, Partmil/ΣPartmil
+    for sells), NOT the portal's own % columns (those divide by the
+    BILATERAL total — each side sums to ~50% there). None-safe: a
+    missing value or a missing/zero side total answers None (the
+    honest "-" in the cell, never an invented 0%)."""
+    if value is None or not side_total:
+        return None
+    try:
+        return 100.0 * float(value) / float(side_total)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _net_cell(buy: float | None, sell: float | None) -> Any:
+    """[1.0.0.24] The Líquido cell — compras − vendas per type, colored
+    by its own sign (the Fluxo tables' val-pos/val-neg vocabulary): a
+    positive net is a compra líquida (green), a negative one a venda
+    líquida (red), a genuine zero stays plain, a missing side is the
+    honest "-". Compact at a glance, the full signed value on hover."""
+    if buy is None or sell is None:
+        return "-"
+    net = float(buy) - float(sell)
+    if net == 0:
+        return _brl2(net)
+    sign = "+" if net > 0 else "-"
+    text = sign + _brl_compact(abs(net))
+    return {"text": text, "tooltip": ("+" if net > 0 else "−") + _brl2(abs(net)),
+            "cls": "val-pos" if net > 0 else "val-neg"}
+
+
 def _share_cell(v: float | None) -> str:
     """A participation cell — '13,48%' (the honest dash when missing)."""
     return _pct(v)
 
 
-def _top(rows: list[dict[str, Any]], field: str) -> dict[str, Any] | None:
-    """The row carrying the day's largest participation on one side."""
-    candidates = [r for r in rows if r.get(field) is not None]
-    if not candidates:
-        return None
-    return max(candidates, key=lambda r: r[field])
-
-
 # ── service ─────────────────────────────────────────────────────────────────
 class InvestidoresService:
-    """Mercado page / Investidores family — the day's payload (FLAT).
+    """Mercado page / Fluxo family — the "Participação B3" sub's day
+    payload (FLAT).
 
     One method, one pregão: the registry's ``(ticker, **params)``
-    dispatch contract (the family is market-wide — the ticker slot
+    dispatch contract (the surface is market-wide — the ticker slot
     reads "" and stays unused, the macro families' zero-arg shape plus
-    the ``date`` param the day picker rides).
+    the ``date`` param the day picker rides). [1.0.0.24] the registry
+    key is ``fluxo:investidores`` (the OLD ``investidores:overview``
+    answers as an alias — registry.py).
     """
 
     def overview(self, ticker: str = "", date: str = "") -> dict[str, Any]:
         """Quem move o pregão — a fatia de cada tipo de investidor.
 
-        KPIs (o pregão + os volumes + o líder de cada lado) → o
-        DOUGHNUT da participação no volume total (compras + vendas de
-        cada tipo — a soma que responde "quem é este mercado?") → a
-        tabela do dia (compras/vendas R$ + as duas participações) → o
-        menu de pregões (o seletor de dia, colapsado).
+        KPIs (o pregão + os volumes + o líder de cada lado, na
+        participação REAL do lado) → o DOUGHNUT da participação no
+        volume bilateral (compras + vendas de cada tipo em R$ — a soma
+        dos dois lados) → a tabela do dia (compras/vendas R$ + o
+        líquido + as duas participações por lado, cada coluna somando
+        100%) → o menu de pregões (o seletor de dia, colapsado).
         """
         try:
             data = _investor_volume(date)
@@ -220,8 +261,19 @@ class InvestidoresService:
         tot_sell = _sum(rows, "Partmil")
         total = (None if (tot_buy is None and tot_sell is None)
                  else (tot_buy or 0.0) + (tot_sell or 0.0))
-        top_buy = _top(rows, "Sales")
-        top_sell = _top(rows, "PartPer")
+        # [1.0.0.24] THE PER-SIDE LEADERS — the KPI pair now reads the
+        # REAL per-side share (the type's volume over its OWN side's
+        # total — 57,85% of the BUYS on the verified day), not the
+        # portal's bilateral % (the "Maior comprador" at 28,92% read
+        # as "less than a third of a market he dominates").
+        top_buy = max(
+            (r for r in rows if r.get("Purchase") is not None
+             and tot_buy),
+            key=lambda r: r["Purchase"], default=None)
+        top_sell = max(
+            (r for r in rows if r.get("Partmil") is not None
+             and tot_sell),
+            key=lambda r: r["Partmil"], default=None)
 
         kpis: list[dict[str, Any]] = [
             kpi("Pregão", _fmt_date(day) or "-",
@@ -238,33 +290,42 @@ class InvestidoresService:
             kpi("Volume bilateral (R$)", _brl_compact(total),
                 "Compras + vendas de todos os tipos no pregão — o volume "
                 "BRUTO bilateral (cada negócio conta o lado compra E o "
-                "lado venda), o denominador das duas participações (a "
-                "fatia de cada tipo é o seu lado sobre ESTE total)."),
+                "lado venda), a soma dos dois lados da tabela abaixo."),
             kpi("Compras (R$)", _brl_compact(tot_buy),
                 "Somatório do volume financeiro de compras dos cinco "
-                "tipos de investidor no pregão."),
+                "tipos de investidor no pregão — o denominador da "
+                "coluna Particip. compras."),
             kpi("Vendas (R$)", _brl_compact(tot_sell),
                 "Somatório do volume financeiro de vendas dos cinco "
-                "tipos de investidor no pregão."),
+                "tipos de investidor no pregão — o denominador da "
+                "coluna Particip. vendas."),
             kpi(
                 "Maior comprador",
-                (f"{top_buy['TckrSymb']} · {_pct(top_buy['Sales'])}"
+                (f"{top_buy['TckrSymb']} · "
+                 f"{_pct(_side_share(top_buy['Purchase'], tot_buy))}"
                  if top_buy else "-"),
-                ("O tipo com a maior participação nas compras do pregão"
+                ("A fatia do tipo nas COMPRAS do pregão (o volume dele ÷ "
+                 "o total comprado — [1.0.0.24] o percentual por LADO, "
+                 "não o do volume bilateral)"
                  + (f" — o maior vendedor: {top_sell['TckrSymb']} · "
-                    f"{_pct(top_sell['PartPer'])}."
+                    f"{_pct(_side_share(top_sell['Partmil'], tot_sell))}."
                     if top_sell else "."))),
         ]
 
-        # Chart — the participation doughnut: the SHARE of each type in
-        # the day's TOTAL turnover (the two portal %s summed: a type
-        # buying 13,48% and selling 12,51% moves 25,99% of the pregão).
-        # The five slices are readable at once (the Índices ring's
-        # top-15 problem is a 78-slice one) and each wears the Fluxo
-        # family's own color for the same type.
+        # Chart — the participation doughnut, computed from the R$
+        # AMOUNTS: each type's (compras + vendas) over the day's
+        # bilateral total (both-side shares — a type buying R$ 99,4 mi
+        # and selling R$ 92,3 mi moves 25,99% of a 737,5 mi pregão).
+        # [1.0.0.24] the RECALCULATION: the old chart read the portal's
+        # own two % columns summed — the same number, but the portal's
+        # read would follow a resync's rounding; the R$ amounts are the
+        # source of truth. The five slices are readable at once (the
+        # Índices ring's top-15 problem is a 78-slice one) and each
+        # wears the Fluxo family's own color for the same type.
         labels = [r["TckrSymb"] for r in rows]
-        share = [round((r.get("Sales") or 0.0) + (r.get("PartPer") or 0.0),
-                       2) for r in rows]
+        share = [round(100.0 * ((r.get("Purchase") or 0.0)
+                                + (r.get("Partmil") or 0.0)) / total, 2)
+                 if total else 0.0 for r in rows]
         cd: dict[str, Any] = {
             "type": "doughnut",
             "data": {"labels": labels, "datasets": [{
@@ -285,41 +346,57 @@ class InvestidoresService:
             cd,
             description=(
                 "A fatia de cada tipo de investidor no volume TOTAL do "
-                "pregão — a participação nas compras somada à "
-                "participação nas vendas (quem compra 13,48% e vende "
-                "12,51% move 25,99% do dia). Institucionais · "
+                "pregão — as compras somadas às vendas em R$ de cada tipo "
+                "(quem compra R$ 99,4 mi e vende R$ 92,3 mi move 25,99% "
+                "de um pregão de R$ 737,5 mi). Institucionais · "
                 "Instituições Financeiras · Investidor Estrangeiro · "
                 "Investidores Individuais · Outros."
             ),
         )
 
-        # Table — the day's five rows, the portal's own order.
+        # Table — the day's five rows, the portal's own order, the
+        # six-column read: Investidor | Compras | Vendas | Líquido |
+        # Particip. compras | Particip. vendas. The two Particip.
+        # columns are the RECALCULATED per-side shares (each sums to
+        # 100% across the five types); the note pins the odd naming
+        # and the recalculation.
         tbl_rows = [
             [
                 r["TckrSymb"],
                 _vol_cell(r.get("Purchase")),
                 _vol_cell(r.get("Partmil")),
-                _share_cell(r.get("Sales")),
-                _share_cell(r.get("PartPer")),
+                _net_cell(r.get("Purchase"), r.get("Partmil")),
+                _share_cell(_side_share(r.get("Purchase"), tot_buy)),
+                _share_cell(_side_share(r.get("Partmil"), tot_sell)),
             ]
             for r in rows
         ]
         tbl = table_section(
             f"O pregão de {_fmt_date(day)} — volume por tipo de investidor",
-            ["Investidor", "Compras (R$)", "Vendas (R$)",
+            ["Investidor", "Compras (R$)", "Vendas (R$)", "Líquido (R$)",
              "Particip. compras (%)", "Particip. vendas (%)"],
             tbl_rows,
             description=(
                 "O volume financeiro de compras e vendas de cada tipo "
-                "de investidor no pregão, e a participação de cada lado "
-                "sobre o volume total do dia (compras + vendas de todos "
-                "os tipos) — o mercado inteiro, todo pregão."
+                "de investidor no pregão, o líquido (compras − vendas, "
+                "verde quando compra mais do que vende) e a "
+                "participação REAL de cada lado: a coluna Particip. "
+                "compras divide as compras do tipo pelo total COMPRADO "
+                "do pregão, e a Particip. vendas pelo total VENDIDO — "
+                "cada coluna soma 100% (o mercado inteiro, todo pregão)."
             ),
             note=("Fonte: b3-api-investor-volume (BDI SharesInvesVolum — "
-                  "'Tipos de investidores' da B3). As colunas da fonte "
-                  "têm nomes trocados: 'Sales' é a participação nas "
-                  "compras (%) e 'Partmil' as vendas em R$ — aqui cada "
-                  "coluna pelo que é."),
+                  "'Tipos de investidores' da B3). AS COLUNAS DA FONTE "
+                  "TÊM OS NOMES TROCADOS: 'Sales' NÃO é o volume de "
+                  "vendas — é a participação nas compras (%) sobre o "
+                  "total bilateral; as vendas em R$ vivem em 'Partmil' e "
+                  "a participação nas vendas em 'PartPer'. Os dois "
+                  "percentuais da fonte dividem pelo total BILATERAL "
+                  "(compras + vendas — cada lado soma ~50%), então as "
+                  "duas colunas Particip. daqui são RECALCULADAS dos "
+                  "volumes em R$ (compras ÷ total comprado, vendas ÷ "
+                  "total vendido) para lerem como a fatia real de cada "
+                  "lado — aqui cada coluna pelo que é."),
         )
         tbl["sortable"] = True
 
@@ -335,7 +412,7 @@ class InvestidoresService:
             else:
                 picker_rows.append([{
                     "text": _fmt_date(d) or d,
-                    "link": f"/webui/mercado/investidores?date={d}",
+                    "link": f"{PANE_URL}?date={d}",
                 }])
         picker = table_section(
             f"Pregões sincronizados ({len(dates)})",

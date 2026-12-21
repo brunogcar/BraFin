@@ -16,13 +16,13 @@ VLMO contains insider trading disclosures — when directors, officers, or contr
 
 ```powershell
 # Sync (download from CVM)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.vlmo.sync_engine import sync; print(sync(year=2025))"
+python -c "from data_sources.cvm.vlmo.sync_engine import sync; print(sync(year=2025))"
 
 # Query insider transactions
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.vlmo.query_engine import query; print(query(company='PETR4', limit=10))"
+python -c "from data_sources.cvm.vlmo.query_engine import query; print(query(company='PETR4', limit=10))"
 
 # Status
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.vlmo.status_reporter import status; print(status())"
+python -c "from data_sources.cvm.vlmo.status_reporter import status; print(status())"
 ```
 
 Or via MCP tool:

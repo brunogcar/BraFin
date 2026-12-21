@@ -65,8 +65,9 @@ the dividends DB before each dashboard run.
 
 ### Freshness tracking
 
-`skills/_freshness.py` (and the mirrored `skills/cvm/_freshness.py` for
-the cvm-subfolder layout) gained a `ddm-dividends` entry that reads
+`skills/_freshness.py` (and the mirrored `agent-repo:skills/cvm/_freshness.py` for
+the cvm-subfolder layout — deleted in BraFin, merged into the one
+module) gained a `ddm-dividends` entry that reads
 `synced_at` from the dividends DB's `sync_state` table:
 
 ```python
@@ -79,12 +80,12 @@ except Exception:
 
 ### Tests
 
-- `tests/data_sources/ddm/dividends/test_fetcher.py` — 12 tests covering
+- `agent-repo:tests/data_sources/ddm/dividends/test_fetcher.py` — 12 tests covering
   `_parse_br_number`, `_parse_br_date`, `_extract_ticker` (anchor +
   fallback), `parse_dividends_table` (row count, row shape, first row
   values, JCP row, value range extremes, no-anchor fallback, empty HTML,
   no-table, short-row skip, table-by-class preference).
-- `tests/skills/ddm/dividends/test_dashboard.py` — 18 tests covering
+- `agent-repo:tests/skills/ddm/dividends/test_dashboard.py` — 18 tests covering
   tab structure (1 tab), KPI labels + values, distribution chart
   (grouped bar, 8 buckets, bucket counts, colors), sortable table
   (6 columns, column_align, sort_types, default_sort, no negative_red,

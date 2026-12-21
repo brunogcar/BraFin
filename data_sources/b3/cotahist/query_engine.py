@@ -808,11 +808,17 @@ def next_session_on_or_after(on_or_after: str) -> str | None:
     except (FileNotFoundError, sqlite3.Error):
         return None
     try:
+        # [1.0.0.24] MIN() replaces the DISTINCT…ORDER BY…LIMIT 1 — the
+        # old shape built a temp B-tree over EVERY qualifying row
+        # before the LIMIT could stop it (the scan the user's 2.1s
+        # 💼 Carteira (resumo) profile caught); MIN() over the new
+        # idx_cotahist_mt_bdi_date composite (market_type, bdi_code,
+        # refdate — the 1.0.0.24 index belt) is a covering index seek
+        # per bdi_code arm, no temp structure at all.
         row = conn.execute(
-            f"SELECT DISTINCT refdate FROM cotahist"
+            f"SELECT MIN(refdate) FROM cotahist"
             f" WHERE market_type = 10 AND bdi_code IN {_BDI_IN}"
-            f" {_NOT_DIRREC} AND refdate >= ?"
-            " ORDER BY refdate ASC LIMIT 1",
+            f" {_NOT_DIRREC} AND refdate >= ?",
             (d,),
         ).fetchone()
     except sqlite3.Error:

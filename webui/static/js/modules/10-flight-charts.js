@@ -122,6 +122,15 @@ function applyMercadoState(family, sub) {
   root.setAttribute('data-family', fam);
   root.setAttribute('data-subtab', sb);
   Array.prototype.forEach.call(root.querySelectorAll('a.subtab-btn'), function(a) {
+    // [1.0.0.24] THE CLASSE PILLS RIDE ALONG — the Proventos class
+    // picker's second-level row (val-subnav2, data-nav-classe=b3|
+    // bdrs|todas) is NOT part of the family:sub state this function
+    // owns: without the skip, a subtab switch read the row's pills as
+    // sub-less tabs and wiped their server-rendered active state (the
+    // B3 pill would go dark on every Calendário↔Por Empresa switch).
+    // The classe row's own active state stays whatever the last full
+    // render set — only its own pill click changes it (a full reload).
+    if (a.hasAttribute('data-nav-classe')) return;
     var af = a.getAttribute('data-nav-family');
     var on = af ? af === fam
       : (a.getAttribute('data-nav-sub') || '') === sb;

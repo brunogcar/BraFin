@@ -27,7 +27,7 @@ Rules of engagement for the DDM focus sub-domain. Read before editing.
    - The site is server-rendered HTML with a stable shape; a regex parser
      is sufficient and keeps the dependency surface minimal.
 
-4. **NEVER write to `memory_db/ddm/focus.db` from a query mode.** Query
+4. **NEVER write to `database/ddm/focus.db` from a query mode.** Query
    modes (`focus_data`, `last`, `indicator`, `search`, `summary`, `status`)
    open connections with `read_only=True` (SQLite URI `mode=ro`). Writes
    happen only in `sync_engine.py`.

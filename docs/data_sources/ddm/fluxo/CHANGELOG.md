@@ -114,7 +114,7 @@ DDM sub-domain from a single dict (now 6 keys: `ddm`, `ddm-juros`,
 
 ### Tests
 
-- `tests/data_sources/ddm/fluxo/test_fetcher.py` — 17 tests covering
+- `agent-repo:tests/data_sources/ddm/fluxo/test_fetcher.py` — 17 tests covering
   `_parse_br_number` (negative + thousands, positive + thousands, no
   thousands, negative no thousands, large value, zero, missing values,
   case-insensitive "mi"), `_parse_br_date` (PT-BR to ISO, single-digit
@@ -122,7 +122,7 @@ DDM sub-domain from a single dict (now 6 keys: `ddm`, `ddm-juros`,
   ref_date ISO, value parsing to floats, negative in all columns, empty
   HTML, malformed-row skip, header-row skip, no-class fallback,
   source-order preservation).
-- `tests/skills/ddm/fluxo/test_dashboard.py` — 30 tests covering tab
+- `agent-repo:tests/skills/ddm/fluxo/test_dashboard.py` — 30 tests covering tab
   structure (5 tabs: 1 Fluxo + 4 investors), tab groups (Fluxo /
   Investidores), Fluxo tab chart + table, investor tab 3 subtabs
   (Diario / Mensal / Anual), each subtab's chart + table, KPI promotion

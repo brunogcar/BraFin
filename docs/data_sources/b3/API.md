@@ -1,29 +1,42 @@
 <- Back to [B3 Data Sources](../B3.md)
 
-# 📡 API — B3 Market Data (Instruments, Trades, Derivatives)
+# 📡 API — B3 Market Data (the CSV file + the BDI portal)
 
-B3 market data via the paginated JSON API. Contains instruments (tickers, ISIN, company names, segment), trades (daily prices, volume, VWAP), after-hours trades, and derivatives open positions.
+B3 market data through TWO doors: the legacy CSV bulk-download API
+(the richer, historically stable shape) and the BDI portal's
+paged→export ladder (`arquivos.b3.com.br/bdi/tabelas` — the families
+the file never served). One `_upsert_table` landing path owns them
+both: the per-date replace for the append tables, the atomic
+full-table replace for the snapshot tables, the Final/Parcial gate,
+the ingest-side family filter ([1.0.0.24] — fail-closed) and the
+21-pregão historical backfill.
 
 **Key characteristics:**
-- **Paginated JSON API** — B3 migrated from the old broken 3-step CSV download to a React SPA with `/tabelas/table/{name}/{date}/{page}`. 20 rows per page, JSON format, no auth.
-- **4 tables** — instruments, trades, after_hours, derivatives. Each in its own `.db` file.
-- **Dynamic schema** — columns are created from the API response (not hardcoded).
-- **Concurrent sync** — `ThreadPoolExecutor(10 workers)` + batch commit (every 500 pages) + resume from last committed page.
-- **5 modes** — sync, status, query, lookup_ticker, search_company.
+- **15 tables** (see the registry below) — 4 from the legacy CSV
+  family (instruments · trades · after_hours · derivatives), 11
+  born on the BDI portal (the derivatives/fixed-income registries,
+  the lending chapter, the market-size trio, the catalog-history
+  pair).
+- **Dynamic schema** — columns come from the payload (never
+  hardcoded); `ensure_schema` ALTERs missing columns in place.
+- **WAL + the atomic landing** — the full-snapshot replace is one
+  transaction (DELETE + INSERT, rollback on failure); the boot pass
+  ([1.0.0.24]) rides the cotahist index belt on the WAL walk.
+- **The BDI ladder** — paged route first, the portal's own export
+  (GetCompleteTable — the download button's flow) when the pages
+  misbehave; two consecutive transport failures stop the walk.
 
 ---
 
 ## 🚀 Quick Start
 
-```
-# Sync instruments (7138 pages, ~20min for full sync)
-data_source(domain="b3", sub_domain="api", mode="sync", params='{"table":"instruments"}')
+```python
+from data_sources.b3.api.sync_engine import sync
+from data_sources.b3.api.query_engine import query, lookup_ticker
 
-# Look up a ticker
-data_source(domain="b3", sub_domain="api", mode="lookup_ticker", params='{"ticker":"PETR4"}')
-
-# Search by company name
-data_source(domain="b3", sub_domain="api", mode="search_company", params='{"name":"PETROBRAS"}')
+sync(table="trades")                    # today's prints (or the last Final)
+lookup_ticker(ticker="PETR4")           # ticker → instruments row
+query(ticker="PETR4")                   # the trades rows
 ```
 
 ---
@@ -32,45 +45,81 @@ data_source(domain="b3", sub_domain="api", mode="search_company", params='{"name
 
 | Storage | Path |
 |---------|------|
-| Instruments DB | `memory_db/b3/instruments.db` |
-| Trades DB | `memory_db/b3/trades.db` |
-| After-hours DB | `memory_db/b3/after_hours.db` |
-| Derivatives DB | `memory_db/b3/derivatives.db` |
+| Instruments DB (instruments + instruments_derivatives + instrument_registration) | `database/b3/instruments.db` |
+| Trades DB | `database/b3/trades.db` |
+| After-hours DB | `database/b3/after_hours.db` |
+| Derivatives DB (open positions) | `database/b3/derivatives.db` |
+| Lending DB (4 tables) | `database/b3/lending.db` |
+| Market-size trio (investor_volume · derivatives_mtm · derivatives_daily_average) | `database/b3/{investor_volume,derivatives_summary}.db` |
+| Catalog-history pair (extra_catalog · futures_catalog) | `database/b3/extra_catalog.db` |
 
-| Source | URL |
-|--------|-----|
-| API | `https://arquivos.b3.com.br/tabelas/table/{tableName}/{date}/{page}` |
+The root is the ONE resolver chain (`data_sources/_base/catalog.
+resolve_data_root()` — `.env WEBUI_DATA_ROOT` > `DATABASE_ROOT` >
+`<repo>/database`).
+
+---
+
+## 📋 The 15-Table Registry
+
+| Table | Routing | DB | Key | What |
+|---|---|---|---|---|
+| instruments | file-first · full snapshot | instruments.db | TckrSymb | All listed securities (52 cols): ticker, ISIN, company name, segment, governance, maturity, strike |
+| trades | file-first · per-date | trades.db | TckrSymb+RptDt | Daily regular session (15 cols): prices, volume, VWAP, oscillation — the prints |
+| after_hours | **bdi_preferred** · per-date | after_hours.db | TckrSymb+RptDt | After-hours EQUITY trades (the legacy file serves the derivatives after-market tape — see the routing rules) |
+| derivatives | file-first · per-date | derivatives.db | TckrSymb+RptDt | Options/futures open interest (17 cols): covered/uncovered qty, forward price |
+| instruments_derivatives | bdi_only · full snapshot | instruments.db | TckrSymb | The derivatives chapter's own instrument catalog (the stock futures live HERE) |
+| instrument_registration | bdi_only · full snapshot | instruments.db | TckrSymb | The fixed-income registry (InstrumentRegistration) |
+| lending | bdi_only · per-date | lending.db | TckrSymb+RptDt | 🤝 Empréstimos — BTBLendingOpenPosition (the positions snapshot) |
+| lending_balance | bdi_only · per-date | lending.db | TckrSymb+RptDt | BTBLoanBalance (the balances) |
+| lending_trades | bdi_only · per-date | lending.db | TckrSymb+RptDt | BTBTrade (the per-trade tape) |
+| lending_renewals | bdi_only · per-date | lending.db | TckrSymb+RptDt | BTBRenewals |
+| investor_volume | bdi_only · per-date | investor_volume.db | RptDt | 📊 Participação B3 — SharesInvesVolum (the per-investor share of the session's volume) |
+| derivatives_mtm | bdi_only · per-date | derivatives_summary.db | RptDt | DerivativesMtM (the per-day mark-to-market curve) |
+| derivatives_daily_average | bdi_only · per-date | derivatives_summary.db | RptDt | DailyAverageDerivatives2 (the daily-average family) |
+| extra_catalog | bdi_only · **row-filtered** · per-date | extra_catalog.db | RptDt+TckrSymb | The equities chapter's extra families (receipts · rights · warrants · block lots) — one record per pregão |
+| futures_catalog | bdi_only · **row-filtered** · per-date | extra_catalog.db | RptDt+TckrSymb | The stock futures' roll calendar per session |
+
+Every per-date table carries `bdi_history=21` (the 21-pregão backfill
+window — a fresh install walks the missing business days back, newest
+first, one budgeted walk per sync). The `bdi_row_filter` tables keep
+only their own families' rows (the unified predicate — see the routing
+rules in [B3.md](../B3.md); a payload that can't be filtered lands
+NOTHING, fail-closed [1.0.0.24]).
 
 ---
 
 ## 🔧 Sync Commands
 
-```powershell
-# Sync instruments (all listed securities — ~7000 pages, ~90 min)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='instruments'))"
+```bash
+# the CSV family (file-first; a failed file falls to the BDI ladder)
+python -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='instruments'))"
+python -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='trades'))"
 
-# Sync trades (daily prices — ~135 pages, ~1 min)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='trades'))"
+# any table, any date (the exact-date contract; the backfill never rides a user date)
+python -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='trades', date_str='2026-12-18'))"
 
-# Sync after-hours trades
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='after_hours'))"
-
-# Sync derivatives (open interest — ~2300 pages, ~30 min)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='derivatives'))"
-
-# Sync for a specific date (YYYY-MM-DD)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='trades', date_str='2026-07-23'))"
+# the BDI-only families
+python -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='lending'))"
+python -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='investor_volume'))"
 ```
+
+The WebUI's own 🔄 Sincronização page drives every table through its
+own source key (`b3-api-instruments`, `b3-api-trades`, …
+`b3-api-extra-catalog` — `skills/_freshness.py` keys the page's rows
+by (database, table), the registry's own grain).
+
+---
 
 ## 📁 Subfile Directory
 
 | File | Purpose |
 |------|---------|
-| [ARCHITECTURE.md](api/ARCHITECTURE.md) | API flow, 4-table registry, concurrent sync, design decisions |
-| [API.md](api/API.md) | 5 modes: sync, status, query, lookup_ticker, search_company |
-| [CHANGELOG.md](api/CHANGELOG.md) | Version history (v1.0 → v1.0.4) |
+| [ARCHITECTURE.md](api/ARCHITECTURE.md) | The landing path, the routing table, the ladder, the backfill walk |
+| [API.md](api/API.md) | The query modes |
+| [CHANGELOG.md](api/CHANGELOG.md) | Version history |
 | [INSTRUCTIONS.md](api/INSTRUCTIONS.md) | AI editing rules — what NOT to break |
 
 ---
 
-*Last updated: 2026-07-23 (v1.0.4).*
+*Last updated: 2026-12-20 (v1.0.0.24 — the 15-table registry + the
+unified filter).*

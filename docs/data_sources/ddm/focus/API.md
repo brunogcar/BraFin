@@ -2,7 +2,7 @@
 
 Sub-domain: **`focus`**
 Source: <https://www.dadosdemercado.com.br/boletim-focus> (HTML scrape, CloudFront-protected)
-Storage: `memory_db/ddm/focus.db`
+Storage: `database/ddm/focus.db`
 
 ## Page shape
 

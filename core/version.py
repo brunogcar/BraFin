@@ -1,4 +1,81 @@
-"""core/version.py — [1.0.0.23] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.24] THE ONE VERSION STAMP.
+
+[1.0.0.24] THE SKILLS-DOCS + MENU + B3-CLASSES ROUND (the user's own
+list + the five LLM reviews of 1.0.0.23 answered): (1) **THE
+SKILLS-DOCS PORT** — the agent repo's docs/skills (commit 7581b5f8,
+the pre-trim state BraFin was spun off from) ported into BraFin as
+docs/skills/ (121 files + the SKILLS.md index): the skills-layer
+documentation the spin-off carried the CODE for but never the docs —
+the agent-platform specifics removed (the dispatcher · the
+Hub-and-Spoke · core.tracer · WORKSPACE_ROOT), every webui/services
+path remapped to the 1.0.0.23 per-tab layout, the investsite family
+honored as "Not in BraFin" (it never came in the spin-off), and the
+agent-repo's own test files honestly prefixed `agent-repo:` (the
+spin-off carried the docs, not those tests). (2) **THE MENU REORDER**
+— the ☰ drawer reads the user's own order (Painel · Tickers ·
+Ferramentas · Carteira · Mercado · Macro): DRAWER_TAB_IDS +
+default_tab_ids + the ui.tabs virtual migration's third step (a
+stored copy of the v2.2.0.9 six-tab default upgrades; a deliberately
+edited list still rides verbatim). (3) **PROVENTOS' OWN B3 SPLIT** —
+the Visão Geral subtab is B3 (the slug + the visao-geral alias), and
+Por Empresa + Calendário carry the B3 · BDRs · Todas pills (?classe=
+— the dispatch contract rides the date precedent: only the adapters
+that declare it read it); the agenda tables sort by EX DATE desc with
+the "ex date" column, and the charts got useful (the Top-10 DPA
+color-scale single dataset + the Dividendo/JCP stacked mix + the
+Calendário's own four-lifecycle chart — Anunciado · Data ex · Pago ·
+A pagar, the same colors the pills own). (4) **INVESTIDORES INTO
+FLUXO** — the ninth family folded into its natural home: "Participação
+B3", the Fluxo's fifth subtab (the old URLs 302 with ?date= preserved;
+investidores:overview stays as an alias key one more version), the
+table gains the Líquido column (val-pos/val-neg) and REAL per-side
+percentages (each column sums 100% — the portal's own percentages are
+name-shifted halves, recalculated and disclosed), and the KPI reads
+the per-side share (57,85% of the BUYS, never 28,92% of everything).
+(5) **THE SLOW 💼 CARTEIRA CARD** — 2.1s root-caused to the cotahist
+INDEX BELT: CREATE INDEX only ran at table creation, so a cotahist.db
+born under an older schema ran every next_session_on_or_after (once
+per holding per render) as a FULL TABLE SCAN — the belt now lives in
+its own constants (the new idx_cotahist_mt_bdi_date composite among
+them), ensure_indexes runs on EVERY ensure_schema, and run.py's
+startup WAL pass rides it on the live db (the one guaranteed write
+visit of the boot — [startup] cotahist.db indexes built: …); the
+read itself is MIN(refdate) over the covering index (never a temp
+B-tree). (6) **THE USER-SIDE PYTEST FAILURES** — the repo-hygiene
+pins now read the COMMITTED tree (git ls-files): the apply step's
+own local scratch (the zip · .git-commit-message.txt · a BraFin/
+folder) warns with the cleanup command attached, never fails; a
+TRACKED stray still fails with the git rm line (the 1.0.0.20
+accident's own contract); no .git → the filesystem walk, fail-closed.
+(7) **THE REVIEWS ANSWERED** — the filtered-empty landing guard (a
+family filter that empties a payload NEVER reaches the DELETE — the
+day is preserved, fail-closed on missing filter columns, the walk
+counts the filter-empty date as a silent miss), WAL-aware cache
+stamps (wal_aware_mtime_ns — the -wal sidecar's mtime; the VLMO
+stamp carries the db's own PATH, and the insider memo's entries key
+on the signature so the clear's check-then-act race can't serve a
+stale walk), the lettered preferred classes (PNB/PNC/PND → 5/6/7 —
+the parity of a PN-B receipt reads root+5, the explicit ticker token
+outranks the class tokens and CONFLICTING tokens answer '' — the
+ambiguity verdict), the ratio's NULL skip (a present-but-empty leg
+is not a verdict — the scan continues), the dangling-comma strike
+shape out, the catalog-history's COMPOSITE LISTING KEY (the same
+(TckrSymb, SgmtNm, MktNm) the live table dedups on — the counts
+agree by construction now) + the volume read INTERSECTED with each
+date's own listing set, the unified ingest/read classifier
+(catalog.extra_family_keep / stock_future_keep — ONE vocabulary,
+both sides, the [1.0.0.23] exact-set vs substring drift closed), the
+b3/index skill's REQUIRED_SOURCES reading the registry's own key
+(b3-index) + the cvm/dividends declaration carrying ipe (the
+announcements mode's own source) + the bdi_preferred routing
+DISCLOSED (the catalog description + the B3.md routing table). (8)
+**THE DATA_SOURCES SWEEP** — the docs/data_sources layer catches the
+BDI era: memory_db → database (147 refs), the agent-repo venv paths
+out, the 15-table registry + the routing rules table + the BDI-portal
+section rewritten as the PRESENT in b3/API.md, and the DATA_SOURCES.md
+index created (every domain doc's back-link has pointed at it since
+the spin-off — the file itself never came over). Tests: 1585 passed /
+6 skipped on a clean clone · ruff clean · JS ?v=211 / app.css ?v=200.
 
 [1.0.0.23] THE ENTRIES-BY-DATE + EXTRA-SWEEP ROUND (the user's own
 list + the three LLM reviews of 1.0.0.22 answered): (1) **THE
@@ -555,4 +632,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.23"
+__version__ = "1.0.0.24"

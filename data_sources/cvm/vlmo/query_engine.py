@@ -309,17 +309,29 @@ def query(
 
 
 def db_mtime() -> str:
-    """[1.0.0.23] The VLMO db file's own mtime ("" when unreadable) —
-    the windowed readers' consumers (the Painel's 🏢 cluster card)
-    memo their per-ticker walks keyed on it: a sync rewrites the db
-    and the next build walks fresh, an unchanged source serves the
-    memoized reads. Exposed HERE (the query_engine's own module — the
-    home service's licensed import door) so no consumer needs the
-    catalog's own path seam."""
-    import os
+    """[1.0.0.23] The VLMO db's own freshness stamp ("" when
+    unreadable) — the windowed readers' consumers (the Painel's 🏢
+    cluster card) memo their per-ticker walks keyed on it: a sync
+    rewrites the db and the next build walks fresh, an unchanged
+    source serves the memoized reads. Exposed HERE (the query_engine's
+    own module — the home service's licensed import door) so no
+    consumer needs the catalog's own path seam.
+
+    [1.0.0.24] WAL-AWARE + THE PATH IN THE STAMP (the 1.0.0.23
+    reviews' shared finding): the plain st_mtime of the db file never
+    moves while a WAL-mode sync's writes ride the -wal sidecar (only a
+    checkpoint moves the main file), so the memo would serve stale
+    insider windows over freshly-synced data — the stamp now rides
+    wal_aware_mtime_ns (the shared _base/catalog seam: the max mtime
+    of the db + its -wal/-shm sidecars) AND carries the db's own PATH:
+    a data-root switch changes the path, which changes the stamp,
+    which MISSES the memo (the root joins the cache identity — the
+    same G15 rule the proventos events cache owns)."""
     try:
         from data_sources.cvm._db import vlmo_db_path
-        return str(os.stat(vlmo_db_path()).st_mtime_ns)
+        from data_sources._base.catalog import wal_aware_mtime_ns
+        p = vlmo_db_path()
+        return f"{p}:{wal_aware_mtime_ns(p)}"
     except Exception:
         return ""
 

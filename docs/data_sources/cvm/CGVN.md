@@ -8,7 +8,7 @@ CGVN contains governance practice disclosures — companies report which recomme
 - **2 tables** — cgvn_documents (filing metadata) + cgvn_practices (practices with adoption status)
 - **Governance scoring** — % of recommended practices adopted, partial, not adopted
 - **Read-only** — query + status modes only
-- **SQLite** — `memory_db/cvm/cgvn.db`
+- **SQLite** — `database/cvm/cgvn.db`
 
 ---
 
@@ -16,13 +16,13 @@ CGVN contains governance practice disclosures — companies report which recomme
 
 ```powershell
 # Sync single year
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.cgvn.sync_engine import sync; print(sync(year=2025))"
+python -c "from data_sources.cvm.cgvn.sync_engine import sync; print(sync(year=2025))"
 
 # Sync full history
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.cgvn.sync_engine import sync; print(sync(full_history=True))"
+python -c "from data_sources.cvm.cgvn.sync_engine import sync; print(sync(full_history=True))"
 
 # Query governance score
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.cgvn.query_engine import query; print(query(company='PETR4', score=True))"
+python -c "from data_sources.cvm.cgvn.query_engine import query; print(query(company='PETR4', score=True))"
 ```
 
 Or via MCP tool:

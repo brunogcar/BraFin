@@ -260,7 +260,11 @@ def _to_float_or_none(value) -> float | None:
 # `^\d{1,3}(?:\.\d{3})*,\d+$`), and the float conversion sits in
 # its own defensive try (never a ValueError escaping the parser).
 _STRIKE_BOTH = re.compile(r"^[0-9]{1,3}(?:\.[0-9]{3})*,[0-9]+$")
-_STRIKE_COMMA = re.compile(r"^[0-9]+,[0-9]*$")
+# [1.0.0.24] the comma tail tightened — the old `[0-9]*` accepted the
+# dangling-comma shape ("123,") and read it as 123.0 (float() forgives
+# the empty decimals); B3 never ships it, and a malformed cell must
+# never parse as a price (the reviews' nit on the 1.0.0.23 classes).
+_STRIKE_COMMA = re.compile(r"^[0-9]+,[0-9]+$")
 _STRIKE_DOT = re.compile(r"^[0-9]+(?:\.([0-9]+))?$")
 _STRIKE_INT = re.compile(r"^[0-9]+$")
 

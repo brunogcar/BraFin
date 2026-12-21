@@ -21,7 +21,7 @@ Rules of engagement for the DDM acoes sub-domain. Read before editing.
    - The site is server-rendered HTML with a stable shape; a regex parser
      is sufficient and keeps the dependency surface minimal.
 
-3. **NEVER write to `memory_db/ddm/acoes.db` from a query mode.** Query
+3. **NEVER write to `database/ddm/acoes.db` from a query mode.** Query
    modes (`stocks`, `last`, `ticker`, `search`, `summary`, `status`) open
    connections with `read_only=True` (SQLite URI `mode=ro`). Writes happen
    only in `sync_engine.py`.

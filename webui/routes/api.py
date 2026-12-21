@@ -609,7 +609,8 @@ def macro_sections(key: str):
 
 
 @router.get("/mercado/sections/{key}")
-def mercado_sections(key: str, date: str = Query("")):
+def mercado_sections(key: str, date: str = Query(""),
+                     classe: str = Query("")):
     """[v1.12] Generic mercado subtab endpoint — ticker-less dispatch.
 
     Same shape as the macro /sections/{key} endpoint: mercado page
@@ -626,6 +627,12 @@ def mercado_sections(key: str, date: str = Query("")):
     method declares it (every other mercado family ignores it, the
     company endpoint's own period/periods precedent).
 
+    [1.0.0.24] ``classe`` — the Proventos class picker (the B3·BDRs·
+    Todas pill row on Por Empresa/Calendário), riding exactly like
+    ``date``: forwarded ONLY to the adapters whose method declares it
+    (dividendos:empresas + dividendos:calendario — B3 the default when
+    empty), invisible to every other family.
+
     Unknown/malformed keys → 404 PT-BR plain text (never reflected
     into HTML).
     """
@@ -633,7 +640,7 @@ def mercado_sections(key: str, date: str = Query("")):
         return PlainTextResponse(
             f"Subtab '{key}' não encontrada.", status_code=404
         )
-    data = dispatch(key, date=date)
+    data = dispatch(key, date=date, classe=classe)
     return JSONResponse(data)
 
 

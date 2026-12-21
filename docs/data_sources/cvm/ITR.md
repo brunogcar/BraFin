@@ -28,7 +28,7 @@ data_source(domain="cvm", sub_domain="itr", mode="query", params='{"company":"PE
 
 | Storage | Path |
 |---------|------|
-| ITR DB | `memory_db/cvm/itr.db` |
+| ITR DB | `database/cvm/itr.db` |
 
 | Source | URL |
 |--------|-----|
@@ -40,10 +40,10 @@ data_source(domain="cvm", sub_domain="itr", mode="query", params='{"company":"PE
 
 ```powershell
 # Sync ITR (quarterly financial statements — all years, ~15 min)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.itr.sync_engine import sync; print(sync())"
+python -c "from data_sources.cvm.itr.sync_engine import sync; print(sync())"
 
 # Sync specific year only (~30s)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.itr.sync_engine import sync; print(sync(years=[2024]))"
+python -c "from data_sources.cvm.itr.sync_engine import sync; print(sync(years=[2024]))"
 ```
 
 ## 📁 Subfile Directory

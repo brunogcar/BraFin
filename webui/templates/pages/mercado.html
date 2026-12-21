@@ -36,7 +36,7 @@ one level deeper):
   v1.23 adds Poupança (the savings-account monthly yield — family key
   "poupanca", placed BETWEEN Juros and Ações: renda fixa, after the
   rates that drive the caderneta's rule, before the equity families);
-  [1.0.0.19] adds Investidores (a participação por tipo de investidor
+  [1.0.0.19] added Investidores (a participação por tipo de investidor
   no volume do pregão — the BDI SharesInvesVolum surface, family key
   "investidores", the NINTH family closing the bar after the eight
   DDM-scrape ones: the fonte b3-api-investor-volume's own surface — a
@@ -45,6 +45,11 @@ one level deeper):
   Individuais · Outros). The investor-type PAIR rides one pill earlier:
   Fluxo reads the same five types as the NET flow (compras − vendas);
   Investidores reads the portal's own per-day snapshot as the SHARE.
+  [1.0.0.24] THE FAMILY RETIRED — Investidores moved INTO Fluxo (the
+  "Participação B3" fifth sub; the user's ask: it is a Fluxo view).
+  EIGHT families again; the old family URLs 302 to the sub, ?date=
+  preserved (routes/pages.py), and the adapter's old key answers as an
+  alias (registry.py).
 - Focus subtabs (level 2): the static focus_dashboard.html reorganized —
   its 13 flat tabs (Focus overview with 4 year subtabs + 12 per-indicator
   tabs) become 7 question-driven subtabs:
@@ -67,6 +72,9 @@ one level deeper):
   - Anual: acumulado YTD corrente + totais por ano.
   - Por Investidor: o chart diário verde/vermelho por sinal, um por tipo
     (os 4 do estático + Outros).
+  - Participação B3 ([1.0.0.24], the retired Investidores family's own
+    surface): o pregão — as compras, as vendas e a participação real de
+    cada lado por tipo de investidor, + o menu de pregões (?date=).
 
 - Índices subtabs (level 2, v1.14): the static index_dashboard.html
   reorganized — its 6 flat tabs (Resumo + 5 per-index tabs, chart capped
@@ -139,28 +147,34 @@ one level deeper):
   ~40% of the events, payouts R$ 1,70-6,32 vs natives topping at
   ~R$ 1,13):
 
-  - Visão Geral: a agenda B3 — 6 KPIs (os 4 do estático, escopados às
+  - B3 ([1.0.0.24] — the Visão Geral subtab renamed itself after what
+    it scopes): a agenda B3 — 6 KPIs (os 4 do estático, escopados às
     ações B3 + Empresas Pagadoras + Valor Mediano) + a distribuição nas
     8 faixas (Dividendo vs JCP) + o doughnut por tipo + a tabela
-    completa (sem BDRs).
+    completa (sem BDRs; padrão ex date DESC).
   - BDRs: o gêmeo *34 — os mesmos KPIs e a mesma escala de faixas para
     os recibos (a distribuição estica para a direita — o universo de
     valor por recibo) + a tabela BDR.
   - Por Empresa: a agenda agregada por empresa (eventos, valor total/
     média/máximo, último pagamento) + Top 10 por valor e por eventos
-    (barras coloridas por classe B3/BDR) + a tabela completa.
-  - Calendário: os pagamentos por data (pago vs a pagar) + a tabela por
-    dia com os principais pagadores (a agenda é uma janela móvel — cada
-    sync traz o mês corrente).
+    ([1.0.0.24] cada barra na cor da própria faixa de DPA) + o
+    Dividendo vs JCP empilhado por empresa + a tabela completa — tudo
+    escopado à classe da pill (?classe= b3 · bdrs · todas).
+  - Calendário: o ciclo por data ([1.0.0.24] anúncio · ex · pagamento,
+    pago vs a pagar) + a tabela por dia com os principais pagadores
+    (a agenda é uma janela móvel — cada sync traz o mês corrente),
+    também escopado à ?classe=.
 
-- Investidores subtabs (level 2, [1.0.0.19]): SINGLE-SUB — the day IS
+- Investidores subtabs ([1.0.0.19]): SINGLE-SUB — the day IS
   the view (the BDI reader owns the one-snapshot contract: one honest
-  pregão per render, max(RptDt) by default):
+  pregão per render, max(RptDt) by default). [1.0.0.24] the family
+  retired into Fluxo — this is now the "Participação B3" sub's own
+  story (see the Fluxo block above):
 
   - Visão Geral: o pregão — os volumes (compras e vendas, R$) + a
-    participação de cada lado (%) por tipo de investidor (os CINCO da
-    BDI, na ordem do portal) + o doughnut da fatia no volume total
-    (compras + vendas — a soma das duas participações) + o menu
+    participação REAL de cada lado (%) por tipo de investidor (os
+    CINCO da BDI, na ordem do portal; cada coluna soma 100%) + o
+    doughnut da fatia no volume total (compras + vendas) + o menu
     "Pregões sincronizados" (o dates da fonte é o menu; cada dia é um
     link ?date=; o mais recente é o padrão).
 
@@ -168,15 +182,16 @@ Every subtab loads lazily through the ticker-less generic endpoint
 /api/webui/mercado/sections/<family>:<sub> (loadFocusSubtab /
 loadFluxoSubtab / loadIndicesSubtab / loadInflacaoSubtab /
 loadJurosSubtab / loadPoupancaSubtab / loadAcoesSubtab /
-loadDividendosSubtab in app.js — [1.0.0.19] investidores joins the
-fns table straight from the mercadoLoader factory, no ninth
+loadDividendosSubtab in app.js — [1.0.0.24] investidores rides
+loadFluxoSubtab now (the sub is a fluxo key); no ninth
 window.load* global: the js_bundle top-name pin owns the count) and
 renders through the SAME generic renderer as every tab since v1.8
 (valKpisHtml + valSectionsHtml + mountValCharts).
 Data: DDM focus.db + fluxo.db + inflation.db + juros.db + poupanca.db +
 acoes.db + dividends.db — sincronize as fontes ddm-focus / ddm-fluxo /
 ddm-inflation / ddm-juros / ddm-poupanca / ddm-acoes / ddm-dividends na
-página Sincronização; índices: b3-index (B3 indexProxy); investidores:
+página Sincronização; índices: b3-index (B3 indexProxy); investidores
+(o sub Participação B3 do Fluxo):
 b3-api-investor-volume (BDI SharesInvesVolum — a participação por
 investidor no pregão; o ?date= da URL escolhe o pregão).
 #}
@@ -196,15 +211,22 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
   <div class="macro-header">
     <h1>📈 {{ t("nav.mercado") }}</h1>
     <p class="macro-subtitle">
-      Dados de mercado em nove famílias — cada uma com sua visão geral,
+      Dados de mercado em oito famílias — cada uma com sua visão geral,
       sub-abas e histórico próprio, todas navegáveis por URL direta.
     </p>
     <ul class="mercado-subtitle-grid">
       <li><strong>Focus</strong> — as expectativas semanais do
         Boletim Focus (BCB) para inflação, atividade, juros, câmbio e
         as contas externas e públicas, por ano de referência.</li>
+      {# [1.0.0.24] THE NINTH BOX RETIRED — Investidores moved INTO Fluxo
+         (the "Participação B3" sub; the user's ask: it is a Fluxo
+         view). EIGHT boxes again — the v2.0.8 one-row grid the css was
+         built for, no lone orphan to span around. #}
       <li><strong>Fluxo</strong> — o fluxo diário de investimento na B3
-        por tipo de investidor, com os acumulados por período.</li>
+        por tipo de investidor, com os acumulados por período e a
+        participação de cada tipo no volume do pregão (a sub-aba
+        Participação B3 — as compras, as vendas e a fatia de cada um,
+        todo pregão).</li>
       <li><strong>Índices</strong> — a composição dos índices B3 (IBOV,
         SMLL, BDRX, IFIX e IDIV): todos os constituintes, em doughnut e
         tabela.</li>
@@ -222,19 +244,6 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
       <li><strong>Proventos</strong> — a agenda de dividendos e JCP das
         ações B3 e dos BDRs, agregada por empresa e por data de
         pagamento.</li>
-      {# [1.0.0.19] THE NINTH BOX — the BDI market-size newcomer. The
-         v2.0.8 grid is pinned at EIGHT equal columns in app.css (the
-         bump-what-changed cache-bust discipline — the css round belongs
-         to base.html's owner); the ninth box spans the FULL row below
-         instead of wrapping as a lone 1/8 orphan: deliberate, not
-         broken — the newest family reads as its own banner row. #}
-      <li style="grid-column: 1 / -1;"><strong>Investidores</strong> — a
-        participação por tipo de investidor no volume do pregão, todo
-        dia: as compras, as vendas e a fatia de cada um — institucionais,
-        instituições financeiras, estrangeiro, individuais e outros —
-        no mercado inteiro (um dado que nenhuma outra família cobre: o
-        FRE da empresa é por companhia; aqui é o pregão). O menu de
-        pregões sincronizados troca o dia.</li>
     </ul>
   </div>
 
@@ -272,10 +281,6 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
        data-nav-family="dividendos"
        data-nav-sub="overview"
        href="/webui/mercado/proventos">Proventos</a>
-    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'investidores' else '' }}"
-       data-nav-family="investidores"
-       data-nav-sub="overview"
-       href="/webui/mercado/investidores">Investidores</a>
   </nav>
 
   {# ── Focus family panel ── #}
@@ -362,6 +367,14 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
       <a class="subtab-btn{{ ' active' if mercado_sub == 'por_investidor' else '' }}"
        data-nav-sub="por_investidor"
        href="/webui/mercado/fluxo/por-investidor">Por Investidor</a>
+      {# [1.0.0.24] THE FIFTH SUB — the retired Investidores family's
+         own surface (the user's ask: it is a Fluxo view). The DAY is the
+         view: ?date= picks the pregão (the page route forwards it as
+         the pane's data-sec-date, the same contract the old family
+         pane carried). #}
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'investidores' else '' }}"
+       data-nav-sub="investidores"
+       href="/webui/mercado/fluxo/investidores">Participação B3</a>
     </nav>
 
     {# ── Visão Geral ── #}
@@ -381,6 +394,13 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
 
     {# ── Por Investidor ── #}
     <div x-show="subtab === 'por_investidor'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'por_investidor' else '' }} id="tab-fluxo-por_investidor">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── Participação B3 (the retired Investidores family's pane —
+       [1.0.0.24] moved into Fluxo; ?date= rides the pane's
+       data-sec-date, the picker's own URL contract) ── #}
+    <div x-show="subtab === 'investidores'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'investidores' else '' }} id="tab-fluxo-investidores" data-sec-date="{{ mercado_date or '' }}">
       {% include "partials/_pane_loading.html" %}
     </div>
   </div>
@@ -573,13 +593,18 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
 
   {# ── Proventos family panel [v1.18] — family key "dividendos" (the data
      source's name; the display name is Proventos — the company page owns
-     the proventos:* registry keys). The BDR SPLIT: Visão Geral carries the
-     B3 natives only; the *34 tickers live in BDRs. #}
+     the proventos:* registry keys). The BDR SPLIT: the B3 subtab carries
+     the natives only; the *34 tickers live in BDRs. [1.0.0.24] THE
+     CLASS PICKER — the Visão Geral subtab renamed itself "B3" and
+     Por Empresa/Calendário gained a SECOND-level pill row (val-subnav2,
+     the nested-pickers pattern): B3 · BDRs · Todas, the active state
+     from mercado_classe, each pill linking the same sub URL with
+     ?classe= (a full reload — the picker owns the whole payload). #}
   <div x-show="family === 'dividendos'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'dividendos' else '' }} id="family-dividendos">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Proventos">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       href="/webui/mercado/proventos">Visão Geral</a>
+       href="/webui/mercado/proventos/b3">B3</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'bdrs' else '' }}"
        data-nav-sub="bdrs"
        href="/webui/mercado/proventos/bdrs">BDRs</a>
@@ -591,7 +616,7 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
        href="/webui/mercado/proventos/calendario">Calendário</a>
     </nav>
 
-    {# ── Visão Geral (B3 natives — the "main display") ── #}
+    {# ── B3 (natives — the "main display") ── #}
     <div x-show="subtab === 'overview'" id="tab-dividendos-overview">
       {% include "partials/_pane_loading.html" %}
     </div>
@@ -601,33 +626,53 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
       {% include "partials/_pane_loading.html" %}
     </div>
 
-    {# ── Por Empresa ── #}
-    <div x-show="subtab === 'empresas'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'empresas' else '' }} id="tab-dividendos-empresas">
-      {% include "partials/_pane_loading.html" %}
+    {# ── Por Empresa — the classe picker's own row rides above the
+       pane's content, both wrapped in the sub's visibility div (the
+       loader REPLACES the pane div's innerHTML — a pill row inside it
+       would die on the first render; the wrapper keeps the row alive
+       while the pane below it re-renders). The pane's data-sec-classe
+       tells the loader which classe to fetch. ── #}
+    <div x-show="subtab === 'empresas'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'empresas' else '' }}>
+      {# [1.0.0.24] the second-level pill row (val-subnav2, the nested
+         valuation pickers' own pattern): B3 · BDRs · Todas — plain
+         href links (the picker reloads the pane's whole payload). NO
+         data-nav-sub/data-nav-family attrs: applyMercadoState skips
+         the data-nav-classe pills (they are a level of their own,
+         not part of the family:sub state the client-side switch
+         owns). #}
+      <nav class="val-subnav val-subnav2" aria-label="Classe dos proventos">
+        <a class="subtab-btn{{ ' active' if (mercado_classe or 'b3') == 'b3' else '' }}"
+           data-nav-classe="b3"
+           href="/webui/mercado/proventos/por-empresa?classe=b3{{ '&date=' ~ mercado_date if mercado_date else '' }}">B3</a>
+        <a class="subtab-btn{{ ' active' if mercado_classe == 'bdrs' else '' }}"
+           data-nav-classe="bdrs"
+           href="/webui/mercado/proventos/por-empresa?classe=bdrs{{ '&date=' ~ mercado_date if mercado_date else '' }}">BDRs</a>
+        <a class="subtab-btn{{ ' active' if mercado_classe == 'todas' else '' }}"
+           data-nav-classe="todas"
+           href="/webui/mercado/proventos/por-empresa?classe=todas{{ '&date=' ~ mercado_date if mercado_date else '' }}">Todas</a>
+      </nav>
+      <div id="tab-dividendos-empresas" data-sec-classe="{{ mercado_classe or 'b3' }}">
+        {% include "partials/_pane_loading.html" %}
+      </div>
     </div>
 
-    {# ── Calendário ── #}
-    <div x-show="subtab === 'calendario'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'calendario' else '' }} id="tab-dividendos-calendario">
-      {% include "partials/_pane_loading.html" %}
-    </div>
-  </div>
-
-  {# ── Investidores family panel [1.0.0.19] — the SharesInvesVolum
-     surface (the fonte b3-api-investor-volume's own card: a card É a
-     superfície). Single-sub family: the DAY is the view — the sub pill
-     doubles as the reset-to-newest link, and the picked pregão rides
-     ?date= (the page route forwards it here as data-sec-date, which
-     the mercadoLoader fetch appends — see the pane div below). #}
-  <div x-show="family === 'investidores'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'investidores' else '' }} id="family-investidores">
-    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Investidores">
-      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
-       data-nav-sub="overview"
-       href="/webui/mercado/investidores">Visão Geral</a>
-    </nav>
-
-    {# ── Visão Geral (o pregão — a participação de cada tipo) ── #}
-    <div x-show="subtab === 'overview'" id="tab-investidores-overview" data-sec-date="{{ mercado_date or '' }}">
-      {% include "partials/_pane_loading.html" %}
+    {# ── Calendário — the classe picker's own row, the Por Empresa
+       twin (the same wrapper: the row above, the pane below) ── #}
+    <div x-show="subtab === 'calendario'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'calendario' else '' }}>
+      <nav class="val-subnav val-subnav2" aria-label="Classe dos proventos">
+        <a class="subtab-btn{{ ' active' if (mercado_classe or 'b3') == 'b3' else '' }}"
+           data-nav-classe="b3"
+           href="/webui/mercado/proventos/calendario?classe=b3{{ '&date=' ~ mercado_date if mercado_date else '' }}">B3</a>
+        <a class="subtab-btn{{ ' active' if mercado_classe == 'bdrs' else '' }}"
+           data-nav-classe="bdrs"
+           href="/webui/mercado/proventos/calendario?classe=bdrs{{ '&date=' ~ mercado_date if mercado_date else '' }}">BDRs</a>
+        <a class="subtab-btn{{ ' active' if mercado_classe == 'todas' else '' }}"
+           data-nav-classe="todas"
+           href="/webui/mercado/proventos/calendario?classe=todas{{ '&date=' ~ mercado_date if mercado_date else '' }}">Todas</a>
+      </nav>
+      <div id="tab-dividendos-calendario" data-sec-classe="{{ mercado_classe or 'b3' }}">
+        {% include "partials/_pane_loading.html" %}
+      </div>
     </div>
   </div>
 </div>

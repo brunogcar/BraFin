@@ -26,10 +26,10 @@ data_sources/ddm/juros/
 
 ## Database
 
-`memory_db/ddm/juros.db` (SQLite, per-subdomain DB pattern).
+`database/ddm/juros.db` (SQLite, per-subdomain DB pattern).
 
 Lives in the **same parent folder** as `inflation.db`
-(`memory_db/ddm/`) - both are per-subdomain DBs under the ddm domain
+(`database/ddm/`) - both are per-subdomain DBs under the ddm domain
 folder, NOT under their own subdomain folder. This keeps the ddm
 folder tidy (`inflation.db` + `juros.db` side-by-side).
 
@@ -69,7 +69,7 @@ CREATE TABLE sync_state (
 
 - the agent-era root attribute is read from `core.config.cfg.database_root` when available
   (mirrors `bcb/sgs/catalog.bcb_data_dir` + `ddm/inflation`).
-- Fallback: `memory_db/ddm/` relative to cwd.
+- Fallback: `database/ddm/` relative to cwd.
 - `ensure_schema()` is idempotent — runs `CREATE TABLE IF NOT EXISTS` +
   `INSERT OR REPLACE` for catalog rows on every connect-for-write.
 
@@ -166,7 +166,7 @@ No new third-party packages required.
 | Numeric fields        | `month_value`, `year_acumulado`, `acumulado_12m` | `month_value`, `media_no_ano`, `media_12m`     |
 | Unit                  | `%` (monthly variation)             | `% a.a.` (annualized daily rate)              |
 | Indices               | IGP-M, IPCA, INPC                   | Selic, Meta Selic, CDI                        |
-| DB file               | `memory_db/ddm/inflation/inflation.db` | `memory_db/ddm/juros.db`                   |
+| DB file               | `database/ddm/inflation/inflation.db` | `database/ddm/juros.db`                   |
 
 ## See also
 

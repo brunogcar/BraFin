@@ -3169,23 +3169,36 @@ class TestFluxoAsks:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-# [1.0.0.19] THE INVESTIDORES FAMILY — the SharesInvesVolum surface
+# [1.0.0.24] THE INVESTIDORES SURFACE — the SharesInvesVolum read, now
+# Fluxo's "Participação B3" fifth sub
 # ══════════════════════════════════════════════════════════════════════════
 #
-# The BDI market-size surface (a card É a superfície — the fonte
-# b3-api-investor-volume's own card on the Mercado page): a participação
-# por tipo de investidor no volume do PREGÃO, 5 rows per dia (Institu-
-# cionais · Instituições Financeiras · Investidor Estrangeiro ·
-# Investidores Individuais · Outros). The D-0 seed is the LIVE-VERIFIED
-# 2026-12-18 payload (the data task's own probe, verbatim — all TEXT,
-# exactly what the sync engine inserts); D-1 is a second, distinct
-# pregão so a wrong-day render cannot pass.
+# The BDI surface ([1.0.0.19], the user's own BDI pick — a card É a
+# superfície): a participação por tipo de investidor no volume do
+# PREGÃO, 5 rows per dia (Institucionais · Instituições Financeiras ·
+# Investidor Estrangeiro · Investidores Individuais · Outros). The D-0
+# seed is the LIVE-VERIFIED 2026-12-18 payload (the data task's own
+# probe, verbatim — all TEXT, exactly what the sync engine inserts);
+# [1.0.0.24] D-1 is the REAL 2026-12-17 pregão now (pinned from the
+# live DB, not invented — the round's own rule), so the per-side shares
+# the table recalculates are the numbers the data actually says.
+#
+# [1.0.0.24] THE MOVE INTO FLUXO — the ninth family retired into
+# Fluxo's fifth sub (nav.py; the old family URLs 302 there, ?date=
+# preserved; the old adapter key answers as an alias) and the surface
+# itself grew up: the two Particip. columns are RECALCULATED per-side
+# shares (the portal's own %s divide by the BILATERAL total — each
+# side sums to ~50% there, a number that reads as "half the market is
+# missing"), the table gained the Líquido column, and the doughnut is
+# computed from the R$ amounts.
 #
 # The ODD NAMING pinned once here (the source's own column ids): the
-# "Sales" column is the participation in COMPRAS (%) and "PartPer" the
-# participation in VENDAS (%) — Purchase/737M ≈ 13,48 and Partmil/737M ≈
-# 12,51 on the verified day (the same total for both sides). The surface
-# renames every column by what it IS.
+# "Sales" column is the participation in COMPRAS (%) over the
+# BILATERAL total and "PartPer" the participation in VENDAS (%) over
+# the same total — the sell R$ volume lives in "Partmil". Purchase/737M
+# ≈ 13,48 and Partmil/737M ≈ 12,51 on the verified day; the surface
+# recalculates each side over its OWN total (compras/Σcompras = 26,95%
+# on the same row).
 
 _SIV_COLS = ["TckrSymb", "Purchase", "Sales", "Partmil", "PartPer"]
 
@@ -3199,14 +3212,17 @@ _SIV_D2 = [
     ["Outros", "3554278", "0.48", "1499682", "0.2"],
 ]
 
-# a second, distinct pregão (the picker's target)
+# [1.0.0.24] the REAL 2026-12-17 pregão (the live DB's own rows,
+# verbatim — the second-newest pregão; the picker's target). The
+# per-side shares it recalculates are pinned below EXACTLY as the data
+# says (Individuais 12,55% of the BUYS — never an invented number).
 _SIV_D1 = [
-    ["Institucionais", "80000000", "12.00", "75000000", "11.00"],
-    ["Instituições Financeiras", "10000000", "1.50", "9000000", "1.40"],
-    ["Investidor Estrangeiro", "200000000", "30.00", "210000000",
-     "31.00"],
-    ["Investidores Individuais", "40000000", "6.00", "38000000", "5.60"],
-    ["Outros", "3000000", "0.50", "2000000", "0.30"],
+    ["Institucionais", "79766157", "13.1", "73061843", "12"],
+    ["Instituições Financeiras", "10120517", "1.66", "7001821", "1.15"],
+    ["Investidor Estrangeiro", "173072483", "28.42", "189701714",
+     "31.15"],
+    ["Investidores Individuais", "38196504", "6.27", "33353985", "5.48"],
+    ["Outros", "3308092", "0.54", "1344390", "0.22"],
 ]
 
 
@@ -3260,38 +3276,39 @@ def invest_client(tmp_path, monkeypatch):
     return TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
 
 
-# ── 1. the nav registry pin (the family-count pin) ───────────────────────────
+# ── 1. the nav registry pin (eight families; the fluxo fifth sub) ───────────
 
-def test_the_ninth_family_is_pinned_in_the_nav():
-    """[1.0.0.19] THE NAV REGISTRY PIN — NINE families on the Mercado
-    page; investidores closes the bar, single-sub (the day IS the view),
-    the deep-link slugs resolve, and an unknown sub redirects (the
-    nearest canonical parent)."""
+def test_the_fluxo_fifth_sub_is_pinned_in_the_nav():
+    """[1.0.0.24] THE NAV REGISTRY PIN — EIGHT families on the Mercado
+    page (the Investidores family retired into Fluxo); the fluxo entry
+    carries the \"Participação B3\" fifth sub, the deep-link slug
+    resolves, and the OLD family slug no longer does (the page route
+    302s it instead — the redirects' own tests below)."""
     from webui.nav import (MERCADO_FAMILIES, mercado_family_from_slug,
                            mercado_sub_from_slug)
     assert [f["id"] for f in MERCADO_FAMILIES] == [
         "focus", "fluxo", "indices", "inflacao", "juros", "poupanca",
-        "acoes", "dividendos", "investidores"]
-    entry = MERCADO_FAMILIES[-1]
+        "acoes", "dividendos"]
+    fluxo = MERCADO_FAMILIES[1]
+    assert fluxo["id"] == "fluxo"
+    assert [s["id"] for s in fluxo["subs"]] == [
+        "overview", "mensal", "anual", "por_investidor", "investidores"]
+    entry = fluxo["subs"][-1]
     assert entry == {"id": "investidores", "slug": "investidores",
-                     "label": "Investidores",
-                     "subs": [{"id": "overview", "slug": "visao-geral",
-                               "label": "Visão Geral"}]}
-    assert mercado_family_from_slug("investidores")["id"] == "investidores"
-    assert mercado_sub_from_slug("investidores",
-                                 "visao-geral")["id"] == "overview"
-    # the legacy underscore form resolves too (the resolvers' contract)
-    assert mercado_sub_from_slug("investidores", "overview")["id"] \
-        == "overview"
-    assert mercado_sub_from_slug("investidores", "inexistente") is None
+                     "label": "Participação B3"}
+    # the sub slug + the legacy id resolve (the resolvers' contract)
+    assert mercado_sub_from_slug(
+        "fluxo", "investidores")["id"] == "investidores"
+    assert mercado_family_from_slug("investidores") is None
+    assert mercado_sub_from_slug("fluxo", "inexistente") is None
 
 
-# ── 2. the pane renders the seeded pregão ────────────────────────────────────
+# ── 2. the pane renders the seeded pregão (the per-side rework) ─────────────
 
 def test_overview_renders_the_seeded_pregao(investor_root):
     """The pane: the NEWEST pregão by default, the five investor types
     in the portal's own order, the R$ volumes compact with the FULL
-    value in the tooltip, and the [chart, table, picker] shape."""
+    value in the tooltip, and the [chart, table, table] shape."""
     from webui.services.mercado.investidores import InvestidoresService
     r = InvestidoresService().overview()
     assert r["status"] == "ok"
@@ -3307,11 +3324,16 @@ def test_overview_renders_the_seeded_pregao(investor_root):
     # "Volume total" read as single-count turnover; the label is the
     # bilateral compras + vendas now)
     assert kpis["Volume bilateral (R$)"] == "R$ 737,5 mi"
-    assert kpis["Maior comprador"] == "Investidor Estrangeiro · 28,92%"
+    # [1.0.0.24] THE PER-SIDE LEADER — the share of total BUYS
+    # (213.326.984/368.754.599 = 57,85%), not the portal's bilateral %
+    # (28,92% — "less than a third of a market he dominates")
+    assert kpis["Maior comprador"] == \
+        "Investidor Estrangeiro · 57,85%"
     # the day's table: the five types, the portal's own order
     tbl = r["sections"][1]
     assert tbl["columns"] == ["Investidor", "Compras (R$)",
-                              "Vendas (R$)", "Particip. compras (%)",
+                              "Vendas (R$)", "Líquido (R$)",
+                              "Particip. compras (%)",
                               "Particip. vendas (%)"]
     assert [row[0] for row in tbl["rows"]] == [
         "Institucionais", "Instituições Financeiras",
@@ -3321,48 +3343,92 @@ def test_overview_renders_the_seeded_pregao(investor_root):
                                  "tooltip": "R$ 99.393.517,00"}
     assert tbl["rows"][0][2] == {"text": "R$ 92,3 mi",
                                  "tooltip": "R$ 92.288.561,00"}
-    # the doughnut: the share in the day's TOTAL turnover — the two
-    # participations summed (Institucionais 13,48 + 12,51 = 25,99)
-    ds = r["sections"][0]["chart_data"]["data"]
-    assert ds["labels"][0] == "Institucionais"
-    assert ds["datasets"][0]["data"][0] == pytest.approx(25.99)
-    # the fluxo palette — the same type wears the same color in BOTH
-    # families (Estrangeiro blue, the Fluxo lines' own)
-    colors = dict(zip(ds["labels"],
-                      ds["datasets"][0]["backgroundColor"]))
-    assert colors["Investidor Estrangeiro"] == "#3b82f6"
-    assert colors["Outros"] == "#8b5cf6"
-    # the freshness line names the family's own source
+    # [1.0.0.24] the Líquido column — compras − vendas, colored by its
+    # own sign (Institucionais buys more: +R$ 7,1 mi green; the
+    # Estrangeiro sells more: -R$ 17,3 mi red)
+    assert tbl["rows"][0][3] == {"text": "+R$ 7,1 mi",
+                                "tooltip": "+R$ 7.104.956,00",
+                                "cls": "val-pos"}
+    assert tbl["rows"][2][3]["cls"] == "val-neg"
+    assert tbl["rows"][2][3]["text"] == "-R$ 17,3 mi"
+    # the freshness line names the surface's own source
     assert "B3 Investidores" in r.get("freshness", "")
 
 
-# ── 3. the % semantics pin (the odd naming, live-verified) ───────────────────
-
-def test_the_percent_semantics_pin(investor_root):
-    """THE % SEMANTICS (live-verified by the data task): the source's
-    'Sales' column is the participation in COMPRAS and 'PartPer' the
-    participation in VENDAS — Purchase/737M ≈ 13,48 and Partmil/737M ≈
-    12,51 (the same total for both sides). The surface renames each
-    column by what it IS; the note pins the odd naming."""
+def test_the_per_side_shares_sum_to_100(investor_root):
+    """[1.0.0.24] THE PER-SIDE RECALCULATION — the two Particip.
+    columns divide by their OWN side's total (the portal's %s divide by
+    the bilateral total and sum ~50% per side): each column sums to
+    100% across the five types, and the seeded day's numbers are the
+    ones the REAL data says (never invented)."""
     from webui.services.mercado.investidores import InvestidoresService
     r = InvestidoresService().overview()
     tbl = r["sections"][1]
-    inst = tbl["rows"][0]          # Institucionais — the verified row
-    assert inst[3] == "13,48%"     # particip. COMPRAS (source: 'Sales')
-    assert inst[4] == "12,51%"    # particip. VENDAS (source: 'PartPer')
-    # the whole day, both sides — the portal's own numbers verbatim
-    assert [row[3] for row in tbl["rows"]] == [
-        "13,48%", "1,46%", "28,92%", "5,66%", "0,48%"]
-    assert [row[4] for row in tbl["rows"]] == [
-        "12,51%", "1,03%", "31,26%", "4,99%", "0,20%"]
-    # the % IS the volume's share of the total: 99.393.517 /
+    rows = {row[0]: row for row in tbl["rows"]}
+
+    def _num(cell: str) -> float:
+        return float(cell.replace("%", "").replace(",", "."))
+
+    buy_col = [_num(row[4]) for row in tbl["rows"]]
+    sell_col = [_num(row[5]) for row in tbl["rows"]]
+    assert sum(buy_col) == pytest.approx(100.0, abs=0.05)
+    assert sum(sell_col) == pytest.approx(100.0, abs=0.05)
+    # the real per-side reads (hand-checked against the seeded volumes):
+    # Institucionais 99.393.517/368.754.599 and 92.288.561/368.774.598
+    assert rows["Institucionais"][4] == "26,95%"
+    assert rows["Institucionais"][5] == "25,03%"
+    assert rows["Investidor Estrangeiro"][4] == "57,85%"
+    assert rows["Investidor Estrangeiro"][5] == "62,53%"
+    assert rows["Investidores Individuais"][4] == "11,32%"
+    assert rows["Investidores Individuais"][5] == "9,98%"
+    # the note names the fonte AND the odd naming AND the recalculation
+    assert "b3-api-investor-volume" in tbl["note"]
+    assert "Sales" in tbl["note"]
+    assert "RECALCULADAS" in tbl["note"]
+
+
+def test_the_percent_semantics_pin(investor_root):
+    """THE % SEMANTICS (live-verified by the data task): the source's
+    'Sales' column is the participation in COMPRAS over the BILATERAL
+    total and 'PartPer' the participation in VENDAS over the same
+    total — so each side sums to ~50%, the number that motivated the
+    [1.0.0.24] per-side recalculation. The raw reader answer keeps
+    them verbatim; the surface recomputes."""
+    from data_sources.b3.api.query_engine import investor_volume
+    data = investor_volume()
+    raw_buy = sum(float(r["Sales"]) for r in data["rows"])
+    raw_sell = sum(float(r["PartPer"]) for r in data["rows"])
+    # each side's own % column sums to ~50% of the bilateral — the
+    # odd read the recalculation fixes (each side × 100%)
+    assert raw_buy == pytest.approx(50.0, abs=0.05)
+    assert raw_sell == pytest.approx(50.0, abs=0.05)
+    # the % IS the volume's share of the bilateral: 99.393.517 /
     # 737.529.197 (compras 368.754.599 + vendas 368.774.598) ≈ 13,48
     total = 368_754_599 + 368_774_598
     assert 100.0 * 99_393_517 / total == pytest.approx(13.48, abs=0.01)
     assert 100.0 * 92_288_561 / total == pytest.approx(12.51, abs=0.01)
-    # the note names the fonte AND the odd naming
-    assert "b3-api-investor-volume" in tbl["note"]
-    assert "Sales" in tbl["note"]
+
+
+def test_the_doughnut_reads_the_r_amounts(investor_root):
+    """[1.0.0.24] the doughnut is computed from the R$ amounts — each
+    type's (compras + vendas) over the day's bilateral total (both-side
+    shares), never from the portal's % columns or from counts."""
+    from webui.services.mercado.investidores import InvestidoresService
+    r = InvestidoresService().overview()
+    ds = r["sections"][0]["chart_data"]["data"]
+    assert ds["labels"][0] == "Institucionais"
+    # (99.393.517 + 92.288.561) / 737.529.197 = 25,99 — the same number
+    # the portal's two %s sum to, but recomputed from the R$ volumes
+    assert ds["datasets"][0]["data"][0] == pytest.approx(25.99)
+    estr = dict(zip(ds["labels"], ds["datasets"][0]["data"]))
+    assert estr["Investidor Estrangeiro"] == pytest.approx(60.19)
+    assert estr["Investidores Individuais"] == pytest.approx(10.65)
+    # the fluxo palette — the same type wears the same color in BOTH
+    # surfaces (Estrangeiro blue, the Fluxo lines' own)
+    colors = dict(zip(ds["labels"],
+                      ds["datasets"][0]["backgroundColor"]))
+    assert colors["Investidor Estrangeiro"] == "#3b82f6"
+    assert colors["Outros"] == "#8b5cf6"
 
 
 # ── 4. the honest empty states ──────────────────────────────────────────────
@@ -3398,14 +3464,21 @@ def test_the_day_picker_honors_a_date(investor_root):
     """?date= picks the pregão EXACTLY (the reader's own contract): the
     D-1 render shows D-1's rows and D-1's title; the picker menu keeps
     the NEWEST first, the shown day plain, every other day a link to
-    its own deep link."""
+    its own deep link ([1.0.0.24] the FLUXO URL — the old family URL
+    would bounce through the 302)."""
     from webui.services.mercado.investidores import InvestidoresService
     r = InvestidoresService().overview(date="2026-12-17")
     assert r["status"] == "ok"
     tbl = r["sections"][1]
     assert "17/12/2026" in tbl["title"]        # the picked day, not D-0
-    assert tbl["rows"][0][3] == "12,00%"       # D-1's Institucionais
-    assert tbl["rows"][0][1]["text"] == "R$ 80,0 mi"
+    # [1.0.0.24] the REAL D-1 rows: Individuais 38.196.504 of the
+    # 304.463.753 bought → 12,55% (what the data says, not invented)
+    rows = {row[0]: row for row in tbl["rows"]}
+    assert rows["Institucionais"][1]["text"] == "R$ 79,8 mi"
+    assert rows["Institucionais"][1]["tooltip"] == "R$ 79.766.157,00"
+    assert rows["Investidores Individuais"][4] == "12,55%"
+    assert rows["Investidores Individuais"][5] == "10,95%"
+    assert rows["Investidor Estrangeiro"][4] == "56,85%"
     # the picker: NEWEST first; the shown day plain, the others linked
     picker = r["sections"][2]
     assert picker["title"] == "Pregões sincronizados (2)"
@@ -3416,26 +3489,30 @@ def test_the_day_picker_honors_a_date(investor_root):
     assert d17[0]["tooltip"] == "o pregão exibido"
     assert d18[0]["text"] == "18/12/2026"
     assert d18[0]["link"] == \
-        "/webui/mercado/investidores?date=2026-12-18"
+        "/webui/mercado/fluxo/investidores?date=2026-12-18"
 
 
 def test_the_default_render_shows_the_newest_pregao(investor_root):
     """No date → the NEWEST pregão; the picker's OTHER day is the link
     (the menu's default state)."""
-    from webui.services.mercado.investidores import InvestidoresService
+    from webui.services.mercado.investidores import (InvestidoresService,
+                                                     PANE_URL)
+    assert PANE_URL == "/webui/mercado/fluxo/investidores"
     r = InvestidoresService().overview()
     picker = r["sections"][2]
     d18, d17 = picker["rows"]
     assert "link" not in d18[0]                # the shown day
     assert d17[0]["link"] == \
-        "/webui/mercado/investidores?date=2026-12-17"
+        "/webui/mercado/fluxo/investidores?date=2026-12-17"
 
 
-# ── 6. HTTP — the endpoint, the page, the deep link ─────────────────────────
+# ── 6. HTTP — the endpoint, the alias, the redirects, the page ─────────────
 
-def test_http_the_endpoint_serves_the_family(invest_client):
+def test_http_the_endpoint_serves_the_sub(invest_client):
+    """The new key (fluxo:investidores) serves the pane through the
+    generic mercado endpoint."""
     r = invest_client.get(
-        "/api/webui/mercado/sections/investidores:overview")
+        "/api/webui/mercado/sections/fluxo:investidores")
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
@@ -3444,41 +3521,93 @@ def test_http_the_endpoint_serves_the_family(invest_client):
     assert body["kpis"][0]["value"] == "18/12/2026"
 
 
+def test_http_the_old_key_still_dispatches_the_alias(invest_client):
+    """[1.0.0.24] THE ALIAS — the old investidores:overview key keeps
+    answering (an old client's cached pane fetch and any live bookmark
+    must keep reading the pregão; the alias retires when the caches
+    have aged out)."""
+    from webui.adapters.registry import dispatch, has
+    assert has("fluxo:investidores") and has("investidores:overview")
+    a = dispatch("fluxo:investidores")
+    b = dispatch("investidores:overview")
+    assert a["status"] == "ok" and b["status"] == "ok"
+    # the same payload both doors (the [chart, table, table] shape)
+    assert [s["type"] for s in a["sections"]] == [s["type"]
+                                                  for s in b["sections"]]
+    r = invest_client.get(
+        "/api/webui/mercado/sections/investidores:overview")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+
+
 def test_http_the_day_picker_param_rides_the_endpoint(invest_client):
     """?date= through the endpoint — the pane's fetch path (the
     mercadoLoader forwards the pane's data-sec-date)."""
     r = invest_client.get(
-        "/api/webui/mercado/sections/investidores:overview"
+        "/api/webui/mercado/sections/fluxo:investidores"
         "?date=2026-12-17")
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
     assert "17/12/2026" in body["sections"][1]["title"]
-    assert body["sections"][1]["rows"][0][3] == "12,00%"
+    rows = {row[0]: row for row in body["sections"][1]["rows"]}
+    assert rows["Investidores Individuais"][4] == "12,55%"
 
 
-def test_http_the_page_renders_the_family_and_the_deep_link(invest_client):
-    """/webui/mercado/investidores renders the pill + the pane (with the
-    shared loading placeholder), the sub slug deep link resolves, and
-    ?date= rides into the pane's data-sec-date (the picker's URL half)."""
-    r = invest_client.get("/webui/mercado/investidores")
+def test_http_the_old_family_urls_redirect_to_the_fluxo_sub(
+        invest_client):
+    """[1.0.0.24] THE 302s — the old family URLs land on the Fluxo sub,
+    ?date= PRESERVED (the day picker's URL half: a bookmark must land
+    on the same pregão, not silently reset to the newest)."""
+    r = invest_client.get("/webui/mercado/investidores",
+                          follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == \
+        "/webui/mercado/fluxo/investidores"
+    r2 = invest_client.get("/webui/mercado/investidores/visao-geral",
+                           follow_redirects=False)
+    assert r2.status_code == 302
+    assert r2.headers["location"] == \
+        "/webui/mercado/fluxo/investidores"
+    r3 = invest_client.get(
+        "/webui/mercado/investidores?date=2026-12-17",
+        follow_redirects=False)
+    assert r3.status_code == 302
+    assert r3.headers["location"] == \
+        "/webui/mercado/fluxo/investidores?date=2026-12-17"
+    r4 = invest_client.get(
+        "/webui/mercado/investidores/visao-geral?date=2026-12-17",
+        follow_redirects=False)
+    assert r4.status_code == 302
+    assert r4.headers["location"] == \
+        "/webui/mercado/fluxo/investidores?date=2026-12-17"
+
+
+def test_http_the_page_renders_the_sub_and_the_deep_link(invest_client):
+    """/webui/mercado/fluxo/investidores renders the fluxo sub pill +
+    the pane (with the shared loading placeholder), the ?date= rides
+    into the pane's data-sec-date, and the page copy counts EIGHT
+    families (the ninth box retired with the family)."""
+    r = invest_client.get("/webui/mercado/fluxo/investidores")
     assert r.status_code == 200
-    assert 'id="family-investidores"' in r.text
-    assert 'id="tab-investidores-overview"' in r.text
-    assert 'href="/webui/mercado/investidores">Investidores</a>' in r.text
+    assert 'id="family-fluxo"' in r.text
+    assert 'id="tab-fluxo-investidores"' in r.text
+    assert ('href="/webui/mercado/fluxo/investidores">'
+            "Participação B3</a>") in r.text
+    # the OLD family pill is gone from the bar
+    assert 'data-nav-family="investidores"' not in r.text
+    assert 'id="family-investidores"' not in r.text
     assert 'data-sec-date=""' in r.text
-    # the sub slug deep link resolves (the single Visão Geral)
-    r2 = invest_client.get("/webui/mercado/investidores/visao-geral")
-    assert r2.status_code == 200
-    assert 'id="family-investidores"' in r2.text
     # the picked pregão rides to the pane
     r3 = invest_client.get(
-        "/webui/mercado/investidores?date=2026-12-17")
+        "/webui/mercado/fluxo/investidores?date=2026-12-17")
     assert r3.status_code == 200
     assert 'data-sec-date="2026-12-17"' in r3.text
-    # the ninth box + the page copy
-    assert "nove famílias" in r.text
-    assert "Investidores" in r.text
+    # the page copy: EIGHT families, the BDI story moved into the
+    # Fluxo blurb
+    assert "oito famílias" in r.text
+    assert "nove famílias" not in r.text
+    assert "Participação B3" in r.text
 
 
 def test_http_an_unknown_family_still_redirects(invest_client):
@@ -3491,14 +3620,261 @@ def test_http_an_unknown_family_still_redirects(invest_client):
 
 # ── 7. the client half — the loader wiring (no ninth top-level name) ─────────
 
-def test_the_client_half_boots_the_family():
-    """The client wiring: the family's loader is built from the shared
-    mercadoLoader factory INSIDE bootPageTabs' fns table (no ninth
-    window.load* global — the js_bundle top-name pin owns the count),
-    and mercadoLoader forwards the pane's data-sec-date (the day
-    picker's ?date=) to the endpoint."""
+def test_the_client_half_boots_the_sub():
+    """The client wiring: the standalone investidores loader entry is
+    GONE (the family retired) and the sub rides fluxo's own
+    loadFluxoSubtab (mercadoLoader('fluxo') — the pane id
+    tab-fluxo-investidores ← the fluxo:investidores key), and
+    mercadoLoader forwards the pane's data-sec-date (the day picker's
+    ?date=) AND data-sec-classe (the Proventos picker's ?classe=) to
+    the endpoint."""
     js = WEBUI_JS
-    assert "investidores: mercadoLoader('investidores')" in js
+    assert "investidores: mercadoLoader('investidores')" not in js
     assert "window.loadInvestidoresSubtab" not in js
+    assert "window.loadFluxoSubtab = mercadoLoader('fluxo')" in js
     assert "panel.getAttribute('data-sec-date')" in js
     assert "'&date=' + encodeURIComponent(secDate)" in js
+    # [1.0.0.24] the classe twin rides the same fetch
+    assert "panel.getAttribute('data-sec-classe')" in js
+    assert "'&classe=' + encodeURIComponent(secClasse)" in js
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [1.0.0.24] THE PROVENTOS CLASS PICKER — the B3·BDRs·Todas pill row
+# ══════════════════════════════════════════════════════════════════════════
+#
+# The class split stops being subtab-only: Por Empresa + Calendário
+# read the ?classe= param (b3 the default — the main display; bdrs and
+# todas the other two), the subtab slug renamed itself "b3" (the old
+# visao-geral slug stays an alias), and the endpoint forwards ?classe=
+# to the two adapters that declare it. The agenda table's own contract
+# changed too: ex date DESC default + the "ex date" column header.
+
+# the class-picker fixture agenda: 3 B3 natives + 2 BDRs (the *34
+# receipts), distinct dates so the ex-date sort and the classe slices
+# read at a glance
+_PROV_AGENDA = [
+    {"ticker": "PETR4", "tipo": "Dividendo", "value": 1.0,
+     "record_date": "2026-11-05", "ex_date": "2026-11-10",
+     "payment_date": "2026-11-20"},
+    {"ticker": "VALE3", "tipo": "JCP", "value": 0.5,
+     "record_date": "2026-11-06", "ex_date": "2026-11-12",
+     "payment_date": "2026-11-25"},
+    {"ticker": "ITSA4", "tipo": "Dividendo", "value": 0.8,
+     "record_date": "2026-11-07", "ex_date": "2026-11-15",
+     "payment_date": "2026-11-30"},
+    {"ticker": "AAPL34", "tipo": "Dividendo", "value": 1.70,
+     "record_date": "2026-11-01", "ex_date": "2026-11-05",
+     "payment_date": "2026-11-15", "source": "b3"},
+    {"ticker": "MSFT34", "tipo": "Dividendo", "value": 2.10,
+     "record_date": "2026-11-02", "ex_date": "2026-11-08",
+     "payment_date": "2026-11-18", "source": "b3"},
+]
+
+
+@pytest.fixture()
+def prov_fx(monkeypatch):
+    """The agenda mocked at the module door (the period-badge tests'
+    own pattern) — the classe tests read the SERVICE through it."""
+    import webui.services.mercado.dividendos as dmod
+    monkeypatch.setattr(dmod, "_agenda",
+                        lambda: [dict(d) for d in _PROV_AGENDA])
+    return dmod
+
+
+def test_empresas_scopes_to_the_classe(prov_fx):
+    """Por Empresa reads the ?classe= param: B3 the default (natives
+    only — the value ranking no longer mixes the BDRs' per-receipt
+    universe), bdrs the *34 twin, todas the whole agenda. The row
+    COUNTS differ per class — the pick is real, not cosmetic."""
+    svc = prov_fx.DividendosService()
+    b3 = svc.empresas()
+    bdrs = svc.empresas(classe="bdrs")
+    todas = svc.empresas(classe="todas")
+    tbl_b3 = [s for s in b3["sections"] if s["type"] == "table"][0]
+    tbl_bdrs = [s for s in bdrs["sections"] if s["type"] == "table"][0]
+    tbl_todas = [s for s in todas["sections"] if s["type"] == "table"][0]
+    assert len(tbl_b3["rows"]) == 3          # PETR4 · VALE3 · ITSA4
+    assert len(tbl_bdrs["rows"]) == 2         # AAPL34 · MSFT34
+    assert len(tbl_todas["rows"]) == 5        # the whole agenda
+    assert [r[0]["text"] for r in tbl_b3["rows"]] == \
+        ["PETR4", "ITSA4", "VALE3"]          # total_value DESC
+    # the class label rides the descriptions + the picker's own KPI
+    assert "ações B3 (nativas)" in tbl_b3["description"]
+    assert "BDRs (recibos *34)" in tbl_bdrs["description"]
+    assert {k["label"] for k in b3["kpis"]} == {"Maior Pagadora",
+        "Mais Eventos", "Maior Provento Individual", "Média de Eventos",
+        "Eventos BDR"}
+    assert "Eventos B3" in {k["label"] for k in bdrs["kpis"]}
+    # the charts: the Top 10 is a SINGLE dataset whose bars wear the
+    # DPA scale, and the NEW Dividendo vs JCP composition chart rides
+    charts = [s for s in b3["sections"] if s["type"] == "chart"]
+    assert len(charts) == 3
+    top = charts[0]["chart_data"]["data"]
+    assert len(top["datasets"]) == 1
+    assert len(top["datasets"][0]["backgroundColor"]) == \
+        len(top["labels"])
+    mix = charts[2]
+    assert mix["title"] == "Dividendo vs JCP — Top 10 Empresas"
+    assert [d["label"] for d in
+            mix["chart_data"]["data"]["datasets"]] == \
+        ["Dividendo", "JCP"]
+    assert mix["chart_data"]["data"]["datasets"][0][
+        "backgroundColor"] == "#F9CEA2"
+    assert mix["chart_data"]["options"]["scales"]["x"]["stacked"] is True
+
+
+def test_calendario_scopes_to_the_classe_and_reworks_the_chart(prov_fx):
+    """Calendário reads the ?classe= param too, and the chart became
+    the LIFECYCLE calendar: FOUR datasets (Anunciado · Data ex · Pago
+    · A pagar) sharing one date axis, each carrying values only where
+    it applies (null elsewhere — a date that is only an ex date wears
+    one green segment)."""
+    svc = prov_fx.DividendosService()
+    b3 = svc.calendario()                      # the default: B3 natives
+    bdrs = svc.calendario(classe="bdrs")
+    ch = [s for s in b3["sections"] if s["type"] == "chart"][0]
+    ds = ch["chart_data"]["data"]["datasets"]
+    assert [d["label"] for d in ds] == \
+        ["Anunciado", "Data ex", "Pago", "A pagar"]
+    assert [d["backgroundColor"] for d in ds] == \
+        ["#86efac", "#22c55e", "#3b82f6", "#93c5fd"]
+    # the x axis is the UNION of the agenda's dates (registro · ex ·
+    # pagamento), ISO on purpose
+    labels = ch["chart_data"]["data"]["labels"]
+    assert labels == sorted(set(
+        ["2026-11-05", "2026-11-10", "2026-11-20", "2026-11-06",
+         "2026-11-12", "2026-11-25", "2026-11-07", "2026-11-15",
+         "2026-11-30"]))
+    # every series is null-dotted (None where the role doesn't apply)
+    for d in ds:
+        assert len(d["data"]) == len(labels)
+        assert any(v is None for v in d["data"])
+    # the BDR slice reads only the *34 payments (2 rows, not 3)
+    tbl_bdrs = [s for s in bdrs["sections"] if s["type"] == "table"][0]
+    tbl_b3 = [s for s in b3["sections"] if s["type"] == "table"][0]
+    assert len(tbl_bdrs["rows"]) == 2
+    assert len(tbl_b3["rows"]) == 3
+    # the stacked columns (Chart.js stacks the shared column)
+    assert ch["chart_data"]["options"]["scales"]["x"]["stacked"] is True
+    assert ch["chart_data"]["options"]["scales"]["y"]["stacked"] is True
+
+
+def test_the_agenda_tables_sort_by_ex_date_desc(prov_fx):
+    """[1.0.0.24] the agenda tables' default order became EX DATE DESC
+    (the positioning read — the deadline to own the share), and the
+    "Ex" column header renamed itself "ex date" (B3's own term)."""
+    svc = prov_fx.DividendosService()
+    out = svc.overview()
+    tbl = [s for s in out["sections"] if s["type"] == "table"][0]
+    assert tbl["columns"] == ["Código", "Tipo", "Valor (R$)",
+                              "Registro", "ex date", "Pagamento"]
+    # the natives, newest ex date first: 15/11 · 12/11 · 10/11
+    assert [row[4] for row in tbl["rows"]] == [
+        "15/11/2026", "12/11/2026", "10/11/2026"]
+    assert [row[0]["text"] for row in tbl["rows"]] == [
+        "ITSA4", "VALE3", "PETR4"]
+    assert "padrão: ex date DESC" in tbl["description"]
+    # rows without an ex date keep their relative order at the END
+    tail = [dict(_PROV_AGENDA[0], ex_date="")]
+    prov_fx._agenda = lambda: tail           # the module door again
+    r2 = prov_fx.DividendosService().overview()
+    tbl2 = [s for s in r2["sections"] if s["type"] == "table"][0]
+    assert tbl2["rows"][0][4] == "—"
+
+
+def test_the_b3_slug_and_its_alias_resolve():
+    """The subtab slug "b3" resolves to the overview sub; the OLD
+    visao-geral slug rides the aliases list and resolves too (the page
+    route 302s it to the canonical); the client island resolves BOTH
+    (navResolve reads nav_catalog — aliases must resolve client-side
+    too, or a popstate on the old URL would boot the default sub)."""
+    from webui.nav import (MERCADO_FAMILIES, mercado_sub_from_slug,
+                           nav_catalog)
+    fam = [f for f in MERCADO_FAMILIES if f["id"] == "dividendos"][0]
+    assert fam["subs"][0] == {"id": "overview", "slug": "b3",
+                              "label": "B3",
+                              "aliases": ["visao-geral"]}
+    assert mercado_sub_from_slug("dividendos", "b3")["id"] == "overview"
+    assert mercado_sub_from_slug(
+        "dividendos", "visao-geral")["id"] == "overview"
+    assert mercado_sub_from_slug("dividendos", "overview")["id"] == \
+        "overview"          # the legacy id still resolves
+    assert mercado_sub_from_slug("dividendos", "bogus") is None
+    cat = nav_catalog()["mercado"]["proventos"]
+    assert cat["subs"]["b3"] == "overview"
+    assert cat["subs"]["visao-geral"] == "overview"
+    assert cat["subs"]["overview"] == "overview"
+
+
+def test_http_the_endpoint_dispatches_the_classe(prov_fx, tmp_path,
+                                                 monkeypatch):
+    """The mercado endpoint forwards ?classe= to the adapters that
+    declare it (dividendos:empresas/calendario) — the row COUNTS differ
+    per class through the endpoint, and every other family ignores the
+    param (dispatch filters by the method's own signature)."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    import webui.app as m
+    from fastapi.testclient import TestClient
+    client = TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
+
+    def _rows(payload):
+        return len([s for s in payload["sections"]
+                   if s["type"] == "table"][0]["rows"])
+
+    base = client.get(
+        "/api/webui/mercado/sections/dividendos:empresas").json()
+    bdrs = client.get(
+        "/api/webui/mercado/sections/dividendos:empresas"
+        "?classe=bdrs").json()
+    todas = client.get(
+        "/api/webui/mercado/sections/dividendos:empresas"
+        "?classe=todas").json()
+    assert (base["status"] == bdrs["status"]
+            == todas["status"] == "ok")
+    assert _rows(base) == 3 and _rows(bdrs) == 2 and _rows(todas) == 5
+    # the calendar twin rides the same param
+    cal = client.get(
+        "/api/webui/mercado/sections/dividendos:calendario"
+        "?classe=bdrs").json()
+    assert cal["status"] == "ok"
+    assert len([s for s in cal["sections"]
+               if s["type"] == "table"][0]["rows"]) == 2
+    # an unknown value lands on the default (never an empty page)
+    ok = client.get(
+        "/api/webui/mercado/sections/dividendos:empresas"
+        "?classe=bogus").json()
+    assert ok["status"] == "ok"
+    assert _rows(ok) == 3
+
+
+def test_http_the_page_renders_the_class_picker(tmp_path, monkeypatch):
+    """The Proventos panel: the B3 subtab pill (the new slug), the
+    second-level val-subnav2 pill row inside the Por Empresa and
+    Calendário panes (B3 · BDRs · Todas — the active state from
+    ?classe=, the links preserving the other query params), and the
+    panes' data-sec-classe attribute the loader's fetch reads."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    import webui.app as m
+    from fastapi.testclient import TestClient
+    client = TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
+    r = client.get("/webui/mercado/proventos/por-empresa")
+    assert r.status_code == 200
+    assert 'href="/webui/mercado/proventos/b3">B3</a>' in r.text
+    assert 'href="/webui/mercado/proventos/visao-geral"' not in r.text
+    assert 'class="val-subnav val-subnav2"' in r.text
+    assert 'data-nav-classe="bdrs"' in r.text
+    # the default classe lights the B3 pill + rides the panes' attr
+    assert 'data-sec-classe="b3"' in r.text
+    r2 = client.get("/webui/mercado/proventos/calendario?classe=bdrs")
+    assert r2.status_code == 200
+    assert 'data-sec-classe="bdrs"' in r2.text
+    # the alias deep link 302s to the canonical b3 slug
+    r3 = client.get("/webui/mercado/proventos/visao-geral",
+                    follow_redirects=False)
+    assert r3.status_code == 302
+    assert r3.headers["location"] == "/webui/mercado/proventos/b3"

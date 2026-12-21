@@ -31,7 +31,7 @@ Painel settings round).**
   kept — the last point anchors the value's reference line.
 - Same universe and window anchor as `range_52w()`; symbols with no rows
   in the window are simply absent (per-ticker degradation).
-- 3 new tests (TestSeries52w, via tests/webui/test_v128_3_scheme.py's
+- 3 new tests (TestSeries52w, via agent-repo:tests/webui/test_v128_3_scheme.py's
   own fixture — the window anchor, the resample cap + last-kept, the
   universe).
 
@@ -44,7 +44,7 @@ Painel settings round).**
 - NULL high/low (a fixture/degraded shape) → `None` — the caller renders
   "—", never a fake 0.0. The universe, the prev-close join and the
   variation are untouched (regression-pinned).
-- 3 new tests (TestQuotesDayRange, tests/webui/test_v128_3_observados.py:
+- 3 new tests (TestQuotesDayRange, agent-repo:tests/webui/test_v128_3_observados.py:
   the day range + prev-close regression, the NULL degradation, the
   share-like universe with the fractional market still out).
 

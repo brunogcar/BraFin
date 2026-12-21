@@ -26,7 +26,7 @@ Rules of engagement for the DDM fluxo sub-domain. Read before editing.
    - The site is server-rendered HTML with a stable shape; a regex parser
      is sufficient and keeps the dependency surface minimal.
 
-4. **NEVER write to `memory_db/ddm/fluxo.db` from a query mode.** Query
+4. **NEVER write to `database/ddm/fluxo.db` from a query mode.** Query
    modes (`fluxo_data`, `last`, `search`, `summary`, `ticker`,
    `fluxo_by_investor`, `monthly_cumulative`, `annual_cumulative`,
    `status`) open connections with `read_only=True` (SQLite URI

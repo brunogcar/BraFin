@@ -30,6 +30,48 @@
 > The prune now runs verified: an item only leaves or stays on code
 > evidence.
 >
+> **[1.0.0.24] THE SKILLS-DOCS + MENU + B3-CLASSES ROUND** (the
+> user's list + the five 1.0.0.23 reviews, answered on code): (1)
+> **the skills-docs port** — the agent repo's docs/skills
+> (7581b5f8, the pre-trim state) lives in BraFin as docs/skills/
+> (121 files + the SKILLS.md index; every webui path remapped to
+> the per-tab layout, the agent-platform specifics out, the
+> investsite family honored as never-in-the-spin-off, the
+> origin-repo tests prefixed `agent-repo:`); (2) **the menu
+> reorder** — the ☰ drawer reads the user's own order (Painel ·
+> Tickers · Ferramentas · Carteira · Mercado · Macro) with the
+> ui.tabs virtual migration's third step; (3) **the Proventos B3
+> split** — the Visão Geral subtab is B3 (the slug + the
+> visao-geral alias), Por Empresa/Calendário carry the B3 · BDRs ·
+> Todas pills (?classe= through the dispatch contract), the agendas
+> sort by ex date desc and the charts got useful (the DPA color
+> scale Top-10, the Dividendo/JCP mix, the four-lifecycle calendar
+> chart); (4) **Investidores into Fluxo** — "Participação B3" as
+> the Fluxo's fifth subtab (the old URLs 302 preserving ?date=; the
+> Líquido column + the real per-side percentages + the R$-based
+> doughnut); (5) **the slow 💼 card's index belt** — the cotahist
+> CREATE INDEX statements only ran at table creation; the belt
+> (the new idx_cotahist_mt_bdi_date composite among them) rides
+> every ensure_schema + the boot's WAL pass, and the session read
+> is MIN(refdate) over the covering index; (6) **the user-side
+> pytest failures** — the repo-hygiene pins read the COMMITTED
+> tree: untracked apply-step scratch warns with the cleanup
+> command (never fails), tracked strays keep failing with the git
+> rm line; (7) **the reviews** — the filtered-empty landing guard
+> (fail-closed on missing filter columns; the walk counts the
+> filter-empty date as a miss), the WAL-aware cache stamps (the
+> -wal sidecar's mtime; the VLMO stamp carries the db path; the
+> insider memo's entries keyed on the signature), the lettered
+> preferred classes (PNB/PNC/PND → 5/6/7; the explicit ticker
+> token outranks the class tokens; conflicting tokens answer ''),
+> the ratio's NULL skip, the composite listing key + the
+> volume-by-date intersect, the unified ingest/read family
+> classifier, the b3-index/ipe REQUIRED_SOURCES corrections and
+> the bdi_preferred disclosure; (8) **the data_sources sweep** —
+> the docs catch the BDI era (memory_db → database, the agent venv
+> paths out, the 15-table registry + the routing table + the
+> DATA_SOURCES.md index that every back-link always named).
+>
 > **[1.0.0.23] THE ENTRIES-BY-DATE ROUND** (the user's list + the
 > three 1.0.0.22 reviews — openai · deepseek · z.ai — answered on
 > code): (1) **the entries-by-date record** — the extra families'

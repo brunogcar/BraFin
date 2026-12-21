@@ -1069,8 +1069,15 @@ def _spot_candidates(und: str, root: str) -> list[str]:
 #   'PETROBRAS   PN      N2' → PN  → root+4 (PETR4M, a PN block lot)
 #   'AMERICANAS  BNS ORD NM' → ORD → ON → root+3 (AMER11, a BNS warrant)
 #   'ASSAI       DO    7,52' → no class token → the candidates walk
-_CLASS_DIGITS = {"ON": "3", "PN": "4", "UNT": "11", "UNIT": "11",
-                 "ORD": "3", "PNA": "4", "ONM": "3", "PNM": "4"}
+# [1.0.0.24] THE LETTERED PREFERRED CLASSES JOIN (the reviews' find —
+# the map stopped at PNA): B3's suffix digits spell the preferred
+# SERIES — 4 PN(A) · 5 PNB · 6 PNC · 7 PND — so 'VALE PNB' → root+5
+# (VALE5, the Bradesco-style PN-B renumberings the portal's own
+# descriptions carry); ON/ORD stay 3, UNT/UNIT stay 11 (the units).
+_CLASS_DIGITS = {"ON": "3", "ORD": "3", "ONM": "3",
+                 "PN": "4", "PNA": "4", "PNM": "4",
+                 "PNB": "5", "PNC": "6", "PND": "7",
+                 "UNT": "11", "UNIT": "11"}
 
 
 def _underlying_of(row: dict[str, Any], root: str) -> str:
@@ -1085,23 +1092,42 @@ def _underlying_of(row: dict[str, Any], root: str) -> str:
     Asst qualifies). '' when nothing resolves (the caller walks the
     class candidates as before). The old read ALWAYS walked root+3
     first, so a PN receipt's parity compared against the ON share —
-    the 'missing data' the user reported on the premium tables."""
+    the 'missing data' the user reported on the premium tables.
+
+    [1.0.0.24] EXPLICIT TICKER FIRST + THE AMBIGUITY TOKEN (the
+    reviews' find, same class of wrong-parity bug): a desc carrying
+    the share's FULL ticker ('Contrato Futuro de PETR4') is the
+    strongest signal there is — it now outranks the class tokens, so
+    a 'FUTURO DE VALE5 … PN' description resolves VALE5 (the ticker
+    it names), never root+4; and a desc carrying CONFLICTING class
+    tokens (an 'ON PN' both — the free-text descriptions are not
+    curated) answers '' (the caller's candidate walk, never a coin
+    flip on which token came first — the ambiguity verdict)."""
     und = str(row.get("UndrlygTckrSymb1") or "").strip().upper()
     if und and und[-1:].isdigit():
         return und
     desc = str(row.get("AsstDesc") or "").replace(",", " ")
-    for tok in desc.split():
-        t = tok.strip().upper()
-        d = _CLASS_DIGITS.get(t)
-        if d and root:
-            return root + d
-    # the desc's own TICKER token — the BDI futures name the share in
-    # full ('Contrato Futuro de PETR4' · 'FUTURO DE ABEV3')
+    # [1.0.0.24] the desc's own TICKER TOKEN FIRST — the explicit
+    # root+digits names the share outright (the class tokens only
+    # CONSTRUCT one); the futures descriptions carry it in full
+    # ('Contrato Futuro de PETR4' · 'FUTURO DE ABEV3')
     if root:
         for tok in desc.split():
             t = tok.strip().upper()
             if t.startswith(root) and t[len(root):].isdigit():
                 return t
+    # the CLASS TOKENS — every one found in the desc, not just the
+    # first: agreeing tokens (ON + ORD, PN + PNA — synonyms of the
+    # same class) confirm the digit; CONFLICTING tokens (an ON and
+    # a PN in one description) are the ambiguity that answers ''
+    classes: set[str] = set()
+    for tok in desc.split():
+        t = tok.strip().upper()
+        d = _CLASS_DIGITS.get(t)
+        if d:
+            classes.add(d)
+    if len(classes) == 1 and root:
+        return root + classes.pop()
     asst = str(row.get("Asst") or "").strip().upper()
     if asst and asst[-1:].isdigit() and asst != (root or ""):
         return asst
@@ -1115,14 +1141,25 @@ def _ratio_of_row(r: dict[str, Any]) -> tuple[float | None, str]:
     answers (None, col) — the caller renders the honest '—' with the
     'razão de conversão não confirmada' note, NEVER an assumed 1:1 (the
     receipts' premium and the warrants' multiplier ride the same
-    resolution)."""
+    resolution).
+
+    [1.0.0.24] THE NULL SKIP (the reviews' find): the first candidate
+    column PRESENT in the row used to end the scan even when its
+    value was empty — a payload carrying a NULL first ratio column
+    and a VALID second answered the honest-'—' over a confirmable
+    ratio. A NULL leg is not a verdict now: the scan continues down
+    the candidates, and the FIRST PRESENT column still names the
+    'não confirmada' note when nothing parses anywhere."""
+    first_present = ""
     for c in _RATIO_COLS:
-        if c in r:
-            v = _br_float(r.get(c))
-            if v is not None and v > 0:
-                return v, c
-            return None, c
-    return None, ""
+        if c not in r:
+            continue
+        if not first_present:
+            first_present = c
+        v = _br_float(r.get(c))
+        if v is not None and v > 0:
+            return v, c
+    return None, first_present
 
 
 def _fut_contracts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1905,7 +1942,24 @@ class ExtraService:
         wedge); an empty table answers the honest note naming the sync
         source; the family's rows ride the SAME classifier + dedup +
         fences the live Instrumentos table owns (the counts agree with
-        the table above by construction)."""
+        the table above by construction).
+
+        [1.0.0.24] TWO COUNT-BEARING FIXES (the reviews' find): (a) THE
+        COMPOSITE LISTING KEY — the per-date sets keyed TckrSymb alone
+        while the live table's dedup owns (TckrSymb, SgmtNm, MktNm),
+        so a ticker carrying two listings counted ONE here and TWO
+        there (the "agrees by construction" claim was false on any
+        double listing); the sets now carry the same composite key.
+        (b) THE VOLUME INTERSECT — Σ Vol. per pregão summed the whole
+        union-set's prints on each date; it now sums only the
+        instruments LISTED on that date (the date's own set — the
+        volume read intersects the per-date record, never a
+        union-attribution).
+
+        The FAMILY predicate rides the same unified classifier the
+        INGESTION owns (catalog.extra_family_keep / stock_future_keep
+        — [1.0.0.24] made them one home): what the filter kept is what
+        the history records, by construction."""
         b = _BUCKET_BY_ID.get(bucket_id)
         if not b:
             return None
@@ -1921,7 +1975,15 @@ class ExtraService:
             conn = _instruments_connect(src, read_only=True)
         except Exception:
             return None
-        by_date: dict[str, set[str]] = {}
+        # [1.0.0.24] the unified family predicate — the SAME function
+        # the ingestion's row filter rides (one vocabulary, both
+        # sides; the bucket split below is the page's own display
+        # concern, the family membership is the shared contract)
+        from data_sources.b3.api.catalog import (
+            extra_family_keep as _fam_keep,
+            stock_future_keep as _fut_keep)
+        _fut = (bucket_id == "stock_futures")
+        by_date: dict[str, set[tuple[str, str, str]]] = {}
         try:
             avail = {r[1] for r in conn.execute(
                 f"PRAGMA table_info({src})").fetchall()}
@@ -1938,31 +2000,48 @@ class ExtraService:
                 "SELECT " + ", ".join(cols) +
                 f", substr(RptDt,1,10) FROM {src}"
                 " WHERE " + " OR ".join(where), params).fetchall()
-            ctgy_rule = str(b["ctgy_like"] or "").strip().upper()
-            sgmt_rule = str(b["sgmt_like"] or "").strip().upper()
             for r in rows:
                 d = dict(zip(cols + ["d"], r))
-                # the SAME root-fence + family predicate the live read
-                # rides (the counts must agree with the table above)
+                # the SAME root-fence + family predicate the ingest
+                # rides (the counts must agree with the table above —
+                # and with what the filter kept, by construction)
                 if not _row_in_root(d, root):
                     continue
                 c = str(d.get("SctyCtgyNm") or "").strip().upper()
                 s = str(d.get("SgmtNm") or "").strip().upper()
-                in_ctgy = bool(ctgy_rule and ctgy_rule in c)
-                in_sgmt = bool(sgmt_rule and sgmt_rule in s)
-                if bucket_id == "block_trading":
-                    if not (in_ctgy or in_sgmt):
+                if _fut:
+                    if not _fut_keep(c, s):
                         continue
-                    # [v2.2.1.18] the OWN-CLASS fence — the same rule the
-                    # live table rides
-                    if not str(d.get("TckrSymb") or "").upper() \
-                            .startswith(tk):
+                else:
+                    if not _fam_keep(c, s):
                         continue
-                elif not in_ctgy:
-                    continue
+                    # the bucket split — the page's own read-side
+                    # vocabulary (the live table's classifier)
+                    ctgy_rule = str(b["ctgy_like"] or "").strip().upper()
+                    sgmt_rule = str(b["sgmt_like"] or "").strip().upper()
+                    in_ctgy = bool(ctgy_rule and ctgy_rule in c)
+                    in_sgmt = bool(sgmt_rule and sgmt_rule in s)
+                    if bucket_id == "block_trading":
+                        if not (in_ctgy or in_sgmt):
+                            continue
+                        # [v2.2.1.18] the OWN-CLASS fence — the same rule
+                        # the live table rides
+                        if not str(d.get("TckrSymb") or "").upper() \
+                                .startswith(tk):
+                            continue
+                    elif not in_ctgy:
+                        continue
                 t = str(d.get("TckrSymb") or "").strip().upper()
                 if t:
-                    by_date.setdefault(str(d.get("d") or ""), set()).add(t)
+                    # [1.0.0.24] THE COMPOSITE LISTING KEY — the same
+                    # (TckrSymb, SgmtNm, MktNm) the live table's dedup
+                    # owns: a ticker carrying two listings counts TWO
+                    # here exactly as it renders TWO rows there
+                    by_date.setdefault(
+                        str(d.get("d") or ""), set()).add(
+                        (t,
+                         str(d.get("SgmtNm") or "").strip().upper(),
+                         str(d.get("MktNm") or "").strip().upper()))
         except Exception:
             return None
         finally:
@@ -1987,12 +2066,17 @@ class ExtraService:
                      "sincronizado (a fonte b3-api-extra-catalog / "
                      "b3-api-futures-catalog na página de Sincronização).")
         # the family's Σ Vol. per session — the same trades.db read the
-        # evolution chart rides (one pass, the union of the dates' rows)
-        syms = sorted({t for s in by_date.values() for t in s})
+        # evolution chart rides (one pass, the union of the dates'
+        # tickers), INTERSECTED with each date's own listing set
+        # ([1.0.0.24] — a print only sums to the pregões the instrument
+        # was listed on, never the whole union's volume on a date)
+        syms = sorted({t for s in by_date.values()
+                       for (t, _sg, _mk) in s})
         hist = self._trades_history(syms) if syms else {}
-        vol_by_date = {d: sum((v.get("vol") or 0.0)
-                              for v in (hist.get(d) or {}).values())
-                       for d in dates}
+        vol_by_date = {
+            d: sum((hist.get(d) or {}).get(t, {}).get("vol") or 0.0
+                   for (t, _sg, _mk) in by_date[d])
+            for d in dates}
         trows: list[list[Any]] = []
         for i in range(len(dates) - 1, -1, -1):
             d = dates[i]
@@ -2000,25 +2084,30 @@ class ExtraService:
             prev = by_date[dates[i - 1]] if i > 0 else set()
             novos = sorted(cur - prev)
             fora = sorted(prev - cur)
+            # the display names the DISTINCT tickers of the composite
+            # diffs (a double-listed ticker shows once, counts twice)
+            novos_tk = sorted({t for (t, _sg, _mk) in novos})
+            fora_tk = sorted({t for (t, _sg, _mk) in fora})
             trows.append([
                 {"text": _iso2br(d),
                  "tooltip": "O pregão do registro (RptDt — a leitura "
                             "por data da fonte " + src + ")."},
                 {"text": str(len(cur)),
                  "tooltip": "Instrumentos da família listados no pregão "
-                            "(a mesma deduplicação e as mesmas cercas "
-                            "da tabela Instrumentos acima)."},
+                            "(a mesma deduplicação — a chave composta "
+                            "TckrSymb + SgmtNm + MktNm — e as mesmas "
+                            "cercas da tabela Instrumentos acima)."},
                 ({"text": str(len(novos)) if novos else "—",
                   "tooltip": "Listagens NOVAS no pregão (ausentes no "
                              "pregão registrado anterior): "
-                             + ", ".join(novos[:12])
-                             + ("…" if len(novos) > 12 else "")}
+                             + ", ".join(novos_tk[:12])
+                             + ("…" if len(novos_tk) > 12 else "")}
                  if novos else "—"),
                 ({"text": str(len(fora)) if fora else "—",
                   "tooltip": "Listagens que SAÍRAM no pregão (presentes "
                              "no pregão anterior, ausentes neste): "
-                             + ", ".join(fora[:12])
-                             + ("…" if len(fora) > 12 else "")}
+                             + ", ".join(fora_tk[:12])
+                             + ("…" if len(fora_tk) > 12 else "")}
                  if fora else "—"),
                 ({"text": _fmt_num(vol_by_date.get(d), decimals=2),
                   "tooltip": "O Σ Vol. R$ que os instrumentos da família "

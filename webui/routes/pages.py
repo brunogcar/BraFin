@@ -423,6 +423,49 @@ def macro_sub_page(request: Request, sub: str):
     )
 
 
+# [1.0.0.24] THE INVESTIDORES REDIRECTS — the family retired into Fluxo
+# (the user's ask: it is a Fluxo view; nav.py's own note). The OLD URLs
+# 302 to the new sub so a bookmark lands on the live data — the URL
+# contract's legacy pattern (the extra/emprestimos 302's own move),
+# with the ?date= query param PRESERVED (the day picker's URL half:
+# /webui/mercado/investidores?date=2026-12-17 must land on the same
+# pregão, not silently reset to the newest).
+#
+# ROUTE ORDER — these MUST be registered BEFORE the generic
+# /mercado/{family}[/{sub}] pair below: FastAPI matches in
+# registration order, and the generic pair would otherwise answer
+# /mercado/investidores/visao-geral first (the family no longer
+# resolves → a bounce to /webui/mercado that loses the ?date=).
+_INVESTIDORES_REDIRECT = "/webui/mercado/fluxo/investidores"
+
+
+def _date_suffix(request: Request) -> str:
+    """The ?date= query param as a redirect suffix ("" when absent)."""
+    d = request.query_params.get("date", "")
+    return f"?date={d}" if d else ""
+
+
+@router.get("/mercado/investidores", response_class=HTMLResponse)
+def investidores_family_redirect(request: Request):
+    """The old family URL → the Fluxo sub (302, ?date= preserved)."""
+    return RedirectResponse(
+        url=_INVESTIDORES_REDIRECT + _date_suffix(request),
+        status_code=302)
+
+
+@router.get("/mercado/investidores/{sub}", response_class=HTMLResponse)
+def investidores_sub_redirect(request: Request, sub: str):
+    """The old family+sub URL → the Fluxo sub (302, ?date= preserved).
+
+    The sub segment is accepted verbatim (visao-geral or anything
+    else — the family only ever HAD one sub; a typo must still land
+    on the live pane, the mercado route's own convention).
+    """
+    return RedirectResponse(
+        url=_INVESTIDORES_REDIRECT + _date_suffix(request),
+        status_code=302)
+
+
 @router.get("/mercado", response_class=HTMLResponse)
 def mercado_page(request: Request):
     """[v1.12] Mercado page — the DDM dashboards' home.
@@ -466,11 +509,17 @@ def mercado_family_page(request: Request, family: str):
     if entry["slug"] != family:
         return RedirectResponse(
             url=f"/webui/mercado/{entry['slug']}", status_code=302)
+    # [1.0.0.24] ?classe= rides here too — the Proventos class picker
+    # (the second-level pill row inside Por Empresa/Calendário); the
+    # template marks the row's active pill and the pane fetch reads
+    # the pane's data-sec-classe (the same forwarding pattern as
+    # mercado_date one line above).
     return templates.TemplateResponse(
         request, "pages/mercado.html",
         _ctx(request, active_tab="mercado", mercado_family=entry["id"],
              mercado_sub="overview",
-             mercado_date=request.query_params.get("date", "")),
+             mercado_date=request.query_params.get("date", ""),
+             mercado_classe=request.query_params.get("classe", "")),
     )
 
 
@@ -493,11 +542,14 @@ def mercado_sub_page(request: Request, family: str, sub: str):
             url=f"/webui/mercado/{fam['slug']}/{sub_entry['slug']}",
             status_code=302)
     # [1.0.0.19] ?date= rides here too — the family page's own note.
+    # [1.0.0.24] ?classe= rides too — the family page's own note (the
+    # Proventos class picker; every other family ignores it).
     return templates.TemplateResponse(
         request, "pages/mercado.html",
         _ctx(request, active_tab="mercado", mercado_family=fam["id"],
              mercado_sub=sub_entry["id"],
-             mercado_date=request.query_params.get("date", "")),
+             mercado_date=request.query_params.get("date", ""),
+             mercado_classe=request.query_params.get("classe", "")),
     )
 
 

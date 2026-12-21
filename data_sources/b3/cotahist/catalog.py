@@ -92,6 +92,28 @@ INTEGER_COLS = {
 
 # ── SQL Schema ───────────────────────────────────────────────────────────────
 
+# [1.0.0.24] THE INDEX BELT SPLIT OUT of SCHEMA_SQL: the CREATE INDEX
+# statements riding the table-creation script only ran when the table
+# was CREATED — a db upgraded across versions (the table born under an
+# older schema) never saw indexes added later. The belt lives in its
+# own constant and `ensure_indexes()` runs it UNCONDITIONALLY on every
+# ensure_schema call (CREATE INDEX IF NOT EXISTS is idempotent, ~µs
+# when everything exists).
+COTAHIST_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_cotahist_symbol ON cotahist(symbol);
+CREATE INDEX IF NOT EXISTS idx_cotahist_refdate ON cotahist(refdate);
+CREATE INDEX IF NOT EXISTS idx_cotahist_isin ON cotahist(isin);
+CREATE INDEX IF NOT EXISTS idx_cotahist_symbol_date ON cotahist(symbol, refdate);
+-- [1.0.0.24] THE COMPOSITE FOR THE SESSION-CALENDAR READS — the slow
+-- 💼 Carteira (resumo) card traced to `next_session_on_or_after`
+-- (the proventos data-ex resolution, called once per holding per
+-- render — ×7 on a 7-line portfolio): market_type + bdi_code equality
+-- with a refdate range/ORDER rides (market_type, bdi_code, refdate) —
+-- a covering index seek instead of a full-table scan per call.
+CREATE INDEX IF NOT EXISTS idx_cotahist_mt_bdi_date
+    ON cotahist(market_type, bdi_code, refdate);
+"""
+
 SCHEMA_SQL = """
 DROP TABLE IF EXISTS cotahist;
 CREATE TABLE cotahist (
@@ -124,11 +146,6 @@ CREATE TABLE cotahist (
     dist_id     INTEGER,
     _ingested_at TEXT
 );
-
-CREATE INDEX IF NOT EXISTS idx_cotahist_symbol ON cotahist(symbol);
-CREATE INDEX IF NOT EXISTS idx_cotahist_refdate ON cotahist(refdate);
-CREATE INDEX IF NOT EXISTS idx_cotahist_isin ON cotahist(isin);
-CREATE INDEX IF NOT EXISTS idx_cotahist_symbol_date ON cotahist(symbol, refdate);
 
 CREATE TABLE IF NOT EXISTS sync_state (
     year        INTEGER PRIMARY KEY,
@@ -168,6 +185,36 @@ def connect(read_only: bool = True):
     return _base_connect(db_path(), "COTAHIST", read_only)
 
 
+def ensure_indexes(conn) -> None:
+    """[1.0.0.24] Run the cotahist.db index belt — BOTH tables' indexes,
+    unconditionally (IF NOT EXISTS: idempotent, ~µs when all exist).
+
+    THE SLOW-CARD ROOT CAUSE this closes: the CREATE INDEX statements
+    used to ride the table-creation script only — a cotahist.db whose
+    table was born under an older schema (the sync_state says synced,
+    the data is all there) could be running EVERY read on full-table
+    scans forever, and the 💼 Carteira (resumo) card (2.1s in the
+    user's profile) spent most of it in `next_session_on_or_after`'s
+    DISTINCT…ORDER BY over an unindexed table — called once per
+    holding per render. Both `ensure_schema` and `ensure_derivatives_schema`
+    end with this call, and run.py's startup WAL pass runs it once more
+    for the LIVE db (the belt reaches dbs that only ever get OPENED,
+    never ensured — read-only connections never call ensure_schema).
+    Defensive on table presence: each half of the belt only runs when
+    its table exists (a cotahist-only db — no derivatives table yet —
+    must not error; the belt's job is indexes on tables that ARE
+    there, and the WAL-pass hook in run.py calls it on whatever the
+    live db happens to carry).
+    """
+    _tables = {r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if "cotahist" in _tables:
+        conn.executescript(COTAHIST_INDEX_SQL)
+    if "cotahist_derivatives" in _tables:
+        conn.executescript(DERIVATIVES_INDEX_SQL)
+    conn.commit()
+
+
 def ensure_schema(conn, recreate: bool = False):
     """Create tables + indexes if they don't exist.
 
@@ -194,7 +241,10 @@ def ensure_schema(conn, recreate: bool = False):
             conn.execute("DROP TABLE IF EXISTS cotahist")
             conn.executescript(SCHEMA_SQL.replace("DROP TABLE IF EXISTS cotahist;\n", ""))
 
-    conn.commit()
+    # [1.0.0.24] the belt runs on EVERY ensure — an EXISTING table born
+    # under an older schema gets the indexes it never had (see
+    # ensure_indexes' docstring — the slow-card root cause).
+    ensure_indexes(conn)
 
 
 # ── Derivatives (options, exercise, term, forward) ───────────────────────────
@@ -346,19 +396,24 @@ CREATE TABLE IF NOT EXISTS cotahist_derivatives (
     _ingested_at    TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_deriv_symbol ON cotahist_derivatives(symbol);
-CREATE INDEX IF NOT EXISTS idx_deriv_refdate ON cotahist_derivatives(refdate);
-CREATE INDEX IF NOT EXISTS idx_deriv_underlying ON cotahist_derivatives(underlying);
-CREATE INDEX IF NOT EXISTS idx_deriv_maturity ON cotahist_derivatives(maturity);
-CREATE INDEX IF NOT EXISTS idx_deriv_underlying_maturity ON cotahist_derivatives(underlying, maturity);
-CREATE INDEX IF NOT EXISTS idx_deriv_type ON cotahist_derivatives(derivative_type);
-
 CREATE TABLE IF NOT EXISTS cotahist_derivatives_sync_state (
     year        INTEGER PRIMARY KEY,
     synced_at   TEXT NOT NULL,
     rows_added  INTEGER DEFAULT 0,
     duration_s  REAL DEFAULT 0
 );
+"""
+
+
+# [1.0.0.24] the derivatives half of the index belt — same split as
+# COTAHIST_INDEX_SQL above (runs via ensure_indexes, unconditionally).
+DERIVATIVES_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_deriv_symbol ON cotahist_derivatives(symbol);
+CREATE INDEX IF NOT EXISTS idx_deriv_refdate ON cotahist_derivatives(refdate);
+CREATE INDEX IF NOT EXISTS idx_deriv_underlying ON cotahist_derivatives(underlying);
+CREATE INDEX IF NOT EXISTS idx_deriv_maturity ON cotahist_derivatives(maturity);
+CREATE INDEX IF NOT EXISTS idx_deriv_underlying_maturity ON cotahist_derivatives(underlying, maturity);
+CREATE INDEX IF NOT EXISTS idx_deriv_type ON cotahist_derivatives(derivative_type);
 """
 
 
@@ -391,5 +446,7 @@ def ensure_derivatives_schema(conn) -> None:
         conn.execute("ALTER TABLE cotahist_derivatives ADD COLUMN strike_parsed REAL")
     if "derivative_type" not in cols:
         conn.execute("ALTER TABLE cotahist_derivatives ADD COLUMN derivative_type TEXT")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_deriv_type ON cotahist_derivatives(derivative_type)")
-    conn.commit()
+    # [1.0.0.24] the inline idx_deriv_type CREATE retired — the belt's
+    # ensure_indexes() (below) carries it AND every other index this
+    # table's older selves never got.
+    ensure_indexes(conn)

@@ -515,6 +515,18 @@ def _register_builtins() -> None:
     register("fluxo:por_investidor",
              _bind(FluxoService, "por_investidor"),
              family="fluxo", label="Mercado — Fluxo: Por Investidor")
+    # [1.0.0.24] THE FIFTH FLUXO SUB — Investidores moved in (the
+    # user's ask: it is a Fluxo view; the family registration block at
+    # the bottom keeps the OLD key answering as an alias). The BDI
+    # SharesInvesVolum surface: the day is the view — the reader reads
+    # the (ticker, date) dispatch contract (market-wide: the ticker
+    # slot stays "" and unused, the date is the day picker's ?date=
+    # param the endpoint forwards).
+    from webui.services.mercado.investidores import InvestidoresService
+    register("fluxo:investidores",
+             _bind(InvestidoresService, "overview"),
+             family="fluxo",
+             label="Mercado — Fluxo: Participação B3")
 
     # [v1.14] Mercado — Índices family (B3 index compositions from the
     # indexProxy API; reference: skills/b3/index static report +
@@ -635,8 +647,13 @@ def _register_builtins() -> None:
     # Data: ddm dividends.db through the same query engine the skill's
     # modes use + the shared numerics in skills/ddm/dividends/helpers.py.
     from webui.services.mercado.dividendos import DividendosService
+    # [1.0.0.24] the overview subtab renamed itself "B3" (the class
+    # split's first half — the label finally says what it scopes); the
+    # empresas/calendario adapters take the ?classe= param the pill row
+    # rides (dispatch forwards it solely because their methods
+    # declare it).
     register("dividendos:overview", _bind(DividendosService, "overview"),
-             family="dividendos", label="Mercado — Proventos: Visão Geral")
+             family="dividendos", label="Mercado — Proventos: B3")
     register("dividendos:bdrs", _bind(DividendosService, "bdrs"),
              family="dividendos", label="Mercado — Proventos: BDRs")
     register("dividendos:empresas", _bind(DividendosService, "empresas"),
@@ -644,19 +661,18 @@ def _register_builtins() -> None:
     register("dividendos:calendario", _bind(DividendosService, "calendario"),
              family="dividendos", label="Mercado — Proventos: Calendário")
 
-    # [1.0.0.19] Mercado — Investidores family (the SharesInvesVolum
-    # surface — the BDI market-size newcomer, the fonte
-    # b3-api-investor-volume; the user's own BDI pick: "a participação
-    # por investidor no Mercado"). Single-sub family: the DAY is the
-    # view — the method reads the (ticker, date) dispatch contract
-    # (market-wide: the ticker slot stays "" and unused, the date is the
-    # day picker's ?date= param the endpoint forwards; the first
-    # mercado-family adapter to take one). Ticker-less FLAT payload
-    # served by the same GET /api/webui/mercado/sections/{key} endpoint
-    # as the other families. Data: b3 investor_volume.db through the
-    # same query engine the skill's own surface would run.
+    # [1.0.0.19] Mercado — Investidores (the SharesInvesVolum surface,
+    # the fonte b3-api-investor-volume; the user's own BDI pick: "a
+    # participação por investidor no Mercado"). [1.0.0.24] THE MOVE
+    # INTO FLUXO — the registration itself moved up to the fluxo block
+    # ("fluxo:investidores", the "Participação B3" sub). This is the
+    # ALIAS: the OLD key keeps answering (same loader, same fluxo
+    # family) for one more version — an old client's cached pane fetch
+    # (/api/webui/mercado/sections/investidores:overview) and any live
+    # bookmark must keep reading the pregão; the alias retires when
+    # the caches have aged out.
     from webui.services.mercado.investidores import InvestidoresService
     register("investidores:overview",
              _bind(InvestidoresService, "overview"),
-             family="investidores",
-             label="Mercado — Investidores: Visão Geral")
+             family="fluxo",
+             label="Mercado — Fluxo: Participação B3 (alias)")

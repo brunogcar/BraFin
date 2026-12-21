@@ -4338,7 +4338,14 @@ class HomeService:
     # per-(ticker, side) windowed reads, keyed on the VLMO db's mtime
     # + the window start (a sync or a day-rollover clears it; an
     # unchanged source serves the whole walk — see the card's own
-    # block for the full contract)
+    # block for the full contract). [1.0.0.24] THE ENTRY KEYS CARRY
+    # THE SIGNATURE TOO (the check-then-act race the reviews caught:
+    # a build that cleared the dict on a signature bump could race a
+    # concurrent build still walking under the OLD signature — its
+    # stale (ticker, side) writes would land in the CLEARED dict and
+    # serve until the next bump; with the sig in the entry key a stale
+    # writer only writes entries the new signature never reads, and
+    # the clear keeps the dict bounded either way)
     _INSIDER_MEMO: dict[tuple, dict] = {}
     _INSIDER_MEMO_KEY: tuple = ()
 
@@ -4472,7 +4479,11 @@ class HomeService:
             HomeService._INSIDER_MEMO.clear()
         for tk in sorted(HomeService._held_tickers()):
             for side, reader, badge in readers:
-                _mk = (tk, side)
+                # [1.0.0.24] the signature rides the ENTRY key — a
+                # concurrent build racing the clear can only write
+                # entries the current signature never reads (the
+                # stale-memo race closed; the clear bounds the dict)
+                _mk = (_vlmo_sig, tk, side)
                 if _mk in HomeService._INSIDER_MEMO:
                     res = HomeService._INSIDER_MEMO[_mk]
                     # the memoized RAISE keeps its own failure path

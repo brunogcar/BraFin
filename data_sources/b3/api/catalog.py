@@ -91,7 +91,7 @@ Tables:
   DerivativesOpenPosition          → derivatives (17 cols, ~46K rows)
 
 CSV format: semicolon-separated (;), ISO-8859-1 encoding.
-3 of 4 tables have a "Status do Arquivo: Final" line before the header
+3 of the 4 CSV-family tables have a "Status do Arquivo: Final" line before the header
 (derivatives does NOT — its first line IS the header).
 
 Storage: database/b3/{table}.db
@@ -188,7 +188,14 @@ B3_TABLES = {
         "db_file":    "after_hours.db",
         "table":      "after_hours",
         "pk":         None,
-        "description": "After-hours session trade stats: same schema as trades, different session",
+        # [1.0.0.24] THE ROUTING DISCLOSED (the reviews' find — the
+        # flag lived in the comments alone): the description says WHY
+        # this table never touches the legacy file — its tape is the
+        # DERIVATIVES after-market, landing it here would wipe the
+        # equities rows of every date.
+        "description": "After-hours equity trades (portal-only: the "
+                       "legacy file serves the DERIVATIVES after-market "
+                       "tape — bdi_preferred, never landed here)",
         "indexes":    ["TckrSymb", "RptDt"],
     },
     "derivatives": {
@@ -430,6 +437,35 @@ B3_TABLES = {
 }
 
 # ── DB path ──────────────────────────────────────────────────────────────────
+
+# [1.0.0.24] THE UNIFIED INGEST/READ CLASSIFIER — the family vocabulary
+# the ingest-side row filter (sync_engine._bdi_row_filter_rows) and the
+# read-side history predicate (the Extra page's per-pregão record) MUST
+# agree on, now in ONE home: what the filter KEEPS is what the history
+# records, by construction. [1.0.0.23] had two hand-maintained copies —
+# the ingest's exact-equality set (ctgy in ("RECEIPTS", "RIGHTS",
+# "WARRANT")) and the page's substring vocabulary ("RECEIPT" in ctgy)
+# — equal on today's B3 spellings but free to drift apart on the next
+# level-suffixed category ("RECEIPTS NIVEL II" would land on the page's
+# live table and NEVER on the per-date record). Both sides now ride
+# these predicates — the substring semantics (the read side's own, the
+# superset), same answer on the live vocabulary, future-proof together.
+def extra_family_keep(ctgy: str, sgmt: str) -> bool:
+    """The EQUITIES chapter's extra families — receipts · rights ·
+    warrants (the category legs) + every block-trading listing (the
+    category OR the segment — the 'Equity Block Trading Lot' shape).
+    Inputs are the row's own SctyCtgyNm / SgmtNm (any case)."""
+    c = str(ctgy or "").strip().upper()
+    s = str(sgmt or "").strip().upper()
+    return ("RECEIPT" in c or "RIGHT" in c or "WARRANT" in c
+            or "BLOCK" in c or "BLOCK" in s)
+
+
+def stock_future_keep(ctgy: str, sgmt: str) -> bool:
+    """The DERIVATIVES chapter's stock futures (SctyCtgyNm 'STOCK
+    FUTURE' — PETRPF27 · ABEVOG27 …). Inputs as above."""
+    return "STOCK FUTURE" in str(ctgy or "").strip().upper()
+
 
 def b3_data_dir():
     """Return the B3 data directory.

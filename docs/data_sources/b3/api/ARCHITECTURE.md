@@ -7,12 +7,13 @@
 | File | Purpose |
 |---|---|
 | `data_sources/b3/api/__init__.py` | MANIFEST + route — sub-domain hub, 5 modes |
-| `data_sources/b3/api/catalog.py` | Schema constants: API base, B3_TABLES registry, DB path/connect helpers, dynamic schema creation + migration (ALTER TABLE ADD COLUMN) |
-| `data_sources/b3/api/sync_engine.py` | Download via CSV bulk API (2-step: token → CSV) → parse → store to SQLite. Dynamic columns from CSV header. |
-| `data_sources/b3/api/query_engine.py` | Query: query(), lookup_ticker(), search_company() — dynamically discovers columns via PRAGMA table_info |
+| `data_sources/b3/api/catalog.py` | Schema constants: API base, the 15-table B3_TABLES registry, the routing flags (bdi_only · bdi_preferred · bdi_row_filter · bdi_history · full_snapshot), the unified family predicates ([1.0.0.24]), DB path/connect helpers, dynamic schema creation + migration (ALTER TABLE ADD COLUMN) |
+| `data_sources/b3/api/sync_engine.py` | The CSV bulk API (2-step: token → CSV) + the BDI paged→export ladder → one `_upsert_table` landing path → SQLite. The 21-pregão historical backfill; the ingest-side family filter (fail-closed [1.0.0.24]) |
+| `data_sources/b3/api/instruments_bdi.py` | [1.0.0.8+] The BDI portal client — the paged route, the export route (GetCompleteTable), `fetch_bdi_catalog` (the max_back-honoring walk), `_fetch_catalog_dated` (the backfill's own ladder) |
+| `data_sources/b3/api/query_engine.py` | Query: query(), lookup_ticker(), search_company(), open_positions(), open_positions_history(), forward_positions(), investor_volume(), derivatives_mtm(), derivatives_daily_average() — dynamically discovers columns via PRAGMA table_info |
 | `data_sources/b3/api/status_reporter.py` | Status: sync statistics for all B3 tables |
 
-## API Flow (v2.1 — CSV Bulk Download + Hardening)
+## API Flow (v2.1 — CSV Bulk Download + Hardening; the BDI ladder rides the same landing path)
 
 ```
 Step 1: GET /api/download/requestname?fileName={tableName}&date={date}
@@ -48,10 +49,13 @@ Record sync_state
 - **Column name sanitization** [v2.1]: Column names from the CSV header are validated (alphanumeric + underscore only) before `ALTER TABLE ADD COLUMN`. Skips invalid names with a warning. (Claude 2 review finding.)
 - **Dynamic schema**: Table columns are created from the CSV header on first sync. This makes it resilient to B3 schema changes — no hardcoded column lists.
 - **Schema migration**: If upgrading from the old 4-column JSON API schema, `ensure_schema` uses `ALTER TABLE ADD COLUMN` to add the missing columns without losing existing data.
-- **One DB per table**: instruments.db, trades.db, etc. Keeps each table self-contained, allows independent sync/query.
-- **Date-based replace**: Each sync deletes old rows for the same date before inserting. Idempotent re-syncs.
+- **One DB per table** (mostly): instruments.db, trades.db, etc. — but the registry's own grain is (database, table): instruments.db carries THREE tables, lending.db FOUR, derivatives_summary.db and extra_catalog.db TWO each. The freshness walk keys every table separately ([1.0.0.11]).
+- **Date-based replace**: Each sync deletes old rows for the same date before inserting. Idempotent re-syncs. The full-snapshot tables replace ATOMICALLY (DELETE + INSERT in one transaction — the v2.2.1.2 rule).
+- **The BDI ladder** [1.0.0.8+]: the paged route first (capped take — 500/200 rows per page), the portal's own export route when the pages misbehave; an answered-but-empty `values: []` is a DATE signal (the day is not published), only transport failures count toward the two-failure streak.
+- **The backfill walk** [1.0.0.20+]: every per-date table carries `bdi_history=21` — a successful landing whose table is short walks the missing business days back (the file FIRST for the CSV family, [1.0.0.23]; the portal for the born-BDI tables), one shared wall-clock budget per walk, a three-silent-days breaker. A user-specified date never backfills.
+- **The family filter** [1.0.0.23 → 1.0.0.24]: the flagged catalog-history tables keep only their own families' rows (`catalog.extra_family_keep` / `stock_future_keep` — the SAME predicate the reads ride); a payload that can't be filtered (missing columns) or filters to zero lands NOTHING (fail-closed — the day is preserved, never a silent wipe).
 - **ISO-8859-1 encoding**: B3 CSVs use Latin-1 encoding (Portuguese accents). The parser decodes via `resp.content.decode("iso-8859-1")`.
-- **Status line detection**: 3 of 4 tables (instruments, trades, after_hours) have a `Status do Arquivo: Final/Parcial` line before the header. Derivatives does NOT. The parser auto-detects this and extracts the status.
+- **Status line detection**: 3 of the 4 CSV-family tables (instruments, trades, after_hours) have a `Status do Arquivo: Final/Parcial` line before the header. Derivatives does NOT. The parser auto-detects this and extracts the status.
 
 ## Performance Comparison
 
@@ -64,4 +68,5 @@ Record sync_state
 
 ---
 
-*Last updated: 2026-08-24 (v2.1 — hardening: CSV parser + retry + partial data skip + column validation).*
+*Last updated: 2026-12-20 (v1.0.0.24 — the 15-table registry, the BDI
+ladder + the backfill + the family filter in the same landing path).*

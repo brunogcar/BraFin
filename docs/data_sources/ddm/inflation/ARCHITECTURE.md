@@ -24,7 +24,7 @@ data_sources/ddm/inflation/
 
 ## Database
 
-`memory_db/ddm/inflation/inflation.db` (SQLite, per-subdomain DB pattern).
+`database/ddm/inflation/inflation.db` (SQLite, per-subdomain DB pattern).
 
 ### Schema
 
@@ -62,7 +62,7 @@ CREATE TABLE sync_state (
 
 - the agent-era root attribute is read from `core.config.cfg.database_root` when available
   (mirrors `bcb/sgs/catalog.bcb_data_dir`).
-- Fallback: `memory_db/ddm/inflation/` relative to cwd.
+- Fallback: `database/ddm/inflation/` relative to cwd.
 - `ensure_schema()` is idempotent — runs `CREATE TABLE IF NOT EXISTS` +
   `INSERT OR REPLACE` for catalog rows on every connect-for-write.
 

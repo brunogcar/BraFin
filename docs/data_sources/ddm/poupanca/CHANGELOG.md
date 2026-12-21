@@ -92,14 +92,14 @@ via `_trigger_sync("ddm-poupanca")` (e.g. from tests or manual sync flows).
 
 ### Tests
 
-- `tests/data_sources/ddm/poupanca/test_fetcher.py` — 12 tests covering
+- `agent-repo:tests/data_sources/ddm/poupanca/test_fetcher.py` — 12 tests covering
   `_parse_br_number`, `_parse_data_value`, `parse_matrix_only` (years,
   month header with NO "Ano", data values, empty HTML, stray "Ano"
   filter), and `flatten_matrix_to_observations` (sorting, missing-cell
   skip, month_value, acumulado_no_ano SUM, acumulado_12m SUM full +
   short window + year-boundary cross, plus an explicit SUM-not-AVERAGE
   regression test).
-- `tests/skills/ddm/poupanca/test_dashboard.py` — 11 tests covering tab
+- `agent-repo:tests/skills/ddm/poupanca/test_dashboard.py` — 11 tests covering tab
   structure (1 tab only), subtabs structure (Historico + Matriz), KPI
   promotion, 3-dataset chart, 4-column table with negative_red=True,
   NO "Ano" column in matrix, type="heatmap" section, {text, bg, color}

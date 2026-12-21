@@ -80,7 +80,7 @@ data_source(domain="bcb", sub_domain="sgs", mode="status")
 
 | Storage | Path |
 |---------|------|
-| SGS DB | `memory_db/bcb/sgs.db` |
+| SGS DB | `database/bcb/sgs.db` |
 
 | Source | URL | Notes |
 |--------|-----|-------|

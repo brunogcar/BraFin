@@ -32,19 +32,19 @@ sync engine writes to both tables row-by-row in one ZIP parse).
 
 ```powershell
 # Sync (same command as equities — populates BOTH tables in one pass)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(year=2025))"
+python -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(year=2025))"
 
 # Query the PETR options chain (nearest maturity)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist_derivatives.query_engine import options_chain; r=options_chain(underlying='PETR'); print(r['status'], r.get('count'), r.get('maturity'))"
+python -c "from data_sources.b3.cotahist_derivatives.query_engine import options_chain; r=options_chain(underlying='PETR'); print(r['status'], r.get('count'), r.get('maturity'))"
 
 # List all available maturities for VALE
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist_derivatives.query_engine import available_maturities; print(available_maturities(underlying='VALE'))"
+python -c "from data_sources.b3.cotahist_derivatives.query_engine import available_maturities; print(available_maturities(underlying='VALE'))"
 
 # Put/call ratio (90-day window)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist_derivatives.query_engine import put_call_ratio; r=put_call_ratio(underlying='PETR', days=90); print(r['count'], 'observations')"
+python -c "from data_sources.b3.cotahist_derivatives.query_engine import put_call_ratio; r=put_call_ratio(underlying='PETR', days=90); print(r['count'], 'observations')"
 
 # DB stats
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist_derivatives.status_reporter import stats; import json; print(json.dumps(stats(), indent=2, default=str))"
+python -c "from data_sources.b3.cotahist_derivatives.status_reporter import stats; import json; print(json.dumps(stats(), indent=2, default=str))"
 ```
 
 ---
@@ -56,10 +56,10 @@ sync populates BOTH tables in one pass:
 
 ```powershell
 # Single year (writes to cotahist + cotahist_derivatives)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(year=2025))"
+python -c "from data_sources.b3.cotahist.sync_engine import sync; print(sync(year=2025))"
 
 # Full history 2010-present (~5 min)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.cotahist.sync_engine import sync_full_history; print(sync_full_history())"
+python -c "from data_sources.b3.cotahist.sync_engine import sync_full_history; print(sync_full_history())"
 ```
 
 See [COTAHIST.md](COTAHIST.md) for sync details. The derivatives path is
@@ -72,7 +72,7 @@ wired into `data_sources/b3/cotahist/sync_engine.py` (DELETE + INSERT into
 
 | Storage | Path |
 |---------|------|
-| COTAHIST_DERIVATIVES table | `memory_db/b3/cotahist.db` → table `cotahist_derivatives` (shared with equities) |
+| COTAHIST_DERIVATIVES table | `database/b3/cotahist.db` → table `cotahist_derivatives` (shared with equities) |
 
 | Source | URL |
 |--------|-----|

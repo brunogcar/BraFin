@@ -6585,15 +6585,25 @@ function mercadoLoader(family) {
     var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
     // [1.0.0.19] the pane's own deep-link param: a panel carrying
     // data-sec-date (the Investidores day picker — the "Pregões
-    // sincronizados" menu links /webui/mercado/investidores?date=…
+    // sincronizados" menu links /webui/mercado/fluxo/investidores?date=…
     // and the page route re-renders it onto the pane) forwards the
-    // pregão to the endpoint's ?date= (only the investidores:overview
+    // pregão to the endpoint's ?date= (only the fluxo:investidores
     // adapter reads it; every other family's pane carries no attr and
-    // the fetch stays exactly as before).
+    // the fetch stays exactly as before). [1.0.0.24] THE MOVE INTO
+    // FLUXO — the surface is the family's fifth sub now, the URL above
+    // is the new one, and the ?date= contract itself is untouched.
     var secDate = panel.getAttribute('data-sec-date') || '';
+    // [1.0.0.24] the Proventos class picker's own twin: a pane carrying
+    // data-sec-classe (the B3·BDRs·Todas pill row on Por Empresa/
+    // Calendário) forwards the classe to the endpoint's ?classe=
+    // (only the dividendos:empresas/calendario adapters declare it;
+    // every other pane carries no attr — dispatch drops the param on
+    // the adapters that never asked for it).
+    var secClasse = panel.getAttribute('data-sec-classe') || '';
     fetch('/api/webui/mercado/sections/' + family + ':' +
           encodeURIComponent(sub) + '?_t=' + Date.now() +
-          (secDate ? '&date=' + encodeURIComponent(secDate) : ''))
+          (secDate ? '&date=' + encodeURIComponent(secDate) : '') +
+          (secClasse ? '&classe=' + encodeURIComponent(secClasse) : ''))
       .then(function(r) { return r.json(); })
       .then(function(data) {
         panel._loading = false;

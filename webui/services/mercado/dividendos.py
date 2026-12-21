@@ -53,6 +53,17 @@ the registry family key is "dividendos" (the data source's name — the
 company page's proventos:* keys are taken, and the family key names the
 DATA, the pill names the VIEW).
 
+[1.0.0.24] THE CLASS PICKER — the Visão Geral subtab became "B3" (the
+URL /webui/mercado/proventos/b3; the old visao-geral slug stays an
+alias), and Por Empresa + Calendário gained a SECOND-level pill row
+(?classe=b3|bdrs|todas — B3 the default, the main display). The class
+split stops being subtab-only: the two aggregation subtabs read the
+SAME classe predicate the Visão Geral/BDRs pair hardcodes, so "quem
+paga" and "quando cai" answer per class without a second family. The
+agenda tables sort by ex date DESC now (the "quando preciso estar
+posicionado" read, not the value read) and the "Ex" column renamed
+itself "ex date" (the B3 term).
+
 Data conventions (v1.8 fix1 / v1.9–v1.17 lineage):
   - Table dates dd/mm/yyyy (sortable — _valSortKey parses that form);
     the calendário chart labels ship ISO "YYYY-MM-DD" on purpose —
@@ -106,9 +117,97 @@ _ERR = ("Agenda de proventos indisponível — sincronize a fonte "
 # tables right beside them. Now the same registry values
 # (skills/_colors/proventos.py — Dividendo #F9CEA2 · JCP #ECA6A6), the
 # ONE palette everywhere; BDR keeps its slate (it is not a tipo).
+# [1.0.0.24] the BDR slate constant itself retired — the Top 10 chart's
+# B3/BDR dataset pair is gone (the classe picker separates the classes
+# now; the bars wear the DPA scale instead) and nothing else painted
+# with it.
 _C_DIV = "#F9CEA2"    # Dividendo — rich peach (registry darker cut)
 _C_JCP = "#ECA6A6"    # JCP — deep pink (registry darker cut)
-_C_BDR = "#94a3b8"
+
+# [1.0.0.24] THE CLASS CATALOG — the ?classe= picker's three states
+# (B3 the default, the main display; the labels ride the descriptions
+# so every payload says WHICH class it read). The predicate is the
+# same *34 rule the B3/BDRs subtab pair hardcodes — one definition,
+# three doors.
+_CLASSES: dict[str, str] = {
+    "b3": "ações B3 (nativas)",
+    "bdrs": "BDRs (recibos *34)",
+    "todas": "todas as classes (B3 + BDRs)",
+}
+
+# [1.0.0.24] the calendário chart's four lifecycle states — the
+# event's own three dates (registro · ex · pagamento) plus the
+# pago/a-pagar split of the last one, one hue family per state:
+_C_ANNC = "#86efac"   # Anunciado — light green (the record date)
+_C_EXDT = "#22c55e"   # Data ex — green (you must own the share)
+_C_PAID = "#3b82f6"   # Pago — blue (money already credited)
+_C_TOPAY = "#93c5fd"  # A pagar — light blue (money still coming)
+
+
+# ── [1.0.0.24] the class helpers (one predicate, three doors) ───────────────
+def _classe_of(ticker: str) -> str:
+    """The ticker's class — "bdrs" on the *34 suffix rule, "b3" else."""
+    return "bdrs" if _is_bdr(ticker or "") else "b3"
+
+
+def _by_classe(rows: list[dict[str, Any]]) -> dict[str, list[dict]]:
+    """The agenda grouped by class — {"b3": natives, "bdrs": *34}."""
+    out: dict[str, list[dict]] = {"b3": [], "bdrs": []}
+    for d in rows:
+        out[_classe_of(d.get("ticker", ""))].append(d)
+    return out
+
+
+def _classe_rows(agenda: list[dict[str, Any]],
+                 classe: str) -> list[dict[str, Any]]:
+    """The agenda slice one classe asks for ("todas" rides verbatim).
+
+    An unknown classe value falls back to the DEFAULT ("b3") — the
+    picker only ever sends its own three, but a hand-typed ?classe=
+    must land somewhere honest, never an empty page.
+    """
+    if classe == "todas":
+        return list(agenda)
+    groups = _by_classe(agenda)
+    return groups.get(classe) or groups["b3"]
+
+
+def _by_ex_desc(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows grouped by ex date, newest group first (the agenda
+    tables' own order — [1.0.0.24] the "quando preciso estar
+    posicionado" read replaced the value read). Rows without an ex
+    date keep their relative order at the END (the honest last, never
+    dropped — a payment without a record of the ex date is still a
+    payment)."""
+    dated: dict[str, list[dict]] = {}
+    order: list[str] = []
+    tail: list[dict] = []
+    for d in rows:
+        ex = str(d.get("ex_date") or "")[:10]
+        if not ex:
+            tail.append(d)
+            continue
+        if ex not in dated:
+            dated[ex] = []
+            order.append(ex)
+        dated[ex].append(d)
+    out: list[dict] = []
+    for ex in sorted(order, reverse=True):
+        out.extend(dated[ex])
+    out.extend(tail)
+    return out
+
+
+def _sum_by_field(rows: list[dict[str, Any]], field: str) -> float:
+    """Sum one numeric field over the rows (0.0 on nothing — the chart
+    builders' own honest zero)."""
+    total = 0.0
+    for d in rows:
+        try:
+            total += float(d.get(field) or 0.0)
+        except (TypeError, ValueError):
+            continue
+    return total
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -363,7 +462,14 @@ def _distribution_chart(title: str, divs: list[dict[str, Any]],
 
 def _agenda_table(title: str, divs: list[dict[str, Any]],
                   description: str, note: str) -> dict[str, Any]:
-    """The sortable agenda table (the static's, tooltip on the ticker)."""
+    """The sortable agenda table (the static's, tooltip on the ticker).
+
+    [1.0.0.24] the default order became EX DATE DESC (the rows group
+    by their ex date, newest group first — the positioning read: the
+    ex date is the deadline to own the share, the value sort stayed a
+    header-click away) and the "Ex" column renamed itself "ex date"
+    (B3's own term — one column header that says what it carries
+    without the header-click guess)."""
     # [v1.28.6 fix 1] The user's color schemes on every row:
     #   Código — the ticker-ending pill (skills/_colors/vocab.py)
     #   Tipo   — the proventos pastel badge (skills/_colors/proventos.py)
@@ -399,7 +505,9 @@ def _agenda_table(title: str, divs: list[dict[str, Any]],
             return "—"
 
     rows: list[list[Any]] = []
-    for d in divs:
+    # [1.0.0.24] ex date DESC is the table's own default (the sort the
+    # header-click resets to — the description below says so).
+    for d in _by_ex_desc(divs):
         ticker = d.get("ticker", "") or ""
         rows.append([
             _tk_cell(ticker),
@@ -411,7 +519,8 @@ def _agenda_table(title: str, divs: list[dict[str, Any]],
         ])
     tbl = table_section(
         title,
-        ["Código", "Tipo", "Valor (R$)", "Registro", "Ex", "Pagamento"],
+        ["Código", "Tipo", "Valor (R$)", "Registro", "ex date",
+         "Pagamento"],
         rows,
         description=description,
         note=note,
@@ -422,13 +531,28 @@ def _agenda_table(title: str, divs: list[dict[str, Any]],
 
 def _top_empresas_chart(title: str, empresas: list[dict[str, Any]],
                         metric: str, description: str) -> dict[str, Any]:
-    """Top 10 empresas bar — B3 (peach) vs BDR (slate) datasets."""
+    """Top 10 empresas bar — ONE dataset, every bar in its own DPA color.
+
+    [1.0.0.24] the rework (the user's ask: useful charts): the old
+    two-dataset B3-peach/BDR-slate pair retired — the classe picker
+    already separates the classes, so the chart answers the VALUE
+    question instead. Each bar wears the DPA range chip color of its
+    own number (the same skills/_colors/dpa scale the tables' Valor
+    cells wear — one vocabulary, the chart and the table beside it
+    agree)."""
+    from skills._colors.dpa import dpa_range_color
     key = (lambda e: e.get("total_value") or 0.0) if metric == "value" \
         else (lambda e: e.get("events") or 0)
+    # the COLOR basis is always a DPA number: the bar's own total on
+    # the value chart; the per-event AVERAGE on the events chart (a
+    # count is not a DPA — the avg paints "how big each payout is"
+    # while the height answers "how many").
+    ckey = (lambda e: e.get("total_value") or 0.0) \
+        if metric == "value" else (lambda e: e.get("avg_value") or 0.0)
     top = sorted(empresas, key=key, reverse=True)[:10]
     labels = [e["ticker"] for e in top]
-    b3 = [round(key(e), 6) if not e["is_bdr"] else None for e in top]
-    bdr = [round(key(e), 6) if e["is_bdr"] else None for e in top]
+    data = [round(key(e), 6) for e in top]
+    colors = [dpa_range_color(float(ckey(e) or 0.0))["bg"] for e in top]
     # [v2.1.12] mistral 3 — the y-axis says what it sums: POR AÇÃO
     # (the values are per-share rates summed across events, never cash).
     y_title = "Valor somado por ação (R$)" if metric == "value" \
@@ -440,14 +564,11 @@ def _top_empresas_chart(title: str, empresas: list[dict[str, Any]],
             "data": {
                 "labels": labels,
                 "datasets": [
-                    {"label": "B3", "data": b3,
-                     "backgroundColor": _C_DIV},
-                    {"label": "BDR", "data": bdr,
-                     "backgroundColor": _C_BDR},
+                    {"label": "Top 10", "data": data,
+                     "backgroundColor": colors},
                 ],
             },
             "options": {
-                "interaction": {"mode": "index", "intersect": False},
                 "scales": {
                     "y": {"title": {"display": True, "text": y_title},
                           "beginAtZero": True},
@@ -459,11 +580,81 @@ def _top_empresas_chart(title: str, empresas: list[dict[str, Any]],
     )
 
 
+def _tipo_mix_chart(rows: list[dict[str, Any]],
+                    empresas: list[dict[str, Any]],
+                    classe_label: str) -> dict[str, Any]:
+    """[1.0.0.24] Dividendo vs JCP — the COMPOSITION chart (the user's
+    ask: useful charts): a stacked bar per top empresa, one Dividendo
+    segment + one JCP segment (both DPA sums — per-share, never cash).
+    The palette is the registry's own proventos pair (Dividendo rich
+    peach #F9CEA2 · JCP deep pink #ECA6A6 — skills/_colors/proventos,
+    the same colors the Tipo badges wear; the JCP share of the stack
+    is the IR-credit read the doughnut already gives the B3 overview).
+    """
+    by_tk: dict[str, list[dict]] = {}
+    for d in rows:
+        by_tk.setdefault(d.get("ticker", "") or "", []).append(d)
+
+    def _is_jcp(tipo: Any) -> bool:
+        return (tipo or "").strip().upper() in ("JCP", "JRS",
+                                               "JRS CAP PROPRIO")
+
+    top = sorted(
+        (e for e in empresas if e.get("events")),
+        key=lambda e: e.get("total_value") or 0.0, reverse=True)[:10]
+    labels = [e["ticker"] for e in top]
+    div = [round(_sum_by_field(
+        [d for d in by_tk.get(e["ticker"], []) if not _is_jcp(d.get("tipo"))],
+        "value"), 6) for e in top]
+    jcp = [round(_sum_by_field(
+        [d for d in by_tk.get(e["ticker"], []) if _is_jcp(d.get("tipo"))],
+        "value"), 6) for e in top]
+    return chart_section(
+        "Dividendo vs JCP — Top 10 Empresas",
+        {
+            "type": "bar",
+            "data": {
+                "labels": labels,
+                "datasets": [
+                    {"label": "Dividendo", "data": div,
+                     "backgroundColor": _C_DIV},
+                    {"label": "JCP", "data": jcp,
+                     "backgroundColor": _C_JCP},
+                ],
+            },
+            "options": {
+                "scales": {
+                    "x": {"stacked": True},
+                    "y": {"title": {"display": True,
+                                    "text": "Soma de DPA (R$/ação)"},
+                          "stacked": True, "beginAtZero": True},
+                },
+                "tooltipUnit": " R$",
+            },
+        },
+        description=(
+            "A composição do provento das 10 maiores pagadoras por "
+            "valor somado (" + classe_label + ") — o Dividendo (pêssego) "
+            "é isento de IR para a pessoa física; o JCP (rosa) tem "
+            "crédito tributário. Empresas diferentes não se somam em "
+            "caixa: os valores são SOMAS DE DPA por ação."
+        ),
+    )
+
+
 # ── service ─────────────────────────────────────────────────────────────────
 class DividendosService:
-    """Mercado page / Proventos family — 4 subtab payloads (FLAT, no ticker)."""
+    """Mercado page / Proventos family — 4 subtab payloads (FLAT, no
+    ticker).
 
-    # ── Visão Geral (B3 natives — the "main display") ──────────────────────
+    [1.0.0.24] the Visão Geral subtab LABEL became "B3" (its URL slug
+    /webui/mercado/proventos/b3; the old visao-geral slug stays an alias
+    in nav.py) — the subtab reads B3 natives only, exactly as before;
+    the label finally says what it scopes. Por Empresa and Calendário
+    take the ?classe= picker (see their own docstrings).
+    """
+
+    # ── B3 (natives — the "main display") ─────────────────────────────
     def overview(self) -> dict[str, Any]:
         """O que a agenda B3 paga — os proventos das ações listadas.
 
@@ -565,9 +756,11 @@ class DividendosService:
             _agenda_table(
                 "Agenda de Proventos B3",
                 natives,
+                # [1.0.0.24] the default order became ex date DESC (the
+                # _agenda_table rework — the positioning read).
                 f"Os {_int(len(natives))} proventos das ações B3 (sem "
-                "BDRs). Clique no cabeçalho para ordenar (padrão: Valor "
-                "DESC); datas em dd/mm/aaaa.",
+                "BDRs). Clique no cabeçalho para ordenar (padrão: ex "
+                "date DESC); datas em dd/mm/aaaa.",
                 "A agenda é uma janela móvel: cada sincronização da "
                 "fonte ddm-dividends traz o mês corrente. Os BDRs "
                 "reciprocam na subaba BDRs; as agregações por empresa e "
@@ -695,13 +888,15 @@ class DividendosService:
                 "próprio: a distribuição estica para a direita ("
                 f"{_plain_pct(100.0 * above_1 / summ['total']) if summ['total'] else '-'} "
                 "acima de R$ 1,00) enquanto a das ações B3 se concentra "
-                "abaixo disso. É por isso que a Visão Geral os separa."),
+                "abaixo disso. É por isso que a subaba B3 os separa."),
             _agenda_table(
                 "Agenda de Proventos — BDRs",
                 bdrs,
+                # [1.0.0.24] the ex date DESC default (the _agenda_table
+                # rework — the same positioning read as the B3 table).
                 f"Os {_int(len(bdrs))} proventos dos BDRs; o ⓘ do código "
                 "explica o recibo. Mesmo contrato da tabela B3: "
-                "ordenável, padrão Valor DESC.",
+                "ordenável, padrão ex date DESC.",
                 "BDRs pagam em R$ na B3, mas o valor por recibo reflete "
                 "o dividendo da ação estrangeira — não comparável "
                 "direto com o por ação das empresas brasileiras. "
@@ -716,18 +911,42 @@ class DividendosService:
         return {"status": "ok", "kpis": kpis, "sections": sections}
 
     # ── Por Empresa ─────────────────────────────────────────────────────────
-    def empresas(self) -> dict[str, Any]:
+    # [1.0.0.24] THE CLASS PICKER — the signature follows the registry's
+    # ``(ticker, **params)`` dispatch contract (the Investidores family's
+    # own documented pattern): the family is market-wide, so the
+    # ``ticker`` slot reads "" and stays unused — it is the POSITIONAL
+    # args carrier the endpoint's forwarded params ride on — while
+    # ``classe`` is the ?classe= pill row's param (B3 the default, the
+    # main display; bdrs/todas the other two). dispatch forwards a param
+    # solely to adapters whose method declares it, so every other
+    # mercado family ignores ?classe= exactly like they ignore ?date=.
+    def empresas(self, ticker: str = "",
+                 classe: str = "b3") -> dict[str, Any]:
         """Quem paga — a agenda agregada por empresa.
 
         The aggregation the flat table hid: per-ticker event count,
-        summed/avg/max value, last payment — with the BDR class visible
-        (the top of the value ranking is BDR-dominated; that's the
-        insight the Top 10 chart shows in color).
+        summed/avg/max value, last payment. [1.0.0.24] the ?classe=
+        picker scopes the whole payload (B3 natives by default — the
+        value ranking no longer mixes the BDRs' per-receipt universe
+        in; the picker's three states share ONE predicate with the
+        B3/BDRs subtab pair).
         """
         agenda = _agenda()
         if agenda is None:
             return error_payload("", _ERR)
-        empresas = _by_empresa(agenda)
+        # [1.0.0.24] the classe slice: "b3" → natives only (the default
+        # the pill row lights), "bdrs" → the *34 receipts, "todas" → the
+        # whole agenda (the old behavior, one click away). A hand-typed
+        # unknown value falls back to the default (the honest landing,
+        # never an empty page).
+        classe = classe if classe in _CLASSES else "b3"
+        classe_label = _CLASSES[classe]
+        rows = _classe_rows(agenda, classe)
+        if not rows:
+            return error_payload(
+                "", "Sem proventos desta classe na agenda atual — troque "
+                "a classe acima ou sincronize a fonte ddm-dividends.")
+        empresas = _by_empresa(rows)
         if not empresas:
             return error_payload("", _ERR)
 
@@ -735,7 +954,15 @@ class DividendosService:
         by_events = sorted(empresas,
                            key=lambda e: -e["events"])
         n_events = sum(e["events"] for e in empresas)
-        n_bdr_events = sum(e["events"] for e in empresas if e["is_bdr"])
+        # [1.0.0.24] the fifth KPI reads the FULL agenda's mix (the
+        # number that says what the picker FILTERED OUT — computing it
+        # over the filtered slice would read "0%" on every B3 render):
+        # B3/BDRs name the OTHER side's share; "todas" names the BDR
+        # share of the mixed view.
+        all_empresas = _by_empresa(agenda)
+        n_all = sum(e["events"] for e in all_empresas)
+        n_bdr_all = sum(e["events"] for e in all_empresas
+                        if e["is_bdr"])
         biggest_single = max(
             (e for e in empresas if e["max_event"]),
             key=lambda e: e["max_event"]["value"], default=None)
@@ -745,7 +972,8 @@ class DividendosService:
             kpi("Maior Pagadora", by_value[0]["ticker"],
                 f"{_brl(by_value[0]['total_value'])} somados em "
                 f"{by_value[0]['events']} "
-                f"evento{'s' if by_value[0]['events'] != 1 else ''}."),
+                f"evento{'s' if by_value[0]['events'] != 1 else ''} "
+                f"({classe_label})."),
             kpi("Mais Eventos", by_events[0]["ticker"],
                 f"{_int(by_events[0]['events'])} eventos na agenda — a "
                 "atividade recorrente."),
@@ -762,26 +990,40 @@ class DividendosService:
             f"{(n_events / len(empresas)):.1f}".replace(".", ","),
             f"{_int(n_events)} eventos ÷ {_int(len(empresas))} "
             "pagadoras da agenda."))
-        kpis.append(kpi(
-            "Eventos BDR",
-            _plain_pct(100.0 * n_bdr_events / n_events) if n_events else "-",
-            f"{_int(n_bdr_events)} de {_int(n_events)} eventos vêm de "
-            "BDRs — o detalhe está na subaba BDRs."))
+        if classe == "bdrs":
+            kpis.append(kpi(
+                "Eventos B3",
+                _plain_pct(100.0 * (n_all - n_bdr_all) / n_all)
+                if n_all else "-",
+                f"{_int(n_all - n_bdr_all)} de {_int(n_all)} eventos da "
+                "agenda completa vêm das ações B3 — a fatia que a classe "
+                "atual deixa de fora (subaba B3)."))
+        else:
+            kpis.append(kpi(
+                "Eventos BDR",
+                _plain_pct(100.0 * n_bdr_all / n_all) if n_all else "-",
+                f"{_int(n_bdr_all)} de {_int(n_all)} eventos da agenda "
+                "completa vêm de BDRs — o detalhe está na subaba BDRs."))
 
         # ── Sections ────────────────────────────────────────────────────────
         sections: list[dict[str, Any]] = [
             _top_empresas_chart(
                 "Top 10 Empresas — Valor Total",
                 empresas, "value",
-                "As 10 maiores pagadoras por VALOR SOMADO POR AÇÃO — "
-                "cada barra na cor da sua classe (B3 pêssego, BDR "
-                "cinza): o topo do ranking é dominado por BDRs, a "
-                "leitura que a tabela única escondia."),
+                "As 10 maiores pagadoras (" + classe_label + ") por "
+                "VALOR SOMADO POR AÇÃO — cada barra na cor da sua "
+                "própria faixa de DPA (a mesma escala de chips da "
+                "tabela ao lado: quanto mais azul, mais alto o "
+                "provento por ação)."),
             _top_empresas_chart(
                 "Top 10 Empresas — Nº de Eventos",
                 empresas, "events",
                 "As 10 empresas com mais eventos na agenda (quem paga "
-                "várias vezes no mês), na mesma paleta B3/BDR."),
+                "várias vezes no mês) — a cor segue o DPA MÉDIO de cada "
+                "uma (o tamanho da barra conta, a cor dimensiona)."),
+            # [1.0.0.24] the composition chart — Dividendo vs JCP per
+            # top empresa (the "useful charts" ask).
+            _tipo_mix_chart(rows, empresas, classe_label),
         ]
 
         # [v1.28.6 fix 1] ticker-ending pills on Empresa + DPA chips on
@@ -797,7 +1039,7 @@ class DividendosService:
             except (TypeError, ValueError):
                 return "—"
 
-        rows: list[list[Any]] = []
+        rows_out: list[list[Any]] = []
         for e in empresas:
             me = e.get("max_event") or {}
             tcell: dict[str, Any] = {"text": e["ticker"],
@@ -808,7 +1050,7 @@ class DividendosService:
                                     "(empresa estrangeira negociada na B3).")
             elif lab:
                 tcell["tooltip"] = lab
-            rows.append([
+            rows_out.append([
                 tcell,
                 "BDR" if e["is_bdr"] else "B3",
                 _int(e["events"]),
@@ -821,17 +1063,19 @@ class DividendosService:
             "Todas as Empresas",
             ["Empresa", "Classe", "Eventos", "Valor Total (R$/ação)",
              "Média (R$/ação)", "Máximo (R$/ação)", "Último Pagamento"],
-            rows,
+            rows_out,
             description=(
-                f"A agenda agregada por empresa: {_int(len(empresas))} "
-                "pagadoras — eventos, valor total, média, máximo e o "
-                "último pagamento (padrão: Valor Total DESC; o ⓘ da "
-                "empresa explica a classe). Os valores são SOMAS DE "
-                "VALORES POR AÇÃO (DPA somado entre eventos), não caixa."
+                f"A agenda agregada por empresa ({classe_label}): "
+                f"{_int(len(empresas))} pagadoras — eventos, valor total, "
+                "média, máximo e o último pagamento (padrão: Valor Total "
+                "DESC; o ⓘ da empresa explica a classe). Os valores são "
+                "SOMAS DE VALORES POR AÇÃO (DPA somado entre eventos), "
+                "não caixa."
             ),
             note=(
-                "A coluna Tipo por evento (Dividendo/JCP) está na "
-                "agenda completa — Visão Geral e BDRs."
+                "A coluna Tipo por evento (Dividendo/JCP) está na agenda "
+                "completa — B3 e BDRs; a pill acima troca a classe desta "
+                "tabela (a URL carrega a escolha: ?classe=)."
             ),
         )
         tbl["sortable"] = True
@@ -840,17 +1084,40 @@ class DividendosService:
         return {"status": "ok", "kpis": kpis, "sections": sections}
 
     # ── Calendário ──────────────────────────────────────────────────────────
-    def calendario(self) -> dict[str, Any]:
+    # [1.0.0.24] THE CLASS PICKER — the empresas() twin: the ``(ticker,
+    # **params)`` dispatch contract (the ticker slot reads "" and stays
+    # unused — the positional args carrier) + the ?classe= pill row's
+    # param (B3 the default; bdrs/todas the other two). Only the two
+    # aggregation subtabs declare it — every other mercado family
+    # ignores ?classe= exactly like they ignore ?date=.
+    def calendario(self, ticker: str = "",
+                   classe: str = "b3") -> dict[str, Any]:
         """Quando cai — os pagamentos por data.
 
         The time dimension: one row per payment date (pago vs a pagar
         against today), with the day's main payers. The agenda is a
         rolling window — each sync brings the current month.
+        [1.0.0.24] the ?classe= picker scopes the whole payload (B3
+        natives by default — the same predicate the empresas subtab
+        rides), and the chart became the LIFECYCLE calendar: four
+        series (Anunciado · Data ex · Pago · A pagar) sharing one
+        date axis — one event now shows at every date it lives through,
+        not only its payment day.
         """
         agenda = _agenda()
         if agenda is None:
             return error_payload("", _ERR)
-        days = _by_day(agenda)
+        # [1.0.0.24] the classe slice (the empresas() twin — normalize
+        # first, slice second; an unknown value falls back to the
+        # default).
+        classe = classe if classe in _CLASSES else "b3"
+        classe_label = _CLASSES[classe]
+        scoped = _classe_rows(agenda, classe)
+        if not scoped:
+            return error_payload(
+                "", "Sem proventos desta classe na agenda atual — troque "
+                "a classe acima ou sincronize a fonte ddm-dividends.")
+        days = _by_day(scoped)
         if not days:
             return error_payload(
                 "", "Sem datas de pagamento na agenda — sincronize a "
@@ -884,7 +1151,7 @@ class DividendosService:
                 f"{_brl(sum(d['value'] for d in upcoming))} em "
                 f"{_int(len(upcoming))} data"
                 f"{'s' if len(upcoming) != 1 else ''} a partir de "
-                f"{_fmt_data(today)}."),
+                f"{_fmt_data(today)} ({classe_label})."),
             kpi("Já Pago",
                 _int(sum(d["events"] for d in paid)),
                 f"{_brl(sum(d['value'] for d in paid))} em "
@@ -896,31 +1163,75 @@ class DividendosService:
         ]
 
         # ── Sections ────────────────────────────────────────────────────────
+        # [1.0.0.24] THE LIFECYCLE CALENDAR (the user's ask: useful
+        # charts) — one x axis over EVERY date the agenda lives
+        # through (registro · ex · pagamento), four series that each
+        # carry values only where they apply (null elsewhere): the
+        # stacked columns read as one timeline — anunciado (verde
+        # claro), data ex (verde), pago (azul), a pagar (azul claro).
+        # Chart.js stacks the shared column and skips the nulls, so a
+        # date that is only an ex date wears one green segment.
         # ISO labels on purpose — renderValChart formats date axes
         # client-side (the fluxo daily-chart contract).
-        labels = [d["date"] for d in days]
-        ds_paid = [round(d["value"], 6) if d["date"] < today else None
-                   for d in days]
-        ds_topay = [round(d["value"], 6) if d["date"] >= today else None
-                    for d in days]
+        sums: dict[str, dict[str, float]] = {}
+        for key in ("record_date", "ex_date", "payment_date"):
+            for d in scoped:
+                dt = str(d.get(key) or "")[:10]
+                if not dt:
+                    continue
+                try:
+                    val = float(d.get("value") or 0.0)
+                except (TypeError, ValueError):
+                    continue
+                # a date only carries the roles that actually happened
+                # on it (an absent role is a null, never a 0 — a zero
+                # would paint an empty segment in the stack)
+                day = sums.setdefault(dt, {})
+                day[key] = day.get(key, 0.0) + val
+        labels = sorted(sums)
+
+        def _series(key: str, only_paid: bool | None = None) \
+                -> list[float | None]:
+            out: list[float | None] = []
+            for dt in labels:
+                if dt not in sums or key not in sums[dt]:
+                    out.append(None)
+                    continue
+                if only_paid is True and dt >= today:
+                    out.append(None)
+                    continue
+                if only_paid is False and dt < today:
+                    out.append(None)
+                    continue
+                out.append(round(sums[dt][key], 6))
+            return out
+
         sections: list[dict[str, Any]] = [
             chart_section(
-                "Pagamentos por Dia",
+                "Ciclo por Dia — Anúncio, Ex e Pagamento",
                 {
                     "type": "bar",
                     "data": {
                         "labels": labels,
                         "datasets": [
-                            {"label": "Pago", "data": ds_paid,
-                             "backgroundColor": _C_DIV},
-                            {"label": "A pagar", "data": ds_topay,
-                             "backgroundColor": _C_JCP},
+                            {"label": "Anunciado",
+                             "data": _series("record_date"),
+                             "backgroundColor": _C_ANNC},
+                            {"label": "Data ex",
+                             "data": _series("ex_date"),
+                             "backgroundColor": _C_EXDT},
+                            {"label": "Pago",
+                             "data": _series("payment_date", only_paid=True),
+                             "backgroundColor": _C_PAID},
+                            {"label": "A pagar",
+                             "data": _series("payment_date",
+                                            only_paid=False),
+                             "backgroundColor": _C_TOPAY},
                         ],
                     },
                     "options": {
-                        "interaction": {"mode": "index",
-                                        "intersect": False},
                         "scales": {
+                            "x": {"stacked": True},
                             "y": {"title": {"display": True,
                                             # [v2.1.14] openai P2 — the
                                             # daily bars SUM per-share
@@ -929,16 +1240,20 @@ class DividendosService:
                                             # cash paid: the axis says
                                             # what it measures.
                                             "text": "Soma de DPA (R$/ação)"},
-                                  "beginAtZero": True},
+                                  "stacked": True, "beginAtZero": True},
                         },
                         "tooltipUnit": " R$",
                     },
                 },
                 description=(
-                    "O valor a pagar por data de pagamento — já pago "
-                    "(pêssego) vs a pagar (salmão, a partir de hoje). A "
-                    "agenda é uma janela móvel: cada sincronização da "
-                    "fonte ddm-dividends traz o mês corrente."
+                    "O ciclo inteiro por data (" + classe_label + "): "
+                    "quando o provento é anunciado (verde claro), quando "
+                    "é a data ex (verde — o prazo para estar posicionado), "
+                    "e quando o dinheiro cai — pago (azul) vs a pagar "
+                    "(azul claro, a partir de hoje). Um mesmo evento "
+                    "aparece nas suas três datas. A agenda é uma janela "
+                    "móvel: cada sincronização da fonte ddm-dividends "
+                    "traz o mês corrente."
                 ),
             ),
         ]
@@ -991,16 +1306,18 @@ class DividendosService:
              "Valor BDR (R$/ação)", "Principais Pagadores"],
             rows,
             description=(
-                "Um dia por linha: eventos, quantos são BDRs, o valor "
-                "total e os principais pagadores (o ⓘ da data carrega o "
-                "top-3 do dia). Os valores são SOMAS DE VALORES POR AÇÃO "
-                "(DPA somado entre eventos do dia), não caixa. Mais "
-                "recentes primeiro; clique no cabeçalho para ordenar."
+                "Um dia por linha (" + classe_label + "): eventos, "
+                "quantos são BDRs, o valor total e os principais pagadores "
+                "(o ⓘ da data carrega o top-3 do dia). Os valores são "
+                "SOMAS DE VALORES POR AÇÃO (DPA somado entre eventos do "
+                "dia), não caixa. Mais recentes primeiro; clique no "
+                "cabeçalho para ordenar."
             ),
             note=(
                 "A janela cobre o mês corrente da agenda — datas sem "
                 "evento não aparecem (a soma dos dias é o total da "
-                "janela, não do ano)."
+                "janela, não do ano). A pill acima troca a classe (a URL "
+                "carrega a escolha: ?classe=)."
             ),
         )
         tbl["sortable"] = True

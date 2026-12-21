@@ -52,13 +52,13 @@ full Chrome 127 browser headers (same as focus).
 
 | Sub-domain   | DB path                                  | Description                                            |
 | ------------ | ---------------------------------------- | ------------------------------------------------------ |
-| `inflation`  | `memory_db/ddm/inflation/inflation.db`   | Brazilian inflation indices (IGP-M, IPCA, INPC).       |
-| `juros`      | `memory_db/ddm/juros.db`                 | Brazilian interest-rate indices (Selic, Meta Selic, CDI). Uses AVERAGE for derived `media_no_ano` + `media_12m`. |
-| `poupanca`   | `memory_db/ddm/poupanca.db`              | Brazilian savings-account monthly yield (Poupanca). Uses SUM for derived `acumulado_no_ano` + `acumulado_12m`. |
-| `acoes`      | `memory_db/ddm/acoes.db`                 | B3 listed stocks (PETR4, VALE3, ...) — flat snapshot table (Ticker \| Nome \| Negócios \| Última \| Variação). Pre-sorted by Negócios DESC. |
-| `focus`      | `memory_db/ddm/focus.db`                 | Boletim Focus (market expectations survey). 4 yearly tables (2026-2029) × 12 indicators. Values stored as PT-BR strings verbatim. CloudFront-protected (full Chrome 127 browser headers). |
-| `fluxo`      | `memory_db/ddm/fluxo.db`                 | B3 investment flow (daily net inflow / outflow by investor type). 1 table × ~247 daily rows × 6 columns (Data \| Estrangeiro \| Institucional \| Pessoa física \| Inst. Financeira \| Outros). Values parsed to REAL (millions R$); dates normalized to YYYY-MM-DD. CloudFront-protected (full Chrome 127 browser headers). |
-| `dividends`  | `memory_db/ddm/dividends.db`             | DDM dividends agenda — single flat table of upcoming + historical dividend events (ticker \| tipo \| value \| record_date \| ex_date \| payment_date). Mirrors the juros/poupanca single-page sync pattern. |
+| `inflation`  | `database/ddm/inflation/inflation.db`   | Brazilian inflation indices (IGP-M, IPCA, INPC).       |
+| `juros`      | `database/ddm/juros.db`                 | Brazilian interest-rate indices (Selic, Meta Selic, CDI). Uses AVERAGE for derived `media_no_ano` + `media_12m`. |
+| `poupanca`   | `database/ddm/poupanca.db`              | Brazilian savings-account monthly yield (Poupanca). Uses SUM for derived `acumulado_no_ano` + `acumulado_12m`. |
+| `acoes`      | `database/ddm/acoes.db`                 | B3 listed stocks (PETR4, VALE3, ...) — flat snapshot table (Ticker \| Nome \| Negócios \| Última \| Variação). Pre-sorted by Negócios DESC. |
+| `focus`      | `database/ddm/focus.db`                 | Boletim Focus (market expectations survey). 4 yearly tables (2026-2029) × 12 indicators. Values stored as PT-BR strings verbatim. CloudFront-protected (full Chrome 127 browser headers). |
+| `fluxo`      | `database/ddm/fluxo.db`                 | B3 investment flow (daily net inflow / outflow by investor type). 1 table × ~247 daily rows × 6 columns (Data \| Estrangeiro \| Institucional \| Pessoa física \| Inst. Financeira \| Outros). Values parsed to REAL (millions R$); dates normalized to YYYY-MM-DD. CloudFront-protected (full Chrome 127 browser headers). |
+| `dividends`  | `database/ddm/dividends.db`             | DDM dividends agenda — single flat table of upcoming + historical dividend events (ticker \| tipo \| value \| record_date \| ex_date \| payment_date). Mirrors the juros/poupanca single-page sync pattern. |
 
 ### Per-subdomain differences
 
@@ -73,9 +73,9 @@ full Chrome 127 browser headers (same as focus).
 | Catalog category      | `Inflacao`                          | `Juros`                                       | `Renda Fixa`                                          | (no catalog)                                           | (no catalog — 4 year-tables)                             | (no catalog — single daily table)                        | (no catalog — single event table)                    |
 | Pre-sort              | None (matrix is year × month)       | None                                          | None                                                  | Negócios DESC (DDM pre-sorts the page)                 | Indicator order (DDM-controlled)                         | Date ASC                                                 | None (rows in DDM page order)                        |
 | Primary key           | `(slug, ref_date)`                  | `(slug, ref_date)`                            | `(slug, ref_date)`                                    | `ticker` (single row per stock)                        | `(year, indicator, ref_date)` (history-aware)            | `data` (single row per trading day)                      | `(ticker, record_date, tipo)`                        |
-| DB file location      | `memory_db/ddm/inflation/inflation.db` | `memory_db/ddm/juros.db`                   | `memory_db/ddm/poupanca.db`                           | `memory_db/ddm/acoes.db`                               | `memory_db/ddm/focus.db`                                 | `memory_db/ddm/fluxo.db`                                 | `memory_db/ddm/dividends.db`                         |
+| DB file location      | `database/ddm/inflation/inflation.db` | `database/ddm/juros.db`                   | `database/ddm/poupanca.db`                           | `database/ddm/acoes.db`                               | `database/ddm/focus.db`                                 | `database/ddm/fluxo.db`                                 | `database/ddm/dividends.db`                         |
 
-All 7 DB files live under `memory_db/ddm/` (the inflation DB is in a
+All 7 DB files live under `database/ddm/` (the inflation DB is in a
 sub-folder; juros, poupanca, acoes, focus, fluxo, and dividends sit directly
 in the `ddm/` folder side-by-side).
 
@@ -83,7 +83,7 @@ in the `ddm/` folder side-by-side).
 
 | Sub-domain | DB path                                | Description                                                  |
 | ---------- | -------------------------------------- | ------------------------------------------------------------ |
-| `funds`    | `memory_db/ddm/funds.db`               | Investment fund quotes / portfolios.                         |
+| `funds`    | `database/ddm/funds.db`               | Investment fund quotes / portfolios.                         |
 
 ## Domain hub
 

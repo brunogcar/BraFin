@@ -32,7 +32,7 @@ data_source(domain="cvm", sub_domain="dfp", mode="resumo", params='{"company":"P
 
 | Storage | Path |
 |---------|------|
-| DFP DB | `memory_db/cvm/dfp.db` |
+| DFP DB | `database/cvm/dfp.db` |
 
 | Source | URL |
 |--------|-----|
@@ -46,10 +46,10 @@ data_source(domain="cvm", sub_domain="dfp", mode="resumo", params='{"company":"P
 
 ```powershell
 # Sync DFP (annual financial statements — all years, ~10 min)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.dfp.sync_engine import sync; print(sync())"
+python -c "from data_sources.cvm.dfp.sync_engine import sync; print(sync())"
 
 # Sync specific year only (~30s)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.dfp.sync_engine import sync; print(sync(years=[2024]))"
+python -c "from data_sources.cvm.dfp.sync_engine import sync; print(sync(years=[2024]))"
 ```
 
 ## 📁 Subfile Directory

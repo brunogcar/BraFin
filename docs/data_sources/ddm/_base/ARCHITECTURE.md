@@ -54,7 +54,7 @@ duplicated code across the 7 sources).
 from data_sources.ddm._base import (
     # catalog_base
     API_BASE,                # "https://www.dadosdemercado.com.br"
-    ddm_data_dir,            # () -> Path (memory_db/ddm/)
+    ddm_data_dir,            # () -> Path (database/ddm/)
     BaseDDMCatalog,          # subclass with DB_FILENAME/SOURCE_NAME/SCHEMA_SQL/INDEX_CATALOG/CATALOG_TABLE
 
     # fetcher_base

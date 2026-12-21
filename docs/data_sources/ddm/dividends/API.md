@@ -2,7 +2,7 @@
 
 Sub-domain: **`dividends`**
 Source: <https://www.dadosdemercado.com.br/agenda-de-dividendos> (HTML scrape)
-Storage: `memory_db/ddm/dividends.db`
+Storage: `database/ddm/dividends.db`
 
 ## Page shape (single HTML table)
 
@@ -127,7 +127,7 @@ Show `dividends.db` stats: total rows + per-tipo counts + last sync timestamp.
   ```json
   {
     "status": "ok",
-    "path": ".../memory_db/ddm/dividends.db",
+    "path": ".../database/ddm/dividends.db",
     "db_size_kb": 24.0,
     "total_rows": 201,
     "by_tipo": {"Dividendo": 149, "JCP": 52},

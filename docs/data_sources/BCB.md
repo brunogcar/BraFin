@@ -42,8 +42,8 @@ data_source(domain="bcb", sub_domain="focus", mode="last", params='{"indicador":
 
 | Storage | Path |
 |---------|------|
-| SGS DB | `memory_db/bcb/sgs.db` |
-| Focus DB | `memory_db/bcb/focus.db` |
+| SGS DB | `database/bcb/sgs.db` |
+| Focus DB | `database/bcb/focus.db` |
 
 | Source | URL |
 |--------|-----|

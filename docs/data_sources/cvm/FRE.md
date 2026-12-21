@@ -32,7 +32,7 @@ data_source(domain="cvm", sub_domain="fre", mode="free_float", params='{"company
 
 | Storage | Path |
 |---------|------|
-| FRE DB | `memory_db/cvm/fre.db` |
+| FRE DB | `database/cvm/fre.db` |
 
 | Source | URL |
 |--------|-----|
@@ -44,10 +44,10 @@ data_source(domain="cvm", sub_domain="fre", mode="free_float", params='{"company
 
 ```powershell
 # Sync FRE (governance + shareholders + compensation — all years, ~20 min)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.fre.sync_engine import sync; print(sync())"
+python -c "from data_sources.cvm.fre.sync_engine import sync; print(sync())"
 
 # Sync specific year only (~2s)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.fre.sync_engine import sync; print(sync(years=[2024]))"
+python -c "from data_sources.cvm.fre.sync_engine import sync; print(sync(years=[2024]))"
 ```
 
 > **[v1.1] Re-sync required if you synced before 2026-07-30.**

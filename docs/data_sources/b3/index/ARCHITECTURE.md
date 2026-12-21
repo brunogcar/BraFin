@@ -14,7 +14,7 @@
 
 ## Database Schema
 
-Three tables in `memory_db/b3/index.db`:
+Three tables in `database/b3/index.db`:
 
 ### `indices` — index catalog + sync state
 

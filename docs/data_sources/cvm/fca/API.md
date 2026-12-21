@@ -36,10 +36,10 @@ data_source(domain="cvm", sub_domain="fca", mode="status")
 
 ```powershell
 # Sync single year
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.fca.sync_engine import sync; print(sync(year=2025))"
+python -c "from data_sources.cvm.fca.sync_engine import sync; print(sync(year=2025))"
 
 # Sync full history
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.fca.sync_engine import sync; print(sync(full_history=True))"
+python -c "from data_sources.cvm.fca.sync_engine import sync; print(sync(full_history=True))"
 ```
 
 ---

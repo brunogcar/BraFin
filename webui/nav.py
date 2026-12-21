@@ -80,8 +80,17 @@ _TABS_BY_ID: dict[str, dict[str, str]] = {t["id"]: t for t in TABS}
 # drawer IS the primary navigation) — the ``ui.tabs`` setting now
 # drives the DRAWER (order + visibility), so the Interface > Abas
 # setting keeps its meaning one surface down.
+# [1.0.0.24] THE REORDER (the user's ask: the order puts the market
+# pages first-class) — Painel · Tickers · Ferramentas · Carteira ·
+# Mercado · Macro. The two market-reading surfaces (🏷️ Tickers · 📈
+# Mercado) read as the daily working set and open the drawer; the
+# analysis surfaces (💼 Carteira · 🌎 Macro) follow; 🧰 Ferramentas sits
+# third by the user's own placement (the comparison/screener pair is a
+# daily driver too). The pills keep their icons/ids — only the order
+# moved, so a stored ``ui.tabs`` that names the six still renders
+# them all.
 DRAWER_TAB_IDS: list[str] = [
-    "dashboard", "carteira", "mercado", "ticker", "macro", "tools",
+    "dashboard", "ticker", "tools", "carteira", "mercado", "macro",
 ]
 
 
@@ -120,8 +129,13 @@ def default_tab_ids() -> list[str]:
     """
     # [v2.2.0.9] ticker joins (right after mercado, its market-data
     # neighbor — the 🏷️ page's families mirror mercado's shell).
-    return ["dashboard", "carteira", "mercado", "ticker", "macro",
-            "tools"]
+    # [1.0.0.24] THE REORDER (the user's ask — the market pages first):
+    # the same six ids DRAWER_TAB_IDS carries, in the drawer's own new
+    # order (dashboard, ticker, tools, carteira, mercado, macro). ONE
+    # list both homes read, so the setting's default can never drift
+    # from the bar the user opens.
+    return ["dashboard", "ticker", "tools", "carteira", "mercado",
+            "macro"]
 
 
 def nav_tabs(active_tab: str, configured: list[str] | None = None) -> list[dict]:
@@ -313,6 +327,16 @@ MERCADO_FAMILIES: list[dict] = [
          {"id": "mensal", "slug": "mensal", "label": "Mensal"},
          {"id": "anual", "slug": "anual", "label": "Anual"},
          {"id": "por_investidor", "slug": "por-investidor", "label": "Por Investidor"},
+         # [1.0.0.24] THE FIFTH FLUXO SUB — Investidores moved in (the
+         # user's ask: it is a Fluxo view — the BDI per-investor share
+         # of the day's volume rides the same investor-type pair one
+         # pill later: Fluxo reads the five types as the NET flow, this
+         # sub reads the portal's own per-day snapshot as the
+         # participation per side). The old family URLs 302 to this
+         # sub in routes/pages.py (?date= preserved — the day picker's
+         # own URL contract).
+         {"id": "investidores", "slug": "investidores",
+          "label": "Participação B3"},
      ]},
     {"id": "indices", "slug": "indices", "label": "Índices",
      "subs": [
@@ -349,29 +373,26 @@ MERCADO_FAMILIES: list[dict] = [
      ]},
     {"id": "dividendos", "slug": "proventos", "label": "Proventos",
      "subs": [
-         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         # [1.0.0.24] THE CLASS SPLIT, PART ONE — the overview subtab
+         # renamed itself "B3" (the slug follows the label, the user's
+         # own rule); the OLD slug rides the aliases list so the
+         # /webui/mercado/proventos/visao-geral bookmark 302s to b3
+         # (the URL contract's legacy pattern). bdrs/empresas/calendario
+         # keep their slugs; the two aggregation subtabs take ?classe=.
+         {"id": "overview", "slug": "b3", "label": "B3",
+          "aliases": ["visao-geral"]},
          {"id": "bdrs", "slug": "bdrs", "label": "BDRs"},
          {"id": "empresas", "slug": "por-empresa", "label": "Por Empresa"},
          {"id": "calendario", "slug": "calendario", "label": "Calendário"},
      ]},
-    # [1.0.0.19] THE BDI MARKET-SIZE FAMILY — the SharesInvesVolum
-    # surface, the user's BDI pick ("a participação por investidor no
-    # Mercado … o volume por tipo de investidor — um dado que NENHUMA
-    # fonte atual do repo tem"): 5 rows per pregão, one per tipo de
-    # investidor (Institucionais · Instituições Financeiras ·
-    # Investidor Estrangeiro · Investidores Individuais · Outros). The
-    # ninth family, closing the bar after the eight DDM-scrape ones —
-    # the BDI market-size newcomer (data_sources/b3/api, the fonte
-    # b3-api-investor-volume). The investor-type PAIR rides one pill
-    # earlier: Fluxo reads the same five types as the NET flow
-    # (compras − vendas); this family reads the portal's own per-day
-    # snapshot as the SHARE (a fatia de cada tipo no volume do
-    # pregão). Single-sub family — the DAY is the view (the
-    # "Pregões sincronizados" menu + ?date= pick the pregão).
-    {"id": "investidores", "slug": "investidores", "label": "Investidores",
-     "subs": [
-         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
-     ]},
+    # [1.0.0.24] THE INVESTIDORES FAMILY RETIRED — the SharesInvesVolum
+    # surface moved INTO Fluxo as its fifth sub ({"id": "investidores",
+    # "label": "Participação B3"} — see the fluxo entry above; the user's
+    # ask: Investidores is a Fluxo view). EIGHT families again (the
+    # DDM-scrape eight the v2.0.8 grid was built for): the old family
+    # URLs 302 to /webui/mercado/fluxo/investidores in routes/pages.py,
+    # ?date= preserved, and the investidores:overview adapter key
+    # answers as an alias of fluxo:investidores (registry.py).
 ]
 
 # [v2.2.0.9] Ticker page families (ticker.html) — a plain id list: the
@@ -483,14 +504,28 @@ def mercado_family_from_slug(slug: str) -> dict | None:
 
 
 def mercado_sub_from_slug(family_id: str, sub_slug: str) -> dict | None:
-    """Subtab slug (or legacy id) → the sub entry within a family."""
+    """Subtab slug (or legacy id) → the sub entry within a family.
+
+    [1.0.0.24] ALIASES — a sub may carry an "aliases" list (the
+    dividendos overview's old visao-geral slug, e.g.) and every alias
+    resolves to the entry too; the page route then 302s the alias to
+    the canonical slug (the URL contract's legacy pattern — a
+    bookmark never breaks, it just lands on the new URL).
+    """
     fam = _MERCADO_BY_ID.get(family_id)
     if not fam or not sub_slug:
         return None
     s = str(sub_slug).strip().lower()
     by_slug = _by(fam["subs"], "slug")
     by_id = _by(fam["subs"], "id")
-    return by_slug.get(s) or by_id.get(s) or by_id.get(s.replace("-", "_"))
+    hit = (by_slug.get(s) or by_id.get(s)
+           or by_id.get(s.replace("-", "_")))
+    if hit:
+        return hit
+    for sub in fam["subs"]:
+        if s in (sub.get("aliases") or []):
+            return sub
+    return None
 
 
 def macro_sub_from_slug(slug: str) -> dict | None:
@@ -542,6 +577,14 @@ def nav_catalog() -> dict:
         underscore = entry["slug"].replace("-", "_")
         if underscore not in ks:
             ks.append(underscore)
+        # [1.0.0.24] THE ALIASES — a sub's "aliases" list resolves
+        # client-side too (navResolve reads this island): the
+        # dividendos overview's old visao-geral slug must deep-apply
+        # to the SAME sub id the server-side resolver answers, or a
+        # popstate on the old URL would boot the default sub.
+        for alias in entry.get("aliases") or []:
+            if alias not in ks:
+                ks.append(alias)
         return ks
 
     company: dict[str, dict] = {}

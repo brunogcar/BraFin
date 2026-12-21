@@ -634,7 +634,95 @@ def test_the_family_filter_bounds_the_catalog_history(monkeypatch):
     out = _se._bdi_row_filter_rows("lending", cols,
                                    [list(r) for r in rows])
     assert len(out) == len(rows)
-    # a payload without the predicate's columns keeps everything
+    # [1.0.0.24] a payload without the predicate's columns NEVER lands
+    # (fail-closed — the 1.0.0.23 fail-open turn would have swallowed a
+    # portal schema change and quietly landed the whole 79K-row page)
     out = _se._bdi_row_filter_rows("extra_catalog", ["RptDt", "TckrSymb"],
                                    [["2026-12-18", "PETR4"]])
-    assert len(out) == 1
+    assert out is None
+    # the derivatives spec needs the category column alone — SGMTNM
+    # without SCTYCTGYNM still refuses (the BLOCK leg is an equal
+    # citizen: extra_families needs BOTH columns)
+    out = _se._bdi_row_filter_rows("futures_catalog", ["RptDt", "SgmtNm"],
+                                   [["2026-12-18", "FUTURE"]])
+    assert out is None
+
+
+def test_the_filtered_empty_guard_preserves_the_day(monkeypatch):
+    """[1.0.0.24] THE SILENT WIPE, closed — a flagged table whose
+    payload's every row fails the family predicate (or whose payload
+    lacks the filter's columns) never reaches the DELETE:
+    _upsert_table answers skipped_partial with the date's existing
+    rows standing, and the anomaly says so in the log — never a
+    zero-row "ok" landing (the 1.0.0.23 reviews' shared P2)."""
+    from data_sources.b3.api.catalog import connect, ensure_schema
+    cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
+    conn = connect("extra_catalog", read_only=False)
+    try:
+        ensure_schema(conn, "extra_catalog", cols)
+        conn.execute(
+            "INSERT INTO extra_catalog (RptDt, TckrSymb, SctyCtgyNm, "
+            "SgmtNm) VALUES ('2026-12-18', 'BSLI10', 'RECEIPTS', 'CASH')")
+        conn.commit()
+
+        # (a) rows came but none belong to the family — the day survives
+        res = se._upsert_table(conn, "extra_catalog", cols,
+                               [["2026-12-18", "PETR4", "SHARES", "CASH"]],
+                               "2026-12-18")
+        assert res["status"] == "skipped_partial"
+        assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
+                .fetchone()[0]) == 1
+
+        # (b) the filter's columns are gone — fail-closed, day survives
+        res = se._upsert_table(conn, "extra_catalog",
+                               ["RptDt", "TckrSymb"],
+                               [["2026-12-18", "PETR4"]], "2026-12-18")
+        assert res["status"] == "skipped_partial"
+        assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
+                .fetchone()[0]) == 1
+    finally:
+        conn.close()
+
+
+def test_the_walk_counts_a_filter_empty_date_as_a_miss(monkeypatch):
+    """[1.0.0.24] THE WALK SIDE — a date whose answer's rows all fail
+    the family filter is neither a landing nor a write failure: it
+    counts as a silent attempt (the breaker's own vocabulary) and the
+    OLDER dates keep walking — the date retries next sync."""
+    from data_sources.b3.api.catalog import connect, ensure_schema
+    cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
+
+    def _fake_ladder(table_name, date_str, max_back=5, on_progress=None):
+        # 12-17 answers rows that ALL fail the family predicate; 12-16
+        # carries a receipts row; every other date answers nothing
+        if str(date_str) == "2026-12-17":
+            return (date_str, list(cols),
+                    [(date_str, "PETR4", "SHARES", "CASH")])
+        if str(date_str) == "2026-12-16":
+            return (date_str, list(cols),
+                    [(date_str, "BSLI10", "RECEIPTS", "CASH")])
+        return None
+
+    monkeypatch.setattr(instruments_bdi, "_fetch_catalog_dated",
+                        _fake_ladder)
+    conn = connect("extra_catalog", read_only=False)
+    try:
+        ensure_schema(conn, "extra_catalog", cols)
+        conn.execute(
+            "INSERT INTO extra_catalog (RptDt, TckrSymb, SctyCtgyNm, "
+            "SgmtNm) VALUES ('2026-12-18', 'BSLI10', 'RECEIPTS', 'CASH')")
+        conn.commit()
+        landed = se._bdi_history_backfill(conn, "extra_catalog",
+                                          "2026-12-18")
+        assert landed == 1          # 12-16 landed; 12-17 never did
+        dates = {str(r[0])[:10] for r in conn.execute(
+            "SELECT DISTINCT RptDt FROM extra_catalog")}
+        assert "2026-12-16" in dates
+        assert "2026-12-17" not in dates
+        # the filter-empty date left NO row behind (the silent wipe's
+        # own footprint would have been a landed-but-empty 12-17)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM extra_catalog WHERE RptDt LIKE "
+            "'2026-12-17%'").fetchone()[0] == 0
+    finally:
+        conn.close()

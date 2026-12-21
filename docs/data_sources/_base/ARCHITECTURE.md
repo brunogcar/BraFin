@@ -31,13 +31,17 @@ Returns `database/<domain>/` (via `cfg.database_root`, which reads the
 the agent-era `MEMORY_ROOT` env var (gone in BraFin — see below)). Creates the
 directory if missing (idempotent — safe to call on every read or write path).
 
-Resolution chain (unified across all 4 domains as of Phase 4 C4):
+Resolution chain (unified across all 4 domains as of Phase 4 C4 —
+[1.0.0.24] the doc names BraFin's own chain, not the agent-era
+`config_backend` module):
 
-1. `core.config.cfg.database_root / <domain>` — canonical, always set in
-   production (the `MEMORY_ROOT` env var defaults to
-   `<data root>` via `core/config_backend/paths.py:38`).
-2. `cwd / "memory_db" / <domain>` — fallback for standalone scripts that
-   can't import `core.config` (rare; mostly hypothetical).
+1. `resolve_data_root()` (`data_sources/_base/catalog.py`) — the ONE
+   chain: `.env WEBUI_DATA_ROOT` > `DATABASE_ROOT` (`cfg.database_root`)
+   > `<repo>/database`; a relative root is absolutized against the
+   repo root. `data_dir(domain)` = `<resolved root>/<domain>`.
+2. `cwd / "database" / <domain>` — the pre-1.0.0 fallback (gone in
+   BraFin — the spin-off's [1.0.0.1] normalization moved every
+   consumer onto the ONE chain).
 
 ```python
 from data_sources._base import data_dir
@@ -111,7 +115,7 @@ the cross-domain engine cache (`data_sources/_cache.py`). Each domain's
   the bridge, which has its own dedicated sync entry point. The SQLite
   open part still delegates to `_base.connect`.
 - The `b3/dividends/catalog.py:db_path()` had a latent bug (fell back to
-  `Path.cwd() / "b3"` instead of `Path.cwd() / "memory_db" / "b3"` when
+  `Path.cwd() / "b3"` instead of `Path.cwd() / "database" / "b3"` when
   `cfg.database_root` was missing). Migration to `_base.data_dir("b3")`
   fixes this — consistent fallback matching cotahist/api/index. No
   test caught it because tests always set `cfg.database_root`.
@@ -124,11 +128,11 @@ docstring annotating the migration + the bugfixes).
 
 ## See also
 
-- [`data_sources/ddm/_base/ARCHITECTURE.md`](../ddm/_base/ARCHITECTURE.md) — the
-  DDM-specific shared infrastructure (catalog/fetcher/sync_engine/status_reporter
-  base classes). Phase 3 C1 extraction.
-- [`DATA_SOURCES.md`](../../DATA_SOURCES.md) — the data sources layer overview.
-- [`STRUCTURE.md`](../../STRUCTURE.md) — full repo layout.
+- `data_sources/ddm/_base/` — the DDM-specific shared infrastructure
+  (catalog/fetcher/sync_engine/status_reporter base classes, each
+  module's own docstring). Phase 3 C1 extraction.
+- [`DATA_SOURCES.md`](../DATA_SOURCES.md) — the data sources layer overview.
+- [`../DETAILS.md`](../../DETAILS.md) — the repo's own deep-dive doc.
 
 ---
 

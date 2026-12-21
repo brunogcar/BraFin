@@ -87,12 +87,12 @@ last-sync timestamp for any DDM sub-domain from a single dict.
 
 ### Tests
 
-- `tests/data_sources/ddm/acoes/test_fetcher.py` — 14 tests covering
+- `agent-repo:tests/data_sources/ddm/acoes/test_fetcher.py` — 14 tests covering
   `_parse_br_int`, `_parse_br_number`, `_parse_variation` (with sign,
   without sign, missing values), `parse_stocks_table` (page order,
   fields, negative variation, anchor-tag stripping, empty HTML,
   `normal-table` fallback, malformed-row skip).
-- `tests/skills/ddm/acoes/test_dashboard.py` — 16 tests covering tab
+- `agent-repo:tests/skills/ddm/acoes/test_dashboard.py` — 16 tests covering tab
   structure (1 tab + group="Acoes"), KPI promotion (4 KPIs: Total de
   Acoes + Mais Negociada + Maior Alta + Maior Baixa), sortable table
   (`sortable=True` + `default_sort` + `sort_types` + `column_align` +

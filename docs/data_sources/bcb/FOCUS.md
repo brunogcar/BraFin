@@ -59,7 +59,7 @@ data_source(domain="bcb", sub_domain="focus", mode="status")
 
 | Storage | Path |
 |---------|------|
-| Focus DB | `memory_db/bcb/focus.db` |
+| Focus DB | `database/bcb/focus.db` |
 
 | Source | URL |
 |--------|-----|

@@ -39,9 +39,10 @@ class TestV2209TickerTab:
         src = (REPO / "webui" / "nav.py").read_text(encoding="utf-8")
         assert '{"id": "ticker", "href": "/webui/ticker",' in src
         assert '"icon": "🏷️", "key": "nav.ticker"},' in src
-        # default_tab_ids carries it too (right after mercado)
-        assert 'return ["dashboard", "carteira", "mercado", "ticker", ' \
-               '"macro",\n            "tools"]' in src
+        # default_tab_ids carries it too ([1.0.0.24] the reorder — the
+        # market pages first: ticker second, tools third)
+        assert 'return ["dashboard", "ticker", "tools", "carteira", ' \
+               '"mercado",\n            "macro"]' in src
         # the families + the resolver ([v2.2.1.0] "extra" joined —
         # the non-common instruments family)
         assert 'TICKER_FAMILIES: list[str] = ["acoes", "bdr", "etf", ' \

@@ -30,7 +30,12 @@ auto_discover_modes(__name__)
 
 # [v1.2] Data sources this skill needs. The route() wrapper checks freshness
 # before each dispatch and triggers force-sync if any source is stale.
-REQUIRED_SOURCES = ["dfp", "b3_dividends", "bridge"]
+# [1.0.0.24] IPE JOINS THE DECLARATION (the reviews' find): the skill's
+# own docstring + MANIFEST name ipe.db (the announcements mode reads the
+# IPE eventos table) but the declaration never carried it — the guard
+# could ensure dfp/b3_dividends/bridge fresh and still dispatch the
+# announcements mode over a never-synced ipe.
+REQUIRED_SOURCES = ["dfp", "b3_dividends", "bridge", "ipe"]
 
 # Build MANIFEST from the registered modes.
 MANIFEST = {

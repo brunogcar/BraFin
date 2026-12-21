@@ -2,7 +2,7 @@
 
 Sub-domain: **`fluxo`**
 Source: <https://www.dadosdemercado.com.br/fluxo> (HTML scrape, CloudFront-protected)
-Storage: `memory_db/ddm/fluxo.db`
+Storage: `database/ddm/fluxo.db`
 
 ## Page shape
 

@@ -677,13 +677,14 @@ function bootPageTabs() {
       indices: loadIndicesSubtab, inflacao: loadInflacaoSubtab,
       juros: loadJurosSubtab, poupanca: loadPoupancaSubtab,
       acoes: loadAcoesSubtab, dividendos: loadDividendosSubtab,
-      // [1.0.0.19] the Investidores family (the BDI SharesInvesVolum
-      // surface) — built straight from the shared mercadoLoader factory
-      // instead of a ninth window.load* global: the js_bundle top-name
-      // pin owns the count, and mercadoLoader (20-company-charts.js) is
-      // on window scope by the time this boots (all nine modules load
-      // before the first bootPageTabs call).
-      investidores: mercadoLoader('investidores'),
+      // [1.0.0.24] THE STANDALONE INVESTIDORES ENTRY RETIRED — the
+      // family moved into Fluxo (the "Participação B3" fifth sub), and
+      // fluxo's own loader map entry IS the family-keyed table above:
+      // loadFluxoSubtab (mercadoLoader('fluxo')) boots every
+      // tab-fluxo-<sub> pane, so the new sub (tab-fluxo-investidores ←
+      // fluxo:investidores) rides it with a KEY CHANGE ONLY — the old
+      // family-keyed loader line is gone (its pane id and endpoint
+      // key no longer exist).
     };
     if (fns[fam]) {
       try { fns[fam](sub); } catch (err) { /* noop */ }

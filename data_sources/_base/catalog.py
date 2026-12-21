@@ -219,6 +219,39 @@ def db_path(domain: str, filename: str) -> Path:
     return data_dir(domain) / filename
 
 
+def wal_aware_mtime_ns(path) -> int:
+    """[1.0.0.24] THE WAL-AWARE STAMP — the max mtime over a db file
+    and its WAL sidecars (``-wal`` · ``-shm``), the honest "the data
+    moved" tick.
+
+    THE PROBLEM (the 1.0.0.23 reviews' shared finding): every
+    mtime-keyed cache/memo in the app watched the db FILE alone, but
+    the boot pass runs every db in WAL mode (core/db_wal), and in WAL
+    a sync's writes ride the ``-wal`` sidecar — the main file's mtime
+    only moves when a CHECKPOINT folds the log back (whenever SQLite
+    feels like it, possibly hours later). A memo keyed on the plain
+    st_mtime could serve stale reads over freshly-synced data for the
+    whole gap. The sidecars' mtimes move on every writer commit, so
+    the max of the three is the stamp that never misses a write.
+
+    Missing sidecars contribute nothing (a checkpointed or fresh db);
+    a missing db answers 0 (the caller's own not-synced path owns
+    that verdict — never an invented stamp here).
+    """
+    try:
+        p = Path(path)
+        best = p.stat().st_mtime_ns
+    except OSError:
+        return 0
+    for suffix in ("-wal", "-shm"):
+        try:
+            side = p.parent / (p.name + suffix)
+            best = max(best, side.stat().st_mtime_ns)
+        except OSError:
+            continue
+    return best
+
+
 def connect(path: Path, source_name: str, read_only: bool = True) -> sqlite3.Connection:
     """Open a SQLite connection with the standard mode=ro pattern.
 

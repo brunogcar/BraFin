@@ -90,6 +90,48 @@ def _data_source_gate() -> int:
     return 0
 
 
+def _index_post_hooks() -> dict:
+    """[1.0.0.24] THE COTAHIST INDEX BELT'S RIDE — the startup WAL pass
+    opens EVERY db under the data root once; that one guaranteed write
+    visit is the boot's window to reach dbs that only ever get OPENED
+    (the read-only readers never call ensure_schema, so a cotahist.db
+    born under an older schema could full-table-scan forever — the
+    2.1s 💼 Carteira (resumo) card the user's profile caught).
+
+    THE WIRING (composition root — core/db_wal stays data-source-
+    agnostic, data_sources doesn't know about the boot pass): run.py
+    hands enable_wal_on_all_dbs a {filename → hook} map; the cotahist
+    hook runs catalog.ensure_indexes(conn) and prints the belt it
+    BUILT (only when something was actually missing — the first boot
+    after the upgrade says what it added, the quiet boots say
+    nothing). A failed hook is logged by db_wal, never fatal (the WAL
+    pass stands on its own).
+    """
+    try:
+        from data_sources.b3.cotahist.catalog import ensure_indexes
+    except Exception as e:
+        print(f"[startup] AVISO: index belt indisponível ({e})",
+              file=sys.stderr)
+        return {}
+
+    def _cotahist_hook(conn) -> None:
+        def _belt_names() -> set[str]:
+            rows = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index' AND "
+                "(name LIKE 'idx_cotahist%' OR name LIKE 'idx_deriv%')"
+            ).fetchall()
+            return {str(r[0]) for r in rows}
+
+        before = _belt_names()
+        ensure_indexes(conn)
+        built = sorted(_belt_names() - before)
+        if built:
+            print(f"[startup] cotahist.db indexes built: {', '.join(built)}",
+                  file=sys.stderr)
+
+    return {"cotahist.db": _cotahist_hook}
+
+
 def main() -> None:
     import argparse
     # [1.0.0.10] the DEFAULT port reads WEBUI_PORT (the .env var —
@@ -130,7 +172,7 @@ def main() -> None:
         from data_sources._base.catalog import resolve_data_root
         _wal_root, _root_label = resolve_data_root()
         enabled, already, failed = enable_wal_on_all_dbs(
-            database_root=_wal_root)
+            database_root=_wal_root, post_hooks=_index_post_hooks())
         print(f"[startup] SQLite WAL: {enabled} enabled, {already} already "
               f"WAL, {failed} failed (root: {_wal_root})", file=sys.stderr)
         if failed:

@@ -151,10 +151,12 @@ SCHEMA: list[dict[str, Any]] = [
         "type": "list", "default": _default_tab_ids(),
         "help": "[v2.2.1.7] Quais páginas aparecem no menu ☰ (a barra "
                 "superior saiu — o menu lateral é a navegação principal) e "
-                "em que ordem (ids: dashboard, carteira, mercado, ticker, "
-                "macro, tools, sync, settings). 🔄 Sincronização e 🛠️ "
-                "Global seguem no painel lateral (⚙️ à direita); adicione "
-                "os ids aqui se quiser as páginas no menu.",
+                "em que ordem. [1.0.0.24] A ordem padrão colocou as páginas "
+                "de mercado na frente (ids: dashboard, ticker, tools, "
+                "carteira, mercado, macro, sync, settings). 🔄 "
+                "Sincronização e 🛠️ Global seguem no painel lateral (⚙️ à "
+                "direita); adicione os ids aqui se quiser as páginas no "
+                "menu.",
     },
     # [v2.2.1.7] THE 🎨/🌐 SWITCHERS MOVED IN (the user's ask: the
     # theme/accent/locale dropdowns left the header — they live in the
@@ -644,10 +646,18 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
     # page, right after mercado): a stored copy of the v2.2.0.6
     # five-tab default upgrades to it (the virtual-migration rule —
     # what the user never decided about gets appended).
+    # [1.0.0.24] THE REORDER — the drawer's order changed (the market
+    # pages first-class: Painel · Tickers · Ferramentas · Carteira ·
+    # Mercado · Macro). A stored copy of the v2.2.0.9 SIX-tab default
+    # (the old order) upgrades to the NEW one; a deliberately-edited
+    # list still rides verbatim — the same _upgraded() house rule (a
+    # drag the user made is a choice; the factory order is not).
     "ui.tabs": [[
         "dashboard", "carteira", "mercado", "macro", "tools",
         "sync", "settings"], [
-        "dashboard", "carteira", "mercado", "macro", "tools"]],
+        "dashboard", "carteira", "mercado", "macro", "tools"], [
+        "dashboard", "carteira", "mercado", "ticker", "macro",
+        "tools"]],
 }
 
 

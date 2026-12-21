@@ -31,7 +31,7 @@ data_source(domain="cvm", sub_domain="cad", mode="search", params='{"setor":"Pet
 
 | Storage | Path |
 |---------|------|
-| CAD DB | `memory_db/cvm/cad.db` |
+| CAD DB | `database/cvm/cad.db` |
 
 | Source | URL |
 |--------|-----|
@@ -43,10 +43,10 @@ data_source(domain="cvm", sub_domain="cad", mode="search", params='{"setor":"Pet
 
 ```powershell
 # Sync CAD (company register — ~2677 companies, ~2s)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.cad.sync_engine import sync; print(sync())"
+python -c "from data_sources.cvm.cad.sync_engine import sync; print(sync())"
 
 # Force re-download (ignore cache)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.cvm.cad.sync_engine import sync; print(sync(force=True))"
+python -c "from data_sources.cvm.cad.sync_engine import sync; print(sync(force=True))"
 ```
 
 ## 📁 Subfile Directory

@@ -7,7 +7,10 @@
 > table, the test discipline, the contributing map, the AI-friendly
 > design notes and the lineage. The file map and the app diagram live
 > in [ARCHITECTURE.md](webui/ARCHITECTURE.md); the version history in
-> [CHANGELOG.md](webui/CHANGELOG.md).
+> [CHANGELOG.md](webui/CHANGELOG.md). [1.0.0.24] A camada de skills
+> (b3/bcb/cvm/ddm — os modos, o payload kpis+tabs, os consumers da
+> WebUI) tem o próprio índice em [skills/SKILLS.md](skills/SKILLS.md),
+> o complemento analítico de `docs/data_sources/`.
 
 ## The network, named
 
@@ -112,11 +115,29 @@ ruff check .                 # the lint truth gate — CI's exact verdict
 
 `testpaths` (pytest.ini) IS the contract's collection — a bare
 `pytest -q` runs exactly the documented suite, and it is green on a
-fresh clone (**1572 passed / 6 skipped** — `python -m pytest -q`
-from the repo root on the 1.0.0.23 tree; the 6 §16 pins are the
+fresh clone (**1585 passed / 6 skipped** — `python -m pytest -q`
+from the repo root on the 1.0.0.24 tree; the 6 §16 pins are the
 DB-gated reads that need real synced DBs — they run green on the
-machines that carry the DBs, 1578 with the root synced; the 1.0.0.22
-tree answered 1561 — its docs said 1561, matched). [1.0.0.23] THE
+machines that carry the DBs; the 1.0.0.23
+tree answered 1572, its docs said 1572, matched — this round added
+thirteen: the proventos classe contract, the fluxo investidores
+rewrite, the filtered-empty guards, the ratio NULL skip, the
+lettered-class parity parse). [1.0.0.24] THE SKILLS-DOCS PORT + THE
+MENU REORDER + THE B3-CLASSES SPLIT — the agent repo's docs/skills
+(7581b5f8, the pre-trim state) ported as docs/skills/ (121 files +
+the SKILLS.md index, every path remapped to the per-tab layout);
+the ☰ menu reads the user's own order (Painel · Tickers ·
+Ferramentas · Carteira · Mercado · Macro); Proventos' Visão Geral
+became B3 and Por Empresa/Calendário carry the B3 · BDRs · Todas
+pills (?classe=, the ex-date-sorted agendas + the four-lifecycle
+calendar chart); Investidores folded into Fluxo as "Participação B3"
+(the old URLs 302 with ?date=; the Líquido column + the real
+per-side percentages); the 💼 Carteira's 2.1s root-caused to the
+cotahist INDEX BELT (CREATE INDEX only ran at table creation — the
+belt now rides every ensure_schema + the boot's WAL pass, and the
+read is MIN(refdate) over the covering index); the repo-hygiene
+pins read the COMMITTED tree (untracked local scratch warns with
+the cleanup command, never fails). [1.0.0.23] THE
 PER-TAB ORGANIZATION — the 37 tab-owned services moved into eight
 family folders under webui/services (painel · carteira · mercado ·
 macro · tools · empresa · opcoes · extra; the nine shared/infra
@@ -194,7 +215,10 @@ human — the repo is navigable without tribal knowledge:
   system, the layer rules, the vocabulary registries) — point any
   coding agent at it before it touches a template.
 - **Every doc sits next to the code it describes** (the
-  `docs/data_sources/*` families mirror their sync/query engines),
+  `docs/data_sources/*` families mirror their sync/query engines;
+  [1.0.0.24] `docs/skills/*` — índice em
+  [skills/SKILLS.md](skills/SKILLS.md) — documenta a camada de
+  análise que as consome),
   and the CHANGELOG carries the full version lineage back to the
   agent-repo cut.
 - **The suite is the spec:** deterministic pins (hand-computed money

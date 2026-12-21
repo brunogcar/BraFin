@@ -28,10 +28,10 @@ data_sources/ddm/focus/
 
 ## Database
 
-`memory_db/ddm/focus.db` (SQLite, per-subdomain DB pattern).
+`database/ddm/focus.db` (SQLite, per-subdomain DB pattern).
 
 Lives in the **same parent folder** as `inflation.db` + `juros.db` +
-`poupanca.db` + `acoes.db` (`memory_db/ddm/`) - all 5 are per-subdomain
+`poupanca.db` + `acoes.db` (`database/ddm/`) - all 5 are per-subdomain
 DBs under the ddm domain folder, NOT under their own subdomain folder.
 This keeps the ddm folder tidy (`inflation.db` + `juros.db` +
 `poupanca.db` + `acoes.db` + `focus.db` side-by-side).
@@ -69,7 +69,7 @@ CREATE TABLE sync_state (
 - the agent-era root attribute is read from `core.config.cfg.database_root` when available
   (mirrors `bcb/sgs/catalog.bcb_data_dir` + `ddm/inflation` + `ddm/juros`
   + `ddm/poupanca` + `ddm/acoes`).
-- Fallback: `memory_db/ddm/` relative to cwd.
+- Fallback: `database/ddm/` relative to cwd.
 - `ensure_schema()` is idempotent — runs `CREATE TABLE IF NOT EXISTS` on
   every connect-for-write.
 
@@ -214,7 +214,7 @@ No new third-party packages required.
 | Respondents column    | None                                          | Yes (`respondents`: int count)                     |
 | ref_date granularity  | `YYYY-MM` (monthly) or `YYYY-MM-DD` (acoes)   | `YYYY-MM-DD` (sync date — Focus is weekly)         |
 | Sync concurrency      | `ThreadPoolExecutor(max_workers=3)` per index | Single HTTP call (no executor)                     |
-| DB file               | `memory_db/ddm/{acoes,inflation,juros,poupanca}.db` | `memory_db/ddm/focus.db`                  |
+| DB file               | `database/ddm/{acoes,inflation,juros,poupanca}.db` | `database/ddm/focus.db`                  |
 | Per-index query modes | `series`, `last`, `matrix`, etc.              | `focus_data`, `last`, `indicator`, `search`, ...   |
 | Browser headers       | Minimal (UA + Accept)                          | Full Chrome 127 set (CloudFront WAF bypass)       |
 | Value storage         | Normalized to float / int                      | Preserved as PT-BR strings (verbatim)              |
@@ -223,7 +223,7 @@ All 5 sub-domains share the same:
 - File layout (6 .py files)
 - 5-min fetcher cache + `Semaphore(5)` HTTP concurrency
 - `INSERT OR REPLACE` idempotency on the primary key
-- DB location (`memory_db/ddm/` shared parent folder)
+- DB location (`database/ddm/` shared parent folder)
 - 8-mode API surface (sync_all, sync_index, <read-mode>, ..., status)
 
 ## See also

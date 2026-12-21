@@ -35,7 +35,7 @@ data_source(domain="b3", sub_domain="index", mode="ticker", params='{"ticker":"P
 
 | Storage | Path |
 |---------|------|
-| INDEX DB | `memory_db/b3/index.db` |
+| INDEX DB | `database/b3/index.db` |
 
 | Source | URL |
 |--------|-----|
@@ -50,13 +50,13 @@ No env vars required. No auth. Active indices configurable in `catalog.py` (`ACT
 
 ```powershell
 # Sync IBOV composition + history
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.index.sync_engine import sync_index; print(sync_index(index='IBOV'))"
+python -c "from data_sources.b3.index.sync_engine import sync_index; print(sync_index(index='IBOV'))"
 
 # Sync all 5 active indices (~30s)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.index.sync_engine import sync_all; print(sync_all())"
+python -c "from data_sources.b3.index.sync_engine import sync_all; print(sync_all())"
 
 # Force re-sync (re-download + re-parse)
-D:\mcp\agent\venv\Scripts\python.exe -c "from data_sources.b3.index.sync_engine import sync_index; print(sync_index(index='IBOV', force=True))"
+python -c "from data_sources.b3.index.sync_engine import sync_index; print(sync_index(index='IBOV', force=True))"
 ```
 
 ## 📁 Subfile Directory

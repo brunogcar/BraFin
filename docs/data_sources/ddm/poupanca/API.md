@@ -2,7 +2,7 @@
 
 Sub-domain: **`poupanca`**
 Source: <https://www.dadosdemercado.com.br/indices/poupanca> (HTML scrape)
-Storage: `memory_db/ddm/poupanca.db`
+Storage: `database/ddm/poupanca.db`
 
 ## Catalog (1 index)
 

@@ -4331,6 +4331,54 @@ class TestTheEntriesByDate10023Round(unittest.TestCase):
         self.assertEqual(
             _underlying_of({"AsstDesc": "ASSAI       DO    7,52"},
                            "ASAI"), "")
+        # [1.0.0.24] EXPLICIT TICKER FIRST — a desc naming the share in
+        # full outranks its own class tokens (the futures' 'FUTURO DE
+        # VALE5 … PN' resolves VALE5, never root+4)
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "FUTURO DE VALE5 PN"}, "VALE"),
+            "VALE5")
+        # [1.0.0.24] the lettered preferred classes — PNB/PNC/PND spell
+        # the 5/6/7 series ('VALE PNB' → root+5)
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "BANCO PNB REC"}, "BBDC"),
+            "BBDC5")
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "CIA PNC REC"}, "TEST"),
+            "TEST6")
+        # [1.0.0.24] THE AMBIGUITY VERDICT — conflicting class tokens
+        # (an ON and a PN in one desc) answer '' (the candidate walk,
+        # never a coin flip on token order)
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "CIA ON PN REC"}, "TEST"), "")
+        # agreeing synonyms still confirm (ON + ORD are both 3)
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "CIA ORD ON NM"}, "TEST"),
+            "TEST3")
+
+    def test_the_ratio_null_skip(self):
+        """[1.0.0.24] THE NULL SKIP — a present-but-empty first ratio
+        column is not a verdict: the scan continues down the candidates
+        and the valid second column confirms (the first-present column
+        still names the 'não confirmada' note when nothing parses)."""
+        from webui.services.extra.extra import _ratio_of_row
+        _cols = ["RATIO_A", "RATIO_B"]  # the probe order the service owns
+        from webui.services.extra import extra as _x
+        _saved = _x._RATIO_COLS
+        _x._RATIO_COLS = _cols
+        try:
+            # the NULL first leg skips; the valid second confirms
+            self.assertEqual(
+                _ratio_of_row({"RATIO_A": "", "RATIO_B": "0,5"}),
+                (0.5, "RATIO_B"))
+            # nothing valid anywhere → the first-present column names
+            # the note
+            self.assertEqual(
+                _ratio_of_row({"RATIO_A": "", "RATIO_B": ""}),
+                (None, "RATIO_A"))
+            # no candidate present at all → the empty note
+            self.assertEqual(_ratio_of_row({}), (None, ""))
+        finally:
+            _x._RATIO_COLS = _saved
 
     def test_the_futures_live_in_the_derivatives_chapter(self):
         """[1.0.0.23] THE STOCK-FUTURE READ — the BDI split the catalog

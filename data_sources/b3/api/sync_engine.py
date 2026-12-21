@@ -17,7 +17,7 @@ the trailing slash, B3 returns an HTML consent page instead of the CSV.
 CSV format:
   - Semicolon-separated (;)
   - ISO-8859-1 encoding (has Portuguese accents)
-  - 3 of 4 tables have a "Status do Arquivo: Final" line before the header
+  - 3 of the 4 CSV-family tables have a "Status do Arquivo: Final" line before the header
     (derivatives does NOT — its first line IS the header)
   - No quoting/escaping needed (B3 doesn't embed semicolons in values)
 
@@ -320,7 +320,36 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
     # through untouched. Applied HERE (the one landing path every
     # flow rides — the CSV sync · the bdi_only sync · the backfill ·
     # the upgrade walk), so no landing can forget it.
+    # [1.0.0.24] THE FILTERED-EMPTY LANDING GUARD (the 1.0.0.23
+    # reviews' shared P2 — the silent wipe): a flagged table whose
+    # filter answers ``None`` (a required column is missing — the
+    # fail-closed verdict) or ``[]`` (rows came but none belong to
+    # the family) NEVER reaches the DELETE — the old order would have
+    # wiped the date and landed ZERO rows as an honest-looking "ok"
+    # (row_count=0 in sync_state, every read after it empty). Both
+    # verdicts answer skipped_partial with the day PRESERVED; the
+    # anomaly surfaces in the log, the next sync retries. The
+    # unflagged tables keep the plain append/replace contract (a
+    # published day with zero rows is a legitimate landing there —
+    # the trades family's holiday, the full-snapshot branch's own
+    # Final/non-empty guard standing ahead of this one).
     rows = _bdi_row_filter_rows(table, columns, rows)
+    if B3_TABLES[table].get("bdi_row_filter") and not rows:
+        _progress(
+            f"[b3_sync] Keeping previous {table} for {actual_date} — "
+            f"the family filter emptied the payload.")
+        existing = conn.execute(
+            "SELECT * FROM sync_state WHERE table_name=? AND date=?",
+            (table, actual_date),
+        ).fetchone()
+        return {
+            "status": "skipped_partial",
+            "table": table, "date": actual_date,
+            "rows": (existing["row_count"] if existing else 0),
+            "message": ("A flagged table never lands an empty filtered "
+                        "payload — the filter's verdict (columns missing "
+                        "or no family rows) preserved the day."),
+        }
 
     # [v2.2.1.1] FULL-SNAPSHOT TABLES DELETE EVERYTHING — the B3
     # instruments CSV is the WHOLE catalog each day (never a per-date
@@ -642,19 +671,48 @@ _BDI_BACKFILL_MAX_MISS = 3       # consecutive silent attempts → breaker
 # their own families' rows (the bdi_row_filter catalog flag names the
 # predicate). ONE home, applied inside _upsert_table, so every
 # landing path (the bdi_only sync · the history backfill) filters
-# identically. A table with no flag, or a payload whose columns the
-# predicate cannot read, keeps every row (the fail-open direction —
-# the 21-pregão window bounds the table either way).
+# identically. [1.0.0.24] a table with no flag keeps every row; a
+# FLAGGED table whose payload lacks the predicate's columns lands
+# NOTHING (fail-closed — see the function's docstring: the 1.0.0.23
+# fail-open turn would have swallowed a portal schema change).
 def _bdi_row_filter_rows(table: str, columns: list[str],
-                         rows: list[list[str]]) -> list[list[str]]:
+                         rows: list[list[str]]
+                         ) -> list[list[str]] | None:
+    """[1.0.0.23 → 1.0.0.24] The ingest-side family predicate — returns
+    the KEPT rows, ``[]`` when the payload has rows but none belong to
+    the family, or ``None`` when the payload CANNOT be filtered (a
+    required column is absent — the fail-closed verdict; the callers
+    must not land such a payload).
+
+    [1.0.0.24] THE FAIL-CLOSED TURN (the 1.0.0.23 reviews' shared P2):
+    the first cut kept EVERYTHING when the category/segment columns
+    were missing (``return rows`` — fail-open), so a portal rename of
+    SCTYCTGYNM would have quietly turned extra_catalog into the WHOLE
+    79K-row InstrumentsEquities page per day. A flagged table whose
+    payload lacks its filter columns is a SCHEMA CHANGE — the landing
+    refuses (skipped_partial, the missing columns named) and the next
+    sync retries; what must never happen is the filter silently
+    stopping filtering. The BLOCK leg is an equal citizen: the
+    extra_families spec needs SCTYCTGYNM AND SGMTNM (the block-trading
+    lots ride EITHER the category OR the segment — a payload without
+    SGMTNM would silently lose every segment-only block listing), the
+    stock_future spec needs SCTYCTGYNM alone.
+    """
     spec = (B3_TABLES.get(table) or {}).get("bdi_row_filter")
     if not spec or not rows:
         return rows
     names = [str(c or "").upper() for c in columns]
     ci = names.index("SCTYCTGYNM") if "SCTYCTGYNM" in names else None
     si = names.index("SGMTNM") if "SGMTNM" in names else None
-    if ci is None and si is None:
-        return rows          # no category/segment column → keep everything
+    required = {"extra_families": ("SCTYCTGYNM", "SGMTNM"),
+               "stock_future": ("SCTYCTGYNM",)}
+    missing = [c for c in required.get(spec, ())
+               if c not in names]
+    if missing:
+        _progress(f"[b3_sync] {table}: colunas do filtro ausentes "
+                  f"({', '.join(missing)}) — payload não pousa "
+                  f"(fail-closed)")
+        return None
 
     def _cell(idx: int, r) -> str:
         return (str(r[idx]).strip().upper()
@@ -662,14 +720,16 @@ def _bdi_row_filter_rows(table: str, columns: list[str],
 
     def _keep(r) -> bool:
         ctgy, sgmt = _cell(ci, r), _cell(si, r)
+        # [1.0.0.24] THE UNIFIED CLASSIFIER — both specs ride the ONE
+        # vocabulary the read side shares (catalog.extra_family_keep /
+        # stock_future_keep — same answer on the live categories,
+        # future-proof together; see the predicates' own block comment).
         if spec == "extra_families":
-            # receipts · rights · warrants (the Extra page's own
-            # families) + every BLOCK listing (category OR segment —
-            # the same OR the bucket classifier rides)
-            return (ctgy in ("RECEIPTS", "RIGHTS", "WARRANT")
-                    or "BLOCK" in ctgy or "BLOCK" in sgmt)
+            from data_sources.b3.api.catalog import extra_family_keep
+            return extra_family_keep(ctgy, sgmt)
         if spec == "stock_future":
-            return ctgy == "STOCK FUTURE"
+            from data_sources.b3.api.catalog import stock_future_keep
+            return stock_future_keep(ctgy, sgmt)
         return True
 
     out = [r for r in rows if _keep(r)]
@@ -863,6 +923,22 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
             # ran on ANY non-None answer — before this guard — so a
             # foreign-date answer could never trip the breaker)
             misses = 0
+            # [1.0.0.24] THE FILTERED-EMPTY GUARD, WALK SIDE — the
+            # guard inside _upsert_table preserves the day, but a
+            # filter-empty verdict landing through _land would read as
+            # a WRITE FAILURE and stop the walk; the walk asks the
+            # predicate itself first (a flagged table whose answer
+            # lacks the filter columns — fail-closed None — or whose
+            # rows all fail it — []): the date is NOT a landing, it
+            # counts as a silent attempt, and the older dates ride.
+            # The probe runs on the PRE-inject columns — the filter
+            # reads SCTYCTGYNM/SGMTNM, never the injected RptDt.
+            if (B3_TABLES.get(table) or {}).get("bdi_row_filter"):
+                _probe = _bdi_row_filter_rows(table, columns, rows)
+                if not _probe:
+                    if _miss("filtro vazio"):
+                        break
+                    continue
             if _land(a2, columns, rows):
                 recent = _recent()
                 landed += 1
@@ -956,7 +1032,7 @@ def _download_csv(token: str) -> str:
 def _parse_csv(csv_text: str) -> tuple[list[str], list[list[str]], str]:
     """Parse the B3 CSV into (columns, rows, status).
 
-    Handles the "Status do Arquivo: Final/Parcial" line that 3 of 4 tables
+    Handles the "Status do Arquivo: Final/Parcial" line that 3 of the 4 CSV-family tables
     have before the actual header. Derivatives does NOT have this line
     (its first line IS the header — status is assumed "Final").
 

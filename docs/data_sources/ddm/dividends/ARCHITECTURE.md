@@ -25,10 +25,10 @@ data_sources/ddm/dividends/
 
 ## Database
 
-`memory_db/ddm/dividends.db` (SQLite, per-subdomain DB pattern).
+`database/ddm/dividends.db` (SQLite, per-subdomain DB pattern).
 
 Lives in the **same parent folder** as `inflation.db` / `juros.db` /
-`poupanca.db` (`memory_db/ddm/`) - all 4 per-subdomain DBs sit side-by-side
+`poupanca.db` (`database/ddm/`) - all 4 per-subdomain DBs sit side-by-side
 under the ddm domain folder, NOT under their own subdomain folder. This
 keeps the ddm folder tidy.
 
@@ -64,7 +64,7 @@ CREATE TABLE sync_state (
 
 - the agent-era root attribute is read from `core.config.cfg.database_root` when available
   (mirrors `bcb/sgs/catalog.bcb_data_dir` + `ddm/inflation/juros/poupanca`).
-- Fallback: `memory_db/ddm/` relative to cwd.
+- Fallback: `database/ddm/` relative to cwd.
 - `ensure_schema()` is idempotent — runs `CREATE TABLE IF NOT EXISTS` on
   every connect-for-write.
 
@@ -179,7 +179,7 @@ No new third-party packages required.
 | Catalog               | `JUROS_CATALOG` (3 indices) / `POUPANCA_CATALOG` (1) | no catalog (rows fetched as-is)         |
 | Index count           | 3 / 1                                         | ~200 rows (~149 Dividendo + ~52 JCP)           |
 | Unit                  | `% a.a.` (juros) / `%` (poupanca)             | `R$` (REAL)                                    |
-| DB file               | `memory_db/ddm/juros.db` / `poupanca.db`      | `memory_db/ddm/dividends.db`                   |
+| DB file               | `database/ddm/juros.db` / `poupanca.db`      | `database/ddm/dividends.db`                   |
 
 ## See also
 
