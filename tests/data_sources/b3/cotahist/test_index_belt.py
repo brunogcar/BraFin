@@ -168,3 +168,85 @@ def test_ensure_indexes_only_touches_tables_that_exist():
         "SELECT name FROM sqlite_master WHERE type='index'")}
     assert "idx_cotahist_symbol" in names
     assert not any(n.startswith("idx_deriv") for n in names)
+
+
+# ── 7. [1.0.0.27] the comment-aware split (z.ai's P2-2 + deepseek's
+#    P3-1 on the 1.0.0.26 round) ─────────────────────────────────────────────
+
+def test_an_apostrophe_inside_a_comment_never_disables_the_belt():
+    """[1.0.0.27] z.ai's reproduced regression: the 1.0.0.26
+    quote-aware scanner was BLIND to `--` comments, and this repo's
+    comment house-style is apostrophe-dense ("the belt's own
+    rationale") — the apostrophe opened quote-mode, every statement
+    after the comment merged into ONE fragment, conn.execute raised
+    "You can only execute one statement at a time", and BOTH indexes
+    were skipped. The old pre-1.0.0.26 ``split(";")`` handled
+    apostrophe-comments fine; the 1.0.026 turn had regressed it.
+    The scanner knows comments now — the belt builds everything."""
+    conn = _conn("CREATE TABLE t (a TEXT, b TEXT)")
+    built = _run_index_belt(
+        conn, "t",
+        "-- the belt's own rationale\n"
+        "CREATE INDEX IF NOT EXISTS ix_one ON t(a);\n"
+        "-- B3's own convention\n"
+        "CREATE INDEX IF NOT EXISTS ix_two ON t(b);",
+        "cotahist")
+    assert set(built) == {"ix_one", "ix_two"}
+
+
+def test_a_semicolon_inside_a_comment_never_cuts_a_statement():
+    """[1.0.0.27] the sibling shape (deepseek's P3-1): a `;` inside a
+    `--` comment used to split mid-comment, the fragment after it no
+    longer STARTED with CREATE, the regex missed, and the index was
+    skipped SILENTLY. Block comments ride the same fence."""
+    conn = _conn("CREATE TABLE t (a TEXT, b TEXT)")
+    built = _run_index_belt(
+        conn, "t",
+        "-- a comment with ; a semicolon\n"
+        "CREATE INDEX IF NOT EXISTS ix_one ON t(a);\n"
+        "/* block ; comment */\n"
+        "CREATE INDEX IF NOT EXISTS ix_two ON t(b);",
+        "cotahist")
+    assert set(built) == {"ix_one", "ix_two"}
+
+
+def test_the_live_belt_sql_survives_its_own_comments():
+    """The two shipped SQL constants themselves — the composite's own
+    rationale block carries `--` lines between statements; the split
+    must answer every CREATE INDEX the constants own (no comment
+    shape in today's scripts may silently disable a sibling)."""
+    from data_sources.b3.cotahist.catalog import (
+        COTAHIST_INDEX_SQL as _C, DERIVATIVES_INDEX_SQL as _D)
+    import re as _re
+    for sql, tbl, expect in ((_C, "cotahist", 5),
+                             (_D, "cotahist_derivatives", 6)):
+        wanted = set(_re.findall(
+            r"CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)", sql,
+            _re.IGNORECASE))
+        assert len(wanted) == expect
+        conn = _conn(
+            "CREATE TABLE cotahist (regtype TEXT, refdate TEXT, "
+            "symbol TEXT, isin TEXT, market_type INTEGER, "
+            "bdi_code INTEGER); "
+            "CREATE TABLE cotahist_derivatives (regtype TEXT, "
+            "refdate TEXT, symbol TEXT, underlying TEXT, maturity TEXT, "
+            "derivative_type TEXT)")
+        built = _run_index_belt(conn, tbl, sql, tbl)
+        assert set(built) == wanted, sql[:40]
+
+
+def test_index_belt_names_is_derived_from_the_sql_constants():
+    """[1.0.0.27] THE PRE-PRINT'S OWN SET (z.ai's P3-3 + openai's
+    P3-5): run.py's boot pre-print used to hand-copy the five
+    idx_cotahist_* names and MISS the six idx_deriv_* ones. The
+    exported INDEX_BELT_NAMES is derived from the two SQL constants —
+    both families, always in agreement, a seventh index can never
+    miss the pre-print again."""
+    from data_sources.b3.cotahist.catalog import INDEX_BELT_NAMES
+    assert len(INDEX_BELT_NAMES) == 11
+    assert {n for n in INDEX_BELT_NAMES if n.startswith("idx_cotahist")} == {
+        "idx_cotahist_symbol", "idx_cotahist_refdate",
+        "idx_cotahist_isin", "idx_cotahist_symbol_date",
+        "idx_cotahist_mt_bdi_date"}
+    assert len(
+        {n for n in INDEX_BELT_NAMES if n.startswith("idx_deriv")}) == 6

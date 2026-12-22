@@ -53,6 +53,12 @@ def _cell(label: str, tooltip: str = "") -> dict | str:
 # Maps the VLMO ``Tipo_Movimentacao`` value (lowercased for fuzzy match) to a
 # PT-BR explanation of what each transaction type means. Used as cell-level
 # tooltip on the "Tipo" column of the Recent Transactions tab.
+# [1.0.0.27] THE TWIN LIVES IN webui/services/empresa/insiders.py (the
+# live surface reads VLMO directly — this skill package is the agent-era
+# route layer, kept for the skills contract). The two vocabularies MUST
+# carry the same keys: the webui copy grew "posse"/"desligamento" first
+# and this one lagged two rounds behind (the skills round's audit) —
+# every edit lands in BOTH homes from now on.
 _MOVIMENTACAO_TOOLTIPS: dict[str, str] = {
     "compra":           "Compra = aquisição de ações por insider (sentimento positivo).",
     "venda":            "Venda = alienação de ações por insider (sentimento negativo).",
@@ -60,6 +66,8 @@ _MOVIMENTACAO_TOOLTIPS: dict[str, str] = {
     "transferencia":    "Transferência = movimentação entre contas do mesmo titular.",
     "exercicio":        "Exercício = exercício de opção/bspread de ações.",
     "amortizacao":      "Amortização = amortização de valor de aportes.",
+    "posse":            "Posse = início da posição declarada (não é negociação).",
+    "desligamento":     "Desligamento/saída = fim do vínculo ou da posição declarada.",
 }
 
 # Tooltip for the "Net Volume" column — same explanation for every cell.

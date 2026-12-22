@@ -11,7 +11,9 @@ Provides the modular skill pattern's building blocks:
   - ensure_fresh() + sync guard helpers (v1.14)
 
 WHY THIS EXISTS:
-  Before this module, each of the 11 skills (10 CVM + investsite) had its own
+  Before this module, each of the 11 skills of the origin agent repo
+(10 CVM + investsite — the pre-spin-off layout, investsite itself
+stayed in the agent repo) had its own
   _registry.py (~97 lines) + __init__.py (~88 lines) with near-identical code.
   That's ~1840 lines of duplication. Bug fixes (like the ModeSpec collision
   guard) had to be made in 11 places. This package centralizes the shared
@@ -63,9 +65,10 @@ HOW TO USE (when creating a new skill):
      }
      route = make_route("sub_domain", "<skill>", MODES)
 
-   For a top-level flat domain (like investsite), use:
-     route = make_route("domain", "investsite", MODES, accept_sub_domain=True)
-     MANIFEST = {"domain": "investsite", "has_sub_domains": False, ...}
+   (The origin repo also carried a top-level flat domain shape —
+   "investsite" with make_route("domain", ..., accept_sub_domain=True) —
+   which stayed in the agent repo at the spin-off; no BraFin skill uses
+   accept_sub_domain today.)
 
 DESIGN DECISIONS:
   - Each skill gets its OWN MODES dict via make_registry(). This prevents
@@ -74,10 +77,10 @@ DESIGN DECISIONS:
   - register_mode is a closure over MODES, so the @register_mode decorator
     API stays the same: @register_mode("name", description=..., params=...).
   - auto_discover_modes(__name__) uses the package's __name__ to find its
-    modes/ subdirectory — works for both skills.cvm.governance and
-    skills.investsite.
-  - make_route generates a route() with the right signature (CVM skills
-    don't accept sub_domain; investsite does for dispatcher compat).
+    modes/ subdirectory — works for every skills.<domain>.<skill> shape.
+  - make_route generates a route() with the right signature (BraFin's
+    skills never accept sub_domain; the flag survives from the agent
+    repo's flat-domain layout).
 
 BACKWARD COMPATIBILITY:
   This package re-exports the same public + private names that the original

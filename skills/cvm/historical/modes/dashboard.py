@@ -144,7 +144,7 @@ def dashboard(company: str = "") -> dict:
         s = summaries.get(mn) or {}
         if not _ok(s): continue
         try: spec = resolve_metric(mn)
-        except: continue
+        except Exception: continue
         cur = s.get("current", {}).get(spec.ratio_key)
         ss = "pct" if unit == "pct" else "num"
         row = [{"text": label, "tooltip": _tip(mn)}, _fmt(cur, ss)]
@@ -176,7 +176,7 @@ def dashboard(company: str = "") -> dict:
             spec = resolve_metric(mn)
             lc = build_trend_line_chart(series_data.get(mn), label, spec.ratio_key)
             if lc: val_subtabs.append({"name": f"{label} 5A", "sections": [lc]})
-        except: pass
+        except Exception: pass
     valuation_sections = [{"type": "subtabs", "tabs": val_subtabs}]
 
     _s_elapsed = (_dt.now() - _s_t0).total_seconds()
@@ -200,7 +200,7 @@ def dashboard(company: str = "") -> dict:
             spec = resolve_metric(mn)
             lc = build_trend_line_chart(series_data.get(mn), label, spec.ratio_key)
             if lc: prof_subtabs.append({"name": f"{label} 5A", "sections": [lc]})
-        except: pass
+        except Exception: pass
     profitability_sections = [{"type": "subtabs", "tabs": prof_subtabs}]
 
     _s_elapsed = (_dt.now() - _s_t0).total_seconds()
@@ -242,7 +242,7 @@ def dashboard(company: str = "") -> dict:
             spec = resolve_metric(mn)
             lc = build_trend_line_chart(series_data.get(mn), label, spec.ratio_key)
             if lc: lev_subtabs.append({"name": f"{label} 5A", "sections": [lc]})
-        except: pass
+        except Exception: pass
     leverage_sections = [{"type": "subtabs", "tabs": lev_subtabs}] if lev_metrics else []
 
     _s_elapsed = (_dt.now() - _s_t0).total_seconds()
@@ -266,7 +266,7 @@ def dashboard(company: str = "") -> dict:
             spec = resolve_metric(mn)
             lc = build_trend_line_chart(series_data.get(mn), label, spec.ratio_key)
             if lc: eg_subtabs.append({"name": f"{label} 5A", "sections": [lc]})
-        except: pass
+        except Exception: pass
     eg_sections = [{"type": "subtabs", "tabs": eg_subtabs}] if eg_metrics else []
 
     _s_elapsed = (_dt.now() - _s_t0).total_seconds()
@@ -290,7 +290,7 @@ def dashboard(company: str = "") -> dict:
             spec = resolve_metric(mn)
             lc = build_trend_line_chart(series_data.get(mn), label, spec.ratio_key)
             if lc: mkt_subtabs.append({"name": f"{label} 5A", "sections": [lc]})
-        except: pass
+        except Exception: pass
     mkt_sections = [{"type": "subtabs", "tabs": mkt_subtabs}] if mkt_metrics else []
 
     _s_elapsed = (_dt.now() - _s_t0).total_seconds()
@@ -344,7 +344,7 @@ def dashboard(company: str = "") -> dict:
         freshness_footer = (f"DFP: {fresh.get('dfp','')[:10] or '—'} (até {last.get('dfp','') or '—'}) • "
                             f"ITR: {fresh.get('itr','')[:10] or '—'} (até {last.get('itr','') or '—'}) • "
                             f"COTAHIST: {fresh.get('cotahist','')[:10] or '—'}")
-    except: pass
+    except Exception: pass
 
     tabs = [
         {"name": "Overview", "group": "Resumo", "sections": overview_sections},

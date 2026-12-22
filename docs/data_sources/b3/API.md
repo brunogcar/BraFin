@@ -92,24 +92,48 @@ valid-empty verdict `[]` (the payload came, the columns were there,
 none of the rows belong to the family) lands as the honest
 `row_count=0` session **only on a fresh date**. Two new fences:
 
-  · THE DRIFT GUARD — a `[]` whose payload carries **no known BDI
-    category at all** (the frozen 22-value vocabulary now lives in
+  · THE DRIFT GUARD — a `[]` whose payload carries **any unknown BDI
+    category token** ([1.0.0.27] openai's P2-3: the 1.0.0.26
+    wholesale-only rule missed the TARGETED rename — a known category
+    alongside a renamed family; any unknown non-empty token on a
+    zero-family verdict fails closed now, the tokens named in the
+    log; the frozen 22-value vocabulary lives in
     `data_sources/b3/api/catalog.py` — `EQUITIES_CATALOG_VALUES` /
     `DERIVATIVES_CATALOG_VALUES`, the ONE home the webui's
     instrument-family registry imports too) flips to fail-closed: a
-    wholesale portal rename is never the family's honest zero, the
-    day is preserved, and the log NAMES the unknown tokens;
+    portal rename is never the family's honest zero, the day is
+    preserved, and the log NAMES the unknown tokens;
+  · THE UNREGISTERED-SPEC FENCE ([1.0.0.27] z.ai's P3-4) — a future
+    `bdi_row_filter` spec that forgets to register its vocabulary in
+    `BDI_FILTER_VOCABULARY` fails closed LOUDLY (the 1.0.0.26 guard
+    silently turned itself off for such a table);
   · THE ZERO-ON-A-POPULATED-DAY GUARD — a `[]` on a date that already
     carries rows is SUSPECT (a truncated page and a renamed category
     are indistinguishable from a genuine zero at the landing): the
     day is PRESERVED, the landing answers `skipped_partial`, and the
-    next sync retries. The operator's escape is the exact-date forced
-    sync — `sync(table=..., date_str=..., force=True)` — the explicit
-    ask that a portal-rewritten date be taken at its word.
+    next sync retries. [1.0.0.27] deepseek's P2-2: a flagged table
+    without a `RptDt` column can never prove its zero honest — the
+    arbitrary `columns[0]` count is gone and the zero fails closed
+    (never a full-snapshot wipe). A FRESH date's zero still lands
+    ([1.0.0.27] claude 1's edge) but it lands MARKED — when the
+    family's last session carried rows, the log names the fall as
+    SUSPEITO with the previous count.
+
+The operator's escape for every one of these fences is the
+exact-date forced sync — the explicit ask that a portal-rewritten
+date be taken at its word, copy-pasteable from the fence's own
+message:
+
+```bash
+python -c "from data_sources.b3.api.sync_engine import sync; print(sync(table='extra_catalog', force=True, date_str='2026-12-17'))"
+```
 
 The backfill walk's progress line also reports the LANDED row count
 (z.ai's P3) — never the raw payload size, so the honest-zero day no
-longer announces the whole 79K-row catalog it walked.
+longer announces the whole 79K-row catalog it walked. And a walk that
+stops at a PRESERVED day now says so by name ([1.0.0.27] claude 1's
+edge — a fence verdict is the guards working, never a "falhou na
+gravação" bug).
 
 ---
 

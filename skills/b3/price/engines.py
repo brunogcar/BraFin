@@ -23,12 +23,19 @@ from typing import Any
 
 
 def _cotahist_db() -> Path:
-    """Return path to cotahist.db."""
-    try:
-        from data_sources.cvm._db import cvm_db_path
-        return cvm_db_path().parent / "b3" / "cotahist.db"
-    except Exception:
-        return Path.cwd() / "database" / "b3" / "cotahist.db"
+    """Return path to cotahist.db.
+
+    [1.0.0.27] THE ONE HOME (the skills round's audit): this helper
+    used to hand-derive the path from the CVM root — with a
+    ``Path.cwd()/database/b3/cotahist.db`` fallback that IGNORED the
+    resolved data root (DATABASE_ROOT / WEBUI_DATA_ROOT), so a boot
+    from any other cwd read the wrong (or a missing) db. The
+    catalog's own db_path() resolves the root the same way every
+    reader in the repo does — skills/b3/price now delegates to it
+    (the same home skills/cvm/calculations/engines/shares.py reads).
+    """
+    from data_sources.b3.cotahist.catalog import db_path
+    return db_path()
 
 
 def _connect() -> sqlite3.Connection:

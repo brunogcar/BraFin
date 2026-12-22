@@ -191,3 +191,18 @@ def test_the_zero_volume_cells_wear_no_color():
     ]
     rows = svc._tx_rows(movs)
     assert rows[0][6] == "R$ 0,00"        # no cls on the zero
+
+
+def test_the_movimentacao_tooltip_vocabulary_matches_the_skills_twin():
+    """[1.0.0.27] THE DRIFT PIN (the skills round's audit): the webui
+    copy and skills/cvm/insider/report.py used to "mirror" each other
+    only by comment — the webui copy grew "posse"/"desligamento" and
+    the skills copy lagged two rounds behind. The two vocabularies
+    answer the SAME key set now, and this pin holds it (a key added to
+    one home without the other fails HERE)."""
+    import webui.services.empresa.insiders as webui_mod
+    import skills.cvm.insider.report as skills_mod
+    assert set(webui_mod._MOVIMENTACAO_TOOLTIPS) == \
+        set(skills_mod._MOVIMENTACAO_TOOLTIPS)
+    assert webui_mod._MOVIMENTACAO_TOOLTIPS == \
+        skills_mod._MOVIMENTACAO_TOOLTIPS

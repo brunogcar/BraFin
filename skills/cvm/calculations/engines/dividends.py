@@ -12,9 +12,11 @@ ONE place — ``build_canonical_events`` HERE — which proventos.py's own
 semantics the Proventos tab built across v1.6-v2.1.14 (the ISIN
 share-class dedupe, the UNIT ON+PN combine, the DDM agenda merge, the
 split chain, the yield-at-ex enrichment) MOVED here so the skills layer
-stays webui-free (the layer boundary tests/webui/test_engines.py::
-test_the_local_helpers_shape pins: this file never imports webui) while
-the three consumers read the SAME event the SAME way.
+stays webui-free (the layer boundary is pinned where it actually
+lives — the inventory walk in tests/webui/test_boundary.py owns the
+skills.cvm.calculations.engines.dividends entry and the webui-free
+contract; the test name cited here before 1.0.0.27 never existed)
+while the three consumers read the SAME event the SAME way.
 
 THE EVENT MODEL (every event, one shape — the field set the roadmap
 named, plus the surface fields the Proventos/Carteira payloads ride):
@@ -901,7 +903,13 @@ def _merge_ddm(tk: str, events: list[dict],
       - DDM-vs-DDM pairs that DISAGREE (both ex >5 days apart, or both
         pay different) are DISTINCT declarations — the com/proximity
         bridges belong to B3-vs-DDM pairs only (same-source pairs do
-        not drift by convention);
+        not drift by convention); [1.0.0.27] the same-source com bridge
+        is the identity ONLY on EQUAL com dates whenever either side
+        of the pair ships no scheduled date — the record-date-only
+        declaration survives against a scheduled twin in BOTH orders
+        (openai's P2 + claude 2's mirror), and two com-only rows with
+        different record dates stay two events (claude 1's P3 — the
+        source's own PK (ticker, record_date, tipo) says they are);
       - a missing field NEVER disagrees (the partial-field rule) and
         the RICHER row's missing-half is back-filled (pay, ex) — the
         first-vs-last asymmetry is gone;
@@ -994,23 +1002,32 @@ def _merge_ddm(tk: str, events: list[dict],
                     continue
                 if (pay_date and ev_pay and ev_pay != pay_date):
                     continue
-                # [1.0.0.26] THE RECORD-DATE-ONLY DECLARATION SURVIVES
-                # (openai's P2 on the v2.2.2.6 round): a candidate that
-                # ships NEITHER an ex NOR a pay used to merge on the
-                # com bridge alone — near com + close rate — but the
-                # two rows are the SAME source, and a second row with
-                # a DIFFERENT record date is PK-legal ((ticker,
-                # record_date, tipo) never forbade it). Since
-                # [v2.2.2.4] F2 made the record-date-only row a valid
-                # event, eating it here silently loses a real
-                # declaration (openai's exact pair: com 03-01 with ex
-                # 03-02/pay 03-20, then com 03-03 with only the record
-                # date — merged and gone). The com bridge stays the
-                # identity ONLY for the BOTH-com-only pair (neither
-                # row carries a scheduled date — the pinned rule);
-                # against a row with an ex or a pay, the com-only
-                # candidate is its own event.
-                if not ex_date and not pay_date and (ev_ex or ev_pay):
+                # [1.0.0.27] THE SYMMETRIC RECORD-DATE-ONLY RULE (openai's
+                # P2 + claude 2's mirrored repro on the 1.0.0.26 round):
+                # the 1.0.0.26 guard below only protected the com-only
+                # CANDIDATE — the mirror (a SCHEDULED candidate arriving
+                # after a com-only row became the anchor: ORDER BY
+                # record_date makes the earlier com the anchor) merged
+                # the pair all the same and lost the declaration on the
+                # OTHER side (claude 2's exact pair: com 03-01 com-only
+                # first, com 03-03 + ex 03-04 + pay 03-20 after — one
+                # event out, event_date 03-01, pay 03-20). And claude 1's
+                # P3 killed the remaining both-com-only leg: two
+                # PK-legal rows with DIFFERENT record dates are two
+                # declarations by the source's own PRIMARY KEY — the
+                # 5-day com bridge alone must not collapse them (a
+                # republication with a CORRECTED com is the one pair
+                # that is one declaration, and it carries the SAME
+                # record date). The rule is now symmetric and ONE line:
+                # when either side of the pair is com-only, the com
+                # bridge is the identity ONLY on EQUAL com dates —
+                # every other near-com pair stays two events (openai's
+                # recommendation: "preserve both, irrespective of which
+                # one is the candidate").
+                _cand_com_only = not ex_date and not pay_date
+                _ev_com_only = not ev_ex and not ev_pay
+                if (_cand_com_only or _ev_com_only) and not (
+                        data_com and ev_com and data_com == ev_com):
                     continue
                 # the same declaration: the poorer row GAINS the
                 # richer's missing fields (minimax P2-15 — the old

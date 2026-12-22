@@ -753,3 +753,38 @@ def test_the_ranking_rows_carry_the_starred_flag(tmp_path, monkeypatch):
     for c in cards2:
         for it in c["items"]:
             assert it["starred"] is False
+
+
+def test_the_live_walk_landing_busts_the_home_memo(tmp_path, monkeypatch):
+    """[1.0.0.27] THE LANDING SIGNAL, END TO END (claude 1's P2-2 on
+    the 1.0.0.26 round): the walk publishes asynchronously while the
+    landing payload is memoized for home.cache_seconds — the grid's
+    💼 card kept showing the base closes until the NEXT TTL expiry
+    (claude 1: "verify whether the card payload is cached" — it is).
+    The memo signature now carries the portfolio service's
+    _live_version (bumped inside the walk's publish section), so the
+    FIRST read after a walk lands rebuilds the payload with the
+    overlay merged — one rebuild per landing, bounded by the walk's
+    own TTL, never per read."""
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    svc = homemod.HomeService()
+    calls = {"n": 0}
+
+    def _count(self):
+        calls["n"] += 1
+        return {"status": "ok", "sections": [], "cards": []}
+
+    monkeypatch.setattr(homemod.HomeService, "_compute", _count)
+    svc.overview()                    # build 1 (the memo is born)
+    svc.overview()                    # memo hit — same signature
+    assert calls["n"] == 1
+    # the live walk lands — the publish bumps the landing signal
+    import webui.services.carteira.portfolio as pf
+    sing = pf.portfolio_service()
+    v0 = sing._live_version
+    sing._live_version = v0 + 1       # what _live_walk_now's publish does
+    svc.overview()                    # signature changed — rebuild
+    assert calls["n"] == 2
+    # and the reader used for the signature is the shared singleton's
+    # own counter (the isolated module still sees the real service)
+    assert homemod._live_version_key() == v0 + 1

@@ -130,11 +130,16 @@ def _index_post_hooks() -> dict:
         # so FIRST — the operator sees a build in progress, never a
         # hang (a fresh install without the table says nothing: the
         # sync's own ensure_schema owns its indexes).
-        _expected = {
-            "idx_cotahist_symbol", "idx_cotahist_refdate",
-            "idx_cotahist_isin", "idx_cotahist_symbol_date",
-            "idx_cotahist_mt_bdi_date",
-        }
+        # [1.0.0.27] DERIVED, NOT HAND-COPIED (z.ai's P3-3 + openai's
+        # P3-5 on the 1.0.0.26 round): the set used to hand-copy the
+        # five idx_cotahist_* names and MISS the six idx_deriv_* ones
+        # — a cotahist already indexed with only the derivatives build
+        # due stayed silent through a potentially expensive CREATE.
+        # INDEX_BELT_NAMES is derived from the two SQL constants
+        # themselves: a seventh index added to either belt can never
+        # miss the pre-print again.
+        from data_sources.b3.cotahist.catalog import INDEX_BELT_NAMES
+        _expected = set(INDEX_BELT_NAMES)
         _has_table = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND "
             "name='cotahist'").fetchone()

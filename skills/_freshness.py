@@ -1,9 +1,14 @@
 """skills/_freshness.py -- Top-level (cross-domain) data freshness helper.
 
-Complements ``skills/cvm/_freshness.py`` (which is CVM/B3-only) by exposing
-last-sync timestamps for DDM data sources. This module is the canonical
-entry point for any consumer that wants a single dict covering DDM sources
-without importing per-subdomain helpers.
+[1.0.0.27] THE HONEST MAP (the skills round's audit — the old header
+described the pre-spin-off era): skills/cvm/_freshness.py is GONE
+(deleted in the agent repo's 4ebdabf; sync_guard.py:376 documents the
+move), this module is the ONE cross-domain freshness read, and its
+get_freshness() covers CVM + B3 + BCB + DDM — not DDM alone. The
+consumer of record is skills/_base/sync_guard._source_last_sync (the
+_SYNC_REGISTRY's 37 entries read through here); the WebUI's
+Sincronização page reads webui/services/freshness.py on top of the
+same registry.
 
 Functions:
   - get_freshness()        -> {"ddm": str, "ddm-juros": str,
@@ -34,9 +39,10 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state",
                         table_name: str | None = None) -> str:
     """Check the last sync timestamp in a database's sync_state table.
 
-    Mirrors skills/cvm/_freshness._check_db_freshness: returns ISO
-    timestamp string of the most recent row, or ``""`` if the DB /
-    table / column is missing.
+    [1.0.0.27] the old "mirrors skills/cvm/_freshness" note named a
+    module deleted in the agent repo's 4ebdabf — this IS the one home
+    now. Returns the ISO timestamp string of the most recent row, or
+    ``""`` if the DB / table / column is missing.
 
     Args:
         db_path:    Path to the SQLite database file.
@@ -141,9 +147,11 @@ def get_freshness() -> dict[str, str]:
     Returns: {"dfp": "2026-07-24T...", "sgs": "...", "ddm-inflation": "...", ...}
     Missing/unsynced DBs return "".
 
-    The keys match the ``sync_map`` keys in ``skills/_base._trigger_sync``
-    so consumers can do ``fresh = get_freshness(); ensure_fresh([k for
-    k, v in fresh.items() if not v])``.
+    The keys match the ``_SYNC_REGISTRY`` keys in
+    ``skills/_base/sync_guard`` (the old ``sync_map`` name died with the
+    1.0.0.0 registry port) so consumers can do
+    ``fresh = get_freshness(); ensure_fresh([k for k, v in fresh.items()
+    if not v])``.
 
     [v2 fix B1] Restored CVM + B3 + BCB sections that were lost during
     the 4ebdabf "move" from skills/cvm/_freshness.py. The DDM-only version

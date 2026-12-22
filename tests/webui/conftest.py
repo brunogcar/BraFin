@@ -199,9 +199,21 @@ def _pristine_portfolio_singletons():
     sing._live_seen = set()
     sing._live_at = 0.0
     sing._live_inflight = 0.0
+    # [1.0.0.27] JOIN BEFORE NULL (z.ai's P3-6 on the 1.0.0.26 round):
+    # a future test that spawns the walk without joining (the current
+    # one joins) would let the daemon thread fire the REAL _live_b3
+    # after the monkeypatch teardown and publish into the NEXT test's
+    # freshly-reset state. A short-bounded join closes the leak the
+    # handle's contract implies — then the state rides the reset.
+    if sing._live_thread is not None:
+        sing._live_thread.join(timeout=5.0)
     sing._live_thread = None
     sing._live_meta = {}
     sing._live_eligible_cache = None
+    # [1.0.0.27] the landing signal's own counter (the home memo
+    # signature reads it — a leaked bump from a prior test must not
+    # masquerade as a fresh walk)
+    sing._live_version = 0
     import webui.services.carteira.portfolio_provents as ppmod
     ppmod._RECV12_CACHE.clear()
     ppmod._ADJ_CACHE.clear()

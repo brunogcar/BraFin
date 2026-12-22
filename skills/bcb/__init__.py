@@ -1,6 +1,9 @@
 """skills/bcb/__init__.py -- BCB domain manifest and sub-domain router.
 
-Auto-discovered by skills/dispatcher.py. Scans skills/bcb/ for sub-domain
+Called directly by the WebUI's services (the dispatcher of the
+origin agent repo never made the spin-off; this router's own
+route()/MANIFEST layer is exercised by tests/skills/b3/*/test_route.py
+and documented in docs/skills/). Scans skills/bcb/ for sub-domain
 packages (macro) with MANIFEST + route().
 
 Skills are analytical views that COMBINE multiple BCB data sources with

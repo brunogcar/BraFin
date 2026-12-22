@@ -3420,6 +3420,75 @@ def test_the_r_mil_denomination_pin(investor_root):
     assert kpis["Volume bilateral (R$)"] == "R$ 737,55 bi"
 
 
+def test_the_r_mil_cotahist_cross_check():
+    """[1.0.0.27] THE UNIT, SETTLED WITH DATA (claude 1's P2-1 + claude
+    2's P2 on the 1.0.0.26 round — both marked "(verify)"): the ×1000
+    re-denomination rests on the portal's "(R$) mil" column label and
+    the Ibovespa-day sanity argument; this is the cross-check against
+    the repo's OWN cotahist the reviews asked for. The scaled bilateral
+    Σ(Purchase)+Σ(Partmil) ×1000 for a common pregão must sit within a
+    broad band of 2 × Σ(cotahist cash-market volume) — the exact ratio
+    depends on the investor table covering more than cash equities
+    (the auction/direct markets, unit prices vs financial volume
+    conventions), but ONLY the ×1000 read can land inside the band:
+    the old ×1 read answers ~0.001 and a ×1000² read ~1000. The
+    machine verdict is the user's (the §16 DB-gate: the pin runs only
+    where both DBs exist — a fresh clone skips); the failure message
+    prints the ratio so the band can be narrowed on real evidence."""
+    import sqlite3
+    from data_sources.b3.api.catalog import db_path as _api_db
+    from data_sources.b3.cotahist.catalog import db_path as _cot_db
+    _inv_p, _cot_p = _api_db("investor_volume"), _cot_db()
+    if not (_inv_p.exists() and _cot_p.exists()):
+        pytest.skip("DBs reais ausentes (investor_volume/cotahist) — "
+                    "o contrato CI §16: o pin roda na máquina sincronizada")
+    inv = sqlite3.connect(f"file:{_inv_p}?mode=ro", uri=True)
+    try:
+        inv_dates = [str(r[0])[:10] for r in inv.execute(
+            "SELECT DISTINCT RptDt FROM investor_volume "
+            "ORDER BY RptDt DESC LIMIT 10")]
+    finally:
+        inv.close()
+    assert inv_dates, "investor_volume.db carries no pregões"
+    cot = sqlite3.connect(f"file:{_cot_p}?mode=ro", uri=True)
+    try:
+        ratio = None
+        day = bilateral = None
+        for d in inv_dates:
+            row = cot.execute(
+                "SELECT SUM(volume) FROM cotahist "
+                "WHERE refdate = ? AND market_type IN (10, 20)",
+                (d,)).fetchone()
+            cot_vol = float(row[0] or 0.0)
+            if cot_vol <= 0:
+                continue                     # not synced that pregão
+            inv2 = sqlite3.connect(f"file:{_inv_p}?mode=ro", uri=True)
+            try:
+                b = inv2.execute(
+                    "SELECT SUM(Purchase), SUM(Partmil) "
+                    "FROM investor_volume WHERE RptDt LIKE ?",
+                    (f"{d}%",)).fetchone()
+            finally:
+                inv2.close()
+            raw = (float(b[0] or 0.0) + float(b[1] or 0.0))
+            if raw <= 0:
+                continue
+            bilateral = raw * 1000.0         # the ×1000 read under test
+            ratio = bilateral / (2.0 * cot_vol)
+            day = d
+            break
+    finally:
+        cot.close()
+    if ratio is None:
+        pytest.skip("nenhum pregão comum entre investor_volume e "
+                    "cotahist — sincronize as duas fontes para o pin")
+    assert 0.3 <= ratio <= 3.0, (
+        f"o ×1000 do Participação B3 não se sustenta contra o "
+        f"cotahist ({day}: bilateral {bilateral:,.0f} R$ vs "
+        f"2×volume cotahist — razão {ratio:.3f}); reveja a "
+        f"denominação em webui/services/mercado/investidores.py")
+
+
 def test_the_percent_semantics_pin(investor_root):
     """THE % SEMANTICS (live-verified by the data task): the source's
     'Sales' column is the participation in COMPRAS over the BILATERAL

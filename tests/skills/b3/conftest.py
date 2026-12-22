@@ -31,14 +31,10 @@ def mock_b3_slow_calls(monkeypatch):
 
     [v1.28.6] brapi mock removed — the data source is gone (paid API).
     """
-    # Mock investsite — valuation fetchers import it as fallback.
-    try:
-        monkeypatch.setattr(
-            "skills.investsite.fetcher.fetch_page",
-            lambda *a, **kw: "<html>mocked</html>",
-        )
-    except (ImportError, AttributeError):
-        pass
+    # [1.0.0.27] the investsite mock is GONE (skills/investsite never
+    # made the spin-off — the monkeypatch was a permanent no-op whose
+    # try/except swallowed the ImportError every single run); the
+    # valuation fetchers' own docstring documents the removal.
 
     # Mock build_company_header + build_price_chart (shared CVM report helpers
     # imported by some B3 dashboards via cross-skill integration).

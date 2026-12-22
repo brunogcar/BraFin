@@ -411,14 +411,22 @@ def test_a_distinct_ddm_declaration_survives_the_b3_bridge_first(
     assert len(b3) == 1
 
 
-def test_two_com_only_ddm_rows_merge_by_the_com_bridge(
+def test_two_com_only_ddm_rows_survive_on_different_record_dates(
         tmp_path, monkeypatch, fake_ddm):
-    """[1.0.0.0] openai's com-only edge, RULE pinned (documented in
-    _merge_ddm's partial-field note): two DDM rows with near com dates
-    and NO ex/pay at all MERGE — the com bridge is the identity for
-    com-only rows (the agenda's PRIMARY KEY (ticker, record_date,
-    tipo) makes a literal same-com pair impossible, so near-com with
-    no other differing field reads as the same declaration)."""
+    """[1.0.0.0 → 1.0.0.27] openai's com-only edge, RULE REVERSED (the
+    five reviews' convergence — claude 1's P3 on 1.0.0.26 named it,
+    openai's P2 + claude 2's mirror made the principle symmetric): two
+    DDM rows with near com dates and NO ex/pay at all used to MERGE on
+    the com bridge — but the agenda's own PRIMARY KEY (ticker,
+    record_date, tipo) makes every PK-legal pair carry DIFFERENT
+    record dates, and the source publishes one ROW per declaration
+    observation. Two com-only rows with different record dates are two
+    declarations until a supersession signal says otherwise (claude 1:
+    "merge only when the older row is demonstrably superseded, or
+    keep both") — a republication with a corrected record date carries
+    the SAME record date and never reaches this pair shape. The
+    com bridge for a com-only pair is the identity ONLY on equal com
+    dates now; near-com stays TWO events."""
     import sqlite3
     _seed_b3_events(tmp_path, monkeypatch, [])
     p = fake_ddm
@@ -436,7 +444,10 @@ def test_two_com_only_ddm_rows_merge_by_the_com_bridge(
     from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.10]
-    assert len(ddm) == 1
+    # PK-legal near-com pair — BOTH declarations answer now
+    assert len(ddm) == 2
+    assert sorted(e["event_date"] for e in ddm) == [
+        "2027-03-01", "2027-03-04"]
 
 
 def test_a_missing_pay_defers_to_the_bridge_partial_field_rule(
@@ -751,13 +762,52 @@ def test_a_record_date_only_ddm_declaration_survives_a_richer_twin(
         assert ("", "2027-03-03") in by_key, order
 
 
-def test_both_com_only_ddm_rows_still_merge_the_pinned_rule(
+def test_the_record_date_only_guard_is_symmetric_the_mirror_pair(
         tmp_path, monkeypatch, fake_ddm):
-    """[1.0.0.26] the companion pin (the rule the guard above must NOT
-    break — the [1.0.0.0] pinned identity): two com-ONLY DDM rows with
-    near coms and no scheduled dates at all still merge — the com
-    bridge is the identity exactly there (the agenda republication of
-    the same declaration with a corrected record date)."""
+    """[1.0.0.27] claude 2's mirrored repro of openai's P2 — the
+    1.0.0.26 guard only covered ONE direction: a com-only CANDIDATE
+    arriving against a scheduled ANCHOR. The mirror: the com-only row
+    carries the EARLIER record date, so ORDER BY record_date makes IT
+    the anchor first, and the SCHEDULED row then arrived as the
+    candidate and merged on the near-com bridge — one declaration
+    lost all the same (event_date 03-01, pay 03-20, the com-only row
+    gone). The symmetric rule answers TWO events here, and the
+    original 1.0.0.26 pin (the test above) keeps holding — the
+    protection covers both orders now (openai: "preserve both,
+    irrespective of which one is the candidate")."""
+    _seed_b3_events(tmp_path, monkeypatch, [])
+    comonly = ("PETR4", "Dividendo", 0.40, "2027-03-01", None, None)
+    rich = ("PETR4", "Dividendo", 0.40, "2027-03-03", "2027-03-04",
+            "2027-03-20")
+    for order in ((comonly, rich), (rich, comonly)):
+        import sqlite3 as sq
+        conn = sq.connect(fake_ddm)
+        conn.execute("DELETE FROM dividends")
+        conn.commit()
+        conn.close()
+        _rows(fake_ddm, list(order))
+        evs = _events(tmp_path, monkeypatch, fake_ddm)
+        got = [e for e in evs if e["source"] == "ddm"
+               and (e.get("rate") or 0) == 0.40]
+        # BOTH declarations answer in BOTH orders — the read's
+        # ORDER BY record_date makes the com-only row the anchor, and
+        # the scheduled row survives as its own event against it
+        assert len(got) == 2, order
+        by_key = {(e.get("pay_date") or "", e["event_date"]) for e in got}
+        assert ("", "2027-03-01") in by_key, order
+        assert ("2027-03-20", "2027-03-04") in by_key, order
+
+
+def test_both_com_only_ddm_rows_stay_two_events_now(
+        tmp_path, monkeypatch, fake_ddm):
+    """[1.0.0.26 → 1.0.0.27] the companion pin REVERSED (the [1.0.0.0]
+    pinned identity the 1.0.0.26 round kept — claude 1's P3 killed it):
+    two com-ONLY DDM rows with near coms and no scheduled dates at all
+    stay TWO events — the source's own PK (ticker, record_date, tipo)
+    says two different record dates are two declarations, and the
+    5-day com bridge alone must not collapse them (the old rule ate a
+    real second filing a few days apart with a close rate; without a
+    supersession signal the conservative verdict keeps both)."""
     _seed_b3_events(tmp_path, monkeypatch, [])
     _rows(fake_ddm, [
         ("PETR4", "Dividendo", 0.10, "2027-03-01", None, None),
@@ -766,4 +816,6 @@ def test_both_com_only_ddm_rows_still_merge_the_pinned_rule(
     evs = _events(tmp_path, monkeypatch, fake_ddm)
     got = [e for e in evs if e["source"] == "ddm"
            and (e.get("rate") or 0) == 0.10]
-    assert len(got) == 1
+    assert len(got) == 2
+    assert sorted(e["event_date"] for e in got) == [
+        "2027-03-01", "2027-03-04"]

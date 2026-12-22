@@ -768,6 +768,37 @@ def test_the_drift_guard_refuses_an_unknown_vocabulary(monkeypatch):
     ])
     assert out == []
 
+    # [1.0.0.27] THE TARGETED RENAME (openai's P2-3 on the 1.0.0.26
+    # round): a known category (SHARES) alongside an UNKNOWN one
+    # (CERTIFICADOS — a renamed receipts family) used to answer the
+    # honest [] and record a false zero on a fresh date; the guard now
+    # fails closed on ANY unknown non-empty token, the tokens named
+    lines.clear()
+    out = _se._bdi_row_filter_rows("extra_catalog", cols, [
+        ["2026-12-18", "PETR4", "SHARES", "CASH"],
+        ["2026-12-18", "BSLI10", "CERTIFICADOS", "CASH"],
+    ])
+    assert out is None
+    assert any("CERTIFICADOS" in ln for ln in lines), lines
+
+    # [1.0.0.27] THE UNREGISTERED-SPEC FENCE (z.ai's P3-4): a future
+    # third bdi_row_filter spec that forgot to register its vocabulary
+    # used to fail OPEN (empty vocab — the drift guard silently off,
+    # _keep falling through to True). It fails CLOSED and LOUD now.
+    lines.clear()
+    _se.B3_TABLES = {**_se.B3_TABLES, "fake_flagged": {
+        "bdi_row_filter": "third_spec", "table": "fake_flagged"}}
+    try:
+        out = _se._bdi_row_filter_rows("fake_flagged", cols, [
+            ["2026-12-18", "PETR4", "SHARES", "CASH"],
+        ])
+        assert out is None
+        assert any("BDI_FILTER_VOCABULARY" in ln for ln in lines), lines
+    finally:
+        _se.B3_TABLES = {
+            k: v for k, v in _se.B3_TABLES.items()
+            if k != "fake_flagged"}
+
     # the family rows themselves still ride (the sanity leg)
     out = _se._bdi_row_filter_rows("extra_catalog", cols, [
         ["2026-12-18", "BSLI10", "RECEIPTS", "CASH"],
@@ -776,14 +807,19 @@ def test_the_drift_guard_refuses_an_unknown_vocabulary(monkeypatch):
 
 
 def test_the_drift_guard_preserves_a_populated_day_end_to_end(monkeypatch):
-    """[1.0.0.26] claude 1's exact reproduction (his P3-4): after a good
-    landing (family rows + SHARES rows), a payload whose family
-    categories were RENAMED — with the SHARES rows still alongside —
-    came back ``ok, rows 0`` and wiped the day. The 1.0.0.26 guards
-    answer: the vocabulary is intact (SHARES is known, so the drift
-    guard passes the [] through) but the date CARRIES rows — the
-    zero-on-a-populated-day guard keeps them and answers
-    skipped_partial. The next sync retries the date."""
+    """[1.0.0.26 → 1.0.0.27] claude 1's exact reproduction (his P3-4),
+    now in TWO legs: after a good landing (family rows + SHARES rows),
+    (a) a payload whose categories are ALL known but carry zero family
+    rows answers [] over a date that CARRIES rows — the
+    zero-on-a-populated-day guard keeps the day (skipped_partial, the
+    1.0.0.26 contract); (b) a payload whose family categories were
+    RENAMED — with the SHARES rows still alongside — is the targeted
+    rename openai's P2-3 named on the 1.0.0.26 round: it used to pass
+    the 1.0.0.26 drift guard (SHARES is known) and only the
+    populated-day guard stood; the [1.0.0.27] any-unknown-token rule
+    now fails it closed at the FILTER itself (None — skipped_partial
+    with the day's rows standing, the unknown tokens named in the
+    log). Both legs keep the good day's rows; the next sync retries."""
     from data_sources.b3.api.catalog import connect, ensure_schema
     cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
     conn = connect("extra_catalog", read_only=False)
@@ -796,17 +832,26 @@ def test_the_drift_guard_preserves_a_populated_day_end_to_end(monkeypatch):
             [("2026-12-18", "BSLI10", "RECEIPTS", "CASH"),
              ("2026-12-18", "AMER14", "RIGHTS", "CASH")])
         conn.commit()
-        # the renamed-family payload (SHARES still known, family tokens
-        # the classifier no longer knows)
+        # (a) the all-known payload, zero family rows, populated day
+        res = se._upsert_table(conn, "extra_catalog", cols, [
+            ["2026-12-18", "PETR4", "SHARES", "CASH"],
+        ], "2026-12-18")
+        assert res["status"] == "skipped_partial"
+        assert res["rows"] == 2
+        assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
+                .fetchone()[0]) == 2       # the good day's rows survived
+        # (b) the renamed-family payload (SHARES still known, family
+        # tokens the classifier no longer knows) — the [1.0.0.27]
+        # drift guard refuses it BEFORE the zero guard is reached
         res = se._upsert_table(conn, "extra_catalog", cols, [
             ["2026-12-18", "PETR4", "SHARES", "CASH"],
             ["2026-12-18", "BSLI10", "RECIBO", "CASH"],
             ["2026-12-18", "AMER14", "DIREITOS", "CASH"],
         ], "2026-12-18")
         assert res["status"] == "skipped_partial"
-        assert res["rows"] == 2
+        assert res["rows"] == 0        # no sync_state record — honest 0
         assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
-                .fetchone()[0]) == 2       # the good day's rows survived
+                .fetchone()[0]) == 2   # the good day's rows still stand
     finally:
         conn.close()
 
@@ -884,5 +929,76 @@ def test_the_walk_records_the_valid_empty_day_and_misses_the_closed(monkeypatch)
         assert landed2 == 0
         assert "2026-12-17" not in calls
         assert "2026-12-16" not in calls
+    finally:
+        conn.close()
+
+
+def test_a_zero_verdict_without_rptdt_never_wipes(monkeypatch):
+    """[1.0.0.27] deepseek's P2-2 on the 1.0.0.26 round, the unit he
+    asked for ("full-snapshot table with rows=[] must not DELETE"):
+    the old prev-count fell back to the table's FIRST column when
+    RptDt was absent — an arbitrary column (``TckrSymb LIKE
+    '2026-12-22%'`` answers 0 on a full-snapshot catalog), so the
+    guard PASSED exactly where a wipe is most expensive and an empty
+    INSERT could follow the full DELETE. A flagged table without a
+    RptDt column cannot prove its zero honest — it fails closed now
+    (skipped_partial, the standing rows preserved, the escape command
+    in the message)."""
+    from data_sources.b3.api import catalog as _cat
+    from data_sources.b3.api.catalog import connect, ensure_schema
+    cols = ["TckrSymb", "SctyCtgyNm", "SgmtNm"]
+    _fake = {**se.B3_TABLES, "fake_nodate": {
+        "bdi_row_filter": "extra_families", "table": "fake_nodate"}}
+    # BOTH bindings ride the patch (catalog's own global — ensure_schema
+    # reads it — and sync_engine's from-import)
+    monkeypatch.setattr(se, "B3_TABLES", _fake)
+    monkeypatch.setattr(_cat, "B3_TABLES", _fake)
+    conn = connect("extra_catalog", read_only=False)
+    try:
+        ensure_schema(conn, "fake_nodate", cols)
+        conn.execute(
+            "INSERT INTO fake_nodate (TckrSymb, SctyCtgyNm, SgmtNm) "
+            "VALUES ('BSLI10', 'RECEIPTS', 'CASH')")
+        conn.commit()
+        res = se._upsert_table(conn, "fake_nodate", cols, [
+            ["PETR4", "SHARES", "CASH"],
+        ], "2026-12-18")
+        assert res["status"] == "skipped_partial"
+        assert (conn.execute("SELECT COUNT(*) FROM fake_nodate")
+                .fetchone()[0]) == 1      # the standing row survived
+        assert "sync(" in res["message"]   # the escape command rides
+    finally:
+        conn.close()
+
+
+def test_a_fresh_date_zero_after_a_populated_session_is_marked_suspect(
+        monkeypatch, capsys):
+    """[1.0.0.27] THE SUSPECT-ZERO MARKER (claude 1's edge on the
+    1.0.0.26 guards): a rename with a KNOWN category still in the
+    payload, landing on a FRESH date, records a false zero session —
+    the populated-day guard only protects days that already carry
+    rows. The fresh date's zero still lands (the 1.0.0.25 contract —
+    the recorded empty IS the answer), but it lands MARKED: when the
+    family's last recorded session carried rows, the log names the
+    fall as SUSPEITO with the previous count (the evidence trail for
+    a truncated page or a renamed family the drift guard could not
+    see — all categories known, zero family rows anyway)."""
+    from data_sources.b3.api.catalog import connect, ensure_schema
+    cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
+    conn = connect("extra_catalog", read_only=False)
+    try:
+        ensure_schema(conn, "extra_catalog", cols)
+        # the populated session: a recorded 2-row day (12-17)
+        se._upsert_table(conn, "extra_catalog", cols, [
+            ["2026-12-17", "BSLI10", "RECEIPTS", "CASH"],
+            ["2026-12-17", "AMER14", "RIGHTS", "CASH"],
+        ], "2026-12-17")
+        # the fresh date (12-18) answers a known-vocabulary payload
+        # with zero family rows — lands as the honest zero, MARKED
+        se._upsert_table(conn, "extra_catalog", cols, [
+            ["2026-12-18", "PETR4", "SHARES", "CASH"],
+        ], "2026-12-18")
+        err = capsys.readouterr().err
+        assert "SUSPEITO" in err and "2 linhas" in err, err
     finally:
         conn.close()

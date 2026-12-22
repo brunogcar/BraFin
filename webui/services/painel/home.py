@@ -1215,6 +1215,19 @@ def _pos_52(close: float | None, high: float | None,
     return max(0, min(100, int(p)))
 
 
+def _live_version_key() -> int:
+    """[1.0.0.27] The portfolio service's live-walk generation — the
+    home payload's memo signature carries it (see HomeService.payload).
+    Reads best-effort: the portfolio import lives behind the same
+    lazy-import discipline the rest of this module uses, and a
+    version read may never fail a payload build."""
+    try:
+        from webui.services.carteira.portfolio import portfolio_service
+        return int(portfolio_service()._live_version)
+    except Exception:
+        return 0
+
+
 def _data_root_key() -> str:
     """[v2.2.0.9] G18 — THE ROOT IN THE PAINEL MEMO'S SIGNATURE (the
     root-isolation sweep): overview()'s payload memo invalidated on
@@ -5889,7 +5902,17 @@ class HomeService:
                        # the signature (appended — current[1] stays the
                        # TTL): a root switch is a different payload,
                        # never a memo hit from the previous root.
-                       _data_root_key())
+                       _data_root_key(),
+                       # [1.0.0.27] THE LIVE-WALK LANDING SIGNAL (claude
+                       # 1's P2-2 on the 1.0.0.26 round): the async walk
+                       # publishes while this memo may be fresh — the
+                       # grid's 💼 card kept showing the base closes
+                       # until the NEXT TTL expiry. The walk's publish
+                       # bumps portfolio._live_version; carrying it here
+                       # busts the memo on the first read after a walk
+                       # lands (one rebuild per landing, bounded by the
+                       # walk's own 60s TTL — never per read).
+                       _live_version_key())
             if (self._cache is not None
                     and current == self._cache_settings
                     and time.monotonic() - self._cached_at < current[1]):

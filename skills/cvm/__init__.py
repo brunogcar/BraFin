@@ -1,6 +1,9 @@
 """skills/cvm/__init__.py -- CVM domain manifest and sub-domain router.
 
-Auto-discovered by skills/dispatcher.py. Scans skills/cvm/ for sub-domain
+Called directly by the WebUI's services (the dispatcher of the
+origin agent repo never made the spin-off; this router's own
+route()/MANIFEST layer is exercised by tests/skills/b3/*/test_route.py
+and documented in docs/skills/). Scans skills/cvm/ for sub-domain
 packages (shareholders, dividends, etc.) with MANIFEST + route().
 
 Skills are analytical views that COMBINE multiple CVM data sources (dfp, itr,

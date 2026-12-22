@@ -196,28 +196,63 @@ def _split_sql_statements(sql: str) -> list[str]:
     old ``sql.split(";")`` would cut a partial index's
     ``WHERE status = 'a;b'`` literal mid-string — no such statement
     ships today, but the belt must not silently skip one that ever
-    does. Semicolons inside '...'/"..." literals ride; the split
-    answers the real statements, comment lines and all (the caller
-    strips the comments)."""
+    does. Semicolons inside '...'/"..." literals ride.
+
+    [1.0.0.27] COMMENT-AWARE (z.ai's P2 + deepseek's P3-1 on the
+    1.0.0.26 round): the quote-aware scanner was BLIND to SQL
+    comments, and this repo's comment house-style is apostrophe-dense
+    ("B3's own convention") — a `--` comment carrying an apostrophe
+    opened quote-mode, every statement after it merged into one
+    fragment, and the belt skipped ALL of them (reproduced: both
+    cotahist indexes silently unbuilt); a `;` inside a comment split
+    mid-comment and the regex then missed the index silently. The
+    scanner now knows BOTH comment shapes — ``--`` to end-of-line and
+    ``/* ... */`` — outside string literals, and drops them before
+    the split: an apostrophe or a semicolon inside a comment can no
+    longer change what the belt builds."""
     out: list[str] = []
     buf: list[str] = []
     quote = ""
-    for ch in sql:
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
         if quote:
             buf.append(ch)
             if ch == quote:
                 quote = ""
+            i += 1
             continue
         if ch in ("'", '"'):
             quote = ch
             buf.append(ch)
+            i += 1
+            continue
+        if ch == "-" and sql.startswith("--", i):
+            # a line comment — drop to end-of-line (the newline rides
+            # so line numbers in any error keep their shape)
+            j = sql.find("\n", i)
+            if j == -1:
+                i = n
+            else:
+                buf.append("\n")
+                i = j + 1
+            continue
+        if ch == "/" and sql.startswith("/*", i):
+            j = sql.find("*/", i + 2)
+            if j == -1:
+                i = n
+            else:
+                i = j + 2
             continue
         if ch == ";":
             if buf:
                 out.append("".join(buf))
             buf = []
+            i += 1
             continue
         buf.append(ch)
+        i += 1
     if buf:
         out.append("".join(buf))
     return out
@@ -284,8 +319,9 @@ def _run_index_belt(conn, table: str, sql: str, table_label: str) -> list[str]:
                   f"({', '.join(missing)}); a tabela não se recria "
                   f"sozinha (o ensure_schema só recria quando o "
                   f"regtype está ausente): apague database/b3/cotahist.db "
-                  f"e sincronize a fonte cotahist de novo para recriar "
-                  f"o db completo",
+                  f"e sincronize de novo (CUSTO: o arquivo único hospeda "
+                  f"cotahist E cotahist_derivatives — o histórico "
+                  f"inteiro das duas tabelas é re-baixado)",
                   file=_sys.stderr, flush=True)
             continue
         try:
@@ -535,6 +571,22 @@ CREATE INDEX IF NOT EXISTS idx_deriv_maturity ON cotahist_derivatives(maturity);
 CREATE INDEX IF NOT EXISTS idx_deriv_underlying_maturity ON cotahist_derivatives(underlying, maturity);
 CREATE INDEX IF NOT EXISTS idx_deriv_type ON cotahist_derivatives(derivative_type);
 """
+
+
+# [1.0.0.27] THE BELT'S OWN NAME LIST (z.ai's P3-3 + openai's P3-5 on
+# the 1.0.0.26 round): run.py's boot pre-print hand-copied the five
+# idx_cotahist_* names and MISSED the six idx_deriv_* ones — the same
+# two-hand-maintained-copies shape the 1.0.0.26 round killed in
+# nav.py (a cotahist already indexed with only the derivatives build
+# due stayed silent through a potentially expensive CREATE). The set
+# is DERIVED from the two SQL constants: a seventh index added to
+# either belt can never miss the pre-print again.
+INDEX_BELT_NAMES: frozenset[str] = frozenset(
+    m.group(1)
+    for _sql in (COTAHIST_INDEX_SQL, DERIVATIVES_INDEX_SQL)
+    for m in _re.finditer(
+        r"CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)",
+        _sql, _re.IGNORECASE))
 
 
 def ensure_derivatives_schema(conn) -> None:

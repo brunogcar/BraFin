@@ -1202,6 +1202,14 @@ def investor_volume(date: str = "") -> dict:
     """[1.0.0.19] SharesInvesVolum — the session's volume by INVESTOR
     TYPE (BDI — investor_volume.db).
 
+    [1.0.0.27] THE UNIT, ONE HOME (deepseek's P3-3 on the 1.0.0.26
+    round): the raw Purchase/Partmil values this engine returns are
+    R$ THOUSANDS ("Compras (R$) mil" — the portal's own column
+    metadata below), and the ONE re-denomination to reais lives in
+    the WebUI read layer (webui/services/mercado/investidores.py,
+    ×1000 right after this read). A second consumer must scale
+    there-or-nowhere — never re-scale inside this engine.
+
     The portal's own "Tipos de investidores" table (live-verified
     2026-12-19): 5 rows/day, one per investor type — Institucionais ·
     Instituições Financeiras · Investidor Estrangeiro · Investidores

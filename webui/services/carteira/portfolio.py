@@ -883,6 +883,17 @@ class PortfolioService:
         # spawns the live chain on a daemon thread (the slow-💼-card
         # fix); the handle rides here so the tests can join it
         self._live_thread: threading.Thread | None = None
+        # [1.0.0.27] THE LANDING SIGNAL (claude 1's P2-2 on the
+        # 1.0.0.26 round): the walk publishes asynchronously, but the
+        # Painel's landing payload is memoized for home.cache_seconds —
+        # a walk landing inside a fresh memo could not refresh the
+        # grid's 💼 card until the NEXT TTL expiry (up to a full
+        # cache cycle showing the base closes). Every publish bumps
+        # this counter, and the home payload's memo signature carries
+        # it — the first read after a walk lands rebuilds with the
+        # overlay merged (a cache bust bounded by the walk's own TTL:
+        # one rebuild per landing, never per read).
+        self._live_version: int = 0
         # [v2.1.15.2] F1 (openai P1) — PER-TICKER FRESHNESS: the global
         # _live_at recorded the last ATTEMPT, so a failed refresh (every
         # provider down) STILL touched the clock and the stale guard
@@ -1420,8 +1431,22 @@ class PortfolioService:
         t = threading.Thread(
             target=self._live_walk_now, args=(want,),
             name="brafin-live-quotes", daemon=True)
+        try:
+            t.start()
+        except Exception:
+            # [1.0.0.27] START-FAILURE RESET (openai's P3-4-B · claude
+            # 2's P3 on the 1.0.0.26 round): the marker was taken
+            # BEFORE Thread.start() — a start failure (thread-limit
+            # exhaustion, interpreter shutdown) left NO worker to run
+            # the finally, and the next 30s of reads saw a walk in
+            # flight that would never land. Reset now; the walk
+            # retries on the next read.
+            with self._q_lock:
+                self._live_inflight = 0.0
+            return
+        # the handle rides only a thread that actually started (a
+        # conftest join on an unstarted thread raises by contract)
         self._live_thread = t
-        t.start()
 
     def _live_walk_now(self, want: list[str]) -> None:
         """[1.0.0.26] The live walk's own body — the network chain +
@@ -1438,30 +1463,49 @@ class PortfolioService:
             rows = {r.get("ticker"): r
                     for r in res.get("symbols", [])
                     if r.get("ticker") and r.get("close")}
-        finally:
+            with self._q_lock:
+                # [1.0.0.27] PUBLISH + RELEASE UNDER ONE SECTION
+                # (claude 1's P2-2 · openai's P3-4-A on the 1.0.0.26
+                # round): the old finally released the inflight marker
+                # BEFORE the publish pass re-took the lock — a reader
+                # in that gap started a SECOND walk for the same
+                # stale-universe tickers (duplicate network work, no
+                # corruption). The marker now drops INSIDE the publish
+                # section: a reader that sees the marker free also
+                # sees the new map.
+                live = dict(self._live_map or {})
+                now_mono = time.monotonic()
+                for tk, r in rows.items():
+                    live[tk] = r
+                    # [v2.1.15.2] F1 (openai P1) — record the SUCCESS
+                    # per ticker (the chain actually answered THIS
+                    # name): the refdate the live row carries + the
+                    # success clock. A ticker the chain DIDN'T serve
+                    # keeps its OLD stamp (and expires against
+                    # _LIVE_MAX_AGE on its own — a partial refresh no
+                    # longer revives the dead legs).
+                    self._live_meta[tk] = {
+                        "last_success_at": now_mono,
+                        "refdate": str(r.get("refdate") or "").strip(),
+                    }
+                self._live_map = MappingProxyType(live)
+                # the seen set carries the FULL walked universe — the
+                # TTL guard saturates even when the tail was capped
+                self._live_seen = (set(live) | set(want)
+                                   | set(self._live_seen))
+                self._live_at = now_mono
+                # [1.0.0.27] the landing signal — the home payload's
+                # memo signature reads this (the first read after a
+                # walk lands rebuilds the grid cards with the overlay)
+                self._live_version += 1
+                self._live_inflight = 0.0
+        except Exception:
+            # publish can no longer realistically raise (dict ops on
+            # in-memory state), but the marker is a LOCK the whole
+            # service rides — the belt-and-suspenders release keeps
+            # a future error from wedging the walk for the 30s guard
             with self._q_lock:
                 self._live_inflight = 0.0
-        with self._q_lock:
-            live = dict(self._live_map or {})
-            now_mono = time.monotonic()
-            for tk, r in rows.items():
-                live[tk] = r
-                # [v2.1.15.2] F1 (openai P1) — record the SUCCESS per
-                # ticker (the chain actually answered THIS name): the
-                # refdate the live row carries + the success clock. A
-                # ticker the chain DIDN'T serve keeps its OLD stamp
-                # (and expires against _LIVE_MAX_AGE on its own — a
-                # partial refresh no longer revives the dead legs).
-                self._live_meta[tk] = {
-                    "last_success_at": now_mono,
-                    "refdate": str(r.get("refdate") or "").strip(),
-                }
-            self._live_map = MappingProxyType(live)
-            # the seen set carries the FULL walked universe — the
-            # TTL guard saturates even when the tail was capped
-            self._live_seen = (set(live) | set(want)
-                               | set(self._live_seen))
-            self._live_at = now_mono
 
     def _quote(self, ticker: str) -> dict[str, Any] | None:
         """The base cotahist row with the LIVE overlay applied.
@@ -2888,7 +2932,20 @@ class PortfolioService:
     def _price_at(self, ticker: str, day_iso: str) -> tuple[float, str] | None:
         """(price, source) for ``ticker`` at ``day_iso`` — the live quote
         map when the day is TODAY (the user's "current price at the
-        time"), else the last cotahist close ≤ the day."""
+        time"), else the last cotahist close ≤ the day.
+
+        [1.0.0.27] THE FIRST-CALL BASIS, DECIDED (z.ai's P3-1 on the
+        1.0.0.26 round): since the async walk, the FIRST read after a
+        TTL expiry answers the SYNCED CLOSE — the overlay lands on
+        the next call (the ➕ Transação autofill's first open after a
+        quiet minute names yesterday's close, not "now"). The
+        alternative (wait=True here) would put the 15s blocked-network
+        budget back on an interactive form — the exact stall the
+        async walk was built to remove (the user's 17.3s card). The
+        contract stands: this surface reads whatever overlay is
+        already published and never blocks; a fresh walk is MERELY
+        requested. The refdate the answer carries is the honest
+        disclosure of which session priced it."""
         try:
             day = date.fromisoformat(day_iso)
         except ValueError:
@@ -4062,7 +4119,16 @@ class PortfolioService:
         return {"ok": True}
 
     def alerts_status(self) -> dict:
-        """Every alert + its live evaluation (the quote map is warm)."""
+        """Every alert + its live evaluation (the quote map is warm).
+
+        [1.0.0.27] THE FIRST-CALL BASIS, DECIDED (z.ai's P3-1, the
+        twin of _price_at's note): threshold evaluation reads the
+        overlay AS PUBLISHED — the first read after a TTL expiry
+        evaluates against the synced close and the NEXT read carries
+        the live row (one cycle late, never a stall). A blocking wait
+        here would hang the alerts panel on a blocked network for the
+        chain's whole budget; the alert rows carry quote_date so a
+        "triggered" verdict always names the session that priced it."""
         snap = self._snapshot()
         tickers = {a.get("ticker") for a in snap["alerts"] if a.get("ticker")}
         if tickers:

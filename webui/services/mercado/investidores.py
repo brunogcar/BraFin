@@ -274,13 +274,27 @@ class InvestidoresService:
         # table · líquido · tooltips) rides the reais. The two % reads
         # divide by their own side's total, so they are unchanged by
         # construction (numerator and denominator scale together).
-        for r in rows:
+        # [1.0.0.27] COPY, NOT MUTATE (claude 1's P2-6 on the
+        # 1.0.0.26 round): the loop used to rewrite the reader's row
+        # dicts in place — safe today only because investor_volume()
+        # answers fresh dicts and this service is the sole consumer,
+        # but a second consumer of the raw rows would inherit the
+        # scaled values (or a future memo would). The re-denomination
+        # builds its OWN rows now; the query engine's contract
+        # (raw R$ mil, documented at investor_volume itself) stays
+        # untouched.
+        def _scale_mil(row: dict) -> dict:
+            out = dict(row)
             for _k in ("Purchase", "Partmil"):
-                if r.get(_k) is not None:
+                v = out.get(_k)
+                if v is not None:
                     try:
-                        r[_k] = float(r[_k]) * 1000.0
+                        out[_k] = float(v) * 1000.0
                     except (TypeError, ValueError):
                         pass
+            return out
+
+        rows = [_scale_mil(r) for r in rows]
 
         tot_buy = _sum(rows, "Purchase")
         tot_sell = _sum(rows, "Partmil")

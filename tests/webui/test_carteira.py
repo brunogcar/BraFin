@@ -2768,6 +2768,78 @@ class TestV2115LiveOverlay:
         # the walk published when it landed (joined above)
         assert held.issubset(svc._live_seen)
 
+    def test_a_thread_start_failure_releases_the_inflight_marker(
+            self, svc, monkeypatch):
+        """[1.0.0.27] openai's P3-4-B (claude 2's P3 too): the marker
+        was taken BEFORE Thread.start() — if start() itself raised
+        (thread-limit exhaustion, interpreter shutdown), no worker
+        existed to run the finally, and the next 30s of reads saw a
+        walk in flight that would never land. start() is wrapped now:
+        the marker resets and the walk retries on the next read; the
+        handle stays None (never a join on an unstarted thread)."""
+        import webui.services.carteira.portfolio as pfmod
+
+        def _boom(*a, **k):
+            raise RuntimeError("cannot start thread")
+
+        monkeypatch.setattr(pfmod.threading.Thread, "start", _boom)
+        held = {"TKB01"}
+        svc._store["users"] = [
+            {"id": "u1", "name": "U", "created_at": "2026-01-01"}]
+        svc._store["accounts"] = [
+            {"id": "a1", "user_id": "u1", "name": "A", "broker": "B",
+             "created_at": "2026-01-01"}]
+        svc._store["txs"] = [
+            {"id": "t1", "seq": 0, "type": "buy", "ticker": "TKB01",
+             "account_id": "a1", "date": "2026-01-02", "quantity": 10,
+             "price": 10.0, "fees": 0.0}]
+        svc._save()
+        assert svc._live_inflight == 0.0
+        svc._maybe_refresh_live(held)          # start() raises inside
+        # the marker is FREE again — the next read retries, never a
+        # 30s wedge with no worker behind it
+        assert svc._live_inflight == 0.0
+        assert svc._live_thread is None         # no dead handle either
+
+    def test_the_publish_and_the_release_ride_one_section(self, svc,
+                                                          monkeypatch):
+        """[1.0.0.27] claude 1's P2-2 + openai's P3-4-A: the worker
+        used to release _live_inflight in a finally and only THEN
+        re-take the lock to publish — a reader in that gap started a
+        second walk for the same stale universe. The release now
+        rides INSIDE the publish section: when the marker is free the
+        new map is already visible, and every publish bumps the
+        LANDING SIGNAL (_live_version — the home memo signature
+        carries it, so the grid's 💼 card rebuilds on the first read
+        after a walk lands instead of waiting out the cache TTL)."""
+        import webui.services.carteira.portfolio as pfmod
+        held = {"TKC01"}
+        svc._store["users"] = [
+            {"id": "u1", "name": "U", "created_at": "2026-01-01"}]
+        svc._store["accounts"] = [
+            {"id": "a1", "user_id": "u1", "name": "A", "broker": "B",
+             "created_at": "2026-01-01"}]
+        svc._store["txs"] = [
+            {"id": "t1", "seq": 0, "type": "buy", "ticker": "TKC01",
+             "account_id": "a1", "date": "2026-01-02", "quantity": 10,
+             "price": 10.0, "fees": 0.0}]
+        svc._save()
+
+        def _one_quote(tickers):
+            return {"status": "ok", "symbols": [
+                {"ticker": "TKC01", "close": 12.34,
+                 "refdate": "2026-12-22", "source": "test"}]}
+
+        monkeypatch.setattr(pfmod, "_live_b3", _one_quote)
+        v0 = svc._live_version
+        svc._maybe_refresh_live(held, wait=True)
+        # the landing signal bumped (the home memo busts on it)...
+        assert svc._live_version == v0 + 1
+        # ...the map published...
+        assert (svc._quote("TKC01") or {}).get("close") == 12.34
+        # ...and the marker dropped — atomically behind the publish
+        assert svc._live_inflight == 0.0
+
     def test_px_two_decimals_for_centavo_landing_quotes(self):
         """[v2.1.15] the user's report: "valor hj column displays
         0,9500 if value is under 1 real, but there is no quotes with

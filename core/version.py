@@ -771,4 +771,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.26"
+__version__ = "1.0.0.27"

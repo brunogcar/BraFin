@@ -21,7 +21,7 @@ def _num(v):
     try:
         f = float(str(v).replace(",", "."))
         return int(f) if f.is_integer() else f
-    except: return v
+    except Exception: return v
 
 def _kpi(l, v, s, u):
     return {"label": l, "value": _fmt(v, s) if v is not None else "—", "unit": u}
@@ -58,13 +58,13 @@ def fetch_quartiles(company, metric_name, months=60):
         series = spec.history_fn(company, _months_ago(max(months, 60)), datetime.now().strftime("%Y-%m-%d"))
         return compute_quartiles(series, spec.ratio_key,
                                   allow_negative=getattr(spec, "allow_negative", False))
-    except: return None
+    except Exception: return None
 
 def fetch_series(company, metric_name, months=60):
     try:
         spec = resolve_metric(metric_name)
         return spec.history_fn(company, _months_ago(max(months, 60)), datetime.now().strftime("%Y-%m-%d"))
-    except: return None
+    except Exception: return None
 
 def build_overview_kpis(summaries, metric_defs):
     kpis = []
@@ -72,7 +72,7 @@ def build_overview_kpis(summaries, metric_defs):
         s = summaries.get(mn) or {}
         if not _ok(s): kpis.append(_kpi(label, None, "num", unit)); continue
         try: spec = resolve_metric(mn)
-        except: kpis.append(_kpi(label, None, "num", unit)); continue
+        except Exception: kpis.append(_kpi(label, None, "num", unit)); continue
         v = s.get("current", {}).get(spec.ratio_key)
         kpis.append(_kpi(label, v, "pct" if unit == "pct" else "num", unit))
     return kpis
@@ -83,7 +83,7 @@ def build_overview_section(summaries, metric_defs, company):
         s = summaries.get(mn) or {}
         if not _ok(s): lines.append(f"  - {label}: indisponível"); continue
         try: spec = resolve_metric(mn)
-        except: lines.append(f"  - {label}: indisponível"); continue
+        except Exception: lines.append(f"  - {label}: indisponível"); continue
         v = s.get("current", {}).get(spec.ratio_key)
         lines.append(f"  - {label}: {_fmt(v, 'pct' if unit=='pct' else 'num')}")
     return {"title": "Resumo", "type": "text", "text": "\n".join(lines)}
@@ -97,7 +97,7 @@ def build_percentile_section(summaries, quartiles, metric_defs):
         s = summaries.get(mn) or {}; q = quartiles.get(mn) or {}
         if not _ok(s): rows.append([_cell(label, _tip(mn))] + ["—" for _ in cols[1:]]); continue
         try: spec = resolve_metric(mn)
-        except: rows.append([_cell(label, _tip(mn))] + ["—" for _ in cols[1:]]); continue
+        except Exception: rows.append([_cell(label, _tip(mn))] + ["—" for _ in cols[1:]]); continue
         cur = s.get("current", {}).get(spec.ratio_key)
         sc = 100.0 if unit == "pct" else 1.0
         rows.append([_cell(label, _tip(mn)), _num(_scaled(cur, sc)), _num(_scaled(q.get("min"), sc)),
@@ -116,7 +116,7 @@ def build_trend_section(summaries, metric_defs):
         s = summaries.get(mn) or {}
         if not _ok(s): rows.append([_cell(label, _tip(mn))] + ["—" for _ in cols[1:]]); continue
         try: spec = resolve_metric(mn)
-        except: rows.append([_cell(label, _tip(mn))] + ["—" for _ in cols[1:]]); continue
+        except Exception: rows.append([_cell(label, _tip(mn))] + ["—" for _ in cols[1:]]); continue
         cur = s.get("current", {}).get(spec.ratio_key)
         avgs = s.get("averages", {})
         sc = 100.0 if unit == "pct" else 1.0
@@ -146,7 +146,7 @@ def build_percentile_chart(summaries, quartiles, metric_defs):
         s = summaries.get(mn) or {}; q = quartiles.get(mn) or {}
         if not _ok(s): continue
         try: spec = resolve_metric(mn)
-        except: continue
+        except Exception: continue
         cur = s.get("current", {}).get(spec.ratio_key); med = q.get("median")
         if cur is None and med is None: continue
         sc = 100.0 if unit == "pct" else 1.0
@@ -170,7 +170,7 @@ def build_ratio_grid_section(summaries, metric_defs):
         s = summaries.get(mn) or {}
         if not _ok(s): continue
         try: spec = resolve_metric(mn)
-        except: continue
+        except Exception: continue
         cur = s.get("current", {}).get(spec.ratio_key)
         avgs = s.get("averages", {})
         # [new commit] Fix double-multiplication: was _scaled(cur, 100) then

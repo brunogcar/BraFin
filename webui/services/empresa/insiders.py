@@ -162,7 +162,9 @@ _TX_PREVIEW = 20
 
 # Movimentação type → PT-BR explanation (tooltips on the Tipo column of
 # the transactions tables — mirrors skills/cvm/insider/report.py so the
-# vocabulary stays in sync).
+# vocabulary stays in sync; [1.0.0.27] the keys are PINNED equal by
+# tests/webui/test_insiders.py — edit both homes together, the pin
+# answers the drift the skills round's audit caught).
 _MOVIMENTACAO_TOOLTIPS: dict[str, str] = {
     "compra":        "Compra = aquisição de ações por insider (sentimento positivo).",
     "venda":         "Venda = alienação de ações por insider (sentimento negativo).",

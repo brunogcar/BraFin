@@ -13,6 +13,19 @@
 # treats as a command literally NAMED "py -3" - the rung now keeps
 # $pyExe and $pyArgs separate and every invocation splats them.
 #
+# [1.0.0.27] NO param() BLOCK, EVER (z.ai's P2 on the 1.0.0.26 round):
+# run.bat routes its %* through `powershell -File run.ps1`, and a
+# param() block's FIRST POSITIONAL parameter ([int]$Port was the first)
+# can bind a stray `--port` POSITIONALLY under the full engine binding
+# (reproduced one layer away via -Command: "Cannot convert value
+# "--port" to type "System.Int32"" - pwsh 7's -File passes unmatched
+# dash-args to $args, but 5.1 is what run.bat actually invokes and its
+# binding mode is unverifiable off-Windows). The sdnext reference
+# launcher this pair imitates has no param() block at all - it
+# hand-parses $args, which is engine-proof by construction. This file
+# now does the same: every flag is parsed by hand below, and anything
+# this parser does not own rides run.py's own argparse verbatim.
+#
 # [1.0.0.25] THE LAUNCHERS (the user's ask: "like on
 # https://github.com/vladmandic/sdnext i think we can add .ps1 and .bat
 # to launch run.py - but also be inspired by installer.py, launch.py and
@@ -37,19 +50,46 @@
 # The .bat twin calls this script (ExecutionPolicy Bypass - a double
 # click boots the app); python-level knobs live in .env (WEBUI_PORT,
 # WEBUI_DATA_ROOT) exactly as README documents.
-
-param(
-    [int]$Port = 0,
-    [string]$HostName = "",
-    [switch]$Reload,
-    [switch]$NoSync,
-    [switch]$Setup,
-    [switch]$SkipSetup
-)
+#
+# [1.0.0.27] THE HAND-PARSED FLAGS (the no-param contract): the rung
+# names below answer in EVERY binding mode - both -Port/--port shapes,
+# a bare positional port number, -Setup/-SkipSetup for the dependency
+# gate - and every token the parser does not recognize rides run.py
+# verbatim (run.py's own argparse is the judge: --port=7860 in the
+# equals form, --host, --reload, --no-sync all pass straight through).
 
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $Repo
+
+# -- the hand-parsed arg walk (sdnext-style, engine-proof) -----------
+$Port = ""
+$HostName = ""
+$Reload = $false
+$NoSync = $false
+$Setup = $false
+$SkipSetup = $false
+$passThrough = @()
+$items = @($args)
+$k = 0
+while ($k -lt $items.Count) {
+    $tok = [string]$items[$k]
+    $low = $tok.ToLowerInvariant()
+    $val = $null
+    if ($k + 1 -lt $items.Count) { $val = [string]$items[$k + 1] }
+    if (($low -eq "-port" -or $low -eq "--port") -and $val -ne $null -and $val -match "^\d+$") {
+        $Port = $val; $k += 2; continue
+    }
+    if (($low -eq "-hostname" -or $low -eq "--host") -and $val -ne $null -and -not $val.StartsWith("-")) {
+        $HostName = $val; $k += 2; continue
+    }
+    if ($low -eq "-reload" -or $low -eq "--reload")   { $Reload = $true;    $k += 1; continue }
+    if ($low -eq "-nosync" -or $low -eq "--no-sync")   { $NoSync = $true;    $k += 1; continue }
+    if ($low -eq "-setup" -or $low -eq "--setup")      { $Setup = $true;     $k += 1; continue }
+    if ($low -eq "-skipsetup" -or $low -eq "--skip-setup") { $SkipSetup = $true; $k += 1; continue }
+    if ($Port -eq "" -and $tok -match "^\d+$") { $Port = $tok; $k += 1; continue }
+    $passThrough += $tok; $k += 1
+}
 
 # -- the interpreter ladder (launch.py's own) ---------------------------
 # [1.0.0.26] exe and args live in SEPARATE variables: a two-word rung
@@ -70,8 +110,21 @@ foreach ($cand in @(
         if (Test-Path -LiteralPath (Join-Path $Repo $cand.Exe)) {
             $pyExe = $cand.Exe; break
         }
+        # [1.0.0.27] THE STORE-STUB PROBE (claude 1's P2-5 on the
+        # 1.0.0.26 round): Get-Command python ALSO succeeds on the
+        # Microsoft Store alias stub (a shim that lives on PATH when
+        # no real Python is installed) - accepting it made the ladder
+        # report "pip install failed" instead of "No Python found",
+        # the most misleading verdict for exactly the user who has no
+        # Python yet. The bare-name rungs now RUN the candidate
+        # (-c "pass") and read the exit code before accepting it -
+        # the same probe the py rung always had (the stub exits
+        # non-zero / opens the Store, a real interpreter answers 0).
         if (Get-Command $cand.Exe -ErrorAction SilentlyContinue) {
-            $pyExe = $cand.Exe; break
+            try {
+                & $cand.Exe -c "pass" 2>$null
+                if ($LASTEXITCODE -eq 0) { $pyExe = $cand.Exe; break }
+            } catch { }
         }
     } else {
         try {
@@ -120,11 +173,11 @@ if ($Setup -or ($depsMissing -and -not $SkipSetup)) {
 
 # -- the boot - run.py owns every contract (port/env/sync/WAL) -----------
 $runArgs = @()
-if ($Port -gt 0)      { $runArgs += @("--port", "$Port") }
-if ($HostName)        { $runArgs += @("--host", $HostName) }
-if ($Reload)          { $runArgs += "--reload" }
-if ($NoSync)          { $runArgs += "--no-sync" }
-$runArgs += @($args)
+if ($Port -ne "")      { $runArgs += @("--port", "$Port") }
+if ($HostName)         { $runArgs += @("--host", $HostName) }
+if ($Reload)           { $runArgs += "--reload" }
+if ($NoSync)           { $runArgs += "--no-sync" }
+$runArgs += @($passThrough)
 
 Write-Host "[launcher] run.py $($runArgs -join ' ')"
 & $pyExe @pyArgs run.py @runArgs

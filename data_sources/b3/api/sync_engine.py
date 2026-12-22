@@ -392,15 +392,64 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
             # next sync retries, and the operator's escape is the
             # exact-date forced sync (allow_zero_wipe — the explicit
             # ask that a portal-rewritten date be taken at its word).
+            # [1.0.0.27] NO columns[0] FALLBACK (deepseek's P2-2 on
+            # the 1.0.0.26 round): the old prev-count fell back to
+            # the table's FIRST column when RptDt was absent — an
+            # arbitrary column (TckrSymb LIKE '2026-12-22%' answers 0
+            # on a full-snapshot table), so the guard PASSED exactly
+            # where a wipe is most expensive. A flagged table without
+            # RptDt cannot prove its day populated — and cannot prove
+            # the [] honest either — so it fails closed: no zero
+            # lands without the operator's explicit escape.
+            if "RptDt" not in columns:
+                _progress(
+                    f"[b3_sync] {table}: veredito de listagem ZERO sem a "
+                    f"coluna RptDt para conferir o dia — payload não "
+                    f"pousa (fail-closed; o zero de uma tabela sem data "
+                    f"só grava com um sync exato forçado)")
+                return {
+                    "status": "skipped_partial",
+                    "table": table, "date": actual_date,
+                    "rows": 0,
+                    "message": ("A flagged table without a RptDt column "
+                                "cannot prove the zero verdict honest — "
+                                "the old arbitrary columns[0] count is "
+                                "gone (deepseek's P2 on 1.0.0.26), so "
+                                "the day is preserved (force an "
+                                "exact-date sync to record the zero: "
+                                "python -c \"from "
+                                "data_sources.b3.api.sync_engine import "
+                                "sync; sync(" + repr(table) + ", "
+                                "force=True, date_str=" + repr(actual_date)
+                                + ")\")."),
+                }
             try:
-                _date_col = ("RptDt" if "RptDt" in columns
-                             else columns[0])
                 prev = conn.execute(
                     f"SELECT COUNT(*) FROM {db_table} "
-                    f"WHERE {_date_col} LIKE ?",
+                    f"WHERE RptDt LIKE ?",
                     (f"{actual_date}%",)).fetchone()[0]
             except Exception:
                 prev = 0
+            # [1.0.0.27] THE SUSPECT-ZERO MARKER (claude 1's edge on
+            # the 1.0.0.26 guards — "a rename with a known category
+            # still in the payload, landing on a fresh date, records a
+            # false zero session; the populated-day guard only
+            # protects days that already have rows"): a FRESH date's
+            # zero still lands (the 1.0.0.25 contract), but it lands
+            # MARKED — the previous recorded session's row_count says
+            # what the family last printed, and a fall to zero from a
+            # populated session names the suspicion in the log (the
+            # drift guard owns unknown tokens; this marker owns the
+            # KNOWN-vocabulary payload whose family emptied anyway).
+            try:
+                prev_session = conn.execute(
+                    "SELECT row_count FROM sync_state "
+                    "WHERE table_name=? AND date<? "
+                    "ORDER BY date DESC LIMIT 1",
+                    (table, actual_date)).fetchone()
+                prev_count = int((prev_session or [0])[0] or 0)
+            except Exception:
+                prev_count = 0
             if prev:
                 _progress(
                     f"[b3_sync] {table}: veredito de listagem ZERO para "
@@ -419,8 +468,20 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
                                 "indistinguishable from a genuine zero, "
                                 "so the day is preserved and the next "
                                 "sync retries (force an exact-date sync "
-                                "to record the zero)."),
+                                "to record the zero: python -c "
+                                "\"from data_sources.b3.api.sync_engine "
+                                "import sync; sync(" + repr(table)
+                                + ", force=True, date_str="
+                                + repr(actual_date) + ")\")."),
                 }
+            if prev_count > 0:
+                _progress(
+                    f"[b3_sync] {table}: ZERO em data NOVA ({actual_date})"
+                    f" depois de uma sessão de {prev_count} linhas — "
+                    f"SUSPEITO mas gravado (o registro honesto é o "
+                    f"contrato; se for renomeação/truncamento, o "
+                    f"próximo sync re-tenta e o drift guard aponta os "
+                    f"tokens)")
 
     # [v2.2.1.1] FULL-SNAPSHOT TABLES DELETE EVERYTHING — the B3
     # instruments CSV is the WHOLE catalog each day (never a per-date
@@ -757,7 +818,9 @@ def _bdi_row_filter_rows(table: str, columns: list[str],
     zero-listing session: _upsert_table lands it as a recorded
     row_count=0 day), or ``None`` when the payload CANNOT be filtered
     or is itself empty (a required column is absent — the fail-closed
-    verdict; a flagged table's catalog answering ZERO rows — the
+    verdict; [1.0.0.27] a spec BDI_FILTER_VOCABULARY does not know —
+    the unregistered-spec fence, loud by design; a flagged table's
+    catalog answering ZERO rows — the
     portal-anomaly verdict: the whole InstrumentsEquities /
     InstrumentsDerivatives catalog is never empty, an empty answer is
     a transport shape, never the family's honest zero). The callers
@@ -780,6 +843,24 @@ def _bdi_row_filter_rows(table: str, columns: list[str],
     spec = (B3_TABLES.get(table) or {}).get("bdi_row_filter")
     if not spec:
         return rows
+    # [1.0.0.27] THE UNREGISTERED-SPEC FENCE (z.ai's P3-4 on the
+    # 1.0.0.26 round): the drift guard below read its vocabulary with
+    # ``.get(spec, frozenset())`` — a future third ``bdi_row_filter``
+    # spec that forgot to register its vocabulary answered an EMPTY
+    # set, the guard silently turned OFF for that table (back to
+    # 1.0.0.25 behavior, no signal), and the ``_keep`` walk itself
+    # fell through to ``return True`` — an unfiltered landing. A spec
+    # the vocabulary registry does not know is now a LOUD fail-closed
+    # verdict (None): the landing refuses, the log names the spec, and
+    # the next sync retries — the fail-closed philosophy the round
+    # built, extended to its own future.
+    from data_sources.b3.api.catalog import BDI_FILTER_VOCABULARY
+    if spec not in BDI_FILTER_VOCABULARY:
+        _progress(f"[b3_sync] {table}: o filtro '{spec}' não tem "
+                  f"vocabulário registrado em BDI_FILTER_VOCABULARY "
+                  f"— payload não pousa (fail-closed; registre o "
+                  f"spec ou remova a flag)")
+        return None
     if not rows:
         # [1.0.0.25] an EMPTY payload on a FLAGGED table is the
         # fail-closed verdict too — the catalog the filter rides is
@@ -834,16 +915,36 @@ def _bdi_row_filter_rows(table: str, columns: list[str],
         # fail-closed (None): the day is preserved, the next sync
         # retries, and the unknown tokens are NAMED in the log so
         # the vocabulary fix has its evidence.
-        from data_sources.b3.api.catalog import BDI_FILTER_VOCABULARY
-        vocab = BDI_FILTER_VOCABULARY.get(spec, frozenset())
+        # [1.0.0.27] THE TARGETED RENAME JOINS IT (openai's P2-3 on
+        # the 1.0.0.26 round): the old predicate (``vocab and not
+        # (seen & vocab)``) only caught the WHOLESALE rename — a
+        # payload with a known category alongside an unknown one
+        # (SHARES + a renamed receipts family, e.g. CERTIFICADOS)
+        # answered the honest [] and recorded the false zero on a
+        # fresh date anyway. The rule is now ANY unknown non-empty
+        # category token on a zero-family verdict: fail-closed, the
+        # tokens named. The deliberate trade (openai's own
+        # recommendation — fail-closed on the two flagged catalog
+        # feeds): a genuinely NEW unrelated category blocks its
+        # zero-day until the vocabulary learns it; the unknown-token
+        # line is the evidence, and the operator's escape stays the
+        # exact-date forced sync. The live-vocabulary pin
+        # (test_instrument_families) already demands the same
+        # vocabulary update on the read side — one policy, both
+        # sides.
+        vocab = BDI_FILTER_VOCABULARY[spec]
         seen = {_cell(ci, r) for r in rows}
-        if vocab and not (seen & vocab):
-            unknown = ", ".join(sorted(t for t in seen if t)[:8])
+        unknown_tokens = sorted(t for t in seen if t and t not in vocab)
+        if unknown_tokens or not (seen & vocab):
+            vistas = ", ".join(unknown_tokens[:8]) or (
+                "nenhuma categoria conhecida")
             _progress(
                 f"[b3_sync] {table}: o ZERO de família vem de um "
-                f"vocabulário DESCONHECIDO — nenhuma categoria do "
-                f"payload é conhecida (vistas: {unknown}) — payload não "
-                f"pousa (fail-closed, o dia preservado)")
+                f"vocabulário DESCONHECIDO — categorias fora do "
+                f"registro (vistas: {vistas}) — payload não pousa "
+                f"(fail-closed, o dia preservado; atualize "
+                f"BDI_FILTER_VOCABULARY ou force o pregão exato para "
+                f"gravar o zero)")
             return None
         _progress(f"[b3_sync] {table}: sessão de listagem ZERO no pregão "
                   f"({spec} — o registro por data grava o vazio honesto)")
@@ -979,10 +1080,30 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
             return None
         res = _upsert_table(conn, table, columns, rows, a2)
         if not (isinstance(res, dict) and res.get("status") == "ok"):
-            _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} falhou "
-                      f"na gravação "
-                      f"{(res or {}).get('error', (res or {}).get('status')) if isinstance(res, dict) else res} "
-                      f"— parando o histórico (retoma na próxima sync)")
+            # [1.0.0.27] THE PRESERVED DAY IS NOT A WRITE FAILURE
+            # (claude 1's edge on the 1.0.0.26 guards): a
+            # skipped_partial landing from the zero fences IS the
+            # guards working — the day keeps its rows, the walk stops
+            # here BY DESIGN (the have-gate owns the preserved day),
+            # and the old "falhou na gravação" line read like a bug
+            # exactly when the fence did its job. The two verdicts
+            # say their own names now; the operator's next step for
+            # a preserved day is the exact-date forced sync, never a
+            # re-run of the walk.
+            _why = ((res or {}).get("error")
+                    or (res or {}).get("status")) \
+                if isinstance(res, dict) else res
+            if isinstance(res, dict) and res.get("status") == "skipped_partial":
+                _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} "
+                          f"PRESERVADO por uma guarda ({_why}) — o "
+                          f"histórico para aqui por design (a guarda "
+                          f"venceu; a data direta é o caminho do "
+                          f"operador, o próximo sync re-tenta)")
+            else:
+                _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} falhou "
+                          f"na gravação "
+                          f"{(res or {}).get('error', (res or {}).get('status')) if isinstance(res, dict) else res} "
+                          f"— parando o histórico (retoma na próxima sync)")
             return None
         have.add(a2)
         return res

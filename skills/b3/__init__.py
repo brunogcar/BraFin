@@ -1,6 +1,9 @@
 """skills/b3/__init__.py -- B3 skills domain root.
 
-Auto-discovered by skills/dispatcher.py. Scans skills/b3/ for
+Called directly by the WebUI's services (the dispatcher of the
+origin agent repo never made the spin-off; this router's own
+route()/MANIFEST layer is exercised by tests/skills/b3/*/test_route.py
+and documented in docs/skills/). Scans skills/b3/ for
 sub-domain packages (index, etc.) with MANIFEST + route().
 """
 from __future__ import annotations

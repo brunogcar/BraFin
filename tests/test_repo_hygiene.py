@@ -268,3 +268,59 @@ def test_the_gitattributes_pins_crlf_for_the_launchers():
     txt = ga.read_text(encoding="utf-8")
     assert "*.bat text eol=crlf" in txt
     assert "*.ps1 text eol=crlf" in txt
+
+
+def test_run_bat_propagates_the_real_exit_code():
+    """[1.0.0.27] deepseek's P2-1 + openai's P2-2 on the 1.0.0.26
+    round: every `exit /b %ERRORLEVEL%` that sat INSIDE a
+    parenthesized block expanded at block-PARSE time — i.e. BEFORE
+    run.py ran — so the fallback rungs answered the PRE-BLOCK
+    errorlevel (the 0 from `where`) and a failed boot reported
+    SUCCESS to whatever called the launcher (a shortcut, a scheduled
+    task, a CI shell). The bare `exit /b` (no argument) preserves
+    the LAST command's errorlevel at EXECUTION time. The pin holds
+    the shape: the masked-expansion pattern may survive only inside
+    REM comment lines, never on a command line."""
+    bat_txt = (REPO / "run.bat").read_text(encoding="utf-8")
+    offenders = [
+        ln for ln in bat_txt.splitlines()
+        if "exit /b %ERRORLEVEL%" in ln
+        and not ln.lstrip().upper().startswith("REM")]
+    assert not offenders, (
+        f"parse-time %ERRORLEVEL% masking is back on a command "
+        f"line: {offenders} — use a bare `exit /b` (it preserves the "
+        f"current errorlevel at execution time)")
+    # the honest propagation itself exists (bare exit /b after a boot)
+    assert "    exit /b\n" in bat_txt
+
+
+def test_run_ps1_has_no_param_block():
+    """[1.0.0.27] z.ai's P2 on the 1.0.0.26 round: run.bat routes its
+    %* through `powershell -File run.ps1`, and a param() block whose
+    FIRST POSITIONAL parameter is typed ([int]$Port was the first)
+    can bind a stray `--port` POSITIONALLY under Windows PowerShell
+    5.1's full engine binding and die ("Cannot convert value \"--port\"
+    to type \"System.Int32\"" — reproduced one layer away via
+    -Command on pwsh 7). The sdnext reference launcher this pair
+    imitates has NO param() block at all; it hand-parses $args,
+    engine-proof by construction. run.ps1 now does the same, and this
+    pin holds the line: a future `param(` in run.ps1 is a regression
+    whatever the first positional's type (a [string] first positional
+    only turns the crash into a silently-wrong binding)."""
+    ps1_txt = (REPO / "run.ps1").read_text(encoding="utf-8")
+    code_lines = [ln for ln in ps1_txt.splitlines()
+                  if not ln.lstrip().startswith("#")]
+    joined = "\n".join(code_lines)
+    assert "param(" not in joined, (
+        "run.ps1 grew a param() block — under Windows PowerShell 5.1 "
+        "a typed first positional binds a stray --port and crashes the "
+        "launcher; hand-parse $args instead (the sdnext shape)")
+    # the hand-parser owns the documented flag vocabulary...
+    for tok in ('-eq "-port"', '-eq "--port"', '-eq "-setup"',
+                '-eq "-skipsetup"', '-eq "-reload"', '-eq "-nosync"'):
+        assert tok in ps1_txt, tok
+    # ...and the Store-stub probe (claude 1's P2-5): a bare-name rung
+    # (python3/python) is RUN before it is accepted — Get-Command
+    # alone also succeeds on the Microsoft Store alias stub
+    assert "Get-Command $cand.Exe" in ps1_txt
+    assert '& $cand.Exe -c "pass"' in ps1_txt

@@ -21,6 +21,8 @@ Workflow:
 """
 from __future__ import annotations
 
+import sys
+
 from datetime import datetime as _dt
 from datetime import date as _date, timedelta as _timedelta
 
@@ -203,11 +205,20 @@ def dashboard(ticker: str = "") -> dict:
         from skills.cvm._shared_report.company_header import build_company_header
 
         # Sync b3 dividends for this ticker (needed for Fibonacci adjusted returns)
+        # [1.0.0.27] NEVER SILENT (the skills round's audit): a failed
+        # sync (network down, locked db) used to vanish here and the
+        # dashboard read as "no data" — the operator never learned the
+        # sync itself died. The header stays best-effort, but the
+        # failure says its name on stderr now (the same loud-skip
+        # discipline the belt and the sync guard own).
         try:
             from data_sources.b3.dividends.sync_engine import sync as _div_sync
             _div_sync(ticker=tk)
-        except Exception:
-            pass
+        except Exception as _exc:
+            print(f"[skills.b3.price] AVISO: sync b3-dividends falhou "
+                  f"para {tk} ({type(_exc).__name__}: {_exc}) — o "
+                  f"dashboard segue sem o ajuste de proventos",
+                  file=sys.stderr, flush=True)
 
         # Sync CVM DBs for company header
         for _sync_mod, _sync_fn, _sync_kwargs in [
@@ -219,8 +230,12 @@ def dashboard(ticker: str = "") -> dict:
                 _mod = __import__(_sync_mod, fromlist=[_sync_fn])
                 _sync = getattr(_mod, _sync_fn)
                 _sync(**_sync_kwargs)
-            except Exception:
-                pass
+            except Exception as _exc:
+                print(f"[skills.b3.price] AVISO: sync "
+                      f"{_sync_mod} falhou "
+                      f"para {tk} ({type(_exc).__name__}: "
+                      f"{_exc}) — o cabeçalho segue com o que há",
+                      file=sys.stderr, flush=True)
 
         company_header = build_company_header(tk)
         if company_header and company_header.get("ticker") and company_header.get("name"):

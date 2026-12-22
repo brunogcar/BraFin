@@ -2287,12 +2287,16 @@ def test_a_distinct_ddm_declaration_survives_the_b3_bridge_first(
 
 def test_two_com_only_ddm_rows_merge_by_the_com_bridge(
         tmp_path, monkeypatch, fake_ddm):
-    """[1.0.0.0] openai's com-only edge, RULE pinned (documented in
-    _merge_ddm's partial-field note): two DDM rows with near com dates
-    and NO ex/pay at all MERGE — the com bridge is the identity for
-    com-only rows (the agenda's PRIMARY KEY (ticker, record_date,
-    tipo) makes a literal same-com pair impossible, so near-com with
-    no other differing field reads as the same declaration)."""
+    """[1.0.0.0 → 1.0.0.27] openai's com-only edge, RULE REVERSED (the
+    twin of test_proventos_merge.py's pin — kept side by side so both
+    suites answer the same verdict): two DDM rows with near com dates
+    and NO ex/pay at all stay TWO events now — the agenda's PRIMARY
+    KEY (ticker, record_date, tipo) makes every PK-legal pair carry
+    DIFFERENT record dates, and the source publishes one ROW per
+    declaration observation; the com bridge for a com-only pair is
+    the identity ONLY on equal com dates (unreachable via the PK),
+    per claude 1's P3 + the symmetric rule openai's P2 and claude 2's
+    mirror forced on 1.0.0.26."""
     import sqlite3
     _seed_b3_events(tmp_path, monkeypatch, [])
     p = fake_ddm
@@ -2310,7 +2314,9 @@ def test_two_com_only_ddm_rows_merge_by_the_com_bridge(
     from webui.services.empresa.proventos import ProventosService
     events = ProventosService()._fetch_events("PETR4")
     ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.10]
-    assert len(ddm) == 1
+    assert len(ddm) == 2
+    assert sorted(e["event_date"] for e in ddm) == [
+        "2027-03-01", "2027-03-04"]
 
 
 def test_a_missing_pay_defers_to_the_bridge_partial_field_rule(

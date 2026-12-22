@@ -39,15 +39,16 @@ def make_route(
     """Create a route() dispatcher function for a skill.
 
     Args:
-        manifest_key:    "sub_domain" for CVM skills, "domain" for top-level
-                         flat domains like investsite. Used in error responses.
-        skill_name:      Skill name (e.g. "governance", "investsite"). Used in
-                         error responses.
+        manifest_key:    "sub_domain" for every BraFin skill (the agent
+                         repo's flat "domain" shape stayed there). Used
+                         in error responses.
+        skill_name:      Skill name (e.g. "governance"). Used in error
+                         responses.
         MODES:           The skill's MODES dict (from make_registry()).
-        accept_sub_domain: If True, route() accepts a sub_domain param (ignored)
-                         for dispatcher compatibility. investsite needs this;
-                         CVM skills don't (their dispatcher resolves sub_domain
-                         before calling route()).
+        accept_sub_domain: If True, route() accepts a sub_domain param
+                         (ignored) — the agent repo's dispatcher-compat
+                         flag; no BraFin skill sets it today (the WebUI
+                         calls skill internals directly).
         required_sources: [v1.14] List of data sources this skill needs (e.g.
                          ["dfp", "itr", "bridge"]). The route() wrapper checks
                          freshness before each dispatch and triggers force-sync

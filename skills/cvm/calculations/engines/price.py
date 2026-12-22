@@ -20,12 +20,17 @@ from skills._base import engine_cached  # [v1.8 F7]
 def _cotahist_db() -> Path:
     """Return the path to cotahist.db.
 
-    CVM DBs are at database/cvm/ (cvm_db_path()).
-    B3 DBs are at database/b3/ — one level up from cvm/, then into b3/.
-    So: cvm_db_path().parent / "b3" / "cotahist.db"
+    [1.0.0.27] THE ONE HOME (the skills round's audit): the
+    hand-derived cvm_db_path().parent/"b3" chain and this file's
+    b3/price twin were the only two cotahist readers in the repo NOT
+    going through the catalog — the same path knowledge in three
+    places (two skills engines + the catalog), and the b3/price twin
+    even carried a cwd fallback that ignored the resolved data root.
+    Both delegate to catalog.db_path() now (the home every other
+    reader uses — the root resolution lives in exactly one place).
     """
-    from data_sources.cvm._db import cvm_db_path
-    return cvm_db_path().parent / "b3" / "cotahist.db"
+    from data_sources.b3.cotahist.catalog import db_path
+    return db_path()
 
 
 def _connect() -> sqlite3.Connection:

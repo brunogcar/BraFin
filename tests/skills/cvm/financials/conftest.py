@@ -8,8 +8,10 @@ ITR SQLite databases with realistic CVM account data for PETROBRAS
 `connect_itr` plus the bridge helpers so the skill reads only from the
 synthetic DBs.
 
-Env vars (PLANNER_MODEL etc.) are set by the parent conftest at
-``tests/skills/cvm/conftest.py``.
+[1.0.0.27] the "parent conftest at tests/skills/cvm/conftest.py" this
+file used to cite does not exist (tests/skills/cvm is not even a
+pytest.ini testpath — this fixture tree rides along from the agent
+repo's port, and any env guard it needs must live HERE).
 """
 from __future__ import annotations
 

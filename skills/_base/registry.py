@@ -160,8 +160,8 @@ def auto_discover_modes(package_path: str) -> None:
     unnoticed until a user tries to call it.
 
     Args:
-        package_path: Dotted package path, e.g. "skills.cvm.governance"
-                      or "skills.investsite". Use __name__ in __init__.py.
+        package_path: Dotted package path, e.g. "skills.cvm.governance".
+                      Use __name__ in __init__.py.
     """
     pkg = importlib.import_module(package_path)
     modes_dir = Path(pkg.__file__).parent / "modes"
