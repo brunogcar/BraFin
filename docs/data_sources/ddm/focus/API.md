@@ -178,4 +178,4 @@ CloudFront's WAF on `/boletim-focus` enforces stricter rules.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — file map + DB schema.
 - [`CHANGELOG.md`](CHANGELOG.md) — version history.
 - [`INSTRUCTIONS.md`](INSTRUCTIONS.md) — NEVER DO + ALWAYS DO rules.
-- [`../DDM.md`](../DDM.md) — DDM domain landing page (covers all 5 sub-domains).
+- [`../DDM.md`](../../DDM.md) — DDM domain landing page (covers all 5 sub-domains).

@@ -439,8 +439,23 @@ def macro_sub_page(request: Request, sub: str):
 _INVESTIDORES_REDIRECT = "/webui/mercado/fluxo/investidores"
 
 
+def _qs(request: Request) -> str:
+    """[1.0.0.26] The request's FULL query string as a redirect suffix
+    ("" when absent) — claude 2's P3 on 1.0.0.25: the legacy-alias
+    redirects dropped every param (``/mercado/dividendos?classe=bdrs``
+    bounced to ``/mercado/proventos`` and lost the picker; the
+    calendário alias lost BOTH ?classe= and ?date=), while the
+    investidores twins preserved ?date= alone. ONE rule now: a
+    redirect carries EVERYTHING the bookmark asked."""
+    qs = request.url.query
+    return f"?{qs}" if qs else ""
+
+
 def _date_suffix(request: Request) -> str:
-    """The ?date= query param as a redirect suffix ("" when absent)."""
+    """The ?date= query param as a redirect suffix ("" when absent).
+
+    [1.0.0.26] kept for the investidores twins' own contract pins; the
+    generic aliases ride ``_qs`` (the full string) above."""
     d = request.query_params.get("date", "")
     return f"?date={d}" if d else ""
 
@@ -507,8 +522,11 @@ def mercado_family_page(request: Request, family: str):
     if not entry:
         return RedirectResponse(url="/webui/mercado", status_code=302)
     if entry["slug"] != family:
+        # [1.0.0.26] the legacy-alias redirect carries the FULL query
+        # string (claude 2's P3 — ?classe=/?date= used to die here)
         return RedirectResponse(
-            url=f"/webui/mercado/{entry['slug']}", status_code=302)
+            url=f"/webui/mercado/{entry['slug']}{_qs(request)}",
+            status_code=302)
     # [1.0.0.24] ?classe= rides here too — the Proventos class picker
     # (the second-level pill row inside Por Empresa/Calendário); the
     # template marks the row's active pill and the pane fetch reads
@@ -535,11 +553,19 @@ def mercado_sub_page(request: Request, family: str, sub: str):
         return RedirectResponse(url="/webui/mercado", status_code=302)
     sub_entry = mercado_sub_from_slug(fam["id"], sub)
     if not sub_entry:
+        # [1.0.0.26] the full query string rides the unknown-sub
+        # bounce too (a mistyped sub under ?date= keeps its day)
         return RedirectResponse(
-            url=f"/webui/mercado/{fam['slug']}", status_code=302)
+            url=f"/webui/mercado/{fam['slug']}{_qs(request)}",
+            status_code=302)
     if fam["slug"] != family or sub_entry["slug"] != sub:
+        # [1.0.0.26] claude 2's P3 — the canonical redirect used to
+        # drop the query string (``/mercado/proventos/visao-geral?
+        # classe=todas`` → ``/mercado/proventos/b3`` lost the classe;
+        # the dividendos/calendário alias lost ?classe= AND ?date=)
         return RedirectResponse(
-            url=f"/webui/mercado/{fam['slug']}/{sub_entry['slug']}",
+            url=(f"/webui/mercado/{fam['slug']}/{sub_entry['slug']}"
+                 f"{_qs(request)}"),
             status_code=302)
     # [1.0.0.19] ?date= rides here too — the family page's own note.
     # [1.0.0.24] ?classe= rides too — the family page's own note (the

@@ -86,6 +86,31 @@ only their own families' rows (the unified predicate — see the routing
 rules in [B3.md](../B3.md); a payload that can't be filtered lands
 NOTHING, fail-closed [1.0.0.24]).
 
+[1.0.0.26] THE ZERO-SESSION FENCES (the 1.0.0.25 reviews' shared
+finding — claude 1's P3-4 · claude 2's P2 · deepseek's P2): the
+valid-empty verdict `[]` (the payload came, the columns were there,
+none of the rows belong to the family) lands as the honest
+`row_count=0` session **only on a fresh date**. Two new fences:
+
+  · THE DRIFT GUARD — a `[]` whose payload carries **no known BDI
+    category at all** (the frozen 22-value vocabulary now lives in
+    `data_sources/b3/api/catalog.py` — `EQUITIES_CATALOG_VALUES` /
+    `DERIVATIVES_CATALOG_VALUES`, the ONE home the webui's
+    instrument-family registry imports too) flips to fail-closed: a
+    wholesale portal rename is never the family's honest zero, the
+    day is preserved, and the log NAMES the unknown tokens;
+  · THE ZERO-ON-A-POPULATED-DAY GUARD — a `[]` on a date that already
+    carries rows is SUSPECT (a truncated page and a renamed category
+    are indistinguishable from a genuine zero at the landing): the
+    day is PRESERVED, the landing answers `skipped_partial`, and the
+    next sync retries. The operator's escape is the exact-date forced
+    sync — `sync(table=..., date_str=..., force=True)` — the explicit
+    ask that a portal-rewritten date be taken at its word.
+
+The backfill walk's progress line also reports the LANDED row count
+(z.ai's P3) — never the raw payload size, so the honest-zero day no
+longer announces the whole 79K-row catalog it walked.
+
 ---
 
 ## 🔧 Sync Commands

@@ -100,14 +100,14 @@ stripped automatically. The `underlying` column in the DB stores the
 
 | File | Purpose |
 |------|---------|
-| [ARCHITECTURE.md](cotahist_derivatives/ARCHITECTURE.md) | File map, DB schema, BDI codes, ticker parser, design decisions |
-| [API.md](cotahist_derivatives/API.md) | 4 query functions: `options_chain`, `available_maturities`, `put_call_ratio`, `volume_by_strike` |
-| [CHANGELOG.md](cotahist_derivatives/CHANGELOG.md) | Version history (v1.0) |
-| [INSTRUCTIONS.md](cotahist_derivatives/INSTRUCTIONS.md) | AI editing rules — what NOT to break, ALWAYS DO |
+| [ARCHITECTURE.md](cotahist/ARCHITECTURE.md) | File map, DB schema, BDI codes, ticker parser, design decisions |
+| [API.md](cotahist/API.md) | 4 query functions: `options_chain`, `available_maturities`, `put_call_ratio`, `volume_by_strike` |
+| [CHANGELOG.md](cotahist/CHANGELOG.md) | Version history (v1.0) |
+| [INSTRUCTIONS.md](cotahist/INSTRUCTIONS.md) | AI editing rules — what NOT to break, ALWAYS DO |
 
 > **No sync_engine.py** — derivatives are populated by the standard
 > COTAHIST sync (same ZIP parse writes to both tables). See
-> [ARCHITECTURE.md](cotahist_derivatives/ARCHITECTURE.md).
+> [ARCHITECTURE.md](cotahist/ARCHITECTURE.md).
 
 ---
 

@@ -467,6 +467,38 @@ def stock_future_keep(ctgy: str, sgmt: str) -> bool:
     return "STOCK FUTURE" in str(ctgy or "").strip().upper()
 
 
+# [1.0.0.26] THE FROZEN CATALOG VOCABULARY, IN THE DATA LAYER — the
+# 22 non-empty SctyCtgyNm values the live syncs carry (live-verified
+# against instruments.db / instruments_derivatives; the webui's
+# instrument-family registry kept its own copy until this round —
+# ONE home now, the registry imports them). Two jobs:
+#   (a) the registry's COMPLETENESS contract — every real category
+#       has a family entry (a NEW B3 category fails the suite until
+#       its entry lands);
+#   (b) [1.0.0.26] THE DRIFT GUARD (claude 2's P2 suggestion, with
+#       deepseek's truncation residual): the ingest-side family
+#       filter refuses to record a "zero-listing" session on a
+#       payload whose category vocabulary it does not know AT ALL —
+#       a wholesale portal rename would otherwise land the honest-
+#       looking zero. When the filter answers [] but the payload
+#       still carries at least one KNOWN category, the substrate is
+#       intact and the family's zero is genuine.
+EQUITIES_CATALOG_VALUES: tuple[str, ...] = (
+    "SHARES", "BDR", "ETF EQUITIES", "ETF FOREIGN INDEX", "FUNDS",
+    "UNIT", "INDEX", "OPTION ON EQUITIES", "OPTION ON INDEX",
+    "RECEIPTS", "RIGHTS", "WARRANT", "COMMON EQUITIES FORWARD",
+)
+DERIVATIVES_CATALOG_VALUES: tuple[str, ...] = (
+    "STOCK FUTURE", "EDS DV01", "EDS PU NTR", "EDS DOL DDI", "ROLLOVER",
+    "FORWARD RATE AGREEMENT", "FX SWAP", "FORWARD POINTS", "61",
+)
+# spec name (the bdi_row_filter flag) → the vocabulary that payload rides
+BDI_FILTER_VOCABULARY: dict[str, frozenset[str]] = {
+    "extra_families": frozenset(EQUITIES_CATALOG_VALUES),
+    "stock_future": frozenset(DERIVATIVES_CATALOG_VALUES),
+}
+
+
 def b3_data_dir():
     """Return the B3 data directory.
 

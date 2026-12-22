@@ -1,0 +1,8 @@
+# [1.0.0.26] THE LAUNCHERS' CHECKOUT CONTRACT (claude 1's P3 on
+# 1.0.0.25: `git ls-files --eol` showed run.bat and run.ps1 as LF in
+# the index, and no .gitattributes existed - a zip or an
+# autocrlf=false checkout handed cmd.exe LF-only batch files, which
+# can misbehave). Both Windows launchers check out with CRLF now;
+# everything else keeps git's default handling.
+*.bat text eol=crlf
+*.ps1 text eol=crlf

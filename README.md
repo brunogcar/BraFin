@@ -94,12 +94,15 @@ pip install -r requirements.txt
 python run.py                  # → http://127.0.0.1:8000/webui
 ```
 
-**Windows launchers** ([1.0.0.25]) — `run.ps1` / `run.bat` at the root
-wrap `run.py` with the sdnext-style conveniences: venv discovery
-(`.venv` → `venv` → `py -3` → `python`), a dependency gate (uvicorn
-probed before the boot; a missing dependency auto-installs
-`requirements.txt` — the first run sets itself up), and full arg
-passthrough. Double-click `run.bat`, or from a terminal:
+**Windows launchers** ([1.0.0.25], hardened [1.0.0.26]) — `run.ps1` /
+`run.bat` at the root wrap `run.py` with the sdnext-style conveniences:
+venv discovery (`.venv` → `venv` → `py -3` → `python`), a dependency
+gate (uvicorn probed before the boot; a missing dependency
+auto-installs `requirements.txt` — the first run sets itself up), and
+full arg passthrough. The pair is PURE ASCII (a BOM-less script under
+Windows PowerShell 5.1 reads as cp1252 — a single UTF-8 em dash broke
+the whole parse in 1.0.0.25) and `.gitattributes` checks both out with
+CRLF. Double-click `run.bat`, or from a terminal:
 
 ```powershell
 .\run.ps1                      # → http://127.0.0.1:8000/webui
@@ -180,6 +183,7 @@ The full contracts: [docs/webui/API.md](docs/webui/API.md) ·
 | [docs/webui/API.md](docs/webui/API.md) | The `/api/v1` JSON surface |
 | [docs/webui/MCP.md](docs/webui/MCP.md) | The MCP door (8 tools) |
 | [docs/DETAILS.md](docs/DETAILS.md) | The network story, data root, config, tests, contributing, lineage |
+| [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) | The data sources layer — every domain (B3, BCB, CVM, DDM), one page each, the sync surface and the routing rules |
 | [docs/skills/SKILLS.md](docs/skills/SKILLS.md) | The skills layer — how each data skill is used, family by family (B3, BCB, CVM, DDM), one page each |
 | [docs/webui/ROADMAP.md](docs/webui/ROADMAP.md) | What's next |
 | [docs/webui/CHANGELOG.md](docs/webui/CHANGELOG.md) | The version lineage |

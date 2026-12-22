@@ -199,6 +199,7 @@ def _pristine_portfolio_singletons():
     sing._live_seen = set()
     sing._live_at = 0.0
     sing._live_inflight = 0.0
+    sing._live_thread = None
     sing._live_meta = {}
     sing._live_eligible_cache = None
     import webui.services.carteira.portfolio_provents as ppmod

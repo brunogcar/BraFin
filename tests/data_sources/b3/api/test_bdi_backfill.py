@@ -649,30 +649,28 @@ def test_the_family_filter_bounds_the_catalog_history(monkeypatch):
 
 
 def test_the_filtered_empty_verdicts_split_their_landings(monkeypatch):
-    """[1.0.0.24 → 1.0.0.25] THE SILENT WIPE, closed — and the honest
-    zero-listing session OPENED (the 1.0.0.24 reviews' shared P2, the
-    two halves): (a) a flagged table whose payload CARRIED rows but
-    none belong to the family is the VALID-EMPTY day — it lands as a
-    recorded row_count=0 session now: the per-date delete takes the
-    day's stale rows (the honest empty replaces them), sync_state
-    carries the zero-row record, and the status is "ok" — the history
-    can answer "what was listed that pregão" with the recorded empty.
-    (b) a payload the filter CANNOT trust (its columns missing —
-    fail-closed) still never reaches the DELETE: skipped_partial, the
-    day's rows standing, the next sync retries."""
+    """[1.0.0.24 → 1.0.0.25 → 1.0.0.26] THE SILENT WIPE, closed — and
+    the honest zero-listing session OPENED, then BOUNDED (the reviews'
+    shared P2 in three rounds): (a) a flagged table whose payload
+    CARRIED rows but none belong to the family is the VALID-EMPTY day
+    — on a FRESH date it lands as a recorded row_count=0 session
+    (the honest empty, sync_state carries the zero, status "ok"); (b)
+    a payload the filter CANNOT trust (its columns missing — fail
+    closed) never reaches the DELETE: skipped_partial, the day's rows
+    standing, the next sync retries; (c) [1.0.0.26] the SAME [] verdict
+    on a date whose rows ALREADY stand is SUSPECT (claude 1's P3-4 ·
+    claude 2's P2 · deepseek's P2 — a truncated page or a renamed
+    category is indistinguishable from a genuine zero at the landing):
+    the day is PRESERVED, skipped_partial, and the operator's escape
+    is the exact-date forced sync (allow_zero_wipe)."""
     from data_sources.b3.api.catalog import connect, ensure_schema
     cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
     conn = connect("extra_catalog", read_only=False)
     try:
         ensure_schema(conn, "extra_catalog", cols)
-        conn.execute(
-            "INSERT INTO extra_catalog (RptDt, TckrSymb, SctyCtgyNm, "
-            "SgmtNm) VALUES ('2026-12-18', 'BSLI10', 'RECEIPTS', 'CASH')")
-        conn.commit()
 
-        # (a) rows came but none belong to the family — the VALID-EMPTY
-        # day: the stale 12-18 row goes (the honest empty replaces it),
-        # the zero-listing session is RECORDED (row_count=0, status ok)
+        # (a) a FRESH date's valid-empty — the honest recorded zero
+        # (nothing to lose, the zero IS the answer)
         res = se._upsert_table(conn, "extra_catalog", cols,
                                [["2026-12-18", "PETR4", "SHARES", "CASH"]],
                                "2026-12-18")
@@ -684,6 +682,30 @@ def test_the_filtered_empty_verdicts_split_their_landings(monkeypatch):
             "SELECT row_count FROM sync_state WHERE table_name="
             "'extra_catalog' AND date='2026-12-18'").fetchone()
         assert zero and zero[0] == 0
+
+        # (c) [1.0.0.26] the SAME verdict on a date that CARRIES rows
+        # — the day is PRESERVED (the 1.0.0.25 turn would have wiped
+        # it and recorded a zero the have-gate then owns forever)
+        conn.execute(
+            "INSERT INTO extra_catalog (RptDt, TckrSymb, SctyCtgyNm, "
+            "SgmtNm) VALUES ('2026-12-17', 'BSLI10', 'RECEIPTS', 'CASH')")
+        conn.commit()
+        res = se._upsert_table(conn, "extra_catalog", cols,
+                               [["2026-12-17", "PETR4", "SHARES", "CASH"]],
+                               "2026-12-17")
+        assert res["status"] == "skipped_partial"
+        assert res["rows"] == 1                      # the kept day's count
+        assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
+                .fetchone()[0]) == 1                 # the row survived
+        # the operator's escape: the exact-date forced sync takes the
+        # portal at its word and records the zero
+        res = se._upsert_table(conn, "extra_catalog", cols,
+                               [["2026-12-17", "PETR4", "SHARES", "CASH"]],
+                               "2026-12-17", allow_zero_wipe=True)
+        assert res["status"] == "ok"
+        assert res["rows"] == 0
+        assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
+                .fetchone()[0]) == 0                 # the wipe happened
 
         # (b) the filter's columns are gone — fail-closed, day survives
         conn.execute(
@@ -697,13 +719,94 @@ def test_the_filtered_empty_verdicts_split_their_landings(monkeypatch):
         assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
                 .fetchone()[0]) == 1
 
-        # (c) [1.0.0.25] a FLAGGED table's EMPTY payload is the fail-
+        # (d) [1.0.0.25] a FLAGGED table's EMPTY payload is the fail-
         # closed verdict too (the catalog is never empty — a zero-row
         # answer is a portal anomaly, never the family's honest zero)
         res = se._upsert_table(conn, "extra_catalog", cols, [], "2026-12-18")
         assert res["status"] == "skipped_partial"
         assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
                 .fetchone()[0]) == 1
+    finally:
+        conn.close()
+
+
+def test_the_drift_guard_refuses_an_unknown_vocabulary(monkeypatch):
+    """[1.0.0.26] THE DRIFT GUARD (claude 2's P2 suggestion — "accept a
+    zero session only when the payload's category vocabulary still
+    contains at least one known BDI category"; deepseek's truncated
+    page residual): a payload whose rows ALL carry categories the
+    classifier knows nothing about is a wholesale portal rename, not
+    the family's honest zero — the [] verdict flips to fail-closed
+    (None), the day is preserved, and the log NAMES the unknown tokens
+    (the vocabulary fix's own evidence). A payload with a known
+    category still answers [] (the genuine zero — the 1.0.0.25
+    contract, kept)."""
+    from data_sources.b3.api import sync_engine as _se
+    cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
+    lines: list[str] = []
+    monkeypatch.setattr(_se, "_progress", lambda m: lines.append(m),
+                        raising=False)
+
+    # the wholesale rename: every category unknown
+    out = _se._bdi_row_filter_rows("extra_catalog", cols, [
+        ["2026-12-18", "PETR4", "ACOES", "CASH"],
+        ["2026-12-18", "BSLI10", "RECIBOS", "CASH"],
+    ])
+    assert out is None
+    assert any("DESCONHECIDO" in ln for ln in lines)
+
+    # the derivatives spec rides its own vocabulary (the equities
+    # values are not known there)
+    out = _se._bdi_row_filter_rows("futures_catalog", cols, [
+        ["2026-12-18", "PETRPF27", "SHARES", "FINANCIAL"],
+    ])
+    assert out is None
+
+    # a KNOWN category + zero family rows — still the honest []
+    out = _se._bdi_row_filter_rows("extra_catalog", cols, [
+        ["2026-12-18", "PETR4", "SHARES", "CASH"],
+    ])
+    assert out == []
+
+    # the family rows themselves still ride (the sanity leg)
+    out = _se._bdi_row_filter_rows("extra_catalog", cols, [
+        ["2026-12-18", "BSLI10", "RECEIPTS", "CASH"],
+    ])
+    assert out and out[0][1] == "BSLI10"
+
+
+def test_the_drift_guard_preserves_a_populated_day_end_to_end(monkeypatch):
+    """[1.0.0.26] claude 1's exact reproduction (his P3-4): after a good
+    landing (family rows + SHARES rows), a payload whose family
+    categories were RENAMED — with the SHARES rows still alongside —
+    came back ``ok, rows 0`` and wiped the day. The 1.0.0.26 guards
+    answer: the vocabulary is intact (SHARES is known, so the drift
+    guard passes the [] through) but the date CARRIES rows — the
+    zero-on-a-populated-day guard keeps them and answers
+    skipped_partial. The next sync retries the date."""
+    from data_sources.b3.api.catalog import connect, ensure_schema
+    cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
+    conn = connect("extra_catalog", read_only=False)
+    try:
+        ensure_schema(conn, "extra_catalog", cols)
+        # the good landing: two family rows
+        conn.executemany(
+            "INSERT INTO extra_catalog (RptDt, TckrSymb, SctyCtgyNm, "
+            "SgmtNm) VALUES (?,?,?,?)",
+            [("2026-12-18", "BSLI10", "RECEIPTS", "CASH"),
+             ("2026-12-18", "AMER14", "RIGHTS", "CASH")])
+        conn.commit()
+        # the renamed-family payload (SHARES still known, family tokens
+        # the classifier no longer knows)
+        res = se._upsert_table(conn, "extra_catalog", cols, [
+            ["2026-12-18", "PETR4", "SHARES", "CASH"],
+            ["2026-12-18", "BSLI10", "RECIBO", "CASH"],
+            ["2026-12-18", "AMER14", "DIREITOS", "CASH"],
+        ], "2026-12-18")
+        assert res["status"] == "skipped_partial"
+        assert res["rows"] == 2
+        assert (conn.execute("SELECT COUNT(*) FROM extra_catalog")
+                .fetchone()[0]) == 2       # the good day's rows survived
     finally:
         conn.close()
 

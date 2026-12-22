@@ -994,6 +994,24 @@ def _merge_ddm(tk: str, events: list[dict],
                     continue
                 if (pay_date and ev_pay and ev_pay != pay_date):
                     continue
+                # [1.0.0.26] THE RECORD-DATE-ONLY DECLARATION SURVIVES
+                # (openai's P2 on the v2.2.2.6 round): a candidate that
+                # ships NEITHER an ex NOR a pay used to merge on the
+                # com bridge alone — near com + close rate — but the
+                # two rows are the SAME source, and a second row with
+                # a DIFFERENT record date is PK-legal ((ticker,
+                # record_date, tipo) never forbade it). Since
+                # [v2.2.2.4] F2 made the record-date-only row a valid
+                # event, eating it here silently loses a real
+                # declaration (openai's exact pair: com 03-01 with ex
+                # 03-02/pay 03-20, then com 03-03 with only the record
+                # date — merged and gone). The com bridge stays the
+                # identity ONLY for the BOTH-com-only pair (neither
+                # row carries a scheduled date — the pinned rule);
+                # against a row with an ex or a pay, the com-only
+                # candidate is its own event.
+                if not ex_date and not pay_date and (ev_ex or ev_pay):
+                    continue
                 # the same declaration: the poorer row GAINS the
                 # richer's missing fields (minimax P2-15 — the old
                 # first-vs-last asymmetry kept the first row's shape

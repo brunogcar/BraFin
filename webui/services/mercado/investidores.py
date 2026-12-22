@@ -28,12 +28,15 @@ Outros. B3's own column names are the family's ODD NAMING (the portal
 reuses column ids across tables); the semantics pinned here:
 
   TckrSymb  the investor TYPE (the portal reuses the ticker column)
-  Purchase  compras — the R$ buy financial volume
+  Purchase  compras — the R$-MIL buy financial volume ("Compras
+            (R$) mil" in the portal's own column metadata; the display
+            re-denominates ×1000 — [1.0.0.26])
   Sales     particip. compras (%) — Purchase's share of the day's
             BILATERAL total (compras + vendas; Purchase/737M ≈
             13,48% on the verified day — the name says "Sales", the
             number is a PERCENT of the buy side, never a volume)
-  Partmil   vendas — the R$ sell financial volume
+  Partmil   vendas — the R$-MIL sell financial volume ("Vendas (R$)
+            mil" — the 'mil' rides the column's own name)
   PartPer   particip. vendas (%) — Partmil's share of the same total
 
 [1.0.0.24] THE PER-SIDE RECALCULATION — the portal's two % columns are
@@ -257,6 +260,28 @@ class InvestidoresService:
         dates: list[str] = data.get("dates") or []
         day: str = data.get("date") or ""
 
+        # [1.0.0.26] THE R$ MIL → R$ DENOMINATION (z.ai's P1 on
+        # 1.0.0.25): the portal's own column metadata names the unit —
+        # Purchase is "Compras (R$) mil" / "Purchases (BRL) K", Partmil
+        # "Vendas (R$) mil" — the raw values are R$ THOUSANDS, and the
+        # column name Partmil itself carries the 'mil'. Every R$
+        # figure on this page read 1000× low (the live 2026-12-18:
+        # raw bilateral 737.549.197 rendered "R$ 737,5 mi" for a true
+        # R$ 737,5 BI — the sanity check that killed the reais read:
+        # Ibovespa alone traded R$ 26,4 bi that day). ONE
+        # normalization right after the read — the db keeps the
+        # portal's raw values, everything downstream (KPIs · doughnut ·
+        # table · líquido · tooltips) rides the reais. The two % reads
+        # divide by their own side's total, so they are unchanged by
+        # construction (numerator and denominator scale together).
+        for r in rows:
+            for _k in ("Purchase", "Partmil"):
+                if r.get(_k) is not None:
+                    try:
+                        r[_k] = float(r[_k]) * 1000.0
+                    except (TypeError, ValueError):
+                        pass
+
         tot_buy = _sum(rows, "Purchase")
         tot_sell = _sum(rows, "Partmil")
         total = (None if (tot_buy is None and tot_sell is None)
@@ -314,8 +339,9 @@ class InvestidoresService:
 
         # Chart — the participation doughnut, computed from the R$
         # AMOUNTS: each type's (compras + vendas) over the day's
-        # bilateral total (both-side shares — a type buying R$ 99,4 mi
-        # and selling R$ 92,3 mi moves 25,99% of a 737,5 mi pregão).
+        # bilateral total (both-side shares — a type buying R$ 99,4 bi
+        # and selling R$ 92,3 bi moves 25,99% of a 737,5 bi pregão —
+        # the R$ mil source re-denominated, [1.0.0.26]).
         # [1.0.0.24] the RECALCULATION: the old chart read the portal's
         # own two % columns summed — the same number, but the portal's
         # read would follow a resync's rounding; the R$ amounts are the
@@ -347,8 +373,8 @@ class InvestidoresService:
             description=(
                 "A fatia de cada tipo de investidor no volume TOTAL do "
                 "pregão — as compras somadas às vendas em R$ de cada tipo "
-                "(quem compra R$ 99,4 mi e vende R$ 92,3 mi move 25,99% "
-                "de um pregão de R$ 737,5 mi). Institucionais · "
+                "(quem compra R$ 99,4 bi e vende R$ 92,3 bi move 25,99% "
+                "de um pregão de R$ 737,5 bi). Institucionais · "
                 "Instituições Financeiras · Investidor Estrangeiro · "
                 "Investidores Individuais · Outros."
             ),
@@ -386,17 +412,20 @@ class InvestidoresService:
                 "cada coluna soma 100% (o mercado inteiro, todo pregão)."
             ),
             note=("Fonte: b3-api-investor-volume (BDI SharesInvesVolum — "
-                  "'Tipos de investidores' da B3). AS COLUNAS DA FONTE "
-                  "TÊM OS NOMES TROCADOS: 'Sales' NÃO é o volume de "
-                  "vendas — é a participação nas compras (%) sobre o "
-                  "total bilateral; as vendas em R$ vivem em 'Partmil' e "
-                  "a participação nas vendas em 'PartPer'. Os dois "
-                  "percentuais da fonte dividem pelo total BILATERAL "
-                  "(compras + vendas — cada lado soma ~50%), então as "
-                  "duas colunas Particip. daqui são RECALCULADAS dos "
-                  "volumes em R$ (compras ÷ total comprado, vendas ÷ "
-                  "total vendido) para lerem como a fatia real de cada "
-                  "lado — aqui cada coluna pelo que é."),
+                  "'Tipos de investidores' da B3). OS VOLUMES DA FONTE "
+                  "VÊM EM R$ MIL ('Compras (R$) mil' na própria coluna) "
+                  "— a página re-denomina em reais (×1000). AS COLUNAS "
+                  "DA FONTE TÊM OS NOMES TROCADOS: 'Sales' NÃO é o "
+                  "volume de vendas — é a participação nas compras (%) "
+                  "sobre o total bilateral; as vendas em R$ mil vivem em "
+                  "'Partmil' e a participação nas vendas em 'PartPer'. "
+                  "Os dois percentuais da fonte dividem pelo total "
+                  "BILATERAL (compras + vendas — cada lado soma ~50%), "
+                  "então as duas colunas Particip. daqui são "
+                  "RECALCULADAS dos volumes em R$ (compras ÷ total "
+                  "comprado, vendas ÷ total vendido) para lerem como a "
+                  "fatia real de cada lado — aqui cada coluna pelo que "
+                  "é."),
         )
         tbl["sortable"] = True
 

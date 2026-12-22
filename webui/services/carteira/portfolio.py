@@ -879,6 +879,10 @@ class PortfolioService:
         self._live_seen: set[str] = set()
         self._live_at: float = 0.0
         self._live_inflight: float = 0.0
+        # [1.0.0.26] the ASYNC WALK's handle — _maybe_refresh_live
+        # spawns the live chain on a daemon thread (the slow-💼-card
+        # fix); the handle rides here so the tests can join it
+        self._live_thread: threading.Thread | None = None
         # [v2.1.15.2] F1 (openai P1) — PER-TICKER FRESHNESS: the global
         # _live_at recorded the last ATTEMPT, so a failed refresh (every
         # provider down) STILL touched the clock and the stale guard
@@ -1342,7 +1346,8 @@ class PortfolioService:
             self._live_eligible_cache = (rev, frozen)
         return frozen
 
-    def _maybe_refresh_live(self, tickers: set[str]) -> None:
+    def _maybe_refresh_live(self, tickers: set[str],
+                            wait: bool = False) -> None:
         """Overlay refresh — own TTL, inflight-deduped, never raises.
 
         The check runs under _q_lock (the state read), the network call
@@ -1367,7 +1372,18 @@ class PortfolioService:
         asked for it (state()'s selector warm, directory(), the seen
         tail); its stale overlay row retires on its own clock
         (_LIVE_MAX_AGE) and the Yahoo 404 spam on dead codes ends.
-        """
+        [1.0.0.26] THE WALK IS OFF THE READER'S PATH (the user's
+        report: "slow card: 💼 Carteira (resumo) took 17.3s" — the
+        1.0.0.24/25 index round fixed the SQLite leg, and what
+        remained was THIS walk riding the card build synchronously:
+        the live chain owns a 15s whole-call budget against a blocked
+        network, so the first Painel render after a TTL expiry waited
+        the whole budget out). The walk now runs on a daemon thread
+        (``_live_walk_now`` — the spawned handle rides
+        ``_live_thread`` for the tests); the card answers on the base
+        cotahist closes immediately and the overlay merges on the
+        next render after the walk lands. ``wait=True`` runs the walk
+        inline (the pinned synchronous contract the tests ride)."""
         if not tickers:
             return
         # OUTSIDE _q_lock: _snapshot takes its own brief locks and
@@ -1392,9 +1408,29 @@ class PortfolioService:
             # remainder of the walk window (the cap bounds the tail,
             # never the book — b3_quotes walks any length in chunks).
             want = cur + tail[:max(0, self._LIVE_TAIL_MAX - len(cur))]
+        if not want:
+            # nothing eligible — release the inflight marker the same
+            # second (the walk below owns the release otherwise)
+            with self._q_lock:
+                self._live_inflight = 0.0
+            return
+        if wait:
+            self._live_walk_now(want)
+            return
+        t = threading.Thread(
+            target=self._live_walk_now, args=(want,),
+            name="brafin-live-quotes", daemon=True)
+        self._live_thread = t
+        t.start()
+
+    def _live_walk_now(self, want: list[str]) -> None:
+        """[1.0.0.26] The live walk's own body — the network chain +
+        the publish pass, extracted verbatim from _maybe_refresh_live
+        (the thread's target; every lock discipline unchanged: the
+        fetch runs outside _q_lock, the publish re-locks and swaps a
+        new immutable map, the inflight marker releases in the
+        finally no matter the outcome)."""
         try:
-            if not want:
-                return
             try:
                 res = _live_b3(want)
             except Exception:
@@ -1421,9 +1457,9 @@ class PortfolioService:
                     "refdate": str(r.get("refdate") or "").strip(),
                 }
             self._live_map = MappingProxyType(live)
-            # the seen set carries the FULL requested universe — the
+            # the seen set carries the FULL walked universe — the
             # TTL guard saturates even when the tail was capped
-            self._live_seen = (set(live) | set(tickers)
+            self._live_seen = (set(live) | set(want)
                                | set(self._live_seen))
             self._live_at = now_mono
 

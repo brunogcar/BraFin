@@ -141,6 +141,16 @@ INVENTORY: dict[str, set[str]] = {
     # trading).
     "data_sources.b3.api.catalog": {"webui.services.mercado.tickers",
                                     "webui.services.extra.extra",
+                                    # [1.0.0.26] THE FROZEN VOCABULARY,
+                                    # ONE HOME — the instrument-family
+                                    # registry imports the 22-value
+                                    # EQUITIES/DERIVATIVES_CATALOG_VALUES
+                                    # from the DATA LAYER now (the
+                                    # ingest-side family filter + the
+                                    # drift guard + the registry read the
+                                    # SAME frozen set).
+                                    "webui.services.mercado."
+                                    "instrument_families",
                                     # [1.0.0.19] THE ISSUER POLICIES —
                                     # issuer_policy's instruments read
                                     # (the SctyCtgyNm classification

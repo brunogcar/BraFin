@@ -2712,16 +2712,61 @@ class TestV2115LiveOverlay:
             return {"status": "ok", "symbols": [], "missing": []}
 
         monkeypatch.setattr(pfmod, "_live_b3", _fake_live)
-        svc._maybe_refresh_live(held)
+        svc._maybe_refresh_live(held, wait=True)
         assert set(got["want"]) == held         # every held name walks
         assert held.issubset(svc._live_seen)    # the guard saturates
         # a seen tail (sold/⭐ tickers) never displaces the book — and
         # under the eligibility universe it never walks at all
         svc._live_seen |= {f"ZZA{i:02d}" for i in range(10)}
         svc._live_at = 0.0                      # force past the TTL
-        svc._maybe_refresh_live(held)
+        svc._maybe_refresh_live(held, wait=True)
         assert set(held).issubset(set(got["want"]))
         assert not any(t.startswith("ZZA") for t in got["want"])
+
+    def test_the_live_walk_is_off_the_readers_path(self, svc,
+                                                   monkeypatch):
+        """[1.0.0.26] THE SLOW-💼-CARD FIX (the user's report: "slow
+        card: 💼 Carteira (resumo) took 17.3s" — the 1.0.0.24/25 index
+        round fixed the SQLite leg; what remained was the live chain
+        riding the card build synchronously, with its 15s whole-call
+        budget against a blocked network). The default walk spawns a
+        DAEMON THREAD and returns at once — the read answers on the
+        base cotahist closes; the overlay merges when the walk lands
+        (joined here for determinism)."""
+        import threading
+        import webui.services.carteira.portfolio as pfmod
+        held = {"TKA01", "TKA02"}
+        # the OPEN book makes the tickers eligible
+        svc._store["users"] = [
+            {"id": "u1", "name": "U", "created_at": "2026-01-01"}]
+        svc._store["accounts"] = [
+            {"id": "a1", "user_id": "u1", "name": "A", "broker": "B",
+             "created_at": "2026-01-01"}]
+        svc._store["txs"] = [
+            {"id": "t1", "seq": 0, "type": "buy", "ticker": "TKA01",
+             "account_id": "a1", "date": "2026-01-02", "quantity": 10,
+             "price": 10.0, "fees": 0.0},
+            {"id": "t2", "seq": 1, "type": "buy", "ticker": "TKA02",
+             "account_id": "a1", "date": "2026-01-02", "quantity": 10,
+             "price": 10.0, "fees": 0.0}]
+        svc._save()
+        started = threading.Event()
+
+        def _slow_live(tickers):
+            started.set()
+            return {"status": "ok", "symbols": [], "missing": []}
+
+        monkeypatch.setattr(pfmod, "_live_b3", _slow_live)
+        assert svc._live_thread is None
+        svc._maybe_refresh_live(held)          # the default: no wait
+        # the walk was SPAWNED, not run inline — the handle exists
+        # and the reader's path already returned
+        assert svc._live_thread is not None
+        assert svc._live_thread.daemon is True
+        svc._live_thread.join(timeout=5.0)
+        assert started.is_set()
+        # the walk published when it landed (joined above)
+        assert held.issubset(svc._live_seen)
 
     def test_px_two_decimals_for_centavo_landing_quotes(self):
         """[v2.1.15] the user's report: "valor hj column displays

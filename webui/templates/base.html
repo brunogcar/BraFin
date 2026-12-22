@@ -1,5 +1,13 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[1.0.0.26] THE DEBUGGING + data_sources ROUND — the JS family bump
+?v=213 + app.css ?v=202: no template/CSS payload change rides this
+round (the fixes are python-side: the launcher pair, the class-digit
+map, the R$ mil re-denomination, the sync engine's zero-session
+guards, the DDM dedup, the belt hardening, the live-quote walk off
+the reader's path) — the pins move anyway per the ALWAYS rule (a
+browser holding the old family must never serve one file from the
+new round beside a cached mate).
 [1.0.0.25] the JS family bump ?v=212 + app.css ?v=201: the data_sources/
 BDI round (30-ticker-tools.js — the 📊 KPIs tickers cards' icones-b3
 company icon, the identity card's own base, painted left of the
@@ -1088,7 +1096,7 @@ options opening tabs" round):
   <!-- [1.0.0.13] THE CACHE-BUST REPAIR — the 1.0.0.12 round changed
        app.css without the bump (the tabs' air never reached the
        browsers); 194 refetches it + the partial-verdict amber. -->
-  <link rel="stylesheet" href="/static/css/app.css?v=201">
+  <link rel="stylesheet" href="/static/css/app.css?v=202">
 </head>
 <body>
   <div class="app-shell">
@@ -1938,14 +1946,14 @@ options opening tabs" round):
      loads it — base.html's script order). The next installments split
      the two remaining giants (20-company-charts 6.7k · 70-carteira-page
      9.4k — initCarteiraPage is the single biggest construct). ── #}
-  <script src="/static/js/modules/00-bootstrap.js?v=212"></script>
-  <script src="/static/js/modules/10-flight-charts.js?v=212"></script>
-  <script src="/static/js/modules/20-company-charts.js?v=212"></script>
-  <script src="/static/js/modules/30-ticker-tools.js?v=212"></script>
-  <script src="/static/js/modules/40-sim-widgets.js?v=212"></script>
-  <script src="/static/js/modules/50-grid-system.js?v=212"></script>
-  <script src="/static/js/modules/60-alerts-global.js?v=212"></script>
-  <script src="/static/js/modules/70-carteira-page.js?v=212"></script>
-  <script src="/static/js/modules/80-settings-boot.js?v=212"></script>
+  <script src="/static/js/modules/00-bootstrap.js?v=213"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=213"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=213"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=213"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=213"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=213"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=213"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=213"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=213"></script>
 </body>
 </html>

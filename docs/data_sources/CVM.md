@@ -8,15 +8,15 @@ CVM (Comissão de Valores Mobiliários) — the Brazilian SEC. Provides financia
 
 | Sub-domain | What | Storage | Source |
 |---|---|---|---|
-| [DFP](DFP.md) | Annual financial statements (Demonstrações Financeiras Padronizadas) | `database/cvm/dfp.db` | `dados.cvm.gov.br/.../DFP/` |
-| [ITR](ITR.md) | Quarterly financial statements (Informações Trimestrais) | `database/cvm/itr.db` | `dados.cvm.gov.br/.../ITR/` |
-| [FRE](FRE.md) | Formulário de Referência (governance + ownership) | `database/cvm/fre.db` | `dados.cvm.gov.br/.../FRE/` |
-| [IPE](IPE.md) | Material events (Informações Periódicas e Eventuais) | `database/cvm/ipe.db` | `dados.cvm.gov.br/.../IPE/` |
-| [CAD](CAD.md) | Company register (Cadastro de Companhias Abertas) | `database/cvm/cad.db` | `dados.cvm.gov.br/.../CAD/` |
-| [VLMO](VLMO.md) | Insider trading disclosures (Valores Mobiliários) | `database/cvm/vlmo.db` | `dados.cvm.gov.br/.../VLMO/` |
-| [CGVN](CGVN.md) | Governance practices (Código de Governança) | `database/cvm/cgvn.db` | `dados.cvm.gov.br/.../CGVN/` |
-| [FCA](FCA.md) | Registration form (ticker → CNPJ + listing segment + ADR) — **primary bridge resolver** | `database/cvm/fca.db` | `dados.cvm.gov.br/.../FCA/` |
-| [Bridge](BRIDGE.md) | B3-CVM identity bridge (FCA first → bridge.db → B3 API → ISIN) | `database/cvm/bridge.db` | b3/dividends API + cvm/cad |
+| [DFP](cvm/DFP.md) | Annual financial statements (Demonstrações Financeiras Padronizadas) | `database/cvm/dfp.db` | `dados.cvm.gov.br/.../DFP/` |
+| [ITR](cvm/ITR.md) | Quarterly financial statements (Informações Trimestrais) | `database/cvm/itr.db` | `dados.cvm.gov.br/.../ITR/` |
+| [FRE](cvm/FRE.md) | Formulário de Referência (governance + ownership) | `database/cvm/fre.db` | `dados.cvm.gov.br/.../FRE/` |
+| [IPE](cvm/IPE.md) | Material events (Informações Periódicas e Eventuais) | `database/cvm/ipe.db` | `dados.cvm.gov.br/.../IPE/` |
+| [CAD](cvm/CAD.md) | Company register (Cadastro de Companhias Abertas) | `database/cvm/cad.db` | `dados.cvm.gov.br/.../CAD/` |
+| [VLMO](cvm/VLMO.md) | Insider trading disclosures (Valores Mobiliários) | `database/cvm/vlmo.db` | `dados.cvm.gov.br/.../VLMO/` |
+| [CGVN](cvm/CGVN.md) | Governance practices (Código de Governança) | `database/cvm/cgvn.db` | `dados.cvm.gov.br/.../CGVN/` |
+| [FCA](cvm/FCA.md) | Registration form (ticker → CNPJ + listing segment + ADR) — **primary bridge resolver** | `database/cvm/fca.db` | `dados.cvm.gov.br/.../FCA/` |
+| [Bridge](cvm/BRIDGE.md) | B3-CVM identity bridge (FCA first → bridge.db → B3 API → ISIN) | `database/cvm/bridge.db` | b3/dividends API + cvm/cad |
 
 ## Statement Groups (shared)
 

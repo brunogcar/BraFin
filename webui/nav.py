@@ -134,8 +134,12 @@ def default_tab_ids() -> list[str]:
     # order (dashboard, ticker, tools, carteira, mercado, macro). ONE
     # list both homes read, so the setting's default can never drift
     # from the bar the user opens.
-    return ["dashboard", "ticker", "tools", "carteira", "mercado",
-            "macro"]
+    # [1.0.0.26] THE LITERAL IS GONE (z.ai's P3 — "ONE list" was two
+    # hand-maintained copies with no equality pin): the default IS
+    # DRAWER_TAB_IDS now, returned as a fresh list (the caller owns
+    # its copy — a mutation of the schema default must never reach the
+    # module constant).
+    return list(DRAWER_TAB_IDS)
 
 
 def nav_tabs(active_tab: str, configured: list[str] | None = None) -> list[dict]:

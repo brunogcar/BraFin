@@ -1071,14 +1071,24 @@ def _spot_candidates(und: str, root: str) -> list[str]:
 #   'PETROBRAS   PN      N2' → PN  → root+4 (PETR4M, a PN block lot)
 #   'AMERICANAS  BNS ORD NM' → ORD → ON → root+3 (AMER11, a BNS warrant)
 #   'ASSAI       DO    7,52' → no class token → the candidates walk
-# [1.0.0.24] THE LETTERED PREFERRED CLASSES JOIN (the reviews' find —
-# the map stopped at PNA): B3's suffix digits spell the preferred
-# SERIES — 4 PN(A) · 5 PNB · 6 PNC · 7 PND — so 'VALE PNB' → root+5
-# (VALE5, the Bradesco-style PN-B renumberings the portal's own
-# descriptions carry); ON/ORD stay 3, UNT/UNIT stay 11 (the units).
+# [1.0.0.24 → 1.0.0.26] THE LETTERED PREFERRED CLASSES, OFF BY ONE NO
+# MORE (claude 1's + claude 2's shared P2 — the 1.0.0.24 map read
+# PNA→4 · PNB→5 · PNC→6 · PND→7): B3's own suffix convention is
+# 3 ON · 4 PN (the single, unlettered preferred) · 5 PNA · 6 PNB ·
+# 7 PNC · 8 PND · 11 UNT — the repo itself says so in TWO other homes
+# (screener.py's "4=PN, 3=ON, 6=PNB, 5=PNA" preference table and
+# test_empresa_proventos' "4-8 = PN classes A-D"), and the live
+# tickers settle it: ELET5 is PNA and ELET6 is PNB, BRKM5 PNA ·
+# BRKM6 PNB · BRKM7 PNC. The old map read every lettered class ONE
+# digit low, so a PNB receipt's parity compared against the PNA share
+# (ELET6 futures resolved ELET5 — a real paper, so the premium read
+# silently WRONG, never a missing-data '—'). PNA is no longer a
+# synonym of PN (the [1.0.0.24] synonym fold): PN is 4, PNA is 5 —
+# a desc carrying BOTH now answers the ambiguity '' (the candidate
+# walk), the honest verdict for two different series.
 _CLASS_DIGITS = {"ON": "3", "ORD": "3", "ONM": "3",
-                 "PN": "4", "PNA": "4", "PNM": "4",
-                 "PNB": "5", "PNC": "6", "PND": "7",
+                 "PN": "4", "PNM": "4",
+                 "PNA": "5", "PNB": "6", "PNC": "7", "PND": "8",
                  "UNT": "11", "UNIT": "11"}
 
 
@@ -1119,9 +1129,11 @@ def _underlying_of(row: dict[str, Any], root: str) -> str:
             if t.startswith(root) and t[len(root):].isdigit():
                 return t
     # the CLASS TOKENS — every one found in the desc, not just the
-    # first: agreeing tokens (ON + ORD, PN + PNA — synonyms of the
-    # same class) confirm the digit; CONFLICTING tokens (an ON and
-    # a PN in one description) are the ambiguity that answers ''
+    # first: agreeing tokens (ON + ORD — synonyms of the same class)
+    # confirm the digit; CONFLICTING tokens (an ON and a PN in one
+    # description, or [1.0.0.26] a PN and a lettered PN — two
+    # DIFFERENT series since the off-by-one fix) are the ambiguity
+    # that answers ''
     classes: set[str] = set()
     for tok in desc.split():
         t = tok.strip().upper()

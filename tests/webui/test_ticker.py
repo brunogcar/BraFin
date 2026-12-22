@@ -40,9 +40,14 @@ class TestV2209TickerTab:
         assert '{"id": "ticker", "href": "/webui/ticker",' in src
         assert '"icon": "🏷️", "key": "nav.ticker"},' in src
         # default_tab_ids carries it too ([1.0.0.24] the reorder — the
-        # market pages first: ticker second, tools third)
-        assert 'return ["dashboard", "ticker", "tools", "carteira", ' \
-               '"mercado",\n            "macro"]' in src
+        # market pages first: ticker second, tools third). [1.0.0.26]
+        # the hand-maintained literal is GONE (z.ai's P3 — two copies
+        # with no equality pin): the default IS DRAWER_TAB_IDS now
+        assert "return list(DRAWER_TAB_IDS)" in src
+        from webui.nav import DRAWER_TAB_IDS, default_tab_ids
+        assert default_tab_ids() == ["dashboard", "ticker", "tools",
+                                     "carteira", "mercado", "macro"]
+        assert default_tab_ids() == list(DRAWER_TAB_IDS)
         # the families + the resolver ([v2.2.1.0] "extra" joined —
         # the non-common instruments family)
         assert 'TICKER_FAMILIES: list[str] = ["acoes", "bdr", "etf", ' \

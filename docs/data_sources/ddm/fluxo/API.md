@@ -174,4 +174,4 @@ protected and require full browser-like headers.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — file map + DB schema.
 - [`CHANGELOG.md`](CHANGELOG.md) — version history.
 - [`INSTRUCTIONS.md`](INSTRUCTIONS.md) — NEVER DO + ALWAYS DO rules.
-- [`../DDM.md`](../DDM.md) — DDM domain landing page (covers all 6 sub-domains).
+- [`../DDM.md`](../../DDM.md) — DDM domain landing page (covers all 6 sub-domains).

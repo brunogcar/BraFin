@@ -3314,16 +3314,18 @@ def test_overview_renders_the_seeded_pregao(investor_root):
     assert r["status"] == "ok"
     assert [s["type"] for s in r["sections"]] == \
         ["chart", "table", "table"]
-    # the KPIs (hand-computed over the seeded D-0: compras 368.754.599
-    # · vendas 368.774.598 · total 737,5 mi)
+    # the KPIs (hand-computed over the seeded D-0: compras 368.774.599
+    # · vendas 368.774.598 raw R$ MIL → re-denominated ×1000 — the
+    # [1.0.0.26] fix: the portal's own column metadata says "Compras
+    # (R$) mil", so the true reads are 368,77 bi · 368,77 bi · 737,55 bi)
     kpis = {k["label"]: k["value"] for k in r["kpis"]}
     assert kpis["Pregão"] == "18/12/2026"
-    assert kpis["Compras (R$)"] == "R$ 368,8 mi"
-    assert kpis["Vendas (R$)"] == "R$ 368,8 mi"
+    assert kpis["Compras (R$)"] == "R$ 368,77 bi"
+    assert kpis["Vendas (R$)"] == "R$ 368,77 bi"
     # [1.0.0.20] the KPI's own name names its basis (openai's review:
     # "Volume total" read as single-count turnover; the label is the
     # bilateral compras + vendas now)
-    assert kpis["Volume bilateral (R$)"] == "R$ 737,5 mi"
+    assert kpis["Volume bilateral (R$)"] == "R$ 737,55 bi"
     # [1.0.0.24] THE PER-SIDE LEADER — the share of total BUYS
     # (213.326.984/368.754.599 = 57,85%), not the portal's bilateral %
     # (28,92% — "less than a third of a market he dominates")
@@ -3338,19 +3340,22 @@ def test_overview_renders_the_seeded_pregao(investor_root):
     assert [row[0] for row in tbl["rows"]] == [
         "Institucionais", "Instituições Financeiras",
         "Investidor Estrangeiro", "Investidores Individuais", "Outros"]
-    # the R$ cells: compact at a glance, full value on hover
-    assert tbl["rows"][0][1] == {"text": "R$ 99,4 mi",
-                                 "tooltip": "R$ 99.393.517,00"}
-    assert tbl["rows"][0][2] == {"text": "R$ 92,3 mi",
-                                 "tooltip": "R$ 92.288.561,00"}
+    # the R$ cells: compact at a glance, full value on hover — the
+    # RAW 99.393.517 is R$ mil (the portal's own unit), the display
+    # re-denominates ×1000 ([1.0.0.26] z.ai's P1: every R$ on the
+    # page read 1000× low)
+    assert tbl["rows"][0][1] == {"text": "R$ 99,39 bi",
+                                 "tooltip": "R$ 99.393.517.000,00"}
+    assert tbl["rows"][0][2] == {"text": "R$ 92,29 bi",
+                                 "tooltip": "R$ 92.288.561.000,00"}
     # [1.0.0.24] the Líquido column — compras − vendas, colored by its
-    # own sign (Institucionais buys more: +R$ 7,1 mi green; the
-    # Estrangeiro sells more: -R$ 17,3 mi red)
-    assert tbl["rows"][0][3] == {"text": "+R$ 7,1 mi",
-                                "tooltip": "+R$ 7.104.956,00",
+    # own sign (Institucionais buys more: +R$ 7,10 bi green; the
+    # Estrangeiro sells more: -R$ 17,26 bi red)
+    assert tbl["rows"][0][3] == {"text": "+R$ 7,10 bi",
+                                "tooltip": "+R$ 7.104.956.000,00",
                                 "cls": "val-pos"}
     assert tbl["rows"][2][3]["cls"] == "val-neg"
-    assert tbl["rows"][2][3]["text"] == "-R$ 17,3 mi"
+    assert tbl["rows"][2][3]["text"] == "-R$ 17,26 bi"
     # the freshness line names the surface's own source
     assert "B3 Investidores" in r.get("freshness", "")
 
@@ -3385,6 +3390,34 @@ def test_the_per_side_shares_sum_to_100(investor_root):
     assert "b3-api-investor-volume" in tbl["note"]
     assert "Sales" in tbl["note"]
     assert "RECALCULADAS" in tbl["note"]
+    # [1.0.0.26] the note also discloses the R$ MIL denomination
+    assert "R$ MIL" in tbl["note"]
+
+
+def test_the_r_mil_denomination_pin(investor_root):
+    """[1.0.0.26] THE ×1000 RE-DENOMINATION (z.ai's P1 on 1.0.0.25):
+    the portal's own column metadata says "Compras (R$) mil" /
+    "Purchases (BRL) K" — the RAW Purchase/Partmil are R$ THOUSANDS
+    (the reader keeps them verbatim, the db stores them verbatim),
+    and the SERVICE re-denominates ×1000 for every R$ it renders.
+    The 1.0.0.25 display read the raw values as reais, so every R$
+    figure on the page read 1000x low (the live 2026-12-18: the KPI
+    said "R$ 737,5 mi" for a true R$ 737,5 bi; the sanity check —
+    Ibovespa alone traded R$ 26,4 bi that day)."""
+    from data_sources.b3.api.query_engine import investor_volume
+    from webui.services.mercado.investidores import InvestidoresService
+    # the RAW reader answers the portal's own magnitudes verbatim
+    data = investor_volume()
+    raw_buy = max(float(r["Purchase"]) for r in data["rows"])
+    assert raw_buy == pytest.approx(213_326_984)   # R$ mil, verbatim
+    # the surface answers the re-denominated reais (×1000)
+    r = InvestidoresService().overview()
+    tbl = r["sections"][1]
+    rows = {row[0]: row for row in tbl["rows"]}
+    assert rows["Investidor Estrangeiro"][1]["tooltip"] == \
+        "R$ 213.326.984.000,00"          # 213.326.984 mil × 1000
+    kpis = {k["label"]: k["value"] for k in r["kpis"]}
+    assert kpis["Volume bilateral (R$)"] == "R$ 737,55 bi"
 
 
 def test_the_percent_semantics_pin(investor_root):
@@ -3403,8 +3436,8 @@ def test_the_percent_semantics_pin(investor_root):
     assert raw_buy == pytest.approx(50.0, abs=0.05)
     assert raw_sell == pytest.approx(50.0, abs=0.05)
     # the % IS the volume's share of the bilateral: 99.393.517 /
-    # 737.529.197 (compras 368.754.599 + vendas 368.774.598) ≈ 13,48
-    total = 368_754_599 + 368_774_598
+    # 737.549.197 (compras 368.774.599 + vendas 368.774.598) ≈ 13,48
+    total = 368_774_599 + 368_774_598
     assert 100.0 * 99_393_517 / total == pytest.approx(13.48, abs=0.01)
     assert 100.0 * 92_288_561 / total == pytest.approx(12.51, abs=0.01)
 
@@ -3474,8 +3507,8 @@ def test_the_day_picker_honors_a_date(investor_root):
     # [1.0.0.24] the REAL D-1 rows: Individuais 38.196.504 of the
     # 304.463.753 bought → 12,55% (what the data says, not invented)
     rows = {row[0]: row for row in tbl["rows"]}
-    assert rows["Institucionais"][1]["text"] == "R$ 79,8 mi"
-    assert rows["Institucionais"][1]["tooltip"] == "R$ 79.766.157,00"
+    assert rows["Institucionais"][1]["text"] == "R$ 79,77 bi"
+    assert rows["Institucionais"][1]["tooltip"] == "R$ 79.766.157.000,00"
     assert rows["Investidores Individuais"][4] == "12,55%"
     assert rows["Investidores Individuais"][5] == "10,95%"
     assert rows["Investidor Estrangeiro"][4] == "56,85%"
@@ -3616,6 +3649,45 @@ def test_http_an_unknown_family_still_redirects(invest_client):
     r = invest_client.get("/webui/mercado/não-existe", follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"] == "/webui/mercado"
+
+
+def test_http_the_legacy_alias_redirects_keep_the_query_string(
+        invest_client):
+    """[1.0.0.26] claude 2's P3 on 1.0.0.25 — the legacy-alias 302s used
+    to DROP every query param: ``/mercado/dividendos?classe=bdrs``
+    bounced to ``/mercado/proventos`` (the classe died at the redirect),
+    ``/proventos/visao-geral?classe=todas`` to ``/proventos/b3``, and
+    the calendário alias lost BOTH ?classe= and ?date=. The redirects
+    carry the FULL query string now — a bookmark lands on the same
+    view it asked for."""
+    # the family alias (dividendos → proventos) keeps ?classe=
+    r = invest_client.get("/webui/mercado/dividendos?classe=bdrs",
+                          follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == \
+        "/webui/mercado/proventos?classe=bdrs"
+    # the sub alias (visao-geral → b3) keeps ?classe=
+    r = invest_client.get(
+        "/webui/mercado/proventos/visao-geral?classe=todas",
+        follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == \
+        "/webui/mercado/proventos/b3?classe=todas"
+    # the sub alias under the OLD family id keeps BOTH params
+    r = invest_client.get(
+        "/webui/mercado/dividendos/calendario?classe=bdrs&date=2026-12-18",
+        follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == (
+        "/webui/mercado/proventos/calendario"
+        "?classe=bdrs&date=2026-12-18")
+    # the unknown-sub bounce keeps its params too (never a 404)
+    r = invest_client.get(
+        "/webui/mercado/proventos/inexistente?date=2026-12-18",
+        follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == \
+        "/webui/mercado/proventos?date=2026-12-18"
 
 
 # ── 7. the client half — the loader wiring (no ninth top-level name) ─────────

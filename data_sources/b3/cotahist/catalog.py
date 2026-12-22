@@ -191,26 +191,77 @@ def connect(read_only: bool = True):
     return _base_connect(db_path(), "COTAHIST", read_only)
 
 
+def _split_sql_statements(sql: str) -> list[str]:
+    """[1.0.0.26] Quote-aware statement split (deepseek's P3): the
+    old ``sql.split(";")`` would cut a partial index's
+    ``WHERE status = 'a;b'`` literal mid-string — no such statement
+    ships today, but the belt must not silently skip one that ever
+    does. Semicolons inside '...'/"..." literals ride; the split
+    answers the real statements, comment lines and all (the caller
+    strips the comments)."""
+    out: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    for ch in sql:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            continue
+        if ch == ";":
+            if buf:
+                out.append("".join(buf))
+            buf = []
+            continue
+        buf.append(ch)
+    if buf:
+        out.append("".join(buf))
+    return out
+
+
+_IDENT_RE = _re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
 def _run_index_belt(conn, table: str, sql: str, table_label: str) -> list[str]:
-    """[1.0.0.25] ONE INDEX BELT RUN, COLUMN-AWARE — the 1.0.0.24
-    `ensure_indexes` checked only that the TABLE existed, then executed
-    the whole script: a PARTIAL/legacy table (born with `regtype`,
-    `RptDt`-era columns, but no `symbol` — `ensure_schema` only
-    recreates when `regtype` itself is absent) made the first CREATE
-    INDEX raise ``no such column: symbol``, and because the cotahist
-    half ran FIRST a perfectly valid `cotahist_derivatives` table got
-    none of its own indexes either (the 1.0.0.24 review's reproduced
-    OperationalError). Each CREATE INDEX statement now runs only when
-    EVERY column it indexes exists on the live table shape
-    (PRAGMA table_info, per statement); a partial table skips only the
-    indexes it cannot build (a loud stderr line each — the operator
-    sees the shape) and the belt continues. Returns the indexes BUILT
-    (names) — run.py's WAL-pass hook prints them.
+    """[1.0.0.25 → 1.0.0.26] ONE INDEX BELT RUN, COLUMN-AWARE — the
+    1.0.0.24 `ensure_indexes` checked only that the TABLE existed,
+    then executed the whole script: a PARTIAL/legacy table (born with
+    `regtype`, `RptDt`-era columns, but no `symbol` — `ensure_schema`
+    only recreates when `regtype` itself is absent) made the first
+    CREATE INDEX raise ``no such column: symbol``, and because the
+    cotahist half ran FIRST a perfectly valid `cotahist_derivatives`
+    table got none of its own indexes either (the 1.0.0.24 review's
+    reproduced OperationalError). Each CREATE INDEX statement runs
+    only when EVERY plain column it indexes exists on the live table
+    shape (PRAGMA table_info, per statement); a partial table skips
+    only the indexes it cannot build and the belt continues.
+
+    [1.0.0.26] TWO HARDENINGS (z.ai's P2 + deepseek's P3s):
+      · the skip line NAMES THE MANUAL REPAIR — the 1.0.0.25 wording
+        said "o sync recria a tabela completa", a repair NO code path
+        performs (ensure_schema only recreates when `regtype` itself
+        is absent — exactly the shape that trips the belt; the
+        operator waited for a repair that never came while the table
+        ran index-less). The honest line says what to do: delete the
+        db and re-sync.
+      · EXPRESSION/PARTIAL TOLERANCE — a column chunk that is not a
+        plain identifier (``lower(symbol)``, a ``WHERE`` tail) is an
+        EXPRESSION the belt cannot verify against PRAGMA table_info:
+        SQLite itself judges it, and a failure answers the same loud
+        skip (never a belt abort); the statement split is quote-aware
+        (a ';' inside a string literal no longer cuts a statement).
+    Returns the indexes BUILT (names) — run.py's WAL-pass hook prints
+    them.
     """
     cols = {r[1] for r in conn.execute(
         f"PRAGMA table_info({table})").fetchall()}
     built: list[str] = []
-    for stmt in (s.strip() for s in sql.split(";") if s.strip()):
+    for stmt in (s.strip() for s in _split_sql_statements(sql)
+                 if s.strip()):
         # the fragment may carry leading `--` comment lines (the
         # composite's own rationale block) — the SQL is the fragment
         # minus them, and only a real CREATE INDEX runs
@@ -223,15 +274,28 @@ def _run_index_belt(conn, table: str, sql: str, table_label: str) -> list[str]:
         if not m:            # a comment-only fragment — nothing to run
             continue
         name, col_list = m.group(1), m.group(2)
-        need = [c.strip() for c in col_list.split(",")]
-        missing = [c for c in need if c not in cols]
+        # plain identifiers are column-checked; an EXPRESSION chunk is
+        # SQLite's own to judge (the try below answers a loud skip)
+        missing = [c.strip() for c in col_list.split(",")
+                   if _IDENT_RE.match(c.strip()) and c.strip() not in cols]
         if missing:
             print(f"[b3_catalog] AVISO: índice {name} em {table_label} "
                   f"pulado — colunas ausentes na tabela "
-                  f"({', '.join(missing)}); o sync recria a tabela completa",
+                  f"({', '.join(missing)}); a tabela não se recria "
+                  f"sozinha (o ensure_schema só recria quando o "
+                  f"regtype está ausente): apague database/b3/cotahist.db "
+                  f"e sincronize a fonte cotahist de novo para recriar "
+                  f"o db completo",
                   file=_sys.stderr, flush=True)
             continue
-        conn.execute(stmt_sql)
+        try:
+            conn.execute(stmt_sql)
+        except Exception as exc:
+            print(f"[b3_catalog] AVISO: índice {name} em {table_label} "
+                  f"falhou ao criar ({type(exc).__name__}: {exc}) — "
+                  f"pulado, o cinto segue",
+                  file=_sys.stderr, flush=True)
+            continue
         built.append(name)
     return built
 

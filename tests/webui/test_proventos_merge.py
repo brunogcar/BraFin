@@ -714,3 +714,56 @@ def test_p2_15_the_ddm_ddm_merge_backfills_the_pay(
            and (e.get("rate") or 0) == 0.20]
     assert len(got) == 1
     assert got[0]["pay_date"] == "2026-05-10"
+
+
+def test_a_record_date_only_ddm_declaration_survives_a_richer_twin(
+        tmp_path, monkeypatch, fake_ddm):
+    """[1.0.0.26] openai's P2 on the v2.2.2.6 round — the regression
+    pair named in the review: an existing DDM declaration with com +
+    ex + pay (03-01 · 03-02 · 03-20) and a SECOND DDM declaration of
+    the same type/rate that ships ONLY its record date (03-03). The
+    03-03 row passed every distinct-event guard (it has neither an ex
+    nor a pay to disagree with) and near-com + close rate classified
+    it as the same declaration — silently eaten, even though
+    [v2.2.2.4] F2 had just made record-date-only rows valid events.
+    The com bridge stays the identity for the BOTH-com-only pair (the
+    pinned rule one test below); against a scheduled row the com-only
+    candidate now survives — pinned in BOTH physical orders."""
+    _seed_b3_events(tmp_path, monkeypatch, [])
+    rich = ("PETR4", "Dividendo", 0.40, "2027-03-01", "2027-03-02",
+            "2027-03-20")
+    comonly = ("PETR4", "Dividendo", 0.40, "2027-03-03", None, None)
+    for order in ((rich, comonly), (comonly, rich)):
+        import sqlite3 as sq
+        conn = sq.connect(fake_ddm)
+        conn.execute("DELETE FROM dividends")
+        conn.commit()
+        conn.close()
+        _rows(fake_ddm, list(order))
+        evs = _events(tmp_path, monkeypatch, fake_ddm)
+        got = [e for e in evs if e["source"] == "ddm"
+               and (e.get("rate") or 0) == 0.40]
+        # BOTH declarations answer — the record-date-only row is its
+        # own event (event_date falls back to its com, ex stays honest)
+        assert len(got) == 2, order
+        by_key = {(e.get("pay_date") or "", e["event_date"]) for e in got}
+        assert ("2027-03-20", "2027-03-02") in by_key, order
+        assert ("", "2027-03-03") in by_key, order
+
+
+def test_both_com_only_ddm_rows_still_merge_the_pinned_rule(
+        tmp_path, monkeypatch, fake_ddm):
+    """[1.0.0.26] the companion pin (the rule the guard above must NOT
+    break — the [1.0.0.0] pinned identity): two com-ONLY DDM rows with
+    near coms and no scheduled dates at all still merge — the com
+    bridge is the identity exactly there (the agenda republication of
+    the same declaration with a corrected record date)."""
+    _seed_b3_events(tmp_path, monkeypatch, [])
+    _rows(fake_ddm, [
+        ("PETR4", "Dividendo", 0.10, "2027-03-01", None, None),
+        ("PETR4", "Dividendo", 0.10, "2027-03-04", None, None),
+    ])
+    evs = _events(tmp_path, monkeypatch, fake_ddm)
+    got = [e for e in evs if e["source"] == "ddm"
+           and (e.get("rate") or 0) == 0.10]
+    assert len(got) == 1

@@ -131,7 +131,7 @@ docstring annotating the migration + the bugfixes).
 - `data_sources/ddm/_base/` — the DDM-specific shared infrastructure
   (catalog/fetcher/sync_engine/status_reporter base classes, each
   module's own docstring). Phase 3 C1 extraction.
-- [`DATA_SOURCES.md`](../DATA_SOURCES.md) — the data sources layer overview.
+- [`DATA_SOURCES.md`](../../DATA_SOURCES.md) — the data sources layer overview.
 - [`../DETAILS.md`](../../DETAILS.md) — the repo's own deep-dive doc.
 
 ---

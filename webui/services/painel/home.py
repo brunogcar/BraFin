@@ -4493,9 +4493,15 @@ class HomeService:
                 # concurrent build racing the clear can only write
                 # entries the current signature never reads (the
                 # stale-memo race closed; the clear bounds the dict)
+                # [1.0.0.26] THE LOOKUP IS ATOMIC (claude 1's P3-6,
+                # the residue his 1.0.0.25 re-check caught): the old
+                # ``in`` + index pair could raise KeyError between its
+                # own two steps when a concurrent build's clear()
+                # landed in the gap — ``.get`` reads once, and the None
+                # rides the same rebuild path the miss always owned.
                 _mk = (_vlmo_sig, tk, side)
-                if _mk in HomeService._INSIDER_MEMO:
-                    res = HomeService._INSIDER_MEMO[_mk]
+                res = HomeService._INSIDER_MEMO.get(_mk)
+                if res is not None:
                     # the memoized RAISE keeps its own failure path
                     # (a failed read stays failed until the source
                     # moves — never re-walked per build)

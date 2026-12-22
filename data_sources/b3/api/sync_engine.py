@@ -138,8 +138,16 @@ def sync(
         # the CSV walk is skipped exactly like the born-BDI tables.
         if B3_TABLES[table].get("bdi_only") \
                 or B3_TABLES[table].get("bdi_preferred"):
+            # [1.0.0.26] the operator's escape for the zero-on-a-
+            # populated-day guard rides only the EXACT-DATE forced
+            # sync (sync(force=True, date_str=D) — the explicit ask
+            # that a portal-rewritten date be taken at its word); every
+            # automatic path (the startup walk · the daily sync · the
+            # backfill) keeps the guard.
             return _bdi_only_sync(conn, table, date_str,
-                                  _user_specified_date)
+                                  _user_specified_date,
+                                  allow_zero_wipe=(force
+                                                   and _user_specified_date))
 
         # ── Step 1: Get the download token ────────────────────────────────
         # B3 publishes trade data with a delay — today's data is usually
@@ -279,7 +287,9 @@ def sync(
         _progress(f"[b3_sync] CSV parsed: {len(rows):,} rows, {len(columns)} columns, status={file_status or 'N/A'} ({elapsed_download:.1f}s download)")
 
         res = _upsert_table(conn, table, columns, rows, actual_date,
-                            file_status)
+                            file_status,
+                            allow_zero_wipe=(force
+                                             and _user_specified_date))
         # [1.0.0.20] THE HISTORICAL BACKFILL rides the CSV success too
         # — the CSV stays primary, the BDI fills the table's missing
         # earlier pregões (the same rescue ladder, per date). Never on
@@ -300,7 +310,8 @@ def sync(
 
 def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
                   rows: list[list[str]], actual_date: str,
-                  file_status: str = "Final") -> dict:
+                  file_status: str = "Final",
+                  allow_zero_wipe: bool = False) -> dict:
     """[1.0.0.7] The shared create-schema + replace/append + sync_state
     path — extracted verbatim from sync()'s CSV flow so the BDI
     instruments route lands through the SAME machinery (the atomic
@@ -346,23 +357,70 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
     # survives, and the backfill's have-gate (which reads the
     # row_count=0 sync_state rows too, this round) never re-walks it.
     rows = _bdi_row_filter_rows(table, columns, rows)
-    if B3_TABLES[table].get("bdi_row_filter") and rows is None:
-        _progress(
-            f"[b3_sync] Keeping previous {table} for {actual_date} — "
-            f"the family filter emptied the payload.")
-        existing = conn.execute(
-            "SELECT * FROM sync_state WHERE table_name=? AND date=?",
-            (table, actual_date),
-        ).fetchone()
-        return {
-            "status": "skipped_partial",
-            "table": table, "date": actual_date,
-            "rows": (existing["row_count"] if existing else 0),
-            "message": ("A flagged table never lands a payload it cannot "
-                        "filter — the fail-closed verdict (columns "
-                        "missing, or the catalog answered no rows at all) "
-                        "preserved the day."),
-        }
+    if B3_TABLES[table].get("bdi_row_filter"):
+        if rows is None:
+            _progress(
+                f"[b3_sync] Keeping previous {table} for {actual_date} — "
+                f"the family filter emptied the payload.")
+            existing = conn.execute(
+                "SELECT * FROM sync_state WHERE table_name=? AND date=?",
+                (table, actual_date),
+            ).fetchone()
+            return {
+                "status": "skipped_partial",
+                "table": table, "date": actual_date,
+                "rows": (existing["row_count"] if existing else 0),
+                "message": ("A flagged table never lands a payload it cannot "
+                            "filter — the fail-closed verdict (columns "
+                            "missing, the catalog answering no rows at all, "
+                            "or [1.0.0.26] a payload whose category "
+                            "vocabulary the classifier no longer knows) "
+                            "preserved the day."),
+            }
+        if not rows and not allow_zero_wipe:
+            # [1.0.0.26] THE ZERO-ON-A-POPULATED-DAY GUARD (claude 1's
+            # P3-4 · claude 2's P2 · deepseek's P2 — the residual the
+            # 1.0.0.25 valid-empty turn left): a [] verdict on a date
+            # whose rows ALREADY stand would run the per-date DELETE
+            # and land a zero-row session the have-gate then owns
+            # forever — indistinguishable, at the landing, from a
+            # TRUNCATED page or a renamed category family wiping a
+            # good day. The honest zero-listing session is a FRESH
+            # date's verdict (nothing to lose, the recorded zero is
+            # the answer); a populated date's [] is SUSPECT — the day
+            # is preserved, the landing answers skipped_partial, the
+            # next sync retries, and the operator's escape is the
+            # exact-date forced sync (allow_zero_wipe — the explicit
+            # ask that a portal-rewritten date be taken at its word).
+            try:
+                _date_col = ("RptDt" if "RptDt" in columns
+                             else columns[0])
+                prev = conn.execute(
+                    f"SELECT COUNT(*) FROM {db_table} "
+                    f"WHERE {_date_col} LIKE ?",
+                    (f"{actual_date}%",)).fetchone()[0]
+            except Exception:
+                prev = 0
+            if prev:
+                _progress(
+                    f"[b3_sync] {table}: veredito de listagem ZERO para "
+                    f"{actual_date} SOBRE {prev} linhas existentes — dia "
+                    f"PRESERVADO (uma página truncada ou um vocabulário "
+                    f"renomeado não pode apagar um pregão bom; a sessão "
+                    f"zero honesta grava-se em data nova, ou com um sync "
+                    f"exato forçado)")
+                return {
+                    "status": "skipped_partial",
+                    "table": table, "date": actual_date,
+                    "rows": int(prev),
+                    "message": ("The valid-empty verdict landed on a date "
+                                "that already carries rows — a truncated "
+                                "page or a renamed category is "
+                                "indistinguishable from a genuine zero, "
+                                "so the day is preserved and the next "
+                                "sync retries (force an exact-date sync "
+                                "to record the zero)."),
+                }
 
     # [v2.2.1.1] FULL-SNAPSHOT TABLES DELETE EVERYTHING — the B3
     # instruments CSV is the WHOLE catalog each day (never a per-date
@@ -555,7 +613,8 @@ def _instruments_rescue(conn: sqlite3.Connection, date_str: str,
 
 
 def _bdi_only_sync(conn: sqlite3.Connection, table: str, date_str: str,
-                   user_specified: bool) -> dict:
+                   user_specified: bool,
+                   allow_zero_wipe: bool = False) -> dict:
     """[1.0.0.8] The BDI-only tables' own sync path — no legacy CSV
     file exists for them (they were born on the BDI portal). The paged→
     export ladder with the date walk-back, then the SAME _upsert_table
@@ -586,7 +645,8 @@ def _bdi_only_sync(conn: sqlite3.Connection, table: str, date_str: str,
     columns, rows = _bdi_inject_rptdt(table, columns, rows, actual)
     _progress(f"[b3_sync] BDI {bdi_name}: {len(rows):,} rows, "
               f"{len(columns)} columns (data de {actual})")
-    res = _upsert_table(conn, table, columns, rows, actual)
+    res = _upsert_table(conn, table, columns, rows, actual,
+                        allow_zero_wipe=allow_zero_wipe)
     # [1.0.0.20] THE HISTORICAL BACKFILL — the day landed; the table's
     # own missing pregões follow (the user's ask: the db filled with
     # the portal's history, not one day at a time).
@@ -763,6 +823,28 @@ def _bdi_row_filter_rows(table: str, columns: list[str],
         _progress(f"[b3_sync] {table}: filtro de família "
                   f"({spec}) — {len(out):,} de {len(rows):,} linhas")
     if not out:
+        # [1.0.0.26] THE DRIFT GUARD (claude 2's P2 suggestion —
+        # "accept a zero session only when the payload's category
+        # vocabulary still contains at least one known BDI category";
+        # deepseek's residual named the truncated page): a [] verdict
+        # on a payload whose categories the classifier knows NOTHING
+        # about is not the family's honest zero — it is a wholesale
+        # portal rename (or a broken page), and landing it would
+        # record a false zero-listing session. The verdict flips to
+        # fail-closed (None): the day is preserved, the next sync
+        # retries, and the unknown tokens are NAMED in the log so
+        # the vocabulary fix has its evidence.
+        from data_sources.b3.api.catalog import BDI_FILTER_VOCABULARY
+        vocab = BDI_FILTER_VOCABULARY.get(spec, frozenset())
+        seen = {_cell(ci, r) for r in rows}
+        if vocab and not (seen & vocab):
+            unknown = ", ".join(sorted(t for t in seen if t)[:8])
+            _progress(
+                f"[b3_sync] {table}: o ZERO de família vem de um "
+                f"vocabulário DESCONHECIDO — nenhuma categoria do "
+                f"payload é conhecida (vistas: {unknown}) — payload não "
+                f"pousa (fail-closed, o dia preservado)")
+            return None
         _progress(f"[b3_sync] {table}: sessão de listagem ZERO no pregão "
                   f"({spec} — o registro por data grava o vazio honesto)")
     return out
@@ -873,7 +955,7 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
         except Exception:
             return None
 
-    def _land(a2: str, columns: list, rows: list) -> bool:
+    def _land(a2: str, columns: list, rows: list) -> dict | None:
         """One date's landing through the shared upsert (the filter ·
         the inject · the per-date replace all ride it).
 
@@ -883,20 +965,27 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
         honest zero); an unflagged empty answer stays the non-landing
         it always was (the ladder never answers an unflagged empty
         anyway — the CSV arm requires rows, the BDI sentinel exits
-        as None)."""
+        as None).
+        [1.0.0.26] the landing ANSWER rides back to the caller (z.ai's
+        P3): the walk's progress line reported the RAW payload size,
+        so a family-filtered landing announced the whole 79K-row
+        catalog and the honest-zero day announced 79K rows while
+        sync_state recorded 0 — the line now reports the LANDED count
+        (res["rows"]) — and a non-ok landing answers None so the
+        caller stops the walk (the old bool said only failure)."""
         columns, rows = _bdi_inject_rptdt(table, columns, rows, a2)
         if not rows and not (B3_TABLES.get(table) or {}).get(
                 "bdi_row_filter"):
-            return False
+            return None
         res = _upsert_table(conn, table, columns, rows, a2)
         if not (isinstance(res, dict) and res.get("status") == "ok"):
             _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} falhou "
                       f"na gravação "
                       f"{(res or {}).get('error', (res or {}).get('status')) if isinstance(res, dict) else res} "
                       f"— parando o histórico (retoma na próxima sync)")
-            return False
+            return None
         have.add(a2)
-        return True
+        return res
 
     recent = _recent()
     if recent >= target:
@@ -991,11 +1080,15 @@ def _bdi_history_backfill(conn: sqlite3.Connection, table: str,
                     if _miss("filtro fechado"):
                         break
                     continue
-            if _land(a2, columns, rows):
+            _landed = _land(a2, columns, rows)
+            if _landed is not None:
                 recent = _recent()
                 landed += 1
+                # [1.0.0.26] the LANDED count rides the line (z.ai's
+                # P3) — never the raw payload size
                 _progress(f"[b3_sync] BDI backfill {bdi_name}: {a2} → "
-                          f"{len(rows):,} rows ({recent}/{target} pregões)")
+                          f"{int(_landed.get('rows') or 0):,} rows "
+                          f"({recent}/{target} pregões)")
             else:
                 break
     except Exception as e:      # pragma: no cover — the safety net

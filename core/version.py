@@ -1,4 +1,59 @@
-"""core/version.py — [1.0.0.25] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
+
+[1.0.0.26] THE DEBUGGING + data_sources ROUND — the user's own focus
+("lets do another round of focusing on debuging, and improving
+data_sources/ … find bugs, edge cases, things we missed") + the
+five 1.0.0.25 reviews + the user's three reports: (1) **THE LAUNCHER
+PAIR** (the user's reproduced error — run.bat's "Missing closing '}'"
+at run.ps1:86 was never a brace problem: Windows PowerShell 5.1 reads
+a BOM-less script as cp1252, and the file's UTF-8 em dashes carried
+the 0x94 byte, a typographic quote that TERMINATED the Write-Host
+string early; the pair is now PURE ASCII — pinned by the hygiene
+suite — the `py -3` rung keeps exe and args SEPARATE (claude 1's P2:
+"& py -3" looked for a command literally named "py -3"), and
+.gitattributes pins both to text eol=crlf). (2) **THE SLOW 💼
+CARTERIA CARD, THE SECOND HALF** (the user's 17.3s — the 1.0.0.24/25
+index round fixed the SQLite leg; what remained was the LIVE quote
+chain riding the card build synchronously with its 15s whole-call
+budget against a blocked network: the walk now runs on a daemon
+thread, the card answers on the base closes at once and the overlay
+merges on the next render). (3) **THE LETTERED CLASSES OFF BY ONE**
+(claude 1's + claude 2's shared P2 — the map read PNA→4 · PNB→5 ·
+PNC→6 · PND→7, one digit low on every series: a PNB receipt resolved
+the PNA share, a REAL paper, so the premium read silently wrong; B3's
+own convention — 4 PN · 5 PNA · 6 PNB · 7 PNC · 8 PND — now pinned on
+the live tickers ELET5/6 · BRKM5/6/7, and PNA is no longer a synonym
+of PN). (4) **THE PARTICIPAÇÃO B3 R$ MIL** (z.ai's P1 — the portal's
+own column metadata says "Compras (R$) mil": every R$ figure on the
+page read 1000x low, the KPI's "R$ 737,5 mi" standing for a true
+R$ 737,5 bi; one ×1000 normalization at the read, the db keeps the
+portal's raw values). (5) **THE ZERO-SESSION FENCES** (claude 1's
+P3-4 · claude 2's P2 · deepseek's P2 — the 1.0.0.25 residual: a
+valid-empty on a date that already carried rows ran the DELETE and
+recorded a zero the have-gate owned forever, indistinguishable from
+a truncated page or a renamed category): the zero-on-a-populated-day
+GUARD keeps the day (skipped_partial, the next sync retries; the
+operator's escape is the exact-date forced sync) and the DRIFT GUARD
+refuses a [] whose payload carries no known BDI category at all —
+the frozen 22-value vocabulary moved to the data layer (ONE home:
+the ingest filter, the drift guard and the webui family registry
+read the same set). (6) **THE DDM RECORD-DATE-ONLY DECLARATION**
+(openai's P2 — a same-source candidate with neither ex nor pay was
+eaten by the near-com bridge; it survives as its own event now, both
+physical orders pinned, while the both-com-only pair keeps the pinned
+merge). (7) **THE HONEST INDEX BELT** (z.ai's P2 — the AVISO
+promised a repair no code path performs; it names the manual one
+now) + expression/partial tolerance and the quote-aware statement
+split (deepseek's P3s) + the boot's pre-print when a build is due
+(claude 1's P3). (8) **THE P3s** — the mercado alias redirects carry
+the full query string (claude 2: ?classe= died at the 302);
+default_tab_ids IS DRAWER_TAB_IDS (z.ai: one list, not two copies);
+the walk's landing log reports the LANDED count, never the raw
+payload; the insider memo's lookup is an atomic .get (claude 1's
+re-check residue). (9) **THE data_sources REORG** — DATA_SOURCES.md
+moves to docs/ (the user's ask; the back-links always pointed there)
+with ~40 broken links of the 1.0.0.24 port repaired (the domain
+tables pointed at sub-docs without their directory prefixes).
 
 [1.0.0.25] THE DATA_SOURCES/BDI ROUND — the user's own focus ("lets
 now focus on the data_sources/ as we introduced BDI … find bugs, edge
@@ -716,4 +771,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.25"
+__version__ = "1.0.0.26"

@@ -110,10 +110,10 @@ query engine + docs:
 | File | Purpose |
 |------|---------|
 | [COTAHIST_DERIVATIVES.md](COTAHIST_DERIVATIVES.md) | Landing page for the derivatives sub-domain |
-| [cotahist_derivatives/ARCHITECTURE.md](cotahist_derivatives/ARCHITECTURE.md) | File map, DB schema, BDI codes, ticker parser |
-| [cotahist_derivatives/API.md](cotahist_derivatives/API.md) | 4 query functions: `options_chain`, `available_maturities`, `put_call_ratio`, `volume_by_strike` |
-| [cotahist_derivatives/CHANGELOG.md](cotahist_derivatives/CHANGELOG.md) | Version history |
-| [cotahist_derivatives/INSTRUCTIONS.md](cotahist_derivatives/INSTRUCTIONS.md) | AI editing rules |
+| [cotahist_derivatives/ARCHITECTURE.md](cotahist/ARCHITECTURE.md) | File map, DB schema, BDI codes, ticker parser |
+| [cotahist_derivatives/API.md](cotahist/API.md) | 4 query functions: `options_chain`, `available_maturities`, `put_call_ratio`, `volume_by_strike` |
+| [cotahist_derivatives/CHANGELOG.md](cotahist/CHANGELOG.md) | Version history |
+| [cotahist_derivatives/INSTRUCTIONS.md](cotahist/INSTRUCTIONS.md) | AI editing rules |
 
 ---
 

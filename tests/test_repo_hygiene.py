@@ -199,13 +199,18 @@ def test_the_top_level_shape_is_the_known_one():
 
 
 def test_the_windows_launchers_boot_run_py():
-    """[1.0.0.25] THE LAUNCHER PAIR (the user's own ask — the sdnext
-    vocabulary): run.ps1 carries the interpreter ladder (.venv → venv →
-    py -3 → python), the dependency gate (uvicorn probed, requirements
-    auto-installed on the first run — the installer.py move) and the
-    run.py passthrough; run.bat boots it with ExecutionPolicy Bypass
-    and keeps its own no-PowerShell ladder. The pins hold the lines
-    that make each contract work."""
+    """[1.0.0.25 → 1.0.0.26] THE LAUNCHER PAIR (the user's own ask —
+    the sdnext vocabulary): run.ps1 carries the interpreter ladder
+    (.venv → venv → py -3 → python), the dependency gate (uvicorn
+    probed, requirements auto-installed on the first run — the
+    installer.py move) and the run.py passthrough; run.bat boots it
+    with ExecutionPolicy Bypass and keeps its own no-PowerShell
+    ladder. [1.0.0.26] THE ARGS PIN (claude 1's P2 on 1.0.0.25): the
+    py -3 rung must keep exe and args SEPARATE — a rung joined into
+    one string ("py -3") made PowerShell look for a command literally
+    named "py -3" and, with $ErrorActionPreference = "Stop", abort
+    the launcher on any machine that reached the rung without a
+    .venv. The pin holds the split shape the ladder now uses."""
     ps1 = REPO / "run.ps1"
     bat = REPO / "run.bat"
     assert ps1.exists() and bat.exists()
@@ -213,7 +218,11 @@ def test_the_windows_launchers_boot_run_py():
     bat_txt = bat.read_text(encoding="utf-8")
     # the ps1 ladder + the gate + the passthrough
     assert ".venv\\Scripts\\python.exe" in ps1_txt
-    assert "py\", \"-3" in ps1_txt or "@(\"py\", \"-3\")" in ps1_txt
+    # [1.0.0.26] exe and args are SEPARATE — the old one-string rung
+    # ($py = "$($cand[0]) $($cand[1])") is gone, the split shape is in
+    assert "$pyExe" in ps1_txt and "$pyArgs" in ps1_txt
+    assert '$py = "$(' not in ps1_txt
+    assert "$pyExe @pyArgs" in ps1_txt        # every call splats them
     assert "requirements.txt" in ps1_txt
     assert "run.py" in ps1_txt
     assert "--no-sync" in ps1_txt
@@ -221,3 +230,41 @@ def test_the_windows_launchers_boot_run_py():
     assert "ExecutionPolicy Bypass" in bat_txt
     assert "run.ps1" in bat_txt
     assert "py -3 run.py" in bat_txt
+
+
+def test_the_windows_launchers_are_pure_ascii():
+    """[1.0.0.26] THE ASCII PIN (claude 1's P1, reproduced by the
+    user: "Missing closing '}' in statement block" at run.ps1:86) —
+    run.bat calls `powershell` (Windows PowerShell 5.1), which reads
+    a BOM-LESS script as ANSI/cp1252: the old file's UTF-8 em dashes
+    (E2 80 94) decoded as cp1252 carried the 0x94 byte — a typographic
+    quote that TERMINATED the Write-Host string early and broke the
+    whole file's parse before anything ran (line 86's elseif was
+    never the offender; the parser had already lost a brace inside the
+    line-79 string). Both launchers are now PURE ASCII — no encoding
+    the reader picks can change what the bytes say. A future em dash
+    or ellipsis in either file fails HERE, never again on the user's
+    machine."""
+    for name in ("run.ps1", "run.bat"):
+        raw = (REPO / name).read_bytes()
+        try:
+            raw.decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise AssertionError(
+                f"{name} carries non-ASCII bytes (cp1252/UTF-8 "
+                f"ambiguity — Windows PowerShell 5.1 reads a BOM-less "
+                f"script as ANSI and the parse breaks): {exc}") from exc
+
+
+def test_the_gitattributes_pins_crlf_for_the_launchers():
+    """[1.0.0.26] THE CHECKOUT CONTRACT (claude 1's P3): the 1.0.0.25
+    index carried run.bat/run.ps1 with LF bytes and no .gitattributes —
+    a zip or an autocrlf=false checkout handed cmd.exe LF-only batch
+    files (which misparse on edge cases). .gitattributes now pins both
+    to text eol=crlf: every fresh checkout gets CRLF launchers."""
+    ga = REPO / ".gitattributes"
+    assert ga.exists(), ".gitattributes missing — the launchers' " \
+                         "eol contract has no home"
+    txt = ga.read_text(encoding="utf-8")
+    assert "*.bat text eol=crlf" in txt
+    assert "*.ps1 text eol=crlf" in txt

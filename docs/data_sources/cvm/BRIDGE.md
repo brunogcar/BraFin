@@ -1,4 +1,4 @@
-<- Back to [CVM Data Sources](CVM.md)
+<- Back to [CVM Data Sources](../CVM.md)
 
 # 🌉 BRIDGE — B3-CVM Identity Bridge
 

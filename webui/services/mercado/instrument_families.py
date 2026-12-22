@@ -136,19 +136,19 @@ class Family:
     extra: dict[str, str] = field(default_factory=dict)   # named aliases/notes
 
 
-# ── the frozen vocabulary — the REAL distinct set (read from the synced
-#    instruments.db, 2026-12-19; the completeness test re-reads the LIVE
-#    db whenever it exists — a new B3 category fails the test until the
-#    entry lands, which is the point) ────────────────────────────────────────
-
-EQUITIES_CATALOG_VALUES: tuple[str, ...] = (
-    "SHARES", "BDR", "ETF EQUITIES", "ETF FOREIGN INDEX", "FUNDS",
-    "UNIT", "INDEX", "OPTION ON EQUITIES", "OPTION ON INDEX",
-    "RECEIPTS", "RIGHTS", "WARRANT", "COMMON EQUITIES FORWARD",
-)
-DERIVATIVES_CATALOG_VALUES: tuple[str, ...] = (
-    "STOCK FUTURE", "EDS DV01", "EDS PU NTR", "EDS DOL DDI", "ROLLOVER",
-    "FORWARD RATE AGREEMENT", "FX SWAP", "FORWARD POINTS", "61",
+# ── the frozen vocabulary — ONE home, the DATA LAYER's (the [1.0.0.26]
+#    data_sources round: the literals moved to
+#    data_sources/b3/api/catalog.py so the INGEST-side family filter
+#    and the drift guard read the SAME frozen set this registry pins
+#    — a wholesale portal rename now fails the completeness test AND
+#    the sync's fail-closed guard from one vocabulary). The REAL
+#    distinct set read from the synced instruments.db, 2026-12-19;
+#    the completeness test re-reads the LIVE db whenever it exists —
+#    a new B3 category fails the test until the entry lands, which
+#    is the point.
+from data_sources.b3.api.catalog import (  # noqa: E402
+    DERIVATIVES_CATALOG_VALUES,
+    EQUITIES_CATALOG_VALUES,
 )
 # the 22 non-empty values the roadmap's "22 categories" names.
 CATALOG_VOCABULARY: frozenset[str] = frozenset(

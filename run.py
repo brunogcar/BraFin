@@ -122,12 +122,32 @@ def _index_post_hooks() -> dict:
             ).fetchall()
             return {str(r[0]) for r in rows}
 
+        # [1.0.0.26] THE PRE-PRINT (claude 1's P3-5): the belt ran
+        # BEFORE the server listens with no output at all, so a
+        # missing composite on a LARGE cotahist (years of prints) sat
+        # in silence for as long as the one-time CREATE INDEX took.
+        # When the table exists and anything is missing the boot says
+        # so FIRST — the operator sees a build in progress, never a
+        # hang (a fresh install without the table says nothing: the
+        # sync's own ensure_schema owns its indexes).
+        _expected = {
+            "idx_cotahist_symbol", "idx_cotahist_refdate",
+            "idx_cotahist_isin", "idx_cotahist_symbol_date",
+            "idx_cotahist_mt_bdi_date",
+        }
+        _has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND "
+            "name='cotahist'").fetchone()
+        if _has_table and (_expected - _belt_names()):
+            print("[startup] building cotahist.db indexes (one-time — "
+                  "may take a moment on a large db)…",
+                  file=sys.stderr, flush=True)
         before = _belt_names()
         ensure_indexes(conn)
         built = sorted(_belt_names() - before)
         if built:
             print(f"[startup] cotahist.db indexes built: {', '.join(built)}",
-                  file=sys.stderr)
+                  file=sys.stderr, flush=True)
 
     return {"cotahist.db": _cotahist_hook}
 

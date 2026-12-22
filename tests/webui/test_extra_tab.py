@@ -4349,14 +4349,35 @@ class TestTheEntriesByDate10023Round(unittest.TestCase):
         self.assertEqual(
             _underlying_of({"AsstDesc": "FUTURO DE VALE5 PN"}, "VALE"),
             "VALE5")
-        # [1.0.0.24] the lettered preferred classes — PNB/PNC/PND spell
-        # the 5/6/7 series ('VALE PNB' → root+5)
+        # [1.0.0.24 → 1.0.0.26] the lettered preferred classes —
+        # B3's own suffix convention (ELET5 PNA · ELET6 PNB · BRKM5
+        # PNA · BRKM6 PNB · BRKM7 PNC; the 1.0.0.24 map was off by
+        # one — claude 1's + claude 2's shared P2): PNA→5 · PNB→6 ·
+        # PNC→7 · PND→8, pinned on the live tickers themselves
         self.assertEqual(
-            _underlying_of({"AsstDesc": "BANCO PNB REC"}, "BBDC"),
-            "BBDC5")
+            _underlying_of({"AsstDesc": "CIA PNA REC"}, "ELET"),
+            "ELET5")
         self.assertEqual(
-            _underlying_of({"AsstDesc": "CIA PNC REC"}, "TEST"),
-            "TEST6")
+            _underlying_of({"AsstDesc": "CIA PNB REC"}, "ELET"),
+            "ELET6")
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "CIA PNB REC"}, "BRKM"),
+            "BRKM6")
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "CIA PNC REC"}, "BRKM"),
+            "BRKM7")
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "CIA PND REC"}, "TEST"),
+            "TEST8")
+        # [1.0.0.26] PN and a lettered PN in ONE desc are two
+        # DIFFERENT series (4 ≠ 5) — the ambiguity '' (the candidate
+        # walk), never a coin flip on the first token
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "CIA PN PNA REC"}, "TEST"), "")
+        # plain PN stays 4 (the unlettered preferred)
+        self.assertEqual(
+            _underlying_of({"AsstDesc": "BANCO PN REC"}, "BSLI"),
+            "BSLI4")
         # [1.0.0.24] THE AMBIGUITY VERDICT — conflicting class tokens
         # (an ON and a PN in one desc) answer '' (the candidate walk,
         # never a coin flip on token order)
