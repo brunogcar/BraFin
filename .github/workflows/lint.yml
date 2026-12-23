@@ -246,9 +246,14 @@ jobs:
           # stub the shim would delegate to the stub and the leg
           # answers 1 (a false red). sys.executable is the real
           # interpreter this job's own python is running on.
+          # [1.0.0.31] z.ai's P3-7 — EMPTY IS A STUB TOO: the store
+          # stub prints nothing to STDOUT (the noise is stderr), so
+          # $real was "" and the -like guard missed — the shim then
+          # delegated to "" (a false red, the exact failure the guard
+          # exists to prevent). Guard the emptiness first.
           $real = (python -c "import sys; print(sys.executable)").Trim()
-          if ($real -like "*WindowsApps*") {
-            Write-Host "resolved python is the Store stub: $real"
+          if (-not $real -or $real -like "*WindowsApps*") {
+            Write-Host "resolved python is empty or the Store stub: '$real'"
             exit 1
           }
           New-Item -ItemType Directory -Force shimbin | Out-Null

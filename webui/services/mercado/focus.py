@@ -35,9 +35,9 @@ valSectionsHtml + mountValCharts in app.js).
 
 Data layer = the SAME query engine the skill's static dashboard runs
 (read-only; no SQL duplication in the WebUI):
-  - ``data_sources.ddm.focus.query_engine`` (memory_db/ddm/focus.db —
+  - ``data_sources.ddm.focus.query_engine`` (database/ddm/focus.db —
     the weekly Boletim snapshot scraped from the DDM source)
-  - ``data_sources.bcb.focus.query_engine`` (memory_db/bcb/focus.db —
+  - ``data_sources.bcb.focus.query_engine`` (database/bcb/focus.db —
     BCB Focus via the Olinda OData API; [v1.28.9] the ANNUAL mediana
     history the evolution charts read — see "The evolution charts"
     below)

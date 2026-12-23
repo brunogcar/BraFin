@@ -37,7 +37,7 @@ not copied:
 
 Data layer = the SAME query engine the skill's static dashboard runs
 (read-only; no SQL duplication in the WebUI):
-  - ``data_sources.ddm.dividends.query_engine`` (memory_db/ddm/
+  - ``data_sources.ddm.dividends.query_engine`` (database/ddm/
     dividends.db — dividends: ~94 rows, the rolling monthly agenda)
 
 Numerics = the skill's shared helpers (``skills/ddm/dividends/

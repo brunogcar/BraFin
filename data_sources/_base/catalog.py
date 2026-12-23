@@ -48,6 +48,11 @@ import sys
 from pathlib import Path
 
 
+# [1.0.0.31] the repo root for the env-root normalization (see
+# resolve_data_root): data_sources/_base/catalog.py → repo root.
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
 # ── the DB source contract (v1.28.14 — docs/webui/SPINOFF.md §9b) ────────────
 DB_SOURCE_FILE = "file"           # the SQLite files under the data root (today)
 DB_SOURCE_EXTERNAL = "external"   # an external DB via WEBUI_DB_URL (PostgreSQL
@@ -138,7 +143,20 @@ def resolve_data_root() -> tuple[Path, str]:
     """
     env_root = os.environ.get("WEBUI_DATA_ROOT")
     if env_root:
-        return Path(env_root), "env"
+        # [1.0.0.31] the seam audit's P2 — NORMALIZED BEFORE USE: the
+        # raw value rode as-is, so a RELATIVE value (``WEBUI_DATA_ROOT=database``
+        # via ``uvicorn webui.app`` instead of run.py, which normalizes)
+        # silently forked the whole DB tree against the CWD — and the
+        # env rule WINS, so the loud cwd-fallback warning below never
+        # fired. Strip, expand ``~`` (the audit's P3: a literal
+        # ``<repo>/~/data`` directory is a silent wrong root), and
+        # absolutize relative values against the REPO ROOT (run.py's
+        # own rule, now shared by every entry point).
+        env_root = os.path.expanduser(env_root.strip())
+        p = Path(env_root)
+        if not p.is_absolute():
+            p = _REPO_ROOT / p
+        return p, "env"
     try:
         from core.config import cfg
         database_root = getattr(cfg, "database_root", None)

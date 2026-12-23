@@ -144,6 +144,15 @@ def _bulk_targets() -> tuple[list[str], bool]:
     """Tickers for the bulk sync: everything already in ticker_map,
     seeded from acoes.db when the map is empty.
 
+    [1.0.0.31] openai's P2-3 — THE UNION READ: the old cut froze the
+    universe at the first seed (``ticker_map or acoes.db``), so a
+    ticker that appeared in acoes.db AFTER the bridge populated was
+    never picked up by a bulk pass — linked only if someone asked for
+    it by name. The walk now carries the UNION: the map's rows plus
+    the acoes rows the map doesn't know yet (the new ones are stale
+    by definition — no map row — so the freshness filter walks them
+    on THIS pass, not someday).
+
     Returns (targets, seeded_from_acoes).
     """
     targets: list[str] = []
@@ -157,7 +166,13 @@ def _bulk_targets() -> tuple[list[str], bool]:
     except Exception:
         targets = []
     if targets:
-        return targets, False
+        _known = set(targets)
+        _new = [t for t in _acoes_tickers() if t not in _known]
+        if _new:
+            _progress(f"[bridge] sync_all: {len(_new)} tickers novos "
+                      "no acoes.db entram na passada (a união do "
+                      "openai P2-3)")
+        return targets + _new, False
     return _acoes_tickers(), True
 
 
@@ -165,6 +180,7 @@ def sync_all(
     force: bool = False,
     trace_id: str = "",
     on_progress=None,
+    ttl_hours: float | None = None,
 ) -> dict:
     """[v1.5 fix1] Re-link the bridged tickers (WebUI painel entry
     point).
@@ -180,9 +196,13 @@ def sync_all(
     incremental contract rides here now:
 
       · A ticker is FRESH when its ticker_map row's synced_at is
-        younger than _TICKER_TTL_S (24h — the links themselves move
-        on CAD/FCA republishes, a daily cadence at most). Fresh
-        tickers SKIP — no relink, no dividends ensure, no log row.
+        younger than the TTL (24h by default — the links themselves
+        move on CAD/FCA republishes, a daily cadence at most; the
+        WebUI's bulk entry passes the sync.stale_hours SETTING so a
+        user who tightens the Limite de desatualização tightens the
+        link cadence too — openai's P2-4: the old fixed 24h made a
+        6h setting a no-op pass every 6 hours). Fresh tickers SKIP
+        — no relink, no dividends ensure, no log row.
       · force=True (the manual full door) walks everything as ever.
       · The dividends ensure rides force=False ALWAYS in the bulk
         walk: b3.dividends' own per-root cache decides what actually
@@ -191,13 +211,29 @@ def sync_all(
       · The __bulk_run__ MARKER row stamps the pass itself — the
         source-level freshness (the Sincronização row) answers the
         PASS, not the last per-ticker log row, so a no-op pass is
-        honestly fresh and a partial pass stays stale (the
-        healthy-majority gate, the b3_dividends 1.0.0.11 rule).
+        honestly fresh and a partial pass stays stale (the STRICT
+        MAJORITY gate — see the ok rule below).
+
+    [1.0.0.31] THE OK GATE IS A REAL MAJORITY NOW (openai's P2-1 ·
+    z.ai's P3-1): the 1.0.0.30 rule ``errors < len(walked)`` stamped
+    the pass fresh with ONE healthy answer out of 819 — the marker
+    meant "not everything failed", not "the majority succeeded".
+    The rule is now ``errors * 2 < walked`` (a strict majority of
+    non-errored links; no_cad/no_cvm-free WARNINGS count as healthy —
+    a degraded-but-landed link is data). The z.ai review's own note:
+    b3_dividends retired the majority in 1.0.0.17 for the ISSUER
+    walk (73-degraded-issuers is a normal day there); the bridge's
+    errors are exceptions and hard no_cvm misses — never a normal
+    day — so the strict majority is the honest gate HERE, and the
+    marker's detail row now carries the counts (linked · errors ·
+    skipped_fresh · total) so a human sees WHY a pass stamped what
+    it stamped.
 
     Returns {"status": "ok"|"error", "total", "linked", "errors",
              "skipped_fresh", ...}.
     """
     targets, seeded = _bulk_targets()
+    _ttl_s = _ttl_seconds(ttl_hours)
 
     if not targets:
         _write_bulk_marker(_now(), ok=True)
@@ -211,12 +247,13 @@ def sync_all(
     walked = targets
     skipped_fresh = 0
     if not force:
-        fresh = _fresh_tickers(targets)
+        fresh = _fresh_tickers(targets, ttl_s=_ttl_s)
         walked = [t for t in targets if t not in fresh]
         skipped_fresh = len(targets) - len(walked)
         if skipped_fresh:
             _progress(f"[bridge] sync_all: {skipped_fresh}/{len(targets)}"
-                      " tickers fresh (<24h) — walking only what changed")
+                      " tickers fresh (<{:.0f}h) — walking only what "
+                      "changed".format(_ttl_s / 3600.0))
 
     linked = errors = 0
     _progress(f"[bridge] sync_all: {len(walked)}/{len(targets)} tickers"
@@ -245,14 +282,22 @@ def sync_all(
     skipped = len(walked) - linked - errors
     _progress(f"[bridge] sync_all done: {linked} linked, "
               f"{errors} errors, {skipped_fresh} skipped fresh")
-    # the healthy-majority gate (b3_dividends' 1.0.0.11/16 rule): a
-    # fully-OK or majority-OK pass stamps now; an all-error pass
-    # writes the EMPTY marker (the honest poison — the source reads
-    # stale and the next pass retries what did not land).
-    ok = not walked or errors < len(walked)
-    _write_bulk_marker(_now(), ok=ok)
+    # [1.0.0.31] THE STRICT-MAJORITY GATE (openai's P2-1): a pass is
+    # ok when the ERRORS are a strict minority of what walked
+    # (``errors * 2 < walked``; a walked=0 no-op pass is honestly ok).
+    # The 1.0.0.30 rule ``errors < len(walked)`` stamped fresh with
+    # 1 success / 818 errors — "not everything failed" dressed as a
+    # healthy pass. A majority-FAILED pass writes the EMPTY marker
+    # (the honest poison — the source reads stale and the next pass
+    # retries what did not land) and its detail row carries the
+    # counts, so the marker itself says why.
+    ok = not walked or errors * 2 < len(walked)
+    _detail = (f"walked={len(walked)} linked={linked} "
+               f"errors={errors} skipped_fresh={skipped_fresh} "
+               f"total={len(targets)}")
+    _write_bulk_marker(_now(), ok=ok, detail=_detail)
     return {
-        "status": "ok" if errors < len(walked) or not walked else "error",
+        "status": "ok" if ok else "error",
         "total": len(targets),
         "walked": len(walked),
         "linked": linked,
@@ -260,6 +305,8 @@ def sync_all(
         "skipped_fresh": skipped_fresh,
         "errors": errors,
         "seeded": seeded,
+        "ok": ok,
+        "detail": _detail,
     }
 
 
@@ -272,17 +319,53 @@ _TICKER_TTL_S = 24 * 3600.0
 _BULK_MARKER = "__bulk_run__"
 
 
-def _fresh_tickers(targets: list[str]) -> set[str]:
+def _ttl_seconds(ttl_hours: float | None) -> float:
+    """[1.0.0.31] The per-ticker TTL in seconds — openai's P2-4: the
+    bulk cadence follows the CALLER's setting (the WebUI hands the
+    sync.stale_hours value down), defaulting to the 24h contract.
+    Nonsense values (non-numeric, <30min, >30 days) fall back to 24h
+    — a tight loop of full walks is never what a typo asked for."""
+    try:
+        h = float(ttl_hours)
+    except (TypeError, ValueError):
+        h = 24.0
+    if not (0.5 <= h <= 720.0):
+        h = 24.0
+    return h * 3600.0
+
+
+def _stamp_fresh(stamp, ttl_s: float = _TICKER_TTL_S) -> bool:
+    """[1.0.0.31] One stamp verdict, shared by the bulk filter and the
+    per-ticker skip (openai's P2-2 — the two paths used to disagree:
+    the bulk read the age, the single-ticker door read only "row
+    exists"). A malformed/empty stamp reads STALE (the safe side);
+    a FUTURE stamp reads STALE too — a clock-skewed write is never
+    "fresh for 25 hours" (openai's P2-4 tail: the old ``age < TTL``
+    counted negative ages as fresh)."""
+    import datetime as _dt
+    try:
+        ts = _dt.datetime.fromisoformat(str(stamp or ""))
+    except (ValueError, TypeError):
+        return False
+    if ts.tzinfo is not None:
+        ts = ts.astimezone().replace(tzinfo=None)
+    age = (_dt.datetime.now() - ts).total_seconds()
+    return 0.0 <= age < ttl_s
+
+
+def _fresh_tickers(targets: list[str],
+                    ttl_s: float = _TICKER_TTL_S) -> set[str]:
     """The targets whose ticker_map.synced_at is younger than the TTL.
 
     ONE query for the whole universe; a parse that fails reads as
     STALE (a malformed stamp re-walks — the safe side of the fence).
+    [1.0.0.31] the age verdict is _stamp_fresh's (a FUTURE stamp is
+    stale now, never fresh-for-longer-than-the-skew).
     """
     out: set[str] = set()
     if not targets:
         return out
     try:
-        import datetime as _dt
         conn = connect(read_only=True)
         try:
             rows = conn.execute(
@@ -291,32 +374,24 @@ def _fresh_tickers(targets: list[str]) -> set[str]:
                 % ",".join("?" * len(targets)), targets).fetchall()
         finally:
             conn.close()
-        # the writer's own clock: _now() stamps NAIVE LOCAL isoformat —
-        # compare against the same (a tz-aware stamp converts to local
-        # first, never the naive writer's the other way around)
-        now = _dt.datetime.now()
         for r in rows:
-            try:
-                st = str(r["synced_at"] or "")
-                ts = _dt.datetime.fromisoformat(st)
-                if ts.tzinfo is not None:
-                    ts = ts.astimezone().replace(tzinfo=None)
-                if (now - ts).total_seconds() < _TICKER_TTL_S:
-                    out.add(str(r["ticker"]))
-            except ValueError:
-                continue
+            if _stamp_fresh(r["synced_at"], ttl_s):
+                out.add(str(r["ticker"]))
     except Exception:
         return set()
     return out
 
 
-def _write_bulk_marker(now: str, ok: bool = True) -> None:
+def _write_bulk_marker(now: str, ok: bool = True,
+                       detail: str = "") -> None:
     """[1.0.0.30] The bridge's own __bulk_run__ marker — the mirror of
     b3_dividends' 1.0.0.10→16 marker: the freshness probe (skills/
     _freshness.py) prefers the NEWEST marker row, so an all-fresh no-op
     pass (no per-ticker log rows at all) still stamps the source FRESH,
     while a failed majority writes the EMPTY stamp (stale — the next
-    pass retries). See _freshness.py's bridge arm."""
+    pass retries). See _freshness.py's bridge arm. [1.0.0.31] the
+    detail column carries the pass's own counts (openai's P2-1: the
+    marker says WHY, not just when)."""
     try:
         conn = connect(read_only=False)
         ensure_schema(conn)
@@ -325,7 +400,7 @@ def _write_bulk_marker(now: str, ok: bool = True) -> None:
                 "INSERT INTO sync_log (synced_at, ticker, action, "
                 "cd_cvm, cnpj, detail) VALUES (?, ?, 'bulk', '', '', ?)",
                 ((now if ok else ""), _BULK_MARKER,
-                 "the pass's own stamp (ok-gated)"),
+                 (detail or "the pass's own stamp (ok-gated)")),
             )
             conn.commit()
         finally:
@@ -364,11 +439,18 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
             existing = conn.execute(
                 "SELECT * FROM ticker_map WHERE ticker=?", (ticker,),
             ).fetchone()
-            if existing:
+            # [1.0.0.31] openai's P2-2 — AGE-AWARE, not EXISTS-aware:
+            # the old cut skipped any ticker with a row, whatever its
+            # age, so the skills path (sync_guard rides force=False)
+            # asking "ensure bridge freshness" on a years-old link
+            # was answered "skipped". The bulk filter's own rule
+            # (``_stamp_fresh``) decides here too — a fresh row skips,
+            # an old/malformed/unstamped row RE-WALKS.
+            if existing and _stamp_fresh(existing["synced_at"]):
                 return {
                     "status": "skipped",
                     "ticker": ticker,
-                    "reason": "already in bridge",
+                    "reason": "link fresh (<24h) — already in bridge",
                     "cd_cvm": existing["cd_cvm"],
                     "cnpj": existing["cnpj"],
                 }
@@ -471,10 +553,26 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
                     "trading_name": trading_name,
                 }
             # ISIN fallback also failed -> store partial row, log 'no_cvm'
-            _upsert(conn, ticker, issuing=ticker[:4], cd_cvm="",
-                    trading_name=trading_name, cnpj="",
-                    denom_social="", denom_comerc="",
-                    sit="", setor_ativ="", tp_merc="", now=now)
+            # [1.0.0.31] z.ai's P3-2 — THE ERROR TAIL NEVER STAMPS (and
+            # never WIPES): the 1.0.0.30 upsert wrote synced_at=now on
+            # the no_cvm path and RETURNED status error — a FAILED
+            # ticker read fresh for 24h, hiding a transient failure (a
+            # locked dividends db) exactly when a retry was the honest
+            # answer. Worse: a FORCED relink that hit the error tail
+            # overwrote an existing LINKED row with the empty partial
+            # (a transient outage wiped the map). The diagnostic
+            # partial is written only when no row exists, carries
+            # synced_at="" (stale by definition — the next pass that
+            # chooses the ticker retries), and an existing row keeps
+            # its data untouched.
+            _row_exists = conn.execute(
+                "SELECT 1 FROM ticker_map WHERE ticker=?", (ticker,),
+            ).fetchone()
+            if not _row_exists:
+                _upsert(conn, ticker, issuing=ticker[:4], cd_cvm="",
+                        trading_name=trading_name, cnpj="",
+                        denom_social="", denom_comerc="",
+                        sit="", setor_ativ="", tp_merc="", now="")
             _log(conn, now, ticker, "no_cvm", "", "",
                  f"{div_detail}; isin_fallback: {fallback.get('detail','')}")
             conn.commit()

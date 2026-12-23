@@ -324,7 +324,7 @@ def company_sections(ticker: Ticker, key: str,
                      period: str = Query("annual"),
                      periods: int = Query(10),
                      maturity: str = Query(""),
-                     view: str = Query("full")):
+                     view: str = Query("main")):
     """[v1.7] Generic subtab endpoint — dispatches ANY registered adapter.
 
     Key format "<family>:<sub>" (e.g. valuation:overview,
@@ -341,6 +341,18 @@ def company_sections(ticker: Ticker, key: str,
     financials:overview adapter forwards it to
     FinancialsService.overview (main/trajetoria/risco/full; anything
     else reads full).
+
+    [1.0.0.31] openai's P2-10 — THE DEFAULT IS ``main`` NOW: this
+    route's ``view=full`` default made a bare
+    ``GET /sections/financials:overview`` dispatch the SYNCHRONOUS
+    full build under the lock (the fp-less leg excludes ``full`` from
+    the building contract by design — the exact minutes-long hang
+    the dedicated route retired). The registry's ``generic=False``
+    flag only picks the RENDERER (z.ai's review assumed it gated
+    access — it does not; ``has()`` serves every registered key), so
+    the DEFAULT itself had to move. ``?view=full`` stays explicit
+    opt-in for any consumer that really wants the legacy synchronous
+    contract.
 
     Unknown/malformed keys → 404 PT-BR plain text (never reflected into
     HTML). Registered keys: webui.adapters.registry.adapter_keys().

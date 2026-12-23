@@ -55,7 +55,7 @@ valSectionsHtml + mountValCharts in app.js).
 
 Data layer = the SAME query engine the skill's static dashboard runs
 (read-only; no SQL duplication in the WebUI):
-  - ``data_sources.ddm.inflation.query_engine`` (memory_db/ddm/
+  - ``data_sources.ddm.inflation.query_engine`` (database/ddm/
     inflation.db — index_observations: 3 slugs × ~322 monthly rows,
     2000-01 to date)
 

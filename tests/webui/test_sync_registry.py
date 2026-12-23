@@ -596,3 +596,358 @@ def test_the_bridge_bulk_marker_decides_the_sources_freshness():
             assert get_freshness()["bridge"] == "2026-12-22T09:00:00"
         finally:
             _cvmdb.bridge_db_path = old
+
+
+def test_the_bridge_majority_gate_openais_p2_1(monkeypatch):
+    """[1.0.0.31] openai's P2-1 — THE OK GATE IS A REAL MAJORITY: the
+    1.0.0.30 rule ``errors < len(walked)`` stamped the pass fresh with
+    ONE healthy answer out of 819 (the marker meant "not everything
+    failed", not "the majority succeeded"). The strict majority
+    ``errors * 2 < walked`` decides now: 1 success + 818 errors writes
+    the EMPTY marker (stale — the next pass retries), a majority-OK
+    pass stamps, and the marker's detail row carries the counts."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+    import data_sources.cvm.bridge.sync_engine as se
+    import data_sources.cvm.bridge.catalog as _cat
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "bridge.db"
+        conn = sqlite3.connect(str(p))
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS ticker_map (
+            ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+            trading_name TEXT, cnpj TEXT, denom_social TEXT,
+            denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+            tp_merc TEXT, synced_at TEXT);
+        CREATE TABLE IF NOT EXISTS sync_log (
+            synced_at TEXT, ticker TEXT, action TEXT,
+            cd_cvm TEXT, cnpj TEXT, detail TEXT);
+        """)
+        conn.commit()
+        conn.close()
+
+        old_path = _cat.db_path
+        _cat.db_path = lambda: p
+        monkeypatch.setattr(
+            se, "connect",
+            lambda read_only=True: _cat.connect(read_only=read_only),
+            raising=False)
+        try:
+            def _bulk(statuses):
+                """A pass over 819 tickers where the i-th _sync_one
+                answer is statuses[i]; returns (result, marker row)."""
+                # patch the marker clock so the stamp is deterministic
+                monkeypatch.setattr(se, "_now",
+                                    lambda: "2026-12-23T10:00:00")
+                calls = {"n": 0}
+
+                def _fake_sync_one(ticker, force, trace_id="",
+                                   light=False, ensure_force=None):
+                    i = calls["n"]
+                    calls["n"] += 1
+                    return {"status": statuses[i], "ticker": ticker}
+
+                monkeypatch.setattr(se, "_sync_one", _fake_sync_one)
+                monkeypatch.setattr(
+                    se, "_bulk_targets",
+                    lambda: ([f"T{i:03d}" for i in range(len(statuses))],
+                             False))
+                monkeypatch.setattr(se, "_fresh_tickers", lambda t, **k: set())
+                r = se.sync_all(force=False)
+                c = sqlite3.connect(str(p))
+                row = c.execute(
+                    "SELECT synced_at, detail FROM sync_log WHERE ticker ="
+                    " '__bulk_run__' ORDER BY rowid DESC LIMIT 1"
+                ).fetchone()
+                c.close()
+                return r, row
+
+            # THE OPENAI SCENARIO: 1 linked / 818 errors — the 1.0.0.30
+            # gate stamped this fresh (errors=818 < walked=819). The
+            # majority gate must write the EMPTY poison marker instead.
+            statuses = ["ok"] + ["error"] * 818
+            r, row = _bulk(statuses)
+            assert r["status"] == "error" and r["ok"] is False, (
+                "1 linked / 818 errors is a FAILED pass, not fresh")
+            assert row is not None and row[0] == "", (
+                "the majority-failed pass writes the EMPTY marker (the "
+                "source reads stale and the next pass retries)")
+            assert "errors=818" in (row[1] or ""), (
+                "the marker's detail row carries the counts — the pass "
+                "says WHY, not just when")
+
+            # a majority-OK pass (547 ok / 272 errors) stamps fresh
+            statuses = ["ok"] * 547 + ["error"] * 272
+            r, row = _bulk(statuses)
+            assert r["status"] == "ok" and row[0] == "2026-12-23T10:00:00"
+
+            # the honest boundary: exactly half errors is NOT a majority
+            r, row = _bulk(["ok", "error"])
+            assert r["ok"] is False and row[0] == ""
+        finally:
+            _cat.db_path = old_path
+
+
+def test_the_bridge_no_cvm_error_tail_never_stamps_nor_wipes(
+        monkeypatch, tmp_path):
+    """[1.0.0.31] z.ai's P3-2 — THE ERROR TAIL: the no_cvm path used to
+    upsert synced_at=now and RETURN error, so a FAILED ticker read
+    fresh for 24h (a transient dividends outage hid exactly when a
+    retry was the honest answer) — and a FORCED relink that hit the
+    tail OVERWROTE an existing linked row with the empty partial (a
+    transient outage wiped the map). The tail now: a row exists -> its
+    data survives untouched; no row -> a synced_at="" partial (stale
+    by definition, retried by the next pass)."""
+    import sqlite3
+    from pathlib import Path
+    import data_sources.cvm.bridge.sync_engine as se
+    import data_sources.cvm.bridge.catalog as _cat
+
+    p = Path(tmp_path) / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS ticker_map (
+        ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+        trading_name TEXT, cnpj TEXT, denom_social TEXT,
+        denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+        tp_merc TEXT, synced_at TEXT);
+    CREATE TABLE IF NOT EXISTS sync_log (
+        synced_at TEXT, ticker TEXT, action TEXT,
+        cd_cvm TEXT, cnpj TEXT, detail TEXT);
+    """)
+    # an EXISTING linked row — the forced relink must not destroy it
+    conn.execute(
+        "INSERT INTO ticker_map (ticker, cd_cvm, cnpj, synced_at) "
+        "VALUES ('LINK1', '9512', '33000167000101', '2020-01-01T00:00:00')")
+    conn.commit()
+    conn.close()
+
+    old_path = _cat.db_path
+    _cat.db_path = lambda: p
+    monkeypatch.setattr(
+        se, "connect",
+        lambda read_only=True: _cat.connect(read_only=read_only),
+        raising=False)
+    # the no_cvm tail: FCA miss, dividends error, ISIN fallback miss
+    monkeypatch.setattr(se, "_try_fca_resolution",
+                        lambda ticker: {})
+    monkeypatch.setattr(se, "_ensure_dividends",
+                        lambda *a, **k: ("", "", "error", "locked"))
+    monkeypatch.setattr(se, "_try_isin_fallback",
+                        lambda ticker, trace_id="", light=False: {})
+    try:
+        # (1) forced relink of the LINKED ticker: error tail, row intact
+        r = se._sync_one("LINK1", force=True, trace_id="")
+        assert r["status"] == "error"
+        c = sqlite3.connect(str(p))
+        row = c.execute(
+            "SELECT cd_cvm, cnpj, synced_at FROM ticker_map WHERE "
+            "ticker='LINK1'").fetchone()
+        c.close()
+        assert row == ("9512", "33000167000101", "2020-01-01T00:00:00"), (
+            "a failed relink never wipes a linked row's data")
+
+        # (2) an unknown ticker: the diagnostic partial, UNSTAMPED —
+        # _fresh_tickers must read it STALE (the retry contract)
+        r = se._sync_one("NEW01", force=True, trace_id="")
+        assert r["status"] == "error"
+        c = sqlite3.connect(str(p))
+        row = c.execute(
+            "SELECT synced_at FROM ticker_map WHERE ticker='NEW01'"
+        ).fetchone()
+        c.close()
+        assert row is not None and row[0] == "", (
+            "the no_cvm partial carries synced_at='' — stale by "
+            "definition, never fresh-for-24h")
+        assert "NEW01" not in se._fresh_tickers(["NEW01"]), (
+            "the failed ticker retried on the next pass")
+    finally:
+        _cat.db_path = old_path
+
+
+def test_the_bridge_single_ticker_skip_is_age_aware(monkeypatch, tmp_path):
+    """[1.0.0.31] openai's P2-2 — AGE-AWARE, not EXISTS-aware: the
+    per-ticker door (the skills path rides force=False) skipped ANY
+    ticker with a row whatever its age — "ensure bridge freshness" on
+    a years-old link was answered "skipped". A FRESH row skips; an
+    OLD row re-walks; a FUTURE stamp reads stale (openai's P2-4 tail)."""
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    import data_sources.cvm.bridge.sync_engine as se
+    import data_sources.cvm.bridge.catalog as _cat
+
+    p = Path(tmp_path) / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS ticker_map (
+        ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+        trading_name TEXT, cnpj TEXT, denom_social TEXT,
+        denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+        tp_merc TEXT, synced_at TEXT);
+    CREATE TABLE IF NOT EXISTS sync_log (
+        synced_at TEXT, ticker TEXT, action TEXT,
+        cd_cvm TEXT, cnpj TEXT, detail TEXT);
+    """)
+    now = datetime.now(timezone.utc)
+    conn.execute("INSERT INTO ticker_map (ticker, cd_cvm, synced_at) "
+                 "VALUES ('FRSH1', '1', ?)",
+                 ((now - timedelta(hours=2)).isoformat(),))
+    conn.execute("INSERT INTO ticker_map (ticker, cd_cvm, synced_at) "
+                 "VALUES ('OLD01', '2', ?)",
+                 ((now - timedelta(days=400)).isoformat(),))
+    conn.execute("INSERT INTO ticker_map (ticker, cd_cvm, synced_at) "
+                 "VALUES ('FUTU1', '3', ?)",
+                 ((now + timedelta(days=2)).isoformat(),))
+    conn.commit()
+    conn.close()
+
+    old_path = _cat.db_path
+    _cat.db_path = lambda: p
+    monkeypatch.setattr(
+        se, "connect",
+        lambda read_only=True: _cat.connect(read_only=read_only),
+        raising=False)
+    walked: list[str] = []
+    monkeypatch.setattr(se, "_try_fca_resolution",
+                        lambda ticker: (walked.append(ticker) or {}))
+    try:
+        r = se._sync_one("FRSH1", force=False, trace_id="")
+        assert r["status"] == "skipped" and not walked, (
+            "a fresh link skips — the incremental contract")
+        r = se._sync_one("OLD01", force=False, trace_id="")
+        assert walked == ["OLD01"], (
+            "an OLD link re-walks on force=False — the skills "
+            "ensure-freshness door is age-aware now")
+        r = se._sync_one("FUTU1", force=False, trace_id="")
+        assert walked == ["OLD01", "FUTU1"], (
+            "a future stamp reads STALE (a clock-skewed write is "
+            "never 'fresh for longer than the skew')")
+    finally:
+        _cat.db_path = old_path
+
+
+def test_the_bridge_bulk_targets_union_with_acoes(monkeypatch, tmp_path):
+    """[1.0.0.31] openai's P2-3 — THE UNION READ: the bulk universe
+    froze at the first seed (ticker_map or acoes.db); a ticker that
+    appeared in acoes.db AFTER the bridge populated was never picked
+    up by a bulk pass. The walk now carries map + the acoes rows the
+    map doesn't know (the new ones walk on THIS pass)."""
+    import sqlite3
+    from pathlib import Path
+    import data_sources.cvm.bridge.sync_engine as se
+    import data_sources.cvm.bridge.catalog as _cat
+
+    p = Path(tmp_path) / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS ticker_map (
+        ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+        trading_name TEXT, cnpj TEXT, denom_social TEXT,
+        denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+        tp_merc TEXT, synced_at TEXT);
+    """)
+    conn.execute("INSERT INTO ticker_map (ticker) VALUES ('MAP01')")
+    conn.execute("INSERT INTO ticker_map (ticker) VALUES ('MAP02')")
+    conn.commit()
+    conn.close()
+
+    acoes = Path(tmp_path) / "acoes.db"
+    ac = sqlite3.connect(str(acoes))
+    ac.execute("CREATE TABLE stocks (ticker TEXT)")
+    for tk in ("MAP01", "MAP02", "NOVO1", "NOVO2"):
+        ac.execute("INSERT INTO stocks VALUES (?)", (tk,))
+    ac.commit()
+    ac.close()
+
+    old_path = _cat.db_path
+    _cat.db_path = lambda: p
+    monkeypatch.setattr(
+        se, "connect",
+        lambda read_only=True: _cat.connect(read_only=read_only),
+        raising=False)
+    import data_sources.ddm.acoes.catalog as _acoes_cat
+    old_acoes = _acoes_cat.db_path
+    _acoes_cat.db_path = lambda: acoes
+    try:
+        targets, seeded = se._bulk_targets()
+        assert seeded is False
+        assert targets == ["MAP01", "MAP02", "NOVO1", "NOVO2"], (
+            "the union: the map's rows PLUS the acoes rows the map "
+            "doesn't know yet — a new acoes ticker walks THIS pass")
+        # the empty-map seed keeps its old behavior
+        conn = sqlite3.connect(str(p))
+        conn.execute("DELETE FROM ticker_map")
+        conn.commit()
+        conn.close()
+        targets, seeded = se._bulk_targets()
+        assert seeded is True and set(targets) == {
+            "MAP01", "MAP02", "NOVO1", "NOVO2"}
+    finally:
+        _cat.db_path = old_path
+        _acoes_cat.db_path = old_acoes
+
+
+def test_the_bridge_ttl_follows_the_callers_setting(monkeypatch, tmp_path):
+    """[1.0.0.31] openai's P2-4 — THE TTL FOLLOWS THE SETTING: the fixed
+    24h per-ticker TTL made a 6h sync.stale_hours a no-op pass every 6
+    hours over 24h-fresh links. sync_all(ttl_hours=…) tightens the
+    filter; nonsense values fall back to the 24h contract."""
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    import data_sources.cvm.bridge.sync_engine as se
+    import data_sources.cvm.bridge.catalog as _cat
+
+    p = Path(tmp_path) / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS ticker_map (
+        ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+        trading_name TEXT, cnpj TEXT, denom_social TEXT,
+        denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+        tp_merc TEXT, synced_at TEXT);
+    CREATE TABLE IF NOT EXISTS sync_log (
+        synced_at TEXT, ticker TEXT, action TEXT,
+        cd_cvm TEXT, cnpj TEXT, detail TEXT);
+    """)
+    now = datetime.now(timezone.utc)
+    # 8h-old link: fresh under the 24h default, STALE under 6h
+    conn.execute("INSERT INTO ticker_map (ticker, synced_at) "
+                 "VALUES ('EIGH1', ?)",
+                 ((now - timedelta(hours=8)).isoformat(),))
+    conn.commit()
+    conn.close()
+
+    old_path = _cat.db_path
+    _cat.db_path = lambda: p
+    monkeypatch.setattr(
+        se, "connect",
+        lambda read_only=True: _cat.connect(read_only=read_only),
+        raising=False)
+    monkeypatch.setattr(se, "_write_bulk_marker", lambda *a, **k: None)
+    walked: list[str] = []
+
+    def _fake_one(ticker, force, trace_id="", light=False,
+                  ensure_force=None):
+        walked.append(ticker)
+        return {"status": "ok", "ticker": ticker}
+
+    monkeypatch.setattr(se, "_sync_one", _fake_one)
+    monkeypatch.setattr(
+        se, "_bulk_targets", lambda: (["EIGH1"], False))
+    try:
+        r = se.sync_all(force=False)          # default 24h TTL
+        assert r["skipped_fresh"] == 1 and not walked, (
+            "an 8h-old link is fresh under the default 24h TTL")
+        r = se.sync_all(force=False, ttl_hours=6)
+        assert walked == ["EIGH1"], (
+            "a 6h ttl walks the 8h-old link — the setting means what "
+            "it says now")
+        r = se.sync_all(force=False, ttl_hours="not-a-number")
+        assert r["skipped_fresh"] == 1, (
+            "nonsense values fall back to the 24h contract")
+    finally:
+        _cat.db_path = old_path

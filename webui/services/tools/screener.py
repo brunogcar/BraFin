@@ -145,6 +145,11 @@ class ScreenerService:
     # (the payload cache is down — that's the whole premise), keyed
     # on the normalized sector, 15-minute TTL, bounded like every
     # shelf this repo owns.
+    # [1.0.0.31] openai's P2-11 — THE SHELF IS ROOT-SCOPED: the key
+    # rides (normalized sector, resolved data root) — a data-root
+    # switch while the process lives can no longer serve the old
+    # root's 15-minute row to the new root's pollers, and the
+    # fp-less fence/failure keys carry the root too.
     _MED_FPLESS_CACHE: dict = {}
     _MED_FPLESS_GUARD = threading.Lock()
     _MED_FPLESS_TTL_S = 15 * 60.0
@@ -158,7 +163,15 @@ class ScreenerService:
     # sector is inflight, every poller (any fingerprint) rides the
     # building answer; the next poll after the landing can kick
     # again if its fingerprint still differs.
+    # [1.0.0.31] openai's P2-9 — THE LEASE: the fence carries the
+    # kick's own clock (``_MED_INFLIGHT_AT``); a worker that hangs
+    # without reaching its finally held the fence FOREVER (no
+    # timestamp, no takeover). After ``_MED_LEASE_S`` the next poll
+    # reclaims the fence and re-kicks — the client's 12-minute
+    # budget finally meets a server that can recover itself.
     _MED_INFLIGHT_SECTOR: set = set()
+    _MED_INFLIGHT_AT: dict[str, float] = {}
+    _MED_LEASE_S = 15 * 60.0
     _MED_FAILED: dict[str, tuple[float, str]] = {}
     _MED_FAILED_GUARD = threading.Lock()
     _MED_FAILED_GRACE_S = 120.0
@@ -312,11 +325,15 @@ class ScreenerService:
         # building contract — see _MED_FPLESS_CACHE): a fresh in-memory
         # row serves NOW; a miss answers building + kicks, exactly the
         # fp path's shape. The synchronous route walk is gone.
+        # [1.0.0.31] the shelf read is ROOT-SCOPED (openai's P2-11):
+        # (normalized sector, resolved data root) — a root switch is
+        # a different shelf, never a cross-root serve.
         _norm = self._norm_sector(sector)
         if not fp:
             import time as _time
+            _shelf_key = (_norm, self._med_root_id())
             with self._MED_FPLESS_GUARD:
-                _hit = self._MED_FPLESS_CACHE.get(_norm)
+                _hit = self._MED_FPLESS_CACHE.get(_shelf_key)
             if (_hit is not None
                     and _time.monotonic() - _hit[0] <= self._MED_FPLESS_TTL_S):
                 out = dict(_hit[1])
@@ -358,13 +375,20 @@ class ScreenerService:
         spawn one walk per poll — claude 1's P2-3)."""
         import time as _time
         _cache_key = cache_key or tk
-        _sector_key = f"sector:{sector}"
+        # [1.0.0.31] z.ai's P3-4 — the sector fence NORMALIZES (the
+        # raw string let a CAD-vs-bridge casing divergence defeat the
+        # fence and start a SECOND 40-peer walk for the same sector);
+        # openai's P2-11 — the fp-less keys are ROOT-SCOPED (an
+        # old-root worker can no longer fence or feed the new root).
+        _root_id = self._med_root_id()
+        _sector_key = (f"sector:{self._norm_sector(sector)}"
+                       + (f"|{_root_id}" if not fp else ""))
         # [1.0.0.30] the fp-less leg keys the failure/inflight
         # registries on the fp-INDEPENDENT sector identity (the
         # fingerprint is None by premise — the old code keyed these
         # on None-adjacent values and the sector's pollers could not
         # share the fence)
-        _fp_key = fp or f"fpless|{self._norm_sector(sector)}"
+        _fp_key = fp or f"fpless|{self._norm_sector(sector)}|{_root_id}"
         # the fresh-failure read (the grace window the second pane's
         # poller must see the SAME error inside)
         fail = self._MED_FAILED.get(_fp_key)
@@ -403,9 +427,11 @@ class ScreenerService:
                 # never an eternal building), a stored one logs
                 # landed. The fp-less leg parks on the IN-MEMORY shelf
                 # (the payload cache is down by premise).
+                # [1.0.0.31] the shelf key is ROOT-SCOPED (P2-11).
                 if not fp:
                     with self._MED_FPLESS_GUARD:
-                        self._MED_FPLESS_CACHE[self._norm_sector(sector)] = (
+                        self._MED_FPLESS_CACHE[
+                            (self._norm_sector(sector), _root_id)] = (
                             _time.monotonic(), payload)
                         while len(self._MED_FPLESS_CACHE) > \
                                 self._MED_FPLESS_MAX:
@@ -447,17 +473,48 @@ class ScreenerService:
                 with self._MED_INFLIGHT_GUARD:
                     self._MED_INFLIGHT.discard(_fp_key)
                     self._MED_INFLIGHT_SECTOR.discard(_sector_key)
+                    self._MED_INFLIGHT_AT.pop(_fp_key, None)
+                    self._MED_INFLIGHT_AT.pop(_sector_key, None)
 
         print(f"[webui] sector_medians({tk}) cache miss ({sector}, "
               f"{len(peers)} empresas) — answering building:true + "
               f"kicking the bg build", file=sys.stderr)
         with self._MED_INFLIGHT_GUARD:
-            if (_fp_key in self._MED_INFLIGHT
-                    or _sector_key in self._MED_INFLIGHT_SECTOR):
+            _blocked = (_fp_key in self._MED_INFLIGHT
+                        or _sector_key in self._MED_INFLIGHT_SECTOR)
+            if _blocked:
+                # [1.0.0.31] openai's P2-9 — THE FENCE LEASE: a worker
+                # that hung without reaching its finally held the
+                # sector fenced FOREVER (the 12-minute client budget
+                # met a server that never recovered). The fence's own
+                # kick-clock decides: past _MED_LEASE_S the next poll
+                # RECLAIMS the fence and re-kicks (the hung worker's
+                # finally, if it ever runs, discards harmlessly — the
+                # keys are already gone).
+                _kick_at = max(
+                    self._MED_INFLIGHT_AT.get(_fp_key, 0.0),
+                    self._MED_INFLIGHT_AT.get(_sector_key, 0.0))
+                # a fence with NO clock (a hand-registered entry, or a
+                # pre-lease leftover) holds — the lease only reclaims
+                # what it can SEE is stale, never what it cannot date.
+                if _kick_at and _time.monotonic() - _kick_at > self._MED_LEASE_S:
+                    self._MED_INFLIGHT.discard(_fp_key)
+                    self._MED_INFLIGHT_SECTOR.discard(_sector_key)
+                    self._MED_INFLIGHT_AT.pop(_fp_key, None)
+                    self._MED_INFLIGHT_AT.pop(_sector_key, None)
+                    _blocked = False
+                    print(f"[webui] sector_medians({tk}) fence lease "
+                          f"EXPIRADO ({_time.monotonic() - _kick_at:.0f}s) "
+                          f"— reclaiming the sector and re-kicking",
+                          file=sys.stderr)
+            if _blocked:
                 return {"status": "ok", "ticker": tk, "sector": sector,
                         "company_count": len(peers), "building": True}
+            _now_kick = _time.monotonic()
             self._MED_INFLIGHT.add(_fp_key)
             self._MED_INFLIGHT_SECTOR.add(_sector_key)
+            self._MED_INFLIGHT_AT[_fp_key] = _now_kick
+            self._MED_INFLIGHT_AT[_sector_key] = _now_kick
         try:
             threading.Thread(target=_bg,
                              name=f"sector-medians-{tk}",
@@ -466,10 +523,18 @@ class ScreenerService:
             with self._MED_INFLIGHT_GUARD:
                 self._MED_INFLIGHT.discard(_fp_key)
                 self._MED_INFLIGHT_SECTOR.discard(_sector_key)
+                self._MED_INFLIGHT_AT.pop(_fp_key, None)
+                self._MED_INFLIGHT_AT.pop(_sector_key, None)
             with self._MED_FAILED_GUARD:
-                self._MED_FAILED[fp] = (_time.monotonic(),
-                                         f"não foi possível iniciar a "
-                                         f"reconstrução ({e})")
+                # [1.0.0.31] z.ai's P3-3 — the key is ``_fp_key``, not
+                # ``fp``: on the fp-less leg fp is None, so the 1.0.0.30
+                # write parked under a dead ``None`` key the pollers
+                # never read (the 120s grace was bypassed, every poll
+                # re-attempted a Thread start; a dead None entry sat in
+                # the registry forever).
+                self._MED_FAILED[_fp_key] = (_time.monotonic(),
+                                             f"não foi possível iniciar a "
+                                             f"reconstrução ({e})")
             return {"status": "error",
                     "error": ("O cálculo das medianas falhou: a "
                               "reconstrução em segundo plano não pôde "
@@ -590,6 +655,20 @@ class ScreenerService:
         try:
             from skills.cvm.comparison.fetchers import _fetch_one_sector
             return (_fetch_one_sector(ticker) or ("", ""))[1] or ""
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _med_root_id() -> str:
+        """[1.0.0.31] The resolved DATA ROOT id (openai's P2-11) — the
+        fp-less shelf, fence and failure keys ride it so a root switch
+        mid-process is a different shelf/fence, never a cross-root
+        serve or a stale fence. Cheap by construction (env + config
+        resolution); a broken resolution answers "" (the old
+        single-root behavior)."""
+        try:
+            from data_sources._base.catalog import resolve_data_root
+            return str(resolve_data_root()[0])
         except Exception:
             return ""
 

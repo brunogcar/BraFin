@@ -47,7 +47,7 @@ precedent applied to plugins; the unit formats tooltip values pt-BR).
 
 Data layer = the SAME query engine the skill's static dashboard runs
 (read-only; no SQL duplication in the WebUI):
-  - ``data_sources.b3.index.query_engine`` (memory_db/b3/index.db —
+  - ``data_sources.b3.index.query_engine`` (database/b3/index.db —
     index()/summary(), latest composition per index + catalog)
 
 Formatting = the skill's helpers (``skills/b3/index/helpers.py`` —

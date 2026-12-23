@@ -60,7 +60,7 @@ valSectionsHtml + mountValCharts in app.js).
 
 Data layer = the SAME query engine the skill's static dashboard runs
 (read-only; no SQL duplication in the WebUI):
-  - ``data_sources.ddm.acoes.query_engine`` (memory_db/ddm/acoes.db —
+  - ``data_sources.ddm.acoes.query_engine`` (database/ddm/acoes.db —
     stocks: ~370 rows, the current snapshot; stocks_history: the
     evolution store, one snapshot per sync day since the v2 schema)
 

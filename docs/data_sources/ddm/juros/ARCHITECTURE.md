@@ -166,7 +166,7 @@ No new third-party packages required.
 | Numeric fields        | `month_value`, `year_acumulado`, `acumulado_12m` | `month_value`, `media_no_ano`, `media_12m`     |
 | Unit                  | `%` (monthly variation)             | `% a.a.` (annualized daily rate)              |
 | Indices               | IGP-M, IPCA, INPC                   | Selic, Meta Selic, CDI                        |
-| DB file               | `database/ddm/inflation/inflation.db` | `database/ddm/juros.db`                   |
+| DB file               | `database/ddm/inflation.db` | `database/ddm/juros.db`                   |
 
 ## See also
 

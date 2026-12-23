@@ -3512,9 +3512,16 @@ def test_the_r_mil_cotahist_cross_check():
             measured.append((d, bilateral, cot_vol, ratio))
     finally:
         cot.close()
-    if not measured:
-        pytest.skip("nenhum pregão comum entre investor_volume e "
-                    "cotahist — sincronize as duas fontes para o pin")
+    # [1.0.0.31] openai's Q8 — ZERO COMMON DATES IS A FAILURE NOW: the
+    # 1.0.0.30 cut skipped (a machine carrying BOTH DBs answered no
+    # verdict at all); the both-DBs gate above already ran, so a zero
+    # overlap means the cotahist side is stale/empty for the whole
+    # window — a coverage failure the sync must fix, never a skip.
+    assert measured, (
+        f"zero pregões comuns medidos (investor_volume: "
+        f"{len(inv_dates)} datas, cotahist: nenhuma no overlap) — uma "
+        f"máquina com ambos os DBs deve medir a janela; verifique a "
+        f"sincronização do cotahist")
     # [1.0.0.30] openai's Q8 — THE MINIMUM-COVERAGE GUARD: the 1.0.0.29
     # cut could pass on ONE measured pregão (weak evidence for a
     # ten-date probe). A machine that carries BOTH DBs must measure at

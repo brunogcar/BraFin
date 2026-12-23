@@ -293,6 +293,17 @@ class FinancialsService:
     # button hammered during a build still runs one fresh walk after
     # it, never N).
     _FPLESS_PENDING_FORCE: set = set()
+    # [1.0.0.31] openai's P2-12 — THE FORCE SHADOW: while a forced
+    # build (direct or follow-up) is inflight or pending, an ORDINARY
+    # poll must keep answering building:true instead of serving the
+    # shelf's current row — the 1.0.0.30 flow let the retry client's
+    # un-forced poll see the just-parked UNFORCED payload, return it
+    # as a cache hit, and stop polling before the forced generation
+    # ever landed (the follow-up completed unseen). The shadow rides
+    # the same registries the finally clears, so a landed or failed
+    # forced build releases it exactly when its verdict is on the
+    # shelf/registry.
+    _FPLESS_FORCE_INFLIGHT: set = set()
     # [v2.2.1.8] A stale row older than this serves the build
     # synchronously instead (3 days: a "reloading from yesterday"
     # that quietly serves week-old numbers reads like a bug, not a
@@ -987,6 +998,19 @@ class FinancialsService:
         import time as _time
         guard_key = f"{ns}|{tk}"
         shelf_key = (_fpless_root_key(), guard_key)
+        # [1.0.0.31] openai's P2-12 — THE FORCE SHADOW, checked BEFORE
+        # the shelf: while a forced build is pending or inflight, the
+        # shelf's current row is about to be superseded — serving it
+        # to an ordinary poll ends the retry client's polling before
+        # the forced generation lands. The poller keeps building.
+        with self._SWR_INFLIGHT_GUARD:
+            _force_shadow = (guard_key in self._FPLESS_FORCE_INFLIGHT
+                             or guard_key in self._FPLESS_PENDING_FORCE)
+        if not force and _force_shadow:
+            return {"ticker": tk, "view": view, "building": True,
+                    "cache_note": ("reconstrução forçada em andamento — "
+                                   "a resposta anterior está prestes a "
+                                   "ser substituída")}
         with self._FPLESS_GUARD:
             hit = self._FPLESS_CACHE.get(shelf_key)
         if (not force and hit is not None
@@ -1028,6 +1052,13 @@ class FinancialsService:
                         return
                     result = self._build_overview(tk, view=view)
                     if isinstance(result, dict) and "_error" in result:
+                        # [1.0.0.31] openai's P2-12 tail — a FORCED
+                        # build that fails must not leave the superseded
+                        # row serving as if the retry succeeded: the
+                        # shelf row goes with the honest failure.
+                        if force:
+                            with self._FPLESS_GUARD:
+                                self._FPLESS_CACHE.pop(shelf_key, None)
                         _fail(str(result.get("_error") or "build errored"))
                         return
                     # SELF-HEALING: a bridge row the auto-sync landed
@@ -1048,21 +1079,26 @@ class FinancialsService:
                             self._FPLESS_CACHE.pop(
                                 next(iter(self._FPLESS_CACHE)))
             except Exception as e:
+                # [1.0.0.31] the forced-build failure rule rides the
+                # exception tail too (the superseded row never outlives
+                # the retry that failed).
+                if force:
+                    with self._FPLESS_GUARD:
+                        self._FPLESS_CACHE.pop(shelf_key, None)
                 _fail(str(e) or "build crashed")
             finally:
                 with self._SWR_INFLIGHT_GUARD:
                     self._SWR_INFLIGHT.discard(guard_key)
-                # [1.0.0.30] THE PENDING-FORCE FOLLOW-UP — a forced
-                # retry that arrived while THIS (unforced) build was
-                # inflight was swallowed by the single-flight answer
-                # (the three reviews' shared P2): the old build's
-                # payload parked and the next poll served IT — the
-                # "force means a fresh calculation" contract was
-                # broken. Exactly ONE forced follow-up runs now (the
-                # registry dedupes a hammered retry button); its own
-                # bg re-enters this same path with nothing registered,
-                # so the chain ends here.
-                with self._FPLESS_GUARD:
+                    # [1.0.0.31] openai's P2-12 — THE ATOMIC TRANSITION:
+                    # the discard and the pending-force consume ride ONE
+                    # lock with the request side's check+register (the
+                    # 1.0.0.30 split let a force that read ``inflight``
+                    # between our discard and its own register write an
+                    # ORPHANED pending key — no worker left to consume
+                    # it; the next build paid a phantom follow-up). The
+                    # force shadow clears with the build it belongs to.
+                    if force:
+                        self._FPLESS_FORCE_INFLIGHT.discard(guard_key)
                     force_next = guard_key in self._FPLESS_PENDING_FORCE
                     if force_next:
                         self._FPLESS_PENDING_FORCE.discard(guard_key)
@@ -1070,23 +1106,37 @@ class FinancialsService:
                     print(f"[webui] financials.overview({tk},{view}) "
                           f"pending FORCE — re-kicking the fresh build "
                           f"the retry asked for", file=sys.stderr)
+                    # the follow-up IS a forced build: the shadow goes
+                    # up BEFORE the kick so ordinary polls during it
+                    # keep building (the re-kick's own bg clears it)
+                    with self._SWR_INFLIGHT_GUARD:
+                        self._FPLESS_FORCE_INFLIGHT.add(guard_key)
                     self._fpless_serve_or_kick(ns, tk, view, force=True)
 
         print(f"[webui] financials.overview({tk},{view}) fingerprint "
               f"UNRESOLVED — answering building:true + parking the build "
               f"on the in-memory shelf", file=sys.stderr)
+        # [1.0.0.31] THE ATOMIC REQUEST SIDE (openai's P2-12): the
+        # inflight check, the registration AND a force's pending
+        # registration ride ONE lock with the worker's discard+consume
+        # — no window where a force registers a pending key no worker
+        # will ever consume. A force that starts the build itself marks
+        # the force shadow (ordinary polls keep building while IT
+        # runs — the direct-kick twin of the follow-up rule).
         with self._SWR_INFLIGHT_GUARD:
             inflight = guard_key in self._SWR_INFLIGHT
-            if not inflight:
+            if inflight and force:
+                self._FPLESS_PENDING_FORCE.add(guard_key)
+            elif not inflight:
                 self._SWR_INFLIGHT.add(guard_key)
+                if force:
+                    self._FPLESS_FORCE_INFLIGHT.add(guard_key)
         if inflight:
             # [1.0.0.30] a FORCE that meets an inflight build registers
             # the pending follow-up (never the swallowed retry the
             # 1.0.0.29 contract promised); an ordinary poll just rides
             # the building answer.
             if force:
-                with self._FPLESS_GUARD:
-                    self._FPLESS_PENDING_FORCE.add(guard_key)
                 return {"ticker": tk, "view": view, "building": True,
                         "cache_note": ("reconstrução em andamento — a "
                                        "forçada entra na fila e roda "
@@ -1099,6 +1149,7 @@ class FinancialsService:
         except Exception as e:
             with self._SWR_INFLIGHT_GUARD:
                 self._SWR_INFLIGHT.discard(guard_key)
+                self._FPLESS_FORCE_INFLIGHT.discard(guard_key)
             _fail(f"não foi possível iniciar a reconstrução em segundo "
                   f"plano ({e}) — tente novamente")
             return {"ticker": tk, "_error":

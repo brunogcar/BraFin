@@ -47,7 +47,7 @@ valSectionsHtml + mountValCharts in app.js).
 
 Data layer = the SAME query engine the skill's static dashboard runs
 (read-only; no SQL duplication in the WebUI):
-  - ``data_sources.ddm.fluxo.query_engine`` (memory_db/ddm/fluxo.db —
+  - ``data_sources.ddm.fluxo.query_engine`` (database/ddm/fluxo.db —
     daily net flow per investor type, ~1 year window)
 
 Formatting = the skill's helpers (``skills/ddm/fluxo/helpers.py`` —

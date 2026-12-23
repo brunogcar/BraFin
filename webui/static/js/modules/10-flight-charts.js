@@ -1714,16 +1714,23 @@ function finBuildPoll(tab, ticker, view, onReady) {
 // own budget, rejects on it (the pane's own error net paints the
 // RETRY-able message), and CLEARS its timer when the answer lands
 // (the untidy-leak note on the old medians setTimeout, closed).
+// [1.0.0.31] openai's P2-9 — THE TIMER ABORTS THE REQUEST NOW: the old
+// budget rejected the PROMISE while the request itself kept waiting
+// (the server kept working, the socket stayed open); the AbortController
+// cancels the transfer when the budget dies.
 function fetchWithBudget(url, ms) {
   return new Promise(function(resolve, reject) {
     var done = false;
+    var ctrl = (typeof AbortController !== 'undefined')
+      ? new AbortController() : null;
     var t = setTimeout(function() {
       if (done) return;
       done = true;
+      if (ctrl) { try { ctrl.abort(); } catch (e) { /* best effort */ } }
       reject(new Error('a resposta demorou mais de ' +
         Math.round((ms || 120000) / 1000) + ' s — tente novamente'));
     }, ms || 120000);
-    fetch(url)
+    fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
       .then(function(r) { return r.json(); })
       .then(function(j) {
         if (done) return;
@@ -1786,9 +1793,14 @@ function finMediansPoll(ticker, tab, onLanded) {
   var key = 'med:' + ticker;
   var n = (_finMedPolls[key] || 0) + 1;
   _finMedPolls[key] = n;
-  fetch('/api/webui/tools/comparison/medians?ticker=' +
-    encodeURIComponent(ticker) + '&_t=' + Date.now())
-    .then(function(r) { return r.json(); })
+  // [1.0.0.31] openai's P2-9 + z.ai's P3-8 — THE POLL OWNS A REAL
+  // BUDGET: the old bare fetch could never reject on a wedged request,
+  // so a stuck poll silently ended the poller (the pane waited
+  // forever, the registry never cleared). 30s per poll — the route is
+  // fast by construction, so a timeout means the request is stuck; the
+  // catch clears the registry and the next pane visit restarts clean.
+  fetchWithBudget('/api/webui/tools/comparison/medians?ticker=' +
+    encodeURIComponent(ticker) + '&_t=' + Date.now(), 30000)
     .then(function(data) {
       if (n !== _finMedPolls[key]) return;  // superseded pane visit
       if (data && data.building) {

@@ -63,7 +63,7 @@ valSectionsHtml + mountValCharts in app.js).
 
 Data layer = the SAME query engine the skill's static dashboard runs
 (read-only; no SQL duplication in the WebUI):
-  - ``data_sources.ddm.juros.query_engine`` (memory_db/ddm/juros.db —
+  - ``data_sources.ddm.juros.query_engine`` (database/ddm/juros.db —
     juros_observations: 3 slugs × ~323 monthly rows, 2000-01 to date;
     month_value / media_no_ano / media_12m)
 

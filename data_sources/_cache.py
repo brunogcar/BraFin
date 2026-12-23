@@ -399,15 +399,25 @@ def _get_cotahist_fingerprint(ticker: str) -> str | None:
             # the dividends fingerprint fixed this round — claude 1's
             # P2-5 applied to the quotes side): MAX(refdate) misses a
             # BACKFILLED older session and a corrected historical row;
-            # COUNT(*) catches the backfill/delete, SUM(volume) moves
-            # on any rewritten row (the day's tape is volume-bearing).
+            # COUNT(*) catches the backfill/delete, SUM(volume)
+            # catches most rewrites (the day's tape is volume-bearing).
+            # [1.0.0.31] z.ai's P2-1 / openai's P2-13 — CLOSE JOINS THE
+            # STAMP: a same-date CLOSE correction with unchanged volume
+            # moved NONE of the three (the 1.0.0.30 comment overclaimed
+            # "SUM(volume) moves on any rewritten row" — a close-only
+            # correction is a rewritten row the SUM never sees; for a
+            # SUSPENDED paper the corrected close rides indefinitely).
+            # TOTAL(COALESCE(close,0)) rides the SAME scan — zero extra
+            # reads, the price side of the stamp becomes honest.
             row = conn.execute(
                 "SELECT COUNT(*) AS n, COALESCE(SUM(volume), 0) AS s, "
+                "COALESCE(TOTAL(COALESCE(close, 0)), 0) AS c, "
                 "MAX(refdate) as max_date FROM cotahist WHERE symbol = ?",
                 (ticker,),
             ).fetchone()
             if row and row["n"]:
                 return (f"{row['n']}:{row['s']:.0f}:"
+                        f"{row['c']:.4f}:"
                         f"{row['max_date'] or ''}")
             return None
         finally:
@@ -501,8 +511,19 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
             # MAX keeps the old coverage. (One-time cost: the composite
             # moves for every cached ticker once, then the payload row
             # REPLACES itself under (namespace, key) — no orphans.)
+            # [1.0.0.31] z.ai's P2-1 / openai's P2-14 — THE DATE AGGREGATE:
+            # a DATE revision with unchanged rate (an event's payment
+            # date moved BELOW the current maximum) moved none of the
+            # three aggregates — and dates drive entitlements. The
+            # julianday TOTAL over the same COALESCE chain rides the
+            # SAME scan; a revision below the MAX is visible now. (Two
+            # same-magnitude opposite date moves still cancel — the
+            # documented residual; a sync-side generation counter is
+            # the robust fix when a source wants one.)
             row = conn.execute(
                 "SELECT COUNT(*) AS n, COALESCE(SUM(rate), 0) AS s, "
+                "COALESCE(TOTAL(CAST(julianday(COALESCE(payment_date, "
+                "last_date_prior, approved_on)) AS INTEGER)), 0) AS d, "
                 "MAX(COALESCE(payment_date, last_date_prior, "
                 "approved_on)) as max_date FROM cash_dividends "
                 "WHERE ticker = ?",
@@ -510,6 +531,7 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
             ).fetchone()
             if row and row["n"]:
                 parts.append(f"b3:{row['n']}:{row['s']:.4f}:"
+                             f"{row['d']:.0f}:"
                              f"{row['max_date'] or ''}")
         finally:
             conn.close()
@@ -521,6 +543,8 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
         try:
             row = conn.execute(
                 "SELECT COUNT(*) AS n, COALESCE(SUM(value), 0) AS s, "
+                "COALESCE(TOTAL(CAST(julianday(COALESCE(ex_date, "
+                "record_date, payment_date)) AS INTEGER)), 0) AS d, "
                 "MAX(COALESCE(payment_date, ex_date, record_date))"
                 " as max_date FROM dividends WHERE ticker = ?",
                 (ticker,),
@@ -528,8 +552,13 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
             # [1.0.0.30] the same COUNT+SUM content stamp the B3 leg
             # owns — an older-dated ANNOUNCEMENT insert and a same-date
             # rate correction move it, not just a new maximum date.
+            # [1.0.0.31] the DATE aggregate over ex/record/payment rides
+            # the same scan (z.ai's P2-1: ex-date revisions drive the
+            # entitlement ladders — a revision below the MAX must move
+            # the stamp).
             if row and row["n"]:
                 parts.append(f"ddm:{row['n']}:{row['s']:.4f}:"
+                             f"{row['d']:.0f}:"
                              f"{row['max_date'] or ''}")
         finally:
             conn.close()
@@ -1253,9 +1282,35 @@ def webui_fingerprint_statements(ticker: str) -> str | None:
     return composite
 
 
+def _transient_payload_error(e: BaseException) -> bool:
+    """[1.0.0.31] openai's Q4 P3 — THE RETRY IS FOR TRANSIENT OPENS:
+    the 1.0.0.30 blanket ``except Exception`` billed schema, corruption
+    and programming errors a 0.25s nap they will never recover from
+    (each persistent failure paid the sleep TWICE before degrading).
+    The transient class: sqlite OperationalErrors that name the
+    open/lock/busy/disk shapes, and OS-level sharing violations (the
+    Windows AV-hold-on-a-fresh-file case the retry exists for).
+    Everything else raises immediately."""
+    import sqlite3
+    if isinstance(e, sqlite3.OperationalError):
+        msg = str(e).lower()
+        return any(k in msg for k in (
+            "lock", "busy", "unable to open", "disk i/o", "readonly"))
+    if isinstance(e, sqlite3.DatabaseError):
+        return False        # integrity/corruption — persistent by nature
+    if isinstance(e, PermissionError):
+        return True         # Windows sharing violation / AV scan hold
+    if isinstance(e, OSError):
+        import errno as _errno
+        return getattr(e, "errno", None) in (
+            _errno.EACCES, _errno.EPERM, _errno.EAGAIN, 32)
+    return False
+
+
 def _payload_attempt(fn):
     """[1.0.0.30] THE TRANSIENT-OPEN RETRY — run one payload-cache
-    attempt (connect + query + close), retrying once on any failure.
+    attempt (connect + query + close), retrying once on a TRANSIENT
+    failure (see _transient_payload_error).
 
     THE WINDOWS-CI MEDIAN CASE (run 51228872834's Windows job,
     test_medians_cold_miss…): the inline bg build LOGGED "landed"
@@ -1277,7 +1332,9 @@ def _payload_attempt(fn):
             # every fresh-clone payload read a 0.25s nap for nothing
             # (the miss answers now, as it always did)
             raise
-        except Exception as e:  # noqa: BLE001 — the caller owns the verdict
+        except Exception as e:  # noqa: BLE001 — the classifier owns it
+            if not _transient_payload_error(e):
+                raise
             last = e
             if i + 1 < 2:
                 import time as _time

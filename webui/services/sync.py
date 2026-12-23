@@ -90,10 +90,45 @@ def syncable_sources() -> list[str]:
 # <24h, walks only what changed, and its own __bulk_run__ marker
 # stamps the source — the ~14-minute ×819 relink+re-fetch pass is
 # gone (the FCA resolve itself stays local/fast for whoever walks).
-_BULK_SYNC: dict[str, tuple[str, str, bool]] = {
-    "bridge":       ("data_sources.cvm.bridge.sync_engine", "sync_all", False),
-    "b3_dividends": ("data_sources.b3.dividends.sync_engine", "sync_all", False),
+# [1.0.0.31] the 4th tuple element carries the ttl SETTING key the
+# bulk entry reads at call time (openai's P2-4): the bridge's
+# per-ticker TTL follows sync.stale_hours — a 6h Limite de
+# desatualização now means 6h LINKS, not 6h no-op passes over 24h
+# links (b3_dividends takes no ttl: its own marker/issuer cadence is
+# the engine's contract).
+_BULK_SYNC: dict[str, tuple[str, str, bool, str | None]] = {
+    "bridge":       ("data_sources.cvm.bridge.sync_engine", "sync_all",
+                     False, "sync.stale_hours"),
+    "b3_dividends": ("data_sources.b3.dividends.sync_engine", "sync_all",
+                     False, None),
 }
+
+
+def _shared_db_key(source: str) -> str:
+    """[1.0.0.31] THE PER-FILE GROUPING KEY (the seam audit's P2 —
+    concurrent writers on ONE SQLite file): the B3 API registry
+    sources share db files (lending.db × 4 sources, instruments.db ×
+    3, derivatives_summary.db × 2, extra_catalog.db × 2), and
+    "Sincronizar tudo" used to fire one thread per SOURCE — two
+    writers on the same file race the 5s busy timeout on a ~90K-row
+    DELETE+INSERT and a healthy source reports FALHOU via
+    "database is locked". Sources that resolve to the same db file
+    serialize inside trigger_sync_all (one chain thread per file);
+    everything else keeps its own thread. Derived from the registry
+    params (``table``) + the catalog's db_file map — a future table
+    joins the rule for free."""
+    try:
+        from data_sources.b3.api.catalog import B3_TABLES
+        entry = _SYNC_REGISTRY.get(source)
+        if entry is not None and len(entry) > 2:
+            params = entry[2]("", "", "", "")
+            tbl = (params.get("table")
+                   if isinstance(params, dict) else None)
+            if tbl and tbl in B3_TABLES:
+                return "b3:" + str(B3_TABLES[tbl]["db_file"])
+    except Exception:
+        pass
+    return "src:" + source
 
 
 class SyncService:
@@ -198,20 +233,20 @@ class SyncService:
 
     # ── job registry ────────────────────────────────────────────────────────
 
-    def trigger_sync(self, source: str) -> dict:
-        """Trigger a background sync for one source. Returns the job dict.
-
-        Raises ValueError for sources outside the sync_guard allow-list.
-        Returns the EXISTING running job when one is already in flight
-        (dedupe — two clicks can't run two concurrent syncs of the same
-        source writing to the same SQLite DB).
-        """
+    def _register_job(self, source: str, queued: bool = False) -> dict:
+        """[1.0.0.31] trigger_sync's locked half, split out so the
+        per-file chain (see trigger_sync_all) can queue a job WITHOUT
+        starting its thread — the chain thread runs _run_sync itself,
+        in order, one source at a time. A QUEUED job dedupes exactly
+        like a running one (the chain owns it; a stray click must not
+        spawn a second writer on the same file)."""
         if source not in _SYNC_REGISTRY:
             raise ValueError(f"unknown source '{source}'")
         with self._lock:
             running = self._running_by_source.get(source)
             if running and running in self._jobs \
-                    and self._jobs[running].get("status") == "running":
+                    and self._jobs[running].get("status") \
+                    in ("running", "queued"):
                 job = dict(self._jobs[running])
                 job["already_running"] = True
                 return job
@@ -220,20 +255,62 @@ class SyncService:
             self._jobs[job_id] = {
                 "job_id": job_id,
                 "source": source,
-                "status": "running",
+                "status": "queued" if queued else "running",
                 "started_at": datetime.now().isoformat(timespec="seconds"),
                 "progress": 0,
-                "message": f"Sincronizando {source}…",
+                "message": (
+                    f"Na fila — {source} compartilha o arquivo db com a "
+                    f"sync anterior (serializado)"
+                    if queued else f"Sincronizando {source}…"),
             }
             self._running_by_source[source] = job_id
-        threading.Thread(
-            target=self._run_sync, args=(job_id, source), daemon=True
-        ).start()
         return dict(self._jobs[job_id])
 
+    def trigger_sync(self, source: str) -> dict:
+        """Trigger a background sync for one source. Returns the job dict.
+
+        Raises ValueError for sources outside the sync_guard allow-list.
+        Returns the EXISTING running job when one is already in flight
+        (dedupe — two clicks can't run two concurrent syncs of the same
+        source writing to the same SQLite DB).
+        """
+        job = self._register_job(source)
+        if job.get("already_running"):
+            return job
+        threading.Thread(
+            target=self._run_sync, args=(job["job_id"], source), daemon=True
+        ).start()
+        return job
+
+    def _run_file_chain(self, sources: list[str]) -> None:
+        """[1.0.0.31] THE PER-FILE CHAIN WORKER — the sources that write
+        the SAME SQLite file (see _shared_db_key) run strictly one
+        after another in THIS thread: registered as queued up front
+        (so the Sincronização page shows the queue), flipped to
+        running as each turn comes, and each one's _run_sync/
+        _finish_job verdict is the plain per-source contract. A source
+        that was picked up by another thread meanwhile
+        (already_running) is skipped — the dedupe stays intact."""
+        for src in sources:
+            try:
+                job = self._register_job(src, queued=True)
+            except ValueError:
+                continue
+            if job.get("already_running"):
+                continue
+            job_id = job["job_id"]
+            with self._lock:
+                if job_id in self._jobs:
+                    self._jobs[job_id]["status"] = "running"
+                    self._jobs[job_id]["message"] = \
+                        f"Sincronizando {src}…"
+            self._run_sync(job_id, src)
+
     def _prune_finished_locked(self) -> None:
-        """Cap the finished-job history (caller holds the lock)."""
-        finished = [jid for jid, j in self._jobs.items() if j.get("status") != "running"]
+        """Cap the finished-job history (caller holds the lock). A
+        QUEUED job is live (the chain owns it) — never pruned."""
+        finished = [jid for jid, j in self._jobs.items()
+                    if j.get("status") not in ("running", "queued")]
         if len(finished) > self._MAX_FINISHED_JOBS:
             for jid in finished[: len(finished) - self._MAX_FINISHED_JOBS]:
                 self._jobs.pop(jid, None)
@@ -353,13 +430,28 @@ class SyncService:
         Calls the engine's sync_all() with a progress callback that
         publishes sync.progress SSE events — the painel log shows
         "PETR4: ok (12/380)" lines as the loop advances.
-        [1.0.0.10] the force rides the _BULK_SYNC entry (b3_dividends
-        = False — the incremental skip; bridge = True as ever).
+        [1.0.0.10] the force rides the _BULK_SYNC entry (both = False
+        — the incremental skip; [1.0.0.31] the docstring's old "bridge
+        = True as ever" was drift from 1.0.0.30, exactly the kind a
+        maintainer tunes the wrong knob from).
+        [1.0.0.31] the bridge entry hands sync.stale_hours down as
+        ttl_hours (openai's P2-4 — the marker cadence and the link
+        cadence follow the ONE setting).
         """
         import importlib
-        module_path, fn_name, bulk_force = _BULK_SYNC[source]
+        entry = _BULK_SYNC[source]
+        module_path, fn_name, bulk_force = entry[0], entry[1], entry[2]
+        ttl_setting = entry[3] if len(entry) > 3 else None
         mod = importlib.import_module(module_path)
         bulk_fn = getattr(mod, fn_name)
+        kwargs: dict[str, Any] = {}
+        if ttl_setting:
+            hours = settings_service().get(ttl_setting, SYNC_FRESHNESS_HOURS)
+            try:
+                hours = float(hours)
+            except (TypeError, ValueError):
+                hours = SYNC_FRESHNESS_HOURS
+            kwargs["ttl_hours"] = hours
 
         def _on_progress(p: dict) -> None:
             msg = (f"{p.get('ticker', '')}: {p.get('status', '')} "
@@ -372,7 +464,8 @@ class SyncService:
             })
             syslog.log("info", "sync", f"{source}: {msg}")
 
-        result = bulk_fn(force=bulk_force, trace_id="", on_progress=_on_progress)
+        result = bulk_fn(force=bulk_force, trace_id="",
+                         on_progress=_on_progress, **kwargs)
         # Shape like _trigger_sync's contract so _run_sync's status logic
         # sees a plain ok/error status.
         status = result.get("status", "unknown")
@@ -387,22 +480,50 @@ class SyncService:
         hundreds of MB that are already current. The per-source buttons
         still force unconditionally.
 
-        Each source still gets its own job/thread (dedupe applies — a
+        Each source still gets its own job (dedupe applies — a
         source already syncing is counted, not re-triggered).
+        [1.0.0.31] THE PER-FILE SERIALIZATION (the seam audit's P2):
+        sources that write the SAME SQLite file (lending.db × 4,
+        instruments.db × 3, derivatives_summary.db × 2,
+        extra_catalog.db × 2) no longer get one thread each — one
+        CHAIN thread runs them in order (a ~90K-row DELETE+INSERT
+        can outrun the 5s busy timeout; the loser answered FALHOU
+        via "database is locked" while perfectly healthy). Unique
+        files keep the plain one-thread-per-source shape.
         """
         fresh = self.freshness() if stale_only else {}
-        started: list[dict] = []
+        stale_sources: list[str] = []
         skipped_fresh = 0
         already_running = 0
         for source in syncable_sources():
             if stale_only and not fresh.get(source, {}).get("stale", True):
                 skipped_fresh += 1
                 continue
-            job = self.trigger_sync(source)
-            if job.get("already_running"):
-                already_running += 1
+            stale_sources.append(source)
+        # group by the file they write (unique-per-source otherwise)
+        groups: dict[str, list[str]] = {}
+        for source in stale_sources:
+            groups.setdefault(_shared_db_key(source), []).append(source)
+        started: list[dict] = []
+        for sources in groups.values():
+            if len(sources) > 1:
+                threading.Thread(
+                    target=self._run_file_chain, args=(sources,),
+                    name="sync-chain", daemon=True,
+                ).start()
+                started.append({
+                    "job_id": "chain",
+                    "source": "+".join(sources),
+                    "status": "queued",
+                    "message": ("serializado por arquivo db "
+                                f"({'+'.join(sources)})"),
+                })
             else:
-                started.append(job)
+                job = self.trigger_sync(sources[0])
+                if job.get("already_running"):
+                    already_running += 1
+                else:
+                    started.append(job)
         return {
             "started": started,
             "skipped_fresh": skipped_fresh,

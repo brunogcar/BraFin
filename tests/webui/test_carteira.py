@@ -3422,6 +3422,134 @@ class TestV2212ResumoScope:
         assert tot["value_br"] == "R$ 0,00"
         assert "sem posições" in tot["due_br"]
 
+    def test_resumo_cash_only_rides_the_callers_snapshot(self, svc,
+                                                          monkeypatch):
+        """[1.0.0.31] openai's P2-6 — THE CASH-ONLY BRANCH RIDES THE
+        CARD'S OWN SNAPSHOT: the held branch handed _snap down
+        (1.0.0.30) but this early branch took its OWN — cash_ledger's
+        second _snapshot() could observe a concurrent deposit the six
+        cells' snapshot never saw. ONE snapshot per report now, and
+        the ledger rides the pre-sliced scope lists (P2-5's index)."""
+        from webui.services.carteira.portfolio_perf import (
+            resumo_report, cash_ledger)
+        import webui.services.carteira.portfolio_perf as perfmod
+        _uid, aid = _seed(svc)
+        assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                                 "date": "2026-01-02", "amount": 1000.0,
+                                 "note": "aporte"})["ok"]
+        monkeypatch.setattr(perfmod, "portfolio_service", lambda: svc)
+        snaps = {"n": 0}
+        _real_snapshot = svc._snapshot
+
+        def _counting_snapshot():
+            snaps["n"] += 1
+            return _real_snapshot()
+
+        monkeypatch.setattr(svc, "_snapshot", _counting_snapshot)
+        seen: list = []
+        _real_ledger = perfmod.cash_ledger
+
+        def _spy_ledger(scope, offline=False, today=None,
+                        _snap=None, _txs=None, _funds=None):
+            seen.append({"_snap": _snap, "_txs": _txs,
+                         "_funds": _funds})
+            return _real_ledger(scope, offline=offline, today=today,
+                                _snap=_snap, _txs=_txs, _funds=_funds)
+
+        monkeypatch.setattr(perfmod, "cash_ledger", _spy_ledger)
+        rep = resumo_report("all")
+        assert rep["ok"], rep
+        assert snaps["n"] == 1, (
+            "ONE snapshot for the whole cash-only report — the ledger "
+            "never takes a second generation")
+        assert seen and seen[0]["_snap"] is not None, (
+            "the cash-only branch hands the snapshot down (P2-6)")
+        assert seen[0]["_txs"] is not None and seen[0]["_funds"] is not None, (
+            "the ledger rides the caller's pre-sliced scope lists "
+            "(P2-5's one-pass index)")
+
+    def test_resumo_held_book_one_snapshot_and_one_ledger_walk(
+            self, svc, monkeypatch):
+        """[1.0.0.31] openai's P2-5 — the held book's report takes ONE
+        snapshot and hands the ledger the PRE-SLICED scope lists (the
+        old walk re-filtered the whole tx list inside cash_ledger per
+        call)."""
+        from webui.services.carteira.portfolio_perf import resumo_report
+        import webui.services.carteira.portfolio_perf as perfmod
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        monkeypatch.setattr(perfmod, "portfolio_service", lambda: svc)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 10.00,
+                         "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        snaps = {"n": 0}
+        _real_snapshot = svc._snapshot
+
+        def _counting_snapshot():
+            snaps["n"] += 1
+            return _real_snapshot()
+
+        monkeypatch.setattr(svc, "_snapshot", _counting_snapshot)
+        seen: list = []
+        _real_ledger = perfmod.cash_ledger
+
+        def _spy_ledger(scope, offline=False, today=None,
+                        _snap=None, _txs=None, _funds=None):
+            seen.append({"_snap": _snap, "_txs": _txs,
+                         "_funds": _funds})
+            return _real_ledger(scope, offline=offline, today=today,
+                                _snap=_snap, _txs=_txs, _funds=_funds)
+
+        monkeypatch.setattr(perfmod, "cash_ledger", _spy_ledger)
+        rep = resumo_report("all")
+        assert rep["ok"] and rep["items"]
+        # the report's OWN chain (snapshot + ledger) is ONE generation;
+        # the second (bounded) read is the live-eligible universe's own
+        # rev-cached walk — never the ledger's old second copy.
+        assert snaps["n"] <= 2, (
+            "the report + the rev-cached live-universe read — the "
+            "ledger's own snapshot copy is gone")
+        assert seen and seen[0]["_snap"] is not None, (
+            "the held branch keeps handing the snapshot down")
+        assert seen[0]["_txs"] is not None and seen[0]["_funds"] is not None
+
+    def test_quote_map_invalidates_on_cotahist_generation(
+            self, svc, monkeypatch, tmp_path):
+        """[1.0.0.31] openai's P2-7 — THE QUOTE MAP'S OWN GENERATION:
+        a Cotahist write landing INSIDE the 30s TTL used to leave the
+        card comparing NEW baselines with OLD closes (one payload, two
+        db generations). The map's stamp (path + wal-aware mtime)
+        moves -> the memo answers a MISS and re-queries."""
+        import os as _os
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                            raising=False)
+        b3 = tmp_path / "b3"
+        b3.mkdir(parents=True, exist_ok=True)
+        db = b3 / "cotahist.db"
+        db.write_bytes(b"")                      # exists -> real stamp
+        calls: list = []
+        monkeypatch.setattr(pfmod, "_quotes_for", _fake_quotes_factory(
+            {}, {}, calls=calls))
+        svc._quotes = None
+        svc._quotes_at = 0.0
+        svc._quotes_seen = set()
+        svc._quotes_db_stamp = ()
+        t0 = 1_000_000
+        _os.utime(db, (t0, t0))
+        svc._refresh_quotes({"PETR4"})
+        assert len(calls) == 1
+        # the mtime MOVES (a cotahist sync landed): instant miss,
+        # never a 30s-stale map beside a fresh baselines shelf
+        _os.utime(db, (t0 + 500, t0 + 500))
+        svc._refresh_quotes({"PETR4"})
+        assert len(calls) == 2, (
+            "a wal-mtime move must invalidate the quote map's TTL memo")
+        # unchanged generation + fresh TTL: the memo holds
+        svc._refresh_quotes({"PETR4"})
+        assert len(calls) == 2
+
     def test_the_resumo_route_answers_every_scope(self, client):
         # seed a book through the API (the route walks the real store)
         r = client.post("/api/webui/portfolio/users",

@@ -870,10 +870,12 @@ def test_webui_fingerprint_composite(tmp_path, monkeypatch):
     # content stamp reads it — the v1.28.9 lesson AGAIN: the fake must
     # seed the REAL schema or the pin goes green over a query the
     # production table cannot answer)
+    # [1.0.0.31] close joins the fake (the stamp's new TOTAL(close)
+    # leg reads it — the v1.28.9 rule again: seed the REAL schema)
     c.execute("CREATE TABLE cotahist (symbol TEXT, refdate TEXT,"
-              " volume REAL)")
+              " volume REAL, close REAL)")
     c.execute("INSERT INTO cotahist VALUES ('PETR4', '2026-11-20',"
-              " 1.5e9)")
+              " 1.5e9, 38.50)")
     c.commit()
     c.close()
 
@@ -888,7 +890,7 @@ def test_webui_fingerprint_composite(tmp_path, monkeypatch):
     # a new quote date changes the composite (cache invalidation)
     c = sqlite3.connect(str(b3 / "cotahist.db"))
     c.execute("INSERT INTO cotahist VALUES ('PETR4', '2026-11-21',"
-              " 2.0e9)")
+              " 2.0e9, 39.10)")
     c.commit()
     c.close()
     _dc._fp_cache.clear()                  # (TTL bypass — deterministic)
@@ -3856,11 +3858,18 @@ class TestTheV2217Round:
         """deepseek's carried #1, closed for good — the GENERIC
         /sections/ endpoint forwards ?view= too (the WebUI client
         rides the dedicated route, but no consumer of the generic
-        endpoint pays the full build for a scoped ask anymore)."""
+        endpoint pays the full build for a scoped ask anymore).
+        [1.0.0.31] openai's P2-10 — the DEFAULT itself is ``main``
+        now: the old ``Query("full")`` default made a bare
+        /sections/financials:overview dispatch the SYNCHRONOUS
+        full build (the registry's generic=False only picks the
+        renderer — has() serves every key). ``full`` stays explicit
+        opt-in."""
         with open("webui/routes/api.py",
                   encoding="utf-8") as _fh:
             src = _fh.read()
-        assert 'view: str = Query("full")' in src
+        assert 'view: str = Query("main")' in src
+        assert 'view: str = Query("full")' not in src
         assert "maturity=maturity, view=view" in src
 
 
@@ -4691,6 +4700,100 @@ def test_fpless_force_during_inflight_schedules_one_forced_followup(
         F._SWR_INFLIGHT.clear()
         F._SWR_FAILED.clear()
         F._FPLESS_PENDING_FORCE.clear()
+        F._FPLESS_FORCE_INFLIGHT.clear()
+
+
+def test_fpless_ordinary_poll_keeps_building_during_the_forced_followup(
+        tmp_path, monkeypatch):
+    """[1.0.0.31] openai's P2-12 — THE RETRY CLIENT'S OWN POLLS: the
+    first unforced build parks, the pending-force follow-up re-kicks…
+    and the retry client polls WITHOUT force=True. The 1.0.0.30 flow
+    let that ordinary poll see the just-parked UNFORCED payload, return
+    it as a cache hit, and STOP — the forced generation completed
+    unseen. The FORCE SHADOW answers building to ordinary polls while
+    a forced build is pending or inflight; only its landing serves."""
+    import threading as _threading
+    import time as _time
+    from webui.services.empresa.financials import FinancialsService as F
+    from core.config import cfg
+    from webui.services.empresa.financials import _fpless_root_key
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+
+    gate1 = _threading.Event()      # holds the FIRST (unforced) build
+    started1 = _threading.Event()
+    gate2 = _threading.Event()      # holds the FORCED follow-up
+    started2 = _threading.Event()
+    calls = {"n": 0}
+    lock = _threading.Lock()
+
+    def fake_build(self, tk, view="full", stage_writer=None):
+        with lock:
+            calls["n"] += 1
+            n = calls["n"]
+        if n == 1:
+            started1.set()
+            assert gate1.wait(timeout=10)
+        else:
+            started2.set()
+            assert gate2.wait(timeout=10)
+        return {"ticker": tk, "view": view, "status": "ok",
+                "payload_gen": n}
+
+    monkeypatch.setattr(F, "_build_overview", fake_build)
+    monkeypatch.setattr(F, "_resolve_fp",
+                        classmethod(lambda cls, tk, view: None))
+    F._FPLESS_CACHE.clear()
+    F._SWR_INFLIGHT.clear()
+    F._SWR_FAILED.clear()
+    F._FPLESS_PENDING_FORCE.clear()
+    F._FPLESS_FORCE_INFLIGHT.clear()
+    _shelf_key = (_fpless_root_key(), "financials_overview_main_v1|PETR4")
+    try:
+        svc = F()
+        t1 = _threading.Thread(
+            target=lambda: svc.overview("PETR4", view="main"))
+        t1.start()
+        assert started1.wait(timeout=10)
+        # the forced retry registers the pending follow-up
+        r = svc.overview("PETR4", view="main", force=True)
+        assert r.get("building") is True
+        # release the first build; the follow-up starts and BLOCKS
+        gate1.set()
+        t1.join(timeout=10)
+        assert started2.wait(timeout=10), "the forced follow-up runs"
+        # THE SCENARIO: the unforced payload is parked on the shelf
+        # while the forced build still runs — the retry client's next
+        # poll (no force) must answer building, NEVER the shelf hit
+        with F._FPLESS_GUARD:
+            hit = F._FPLESS_CACHE.get(_shelf_key)
+        assert hit is not None and hit[1].get("payload_gen") == 1
+        r = svc.overview("PETR4", view="main")
+        assert r.get("building") is True, (
+            "an ordinary poll during the forced follow-up keeps "
+            "building — the old shelf row must not terminate the "
+            "retry client's polling")
+        # the follow-up lands: NOW the poll serves the forced payload
+        gate2.set()
+        _t0 = _time.monotonic()
+        rr = {"building": True}
+        while _time.monotonic() - _t0 < 10:
+            rr = svc.overview("PETR4", view="main")
+            if rr.get("building") is None:
+                break
+            _time.sleep(0.05)
+        assert rr.get("payload_gen") == 2, (
+            "the forced generation is what the poller finally sees")
+        assert calls["n"] == 2
+    finally:
+        gate1.set()
+        gate2.set()
+        F._FPLESS_CACHE.clear()
+        F._SWR_INFLIGHT.clear()
+        F._SWR_FAILED.clear()
+        F._FPLESS_PENDING_FORCE.clear()
+        F._FPLESS_FORCE_INFLIGHT.clear()
+
 
 
 def test_fpless_shelf_discards_when_the_fingerprint_resolves(
@@ -4789,3 +4892,91 @@ def test_the_shadowed_dividends_fingerprint_twin_is_merged(tmp_path,
         "ddm:1:2.0000:"), (
         "the announced event's EX date must move the fingerprint "
         "(payment still NULL)")
+
+
+class TestThe100031PayloadAttemptRound:
+    """[1.0.0.31] openai's Q4 P3 + z.ai's P3-6 — the transient-open
+    retry finally owns unit pins (the only guard was the
+    timing-dependent Windows CI leg)."""
+
+    def test_retries_once_on_a_transient_sqlite_error(self, monkeypatch):
+        """a transient OperationalError ("database is locked") retries
+        once after the 0.25s backoff and succeeds."""
+        import sqlite3
+        import time
+        from data_sources import _cache as _dc
+        sleeps: list = []
+        monkeypatch.setattr(time, "sleep", lambda s: sleeps.append(s))
+        calls = {"n": 0}
+
+        def _flaky():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return "hit"
+
+        assert _dc._payload_attempt(_flaky) == "hit"
+        assert calls["n"] == 2 and sleeps == [0.25], (
+            "exactly one retry, exactly one 0.25s backoff")
+
+    def test_file_not_found_raises_immediately(self, monkeypatch):
+        """a MISSING db is not transient — no nap, no second attempt."""
+        import time
+        from data_sources import _cache as _dc
+        sleeps: list = []
+        monkeypatch.setattr(time, "sleep", lambda s: sleeps.append(s))
+        calls = {"n": 0}
+
+        def _missing():
+            calls["n"] += 1
+            raise FileNotFoundError("no such file")
+
+        with pytest.raises(FileNotFoundError):
+            _dc._payload_attempt(_missing)
+        assert calls["n"] == 1 and sleeps == []
+
+    def test_persistent_errors_raise_without_the_nap(self, monkeypatch):
+        """[1.0.0.31] openai's Q4 — schema/corruption/programming
+        errors never recover after 250ms: no retry, no sleep."""
+        import sqlite3
+        import time
+        from data_sources import _cache as _dc
+        sleeps: list = []
+        monkeypatch.setattr(time, "sleep", lambda s: sleeps.append(s))
+        calls = {"n": 0}
+
+        def _schema_error():
+            calls["n"] += 1
+            raise sqlite3.OperationalError("no such table: webui_payloads")
+
+        with pytest.raises(sqlite3.OperationalError):
+            _dc._payload_attempt(_schema_error)
+        assert calls["n"] == 1 and sleeps == [], (
+            "a persistent message raises immediately — the 1.0.0.30 "
+            "blanket retry billed it the nap twice for nothing")
+
+        def _programming():
+            calls["n"] += 1
+            raise ValueError("a bug, not a transient open")
+
+        with pytest.raises(ValueError):
+            _dc._payload_attempt(_programming)
+        assert calls["n"] == 2 and sleeps == []
+
+    def test_the_transient_classifier(self):
+        """the classifier's own verdicts: lock/busy/open are transient;
+        corruption and programming errors are not; Windows sharing
+        violations (PermissionError) are."""
+        import sqlite3
+        from data_sources import _cache as _dc
+        assert _dc._transient_payload_error(
+            sqlite3.OperationalError("database is locked"))
+        assert _dc._transient_payload_error(
+            sqlite3.OperationalError("unable to open database file"))
+        assert not _dc._transient_payload_error(
+            sqlite3.OperationalError("no such table: x"))
+        assert not _dc._transient_payload_error(
+            sqlite3.DatabaseError("malformed database schema"))
+        assert not _dc._transient_payload_error(ValueError("bug"))
+        assert _dc._transient_payload_error(
+            PermissionError("sharing violation"))

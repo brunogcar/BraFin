@@ -2,7 +2,7 @@
 
 [v1.23] The Poupança family of the ``/webui/mercado`` page — the Brazilian
 savings-account monthly yield (``ddm-poupanca``
-source, ``memory_db/ddm/poupanca.db``). Seventh DDM family (focus v1.12,
+source, ``database/ddm/poupanca.db``). Seventh DDM family (focus v1.12,
 fluxo v1.13, índices v1.14, inflação v1.15, juros v1.16, ações v1.17,
 proventos v1.18) — placed BETWEEN Juros and Ações: the caderneta is renda
 fixa, it reads right after the rates that drive it (the poupança rule is
@@ -63,7 +63,7 @@ app.js).
 
 Data layer = the SAME query engine the skill's static dashboard runs
 (read-only; no SQL duplication in the WebUI):
-  - ``data_sources.ddm.poupanca.query_engine`` (memory_db/ddm/
+  - ``data_sources.ddm.poupanca.query_engine`` (database/ddm/
     poupanca.db — poupanca_observations: 1 slug × ~176 monthly rows,
     2012-05 to date; month_value / acumulado_no_ano / acumulado_12m)
   - the overview's comparisons read the inflação/juros engines

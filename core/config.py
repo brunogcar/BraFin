@@ -43,8 +43,11 @@ def _absolutize(raw: str) -> Path:
     """A relative data-root value rides the REPO root, not the cwd —
     the one normalization every consumer shares (launcher, tests,
     uvicorn children). Windows drive paths ('D:/...') are absolute
-    already; a bare 'database' means <repo>/database."""
-    p = Path(raw)
+    already; a bare 'database' means <repo>/database.
+    [1.0.0.31] the seam audit's P3 — ``~`` EXPANDS: a literal
+    ``<repo>/~/data`` directory (no expanduser anywhere in the chain)
+    was a silent wrong root the outside-repo warning never caught."""
+    p = Path(os.path.expanduser(raw.strip()))
     if not p.is_absolute():
         p = _REPO_ROOT / p
     return p.resolve()

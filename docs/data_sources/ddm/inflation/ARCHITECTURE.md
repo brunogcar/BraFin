@@ -24,7 +24,7 @@ data_sources/ddm/inflation/
 
 ## Database
 
-`database/ddm/inflation/inflation.db` (SQLite, per-subdomain DB pattern).
+`database/ddm/inflation.db` (SQLite, per-subdomain DB pattern).
 
 ### Schema
 

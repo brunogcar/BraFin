@@ -93,7 +93,7 @@ The listing: every category symbol, volume-desc, {ticker, nome,
 close, variação, volume} — hundreds of rows is fine (one JSON, no
 live quotes to fetch per row).
 
-The 🔍 Busca subtab reads memory_db/b3/instruments.db (the
+The 🔍 Busca subtab reads database/b3/instruments.db (the
 b3-api-instruments source — InstrumentsConsolidated, 52 CSV columns).
 The table's columns are DYNAMIC (a partial/options-focused sync
 carries 10 columns, the full one 52 — ISIN may or may not exist), so

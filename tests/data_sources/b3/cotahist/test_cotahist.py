@@ -474,30 +474,68 @@ def test_the_baseline_reads_are_seek_bound(cotahist_db):
 
     conn = connect(read_only=True)
     try:
-        # (1) the sessions calendar — the production per-bdi GROUP BY
-        # shape: index-streamed, LIMIT-stoppable
-        plan = "\n".join(
-            str(r[3]) for r in conn.execute(
-                "EXPLAIN QUERY PLAN SELECT refdate FROM cotahist"
-                " WHERE market_type = 10 AND bdi_code = 2"
-                " GROUP BY refdate"
-                " ORDER BY refdate DESC LIMIT 22"))
-        assert "TEMP B-TREE" not in plan, (
-            f"the session calendar went back to a temp structure "
-            f"(the O(table) DISTINCT shape — the slow 💼 card's "
-            f"baselines leg): {plan}")
-        assert "idx_cotahist_mt_bdi_date" in plan, plan
+        # [1.0.0.31] z.ai's P3-5 / openai's Q8 — THE PINS RUN THE
+        # PRODUCTION SQL now (the 1.0.0.30 stand-ins omitted
+        # _NOT_DIRREC, the bdi IN list and close>0: a future change
+        # that made one of those planner-relevant would pass the pin
+        # while the production query regressed). The exact literals,
+        # built from the production module's own constants.
+        from data_sources.b3.cotahist.query_engine import (
+            _NOT_DIRREC as _ND, _BDI_IN, BDI_SHARE_LIKE)
 
-        # (2) the per-symbol MAX read — the two-seek shape: the
+        # (1) the sessions calendar — the production per-bdi GROUP BY
+        # shape (recent_sessions' own arm, verbatim): index-streamed,
+        # LIMIT-stoppable
+        for _bdi in sorted(BDI_SHARE_LIKE):
+            plan = "\n".join(
+                str(r[3]) for r in conn.execute(
+                    "EXPLAIN QUERY PLAN SELECT refdate FROM cotahist"
+                    " WHERE market_type = 10 AND bdi_code = ?"
+                    f" {_ND}"
+                    " GROUP BY refdate"
+                    " ORDER BY refdate DESC LIMIT ?",
+                    (_bdi, 22)))
+            assert "TEMP B-TREE" not in plan, (
+                f"the session calendar went back to a temp structure "
+                f"(the O(table) DISTINCT shape — the slow 💼 card's "
+                f"baselines leg, bdi {_bdi}): {plan}")
+            assert "idx_cotahist_mt_bdi_date" in plan, plan
+
+        # (2) the per-symbol MAX read — the production two-seek shape
+        # (closes_on_or_before's first seek, verbatim): the
         # symbol_date index bounds both the symbol and the refdate<= arm
         plan2 = "\n".join(
             str(r[3]) for r in conn.execute(
                 "EXPLAIN QUERY PLAN SELECT MAX(refdate) FROM cotahist"
                 " WHERE symbol = ? AND market_type = 10"
-                " AND refdate <= ?", ("PETR4", "2025-12-31")))
+                f" AND bdi_code IN {_BDI_IN}"
+                " AND close IS NOT NULL AND close > 0"
+                " AND refdate <= ?"
+                f" {_ND}",
+                ("PETR4", "2025-12-31")))
         assert "SCAN cotahist" not in plan2, (
             f"the per-symbol baseline read scans the table again "
             f"(the O(table) outer-join shape): {plan2}")
         assert "idx_cotahist_symbol_date" in plan2, plan2
+
+        # (3) [1.0.0.31] THE SECOND SEEK — the same-day duplicate fetch
+        # (closes_on_or_before's day read, verbatim). The planner picks
+        # idx_cotahist_mt_bdi_date here (refdate is EQUALITY-bound, so
+        # the market_type+bdi+refdate arm is the tightest) — a bounded
+        # SEARCH through an index either way, never a table walk.
+        plan3 = "\n".join(
+            str(r[3]) for r in conn.execute(
+                "EXPLAIN QUERY PLAN SELECT refdate, close, volume,"
+                " trade_count FROM cotahist"
+                " WHERE symbol = ? AND refdate = ?"
+                " AND market_type = 10"
+                f" AND bdi_code IN {_BDI_IN}"
+                " AND close IS NOT NULL AND close > 0"
+                f" {_ND}",
+                ("PETR4", "2025-12-31")))
+        assert "SCAN cotahist" not in plan3, (
+            f"the same-day duplicate fetch scans the table "
+            f"(the second seek regressed): {plan3}")
+        assert "USING INDEX idx_cotahist" in plan3, plan3
     finally:
         conn.close()

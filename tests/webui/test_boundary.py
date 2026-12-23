@@ -84,6 +84,9 @@ INVENTORY: dict[str, set[str]] = {
     # joins the chain: company's header memo/inflight, ir_helper's
     # asset-class memo and portfolio_perf's px/CDI/DARF caches.
     "data_sources._base.catalog": {"webui.services.carteira.portfolio",
+                                    # [1.0.0.31] the medians fp-less
+                                    # shelf's root id (openai's P2-11)
+                                    "webui.services.tools.screener",
                                     # [1.0.0.29] the fp-less shelf's
                                     # root-identity key (openai's P3-1)
                                     "webui.services.empresa.financials",
@@ -144,6 +147,9 @@ INVENTORY: dict[str, set[str]] = {
     # trading).
     "data_sources.b3.api.catalog": {"webui.services.mercado.tickers",
                                     "webui.services.extra.extra",
+                                    # [1.0.0.31] the per-file sync
+                                    # serialization's db-file map
+                                    "webui.services.sync",
                                     # [1.0.0.26] THE FROZEN VOCABULARY,
                                     # ONE HOME — the instrument-family
                                     # registry imports the 22-value
@@ -215,6 +221,9 @@ INVENTORY: dict[str, set[str]] = {
     # keeps its own memo but reads through the module now).
     "data_sources.b3.cotahist.catalog": {"webui.services.tools.correlacao",
                                          "webui.services.carteira.portfolio_views",
+                                         # [1.0.0.31] the quote map's
+                                         # generation stamp (P2-7)
+                                         "webui.services.carteira.portfolio",
                                          "webui.services.extra.extra",
                                          # [1.0.0.29] the baselines
                                          # shelf's cotahist stamp (the

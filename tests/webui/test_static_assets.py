@@ -97,6 +97,9 @@ def test_css_and_asset_versions():
     # every range bar's wrap + the 58→64px ex-date track; 10-flight-
     # charts — fetchWithBudget + the medians poller; 30-ticker-tools —
     # the comparison pane's medians poll).
+    # [1.0.0.31] the JS family v=215 → v=216 (the medians poller +
+    # fetchWithBudget own REAL AbortController budgets — openai's
+    # P2-9); app.css stays v=205 (no CSS touched this round).
     # [1.0.0.30] app.css v=204 → v=205 (the proventos-date round: BOTH
     # date tracks fixed 64px — the DPA chip owns the elastic track, a
     # highlighted "Data pag." never ellipsizes; the JS family rides
@@ -108,19 +111,19 @@ def test_css_and_asset_versions():
     # live-quote walk off the reader's path — so the pins move on the
     # ALWAYS rule alone: a browser holding the old family must never
     # serve one file from the new round beside a cached mate).
-    assert "00-bootstrap.js?v=215" in _BASE
+    assert "00-bootstrap.js?v=216" in _BASE
     assert "app.css?v=205" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap"):
-        assert f"{name}.js?v=215" in _BASE
+        assert f"{name}.js?v=216" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=205" in base
-    assert "00-bootstrap.js?v=215" in base
+    assert "00-bootstrap.js?v=216" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -151,10 +154,10 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=215" in _BASE
+    assert "10-flight-charts.js?v=216" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=215" in _BASE
-    assert "30-ticker-tools.js?v=215" in _BASE
+    assert "20-company-charts.js?v=216" in _BASE
+    assert "30-ticker-tools.js?v=216" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

@@ -533,7 +533,9 @@ def _brazil_today() -> "date":
 
 def cash_ledger(scope: str, offline: bool = False,
                 today: str | None = None,
-                _snap: dict | None = None) -> dict[str, Any]:
+                _snap: dict | None = None,
+                _txs: list[dict] | None = None,
+                _funds: list[dict] | None = None) -> dict[str, Any]:
     """The caixa: ONE chronological walk over aportes/retiradas +
     proventos (payment-dated, net) + buys/sells, with IMPLICIT DEPOSITS
     filling every uncovered buy (the money must come from somewhere —
@@ -553,12 +555,20 @@ def cash_ledger(scope: str, offline: bool = False,
     # to the book on every card rebuild). A caller that already HOLDS
     # the generation hands it down; the standalone callers keep their
     # own (the default None is the old behavior).
+    # [1.0.0.31] openai's P2-5 — ``_txs``/``_funds`` are the CALLER'S
+    # pre-sliced scope lists (resumo_report's one-pass index): when
+    # both ride, the per-account re-filter below is skipped — the
+    # caller's lists ARE the scope's (same snapshot, same rev).
     snap = _snap if _snap is not None else svc._snapshot()
     accounts = _scope_accounts(snap, scope)
     account_ids = {a["id"] for a in accounts}
-    txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
-    funds = [f for f in (snap.get("funds") or [])
-             if f.get("account_id") in account_ids]
+    if _txs is not None and _funds is not None:
+        txs = _txs
+        funds = _funds
+    else:
+        txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
+        funds = [f for f in (snap.get("funds") or [])
+                 if f.get("account_id") in account_ids]
     # [v2.1.15.8] openai P3 #2 — the caller may hand the ONE date it
     # already captured (performance_report passes its own so a request
     # crossing Brasília midnight cannot mix two days in one payload);
@@ -1030,6 +1040,29 @@ def resumo_report(scope: str = "all",
                         "na aba Carteira e registre a primeira compra.")
         return out
     accounts = _scope_accounts(snap, scope)
+    # [1.0.0.31] openai's P2-5 — THE ACCOUNT INDEXES, BUILT ONCE: the
+    # replay loop used to re-filter the WHOLE tx list per account (A
+    # comprehensions over the book per rebuild — the same quadratic
+    # shape 1.0.0.20 killed on the dividend walk), and the catalog in
+    # home.py re-filtered txs AND funds per account again. ONE pass
+    # groups both by account_id; the index rides the whole report
+    # (replay here, the scope's txs/funds slices below, and — via
+    # cash_ledger's _txs/_funds door — the ledger walk too).
+    _tix = time.monotonic()
+    txs_by_acc: dict[str, list[dict]] = {}
+    for _t in snap["txs"]:
+        txs_by_acc.setdefault(str(_t.get("account_id") or ""), []).append(_t)
+    funds_by_acc: dict[str, list[dict]] = {}
+    for _f in (snap.get("funds") or []):
+        funds_by_acc.setdefault(str(_f.get("account_id") or ""), []).append(_f)
+    _t0_legs["index"] = time.monotonic() - _tix
+    # the SCOPE's pre-sliced lists, from the same index (the ledger
+    # walk and the catalog below ride these — never a re-filter)
+    scope_txs: list[dict] = []
+    scope_funds: list[dict] = []
+    for _a in accounts:
+        scope_txs.extend(txs_by_acc.get(str(_a["id"])) or [])
+        scope_funds.extend(funds_by_acc.get(str(_a["id"])) or [])
     held: dict[str, float] = {}
     # [v2.2.1.13] openai 1 — THE SIGNED COST BASIS: the old read
     # aggregated ``abs(qty) × PM`` and divided by the NET qty, so a
@@ -1049,8 +1082,7 @@ def resumo_report(scope: str = "all",
     pm_missing: set[str] = set()
     _tl0 = time.monotonic()
     for acc in accounts:
-        acc_txs = [t for t in snap["txs"]
-                   if t.get("account_id") == acc["id"]]
+        acc_txs = txs_by_acc.get(str(acc["id"])) or []
         if not acc_txs:
             continue
         raw, _shorts = svc._replay_for(acc["id"], acc_txs, rev=snap["rev"])
@@ -1081,7 +1113,16 @@ def resumo_report(scope: str = "all",
         cash_ok = True
         has_movs = False
         try:
-            led = cash_ledger(scope, offline=True)
+            # [1.0.0.31] openai's P2-6 — THE CASH-ONLY BRANCH RIDES THE
+            # CARD'S OWN SNAPSHOT TOO: the held-position branch hands
+            # _snap down (1.0.0.30), but this early branch took its
+            # OWN — cash_ledger's second _snapshot() could observe a
+            # concurrent deposit/withdrawal the six cells' snapshot
+            # never saw (a card whose caixa and its own catalog
+            # answered two portfolio generations). The pre-sliced
+            # scope lists ride too (P2-5's one-pass index).
+            led = cash_ledger(scope, offline=True, _snap=snap,
+                              _txs=scope_txs, _funds=scope_funds)
             cash = float(led.get("balance_today") or 0.0)
             has_movs = (bool(led.get("first_date"))
                         or abs(cash) > 1e-9)
@@ -1209,7 +1250,11 @@ def resumo_report(scope: str = "all",
     cash_ok = True
     try:
         _tc0 = time.monotonic()
-        led = cash_ledger(scope, offline=True, _snap=snap)
+        # [1.0.0.31] P2-5's tail — the held path's ledger call rides
+        # the SAME one-pass index (the scope's pre-sliced lists) so the
+        # walk stops re-filtering the whole book per call.
+        led = cash_ledger(scope, offline=True, _snap=snap,
+                          _txs=scope_txs, _funds=scope_funds)
         _t0_legs["ledger"] = time.monotonic() - _tc0
         cash = float(led.get("balance_today") or 0.0)
     except Exception:

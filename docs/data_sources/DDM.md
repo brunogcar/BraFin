@@ -52,7 +52,7 @@ full Chrome 127 browser headers (same as focus).
 
 | Sub-domain   | DB path                                  | Description                                            |
 | ------------ | ---------------------------------------- | ------------------------------------------------------ |
-| `inflation`  | `database/ddm/inflation/inflation.db`   | Brazilian inflation indices (IGP-M, IPCA, INPC).       |
+| `inflation`  | `database/ddm/inflation.db`             | Brazilian inflation indices (IGP-M, IPCA, INPC).       |
 | `juros`      | `database/ddm/juros.db`                 | Brazilian interest-rate indices (Selic, Meta Selic, CDI). Uses AVERAGE for derived `media_no_ano` + `media_12m`. |
 | `poupanca`   | `database/ddm/poupanca.db`              | Brazilian savings-account monthly yield (Poupanca). Uses SUM for derived `acumulado_no_ano` + `acumulado_12m`. |
 | `acoes`      | `database/ddm/acoes.db`                 | B3 listed stocks (PETR4, VALE3, ...) — flat snapshot table (Ticker \| Nome \| Negócios \| Última \| Variação). Pre-sorted by Negócios DESC. |
@@ -73,11 +73,13 @@ full Chrome 127 browser headers (same as focus).
 | Catalog category      | `Inflacao`                          | `Juros`                                       | `Renda Fixa`                                          | (no catalog)                                           | (no catalog — 4 year-tables)                             | (no catalog — single daily table)                        | (no catalog — single event table)                    |
 | Pre-sort              | None (matrix is year × month)       | None                                          | None                                                  | Negócios DESC (DDM pre-sorts the page)                 | Indicator order (DDM-controlled)                         | Date ASC                                                 | None (rows in DDM page order)                        |
 | Primary key           | `(slug, ref_date)`                  | `(slug, ref_date)`                            | `(slug, ref_date)`                                    | `ticker` (single row per stock)                        | `(year, indicator, ref_date)` (history-aware)            | `data` (single row per trading day)                      | `(ticker, record_date, tipo)`                        |
-| DB file location      | `database/ddm/inflation/inflation.db` | `database/ddm/juros.db`                   | `database/ddm/poupanca.db`                           | `database/ddm/acoes.db`                               | `database/ddm/focus.db`                                 | `database/ddm/fluxo.db`                                 | `database/ddm/dividends.db`                         |
+| DB file location      | `database/ddm/inflation.db` | `database/ddm/juros.db`                   | `database/ddm/poupanca.db`                           | `database/ddm/acoes.db`                               | `database/ddm/focus.db`                                 | `database/ddm/fluxo.db`                                 | `database/ddm/dividends.db`                         |
 
-All 7 DB files live under `database/ddm/` (the inflation DB is in a
-sub-folder; juros, poupanca, acoes, focus, fluxo, and dividends sit directly
-in the `ddm/` folder side-by-side).
+All 7 DB files live under `database/ddm/` SIDE-BY-SIDE (inflation.db,
+juros.db, poupanca.db, acoes.db, focus.db, fluxo.db, dividends.db —
+[1.0.0.31] the old "inflation in a sub-folder" claim was wrong: the
+catalog resolves every DDM db through `ddm/_base/catalog_base.py`,
+which puts them all directly in `database/ddm/`).
 
 ### Planned (not yet built)
 

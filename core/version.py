@@ -1,5 +1,78 @@
 """core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
 
+[1.0.0.31] THE REVIEWS-ADJUDICATED + SEAM-AUDIT ROUND — the two
+1.0.0.30 reviews (openai · z.ai), both read end-to-end and
+adjudicated against the code, plus the webui↔skills↔data_sources
+seam audit, all answered: (1) **THE BRIDGE'S REAL MAJORITY GATE**
+(openai's P2-1 — CONFIRMED, z.ai's P3-1 doc note taken): the
+1.0.0.30 rule ``errors < len(walked)`` stamped the pass fresh with
+1 linked / 818 errors — "not everything failed" dressed as a healthy
+pass. ``errors * 2 < walked`` decides now, the marker's detail row
+carries the counts (walked/linked/errors/skipped_fresh/total), and
+z.ai's RAN probe of the error tail closed the worst shape it found:
+the no_cvm path stamped synced_at=now on a FAILED ticker (fresh for
+24h, exactly when a retry was honest) AND a forced relink that hit
+the tail WIPED an existing linked row — the tail never stamps and
+never wipes now. The per-ticker door is AGE-aware (openai's P2-2 —
+the skills ensure-freshness path skipped years-old links), the bulk
+universe is the UNION with acoes.db (P2-3 — a new ticker walks THIS
+pass, not someday), the TTL follows the sync.stale_hours setting
+(P2-4 — a 6h Limite means 6h links, never 6h no-op passes; future
+stamps read stale), and _bulk_targets' freshness filter rejects
+clock-skewed future stamps. (2) **P2-10 ADJUDICATED — openai RIGHT,
+z.ai WRONG**: the generic /sections/ route's view=full default DID
+reach the synchronous fp-less full build (the registry's
+generic=False only picks the renderer — has() serves every key);
+the default is main now, full stays explicit opt-in. (3) **THE
+FORCED-FOLLOW-UP POLL RACE CLOSED** (openai's P2-12): the retry
+client's un-forced polls could serve the just-parked UNFORCED
+payload and stop polling before the forced generation landed — the
+FORCE SHADOW answers building to ordinary polls while a forced
+build is pending/inflight, the shelf row dies with a FAILED forced
+build, and the pending-force/inflight transitions are ATOMIC under
+one lock (the orphaned-pending window is gone). (4) **THE MEDIANS'
+ROOT-SCOPED SHELF + FENCE LEASE** (P2-11 + P2-9): the fp-less shelf,
+fence and failure keys carry the resolved data root (a root switch
+is a different shelf, never a cross-root serve or a stale fence),
+the fence owns a 15-minute lease (a hung worker's fence is
+reclaimed and re-kicked — the 12-minute client budget finally meets
+a self-recovering server), the sector fence NORMALIZES (z.ai's
+P3-4 — a CAD-vs-bridge casing divergence defeated it), the
+thread-start failure parks the READABLE fp-less key (z.ai's P3-3 —
+the 1.0.0.30 write parked under a dead None), the medians poller
+and fetchWithBudget own REAL AbortController budgets (a wedged
+request aborts at 30s, the poller ends honestly, the transfer
+cancels), and the JS family bumps v=216. (5) **THE 💼 CARD'S LAST
+QUADRATIC + THE QUOTE GENERATION** (openai's P2-5/P2-6/P2-7): the
+per-account tx filtering (replay + catalog + ledger) is ONE
+one-pass index per rebuild now, the cash-only branch rides the
+card's own snapshot (a concurrent deposit can no longer split the
+card into two generations), and the quote map's 30s TTL is
+GENERATION-gated (path + wal-aware mtime — a cotahist sync inside
+the window can no longer pair NEW baselines with OLD closes).
+(6) **THE CONTENT STAMPS' MISSING HALVES** (z.ai's P2-1, openai's
+P2-13/P2-14): cotahist's stamp carries TOTAL(close) (a same-date
+close correction with unchanged volume was invisible — the 1.0.0.30
+comment overclaimed), and both dividends legs carry the DATE
+aggregate (a payment/ex-date revision below the MAX was invisible —
+ex-dates drive entitlements). (7) **THE SEAM AUDIT'S OWN P2s**:
+Sincronizar tudo SERIALIZES per db file (lending.db × 4 sources
+raced the 5s busy timeout — a healthy source answered FALHOU via
+"database is locked"; the queue shows on the Sincronização page),
+WEBUI_DATA_ROOT is normalized before use (a relative value forked
+the whole tree against the cwd — run.py's rule now shared by every
+entry point, ``~`` expands), the payload-cache retry is NARROWED to
+transient opens (openai's Q4 — schema/corruption errors never paid
+the 0.25s nap twice), ITR never submits to the HEAD pool it ignores,
+and the CI stub guard catches the EMPTY $real (z.ai's P3-7 — the
+store stub prints nothing to stdout). (8) **THE PINS**: the
+bridge's 1/818 poison, the age-aware door, the union, the TTL, the
+force-shadow (real-threaded), the payload-attempt unit trio (z.ai's
+P3-6), the EXPLAIN pins run the PRODUCTION SQL (z.ai's P3-5 — the
+stand-ins omitted _NOT_DIRREC/bdi IN/close>0), the R$ pin FAILS on
+a both-DBs zero overlap (openai's Q8), and the baseline ledger
+reads 1657/8 (the off-by-one the z.ai review caught, closed).
+
 [1.0.0.30] THE ROOT-CAUSE + INCREMENTAL ROUND — the user's four
 reports + the four 1.0.0.29 reviews (claude 1 · deepseek · openai ·
 claude 2), all answered: (1) **THE SLOW 💼 CARD'S ROOT CAUSE, FOUND**
@@ -933,4 +1006,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.30"
+__version__ = "1.0.0.31"

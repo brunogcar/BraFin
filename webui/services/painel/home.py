@@ -5323,17 +5323,27 @@ class HomeService:
                 accounts_out: list[dict[str, Any]] = []
                 users_out: list[dict[str, Any]] = []
                 seen_users: set[str] = set()
+                # [1.0.0.31] openai's P2-5 — ONE INDEX, NOT A×2 FILTERS:
+                # the catalog re-filtered the whole tx list AND the
+                # whole funds list PER account (the same quadratic
+                # shape resumo_report just lost). One pass groups both;
+                # the membership test reads the index.
+                _cat_tx: dict[str, int] = {}
+                for _t in snap["txs"]:
+                    _aid = str(_t.get("account_id") or "")
+                    _cat_tx[_aid] = _cat_tx.get(_aid, 0) + 1
+                _cat_funds: set[str] = set()
+                for _f in (snap.get("funds") or []):
+                    _cat_funds.add(str(_f.get("account_id") or ""))
                 for acc in snap["accounts"]:
                     # [v2.2.1.14] openai — an account with FUND MOVEMENTS
                     # but no transactions is still a scoped read (a
                     # cash-only book's account rides the select too —
                     # its resumo/heatmap answers; the old txs-only gate
                     # left it off the catalog).
-                    acc_txs = [t for t in snap["txs"]
-                               if t.get("account_id") == acc["id"]]
-                    acc_funds = [f for f in (snap.get("funds") or [])
-                                 if f.get("account_id") == acc["id"]]
-                    if not acc_txs and not acc_funds:
+                    _acc_key = str(acc["id"])
+                    if (_cat_tx.get(_acc_key, 0) == 0
+                            and _acc_key not in _cat_funds):
                         continue
                     uid = str(acc.get("user_id") or "")
                     usr = users_by_id.get(uid) or {}

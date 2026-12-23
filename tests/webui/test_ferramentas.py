@@ -2063,3 +2063,156 @@ def test_medians_fp_none_answers_building_and_serves_the_fpless_shelf(
         S._MED_INFLIGHT.clear()
         S._MED_INFLIGHT_SECTOR.clear()
         S._MED_FAILED.clear()
+
+
+def test_medians_fpless_shelf_is_root_scoped(monkeypatch):
+    """[1.0.0.31] openai's P2-11 — THE FP-LESS SHELF IS ROOT-SCOPED:
+    the key rode the normalized sector only, so a data-root switch
+    with the process alive served the OLD root's 15-minute row to the
+    NEW root's pollers (and an old-root worker fenced the new root).
+    The shelf, the fence and the failure keys all carry the root."""
+    import threading as _threading
+    from webui.services.tools.screener import ScreenerService as S
+    peers = [{"ticker": e["ticker"], "is_subject": e["ticker"] == "PETR4"}
+             for e in SCR_SECTOR_ENTRIES]
+    monkeypatch.setattr(S, "_sector_companies",
+                        lambda self, tk: (SECTOR, peers), raising=False)
+    monkeypatch.setattr(S, "_fetch_all",
+                        lambda self, p: list(SCR_SECTOR_ENTRIES))
+    monkeypatch.setattr(S, "_fingerprint",
+                        staticmethod(lambda tks: None))
+    _roots = {"cur": "/data/rootA"}
+    monkeypatch.setattr(S, "_med_root_id",
+                        staticmethod(lambda: _roots["cur"]))
+    monkeypatch.setattr(_threading, "Thread", _InlineMedThread)
+    S._MED_INFLIGHT.clear()
+    S._MED_INFLIGHT_SECTOR.clear()
+    S._MED_FAILED.clear()
+    S._MED_FPLESS_CACHE.clear()
+    S._MED_INFLIGHT_AT.clear()
+    try:
+        r = S().sector_medians("PETR4")
+        assert r.get("building") is True
+        assert S._MED_FPLESS_CACHE, "the bg parked on the fp-less shelf"
+        (norm, root_a), _v = list(S._MED_FPLESS_CACHE.items())[0]
+        assert root_a == "/data/rootA", (
+            "the shelf key rides (normalized sector, resolved root)")
+        # the ROOT SWITCHES mid-process: the new root's poll is a MISS
+        # (never the old root's fresh row) and re-builds
+        _roots["cur"] = "/data/rootB"
+        r = S().sector_medians("PETR4")
+        assert r.get("building") is True, (
+            "a root switch answers building — the old root's row "
+            "never serves the new root")
+        assert len(S._MED_FPLESS_CACHE) == 2, (
+            "the new root parked its OWN row")
+    finally:
+        S._MED_INFLIGHT.clear()
+        S._MED_INFLIGHT_SECTOR.clear()
+        S._MED_FAILED.clear()
+        S._MED_FPLESS_CACHE.clear()
+        S._MED_INFLIGHT_AT.clear()
+
+
+def test_medians_thread_start_failure_parks_the_fpless_key(monkeypatch):
+    """[1.0.0.31] z.ai's P3-3 — THE FAILURE KEY: the thread-start
+    except parked ``_MED_FAILED[fp]`` where fp is None on the fp-less
+    leg, while every read keys on ``fpless|<norm>|<root>`` — the 120s
+    grace was bypassed (each poll re-attempted a start; a dead None
+    entry sat in the registry). The except parks the READABLE key."""
+    import threading as _threading
+    from webui.services.tools.screener import ScreenerService as S
+    peers = [{"ticker": e["ticker"], "is_subject": e["ticker"] == "PETR4"}
+             for e in SCR_SECTOR_ENTRIES]
+
+    class _Boom:
+        def __init__(self, *a, **k):
+            raise RuntimeError("thread resources exhausted")
+
+    monkeypatch.setattr(S, "_sector_companies",
+                        lambda self, tk: (SECTOR, peers), raising=False)
+    monkeypatch.setattr(S, "_fetch_all",
+                        lambda self, p: list(SCR_SECTOR_ENTRIES))
+    monkeypatch.setattr(S, "_fingerprint",
+                        staticmethod(lambda tks: None))
+    monkeypatch.setattr(_threading, "Thread", _Boom)
+    S._MED_INFLIGHT.clear()
+    S._MED_INFLIGHT_SECTOR.clear()
+    S._MED_FAILED.clear()
+    S._MED_FPLESS_CACHE.clear()
+    S._MED_INFLIGHT_AT.clear()
+    try:
+        r = S().sector_medians("PETR4")
+        assert r.get("status") == "error", (
+            "a thread-start failure answers the honest error")
+        keys = list(S._MED_FAILED.keys())
+        assert keys and all(isinstance(k, str) and k.startswith("fpless|")
+                            for k in keys), (
+            "the failure parks under the fp-LESS key the pollers read "
+            f"— got {keys}")
+        assert None not in S._MED_FAILED, (
+            "no dead None entry rides the registry")
+    finally:
+        S._MED_INFLIGHT.clear()
+        S._MED_INFLIGHT_SECTOR.clear()
+        S._MED_FAILED.clear()
+        S._MED_FPLESS_CACHE.clear()
+        S._MED_INFLIGHT_AT.clear()
+
+
+def test_medians_fence_lease_reclaims_a_stale_fence(monkeypatch):
+    """[1.0.0.31] openai's P2-9 — THE FENCE LEASE: a worker that hung
+    without reaching its finally held the sector fenced forever (no
+    timestamp, no takeover — the 12-minute client budget met a server
+    that never recovered). A fence whose kick-clock is older than
+    _MED_LEASE_S is RECLAIMED by the next poll and re-kicked; a fence
+    that cannot be DATED holds (the safe default)."""
+    import time as _time
+    import threading as _threading
+    from webui.services.tools.screener import ScreenerService as S
+    peers = [{"ticker": e["ticker"], "is_subject": e["ticker"] == "PETR4"}
+             for e in SCR_SECTOR_ENTRIES]
+    monkeypatch.setattr(S, "_sector_companies",
+                        lambda self, tk: (SECTOR, peers), raising=False)
+    monkeypatch.setattr(S, "_fetch_all",
+                        lambda self, p: list(SCR_SECTOR_ENTRIES))
+    monkeypatch.setattr(S, "_fingerprint",
+                        staticmethod(lambda tks: None))
+    _norm = S._norm_sector(SECTOR)
+    S._MED_INFLIGHT.clear()
+    S._MED_INFLIGHT_SECTOR.clear()
+    S._MED_FAILED.clear()
+    S._MED_FPLESS_CACHE.clear()
+    S._MED_INFLIGHT_AT.clear()
+    try:
+        svc = S()
+        # a STALE fence: the worker never came back
+        _fp_key = f"fpless|{_norm}|{svc._med_root_id()}"
+        _sector_key = f"sector:{_norm}|{svc._med_root_id()}"
+        with S._MED_INFLIGHT_GUARD:
+            S._MED_INFLIGHT.add(_fp_key)
+            S._MED_INFLIGHT_SECTOR.add(_sector_key)
+            S._MED_INFLIGHT_AT[_fp_key] = (
+                _time.monotonic() - (S._MED_LEASE_S + 60.0))
+        monkeypatch.setattr(_threading, "Thread", _InlineMedThread)
+        r = svc.sector_medians("PETR4")
+        assert r.get("building") is True, (
+            "the reclaimed fence re-kicks the build")
+        # the inline build drained the reclaimed fence
+        assert not S._MED_INFLIGHT and not S._MED_INFLIGHT_SECTOR
+        # an UNDATED fence holds (the safe default — never reclaim
+        # what the lease cannot date). The shelf goes first so the
+        # poll reaches the fence itself.
+        S._MED_FPLESS_CACHE.clear()
+        with S._MED_INFLIGHT_GUARD:
+            S._MED_INFLIGHT.add(_fp_key)
+            S._MED_INFLIGHT_SECTOR.discard(_sector_key)
+        r = svc.sector_medians("PETR4")
+        assert r.get("building") is True, (
+            "an undated fence still blocks (the hand-registered shape)")
+    finally:
+        S._MED_INFLIGHT.clear()
+        S._MED_INFLIGHT_SECTOR.clear()
+        S._MED_FAILED.clear()
+        S._MED_FPLESS_CACHE.clear()
+        S._MED_INFLIGHT_AT.clear()

@@ -875,6 +875,13 @@ class PortfolioService:
         self._quotes_seen: set[str] = set()
         self._session_date: str = ""
         self._quotes_ok: bool | None = None
+        # [1.0.0.31] openai's P2-7 — THE MAP'S OWN COTAHIST GENERATION:
+        # the baselines shelf keys on (path, wal-aware mtime, BRT date)
+        # but the quote map's 30s TTL only knew wall time — a Cotahist
+        # sync landing INSIDE the window served the card OLD closes
+        # next to NEW baselines (one payload, two db generations). The
+        # stamp rides every build; a move = an instant miss.
+        self._quotes_db_stamp: tuple = ()
         # [v2.1.15] THE LIVE OVERLAY state (the user's ask: "i want to
         # implement real time to carteira > contas as well"): the
         # cotahist close stays the BASE (and the fallback); the Yahoo
@@ -1229,6 +1236,24 @@ class PortfolioService:
 
     # ── quotes (cotahist quotes_for, memoized) ────────────────────────────────
 
+    @staticmethod
+    def _quotes_cotahist_stamp() -> tuple:
+        """[1.0.0.31] The quote map's cotahist GENERATION (openai's
+        P2-7) — the same identity the baselines shelf keys on, minus
+        the calendar leg (the quote map carries no year gates): the
+        resolved PATH plus the WAL-aware mtime. A stat per refresh —
+        cheap by construction; a missing db answers a stable empty
+        stamp (the memo keeps its old behavior on a missing file)."""
+        try:
+            from data_sources.b3.cotahist.catalog import db_path as _cot
+            from data_sources._base.catalog import wal_aware_mtime_ns
+            p = _cot()
+            if p is None or not p.exists():
+                return ("", 0)
+            return (str(p), wal_aware_mtime_ns(p))
+        except Exception:
+            return ("", 0)
+
     def _refresh_quotes(self, tickers: set[str]) -> None:
         """Populate the memoized quote map for ``tickers`` (30s TTL).
 
@@ -1249,11 +1274,19 @@ class PortfolioService:
             # (found or not): a delisted/never-traded/typo ticker used
             # to fail ``issubset(self._quotes)`` forever and re-query
             # cotahist on every single request.
+            # [1.0.0.31] the TTL is GENERATION-GATED too (openai's
+            # P2-7): a cotahist write inside the 30s window moves the
+            # wal-aware stamp and the memo answers a MISS — the quote
+            # map and the baselines shelf can no longer disagree on
+            # which db generation they read.
+            _db_stamp = self._quotes_cotahist_stamp()
             if (self._quotes is not None
                     and time.monotonic() - self._quotes_at < _QUOTE_TTL
+                    and _db_stamp == self._quotes_db_stamp
                     and tickers.issubset(self._quotes_seen)):
                 return
             res = _quotes_for(sorted(tickers))
+            self._quotes_db_stamp = _db_stamp
             self._quotes_seen |= set(tickers)
             if res.get("status") != "ok":
                 # Keep the old map (if any) for the tickers it covers; the

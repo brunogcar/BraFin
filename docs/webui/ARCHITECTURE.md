@@ -31,35 +31,54 @@ brafin/                             # [1.0.0.0] the standalone repo (the cut)
 │   ├── routes/                       # HTTP route modules
 │   │   ├── pages.py                  # HTML page routes (/webui/*)
 │   │   ├── api.py                    # JSON + HTMX partial routes (/api/webui/*)
+│   │   ├── portfolio.py              # Carteira store routes (/api/webui/portfolio/*)
+│   │   ├── public.py                 # Public API routes (/api/public/*)
 │   │   ├── sync.py                   # SSE sync progress (/api/webui/sync/*)
 │   │   ├── preflight.py              # [v1.7] Pre-flight checks (/api/webui/preflight/*)
 │   │   └── system.py                 # [v1.20] System log + settings (/api/webui/logs|settings*)
-│   ├── services/                     # Service layer (ONLY place that imports skills)
-│   │   ├── company.py                # Company header + ratios + price series
-│   │   ├── price.py                  # Preço tab (OHLCV, indicators, volatility, volume, Fibonacci)
-│   │   ├── financials.py             # Financeiro tab (TTM overview + 5-statement single fetch; [v1.26.1] webui_payloads cache)
-│   │   ├── valuation.py              # Valuation tab (ratios mode + report-builder sections)
-│   │   ├── historical.py             # [v1.24] Histórico tab (17 metrics × 5A — heatmap/bands/trend)
-│   │   ├── backtest.py               # [v1.25] Backtest — the interactive simulator ([v1.28.1] a Ferramentas tool: per-ticker meta/run endpoints, picker-driven)
-│   │   ├── governance.py             # [v1.26] Governança tab (CGVN score/práticas — the self-assessment)
-│   │   ├── ipe.py                     # [v1.26] Informações Periódicas tab (the IPE events explorer — its own tab)
-│   │   ├── proventos.py              # Proventos tab (B3 ∪ DDM events + yield at ex-date; [v1.26.1] IPE announcements)
-│   │   ├── options.py                # [v1.8] Opções tab (chain, activity, IV, positions)
-│   │   ├── shareholders.py           # [v1.9] Acionistas tab (fre.db + dfp.db)
-│   │   ├── insiders.py               # [v1.10] Insiders tab (vlmo.db)
-│   │   ├── macro.py                  # [v1.11] Macro page (SGS numerics — shared by home.py)
-│   │   ├── focus.py                  # [v1.12] Mercado Focus family
-│   │   ├── fluxo.py                  # [v1.13] Mercado Fluxo family
-│   │   ├── indexes.py                # [v1.14] Mercado Índices family
-│   │   ├── inflation.py              # [v1.15] Mercado Inflação family
-│   │   ├── juros.py                  # [v1.16] Mercado Juros family
-│   │   ├── poupanca.py               # [v1.23] Mercado Poupança family (× IPCA × CDI)
-│   │   ├── acoes.py                  # [v1.17] Mercado Ações family
-│   │   ├── dividendos.py             # [v1.18] Mercado Proventos family (BDR split)
-│   │   ├── home.py                   # [v1.19] Painel landing (THREE sets: managed macro KPIs + ticker KPI cards + ranked cards, TTL memo; v1.28.3 — the 23-key catalog, the banded ticker card, the standardized ranking row)
+│   ├── services/                     # Service layer (the MAIN skills/data_sources consumer — routes/ports.py
+│   │   │                             # and adapters/ also import skills; see the layering note below)
+│   │   ├── empresa/                  # Company-page families
+│   │   │   ├── company.py            # Company header + ratios + price series
+│   │   │   ├── company_tabs.py       # Tab dispatch helpers (the page's own family router)
+│   │   │   ├── financials.py         # Financeiro tab (TTM overview + 5-statement fetch; the SWR payload cache + the fp-less building contract)
+│   │   │   ├── valuation.py          # Valuation tab (ratios mode + report-builder sections)
+│   │   │   ├── historical.py         # [v1.24] Histórico tab (17 metrics × 5A — heatmap/bands/trend)
+│   │   │   ├── backtest.py           # (the old company-side backtest — see tools/backtest.py)
+│   │   │   ├── governance.py         # [v1.26] Governança tab (CGVN score/práticas — the self-assessment)
+│   │   │   ├── ipe.py                # [v1.26] Informações Periódicas tab (the IPE events explorer)
+│   │   │   ├── proventos.py          # Proventos tab (B3 ∪ DDM events + yield at ex-date; the self-heal read)
+│   │   │   ├── shareholders.py       # [v1.9] Acionistas tab (fre.db + dfp.db)
+│   │   │   ├── insiders.py           # [v1.10] Insiders tab (vlmo.db)
+│   │   │   └── issuer_policy.py      # Per-issuer policy helpers
+│   │   ├── carteira/                 # The Carteira (portfolio) engine
+│   │   │   ├── portfolio.py          # The store + snapshot + replay + quotes (the money engine)
+│   │   │   ├── portfolio_perf.py     # Performance/resumo/ledger walks (the 💼 card's own reads)
+│   │   │   ├── portfolio_views.py    # The page's view shapes (positions tables, heatmap)
+│   │   │   ├── portfolio_provents.py # Entitlement ladders + dividend cashflows
+│   │   │   ├── nota_import.py        # Corretora note import (PDF/CSV)
+│   │   │   ├── sheet_import.py       # Spreadsheet import
+│   │   │   └── ir_helper.py          # IR (tax) export helpers
+│   │   ├── mercado/                  # Mercado page families
+│   │   │   ├── acoes.py · dividendos.py · focus.py · fluxo.py ·
+│   │   │   ├── indexes.py · inflation.py · investidores.py ·
+│   │   │   ├── juros.py · poupanca.py · tickers.py ·
+│   │   │   └── instrument_families.py
+│   │   ├── tools/                    # Ferramentas families
+│   │   │   ├── comparison.py         # Comparação (the side-by-side grid)
+│   │   │   ├── screener.py           # Screener + the sector MEDIANS (the building contract)
+│   │   │   ├── backtest.py           # [v1.28.1] Backtest tool (per-ticker meta/run)
+│   │   │   └── correlacao.py         # Correlação
+│   │   ├── painel/home.py            # [v1.19] Painel landing (KPI rows + ranked cards; the 💼 port card)
+│   │   ├── extra/extra.py            # Extra tab (after-hours, lending, BDI families)
+│   │   ├── macro/macro.py            # [v1.11] Macro page (SGS numerics — shared by home.py)
+│   │   ├── opcoes/options.py         # [v1.8] Opções tab (chain, activity, IV, positions)
 │   │   ├── sync.py                   # Freshness check + background sync + SSE pub/sub + scheduler
+│   │   │                             # [1.0.0.31] per-db-file serialization on "Sincronizar tudo"
+│   │   ├── freshness.py              # One get_freshness() pass shared by every consumer
 │   │   ├── preflight.py              # [v1.7] Pre-flight checklist (DBs, system, adapters, config)
 │   │   ├── settings.py               # [v1.20] Schema-driven settings store (webui_settings.json)
+│   │   ├── price.py                  # Preço tab (OHLCV, indicators, volatility, volume, Fibonacci)
 │   │   └── syslog.py                 # [v1.20] System log ring buffer + request middleware + logging handler + [v1.28.1] the print() tee (the terminal tail)
 │   ├── templates/                    # Jinja2 templates
 │   │   ├── base.html                 # Shell: sidebar + topbar + content area + 📜 log drawer
@@ -106,6 +125,33 @@ brafin/                             # [1.0.0.0] the standalone repo (the cut)
 │       └── en-US.json                # English
 └── docs/webui/                       # This documentation
 ```
+
+[1.0.0.31] LAYERING REALITY + THE DB INVENTORY (the seam audit's own
+verdicts): the nominal `webui → skills → data_sources` cut describes
+the IMPORT direction (skills/ and data_sources/ never import webui —
+the boundary test pins it), but the runtime is wider: `webui/routes`,
+`webui/ports.py` and `webui/adapters` also import skills, and ~15
+services read data_sources DBs with hand-written SQL (the catalogs'
+`connect()` is semi-public). The audit's recommended future split —
+NOT executed this round, recorded for the reorganization roadmap:
+move `skills/_base/sync_guard.py`'s `_SYNC_REGISTRY` and
+`skills/_freshness.py` DOWN into `data_sources/_base/` (the dispatch
+table of the bottom layer should not live in the middle one), keep
+`skills/` as the report kit, and fold the webui's raw-SQL reads into
+query-engine functions (the `mercado/acoes.py` pattern). The DB
+inventory the audit found (30 SQLite files + 2 JSON stores):
+`database/cvm/*.db` (8 sources + bridge.db), `database/b3/*.db`
+(cotahist · dividends · index · instruments · trades ·
+after_hours · derivatives · investor_volume · lending ·
+derivatives_summary · extra_catalog · isin_index), `database/bcb/`
+(sgs · focus), `database/ddm/` (7 files side-by-side — NOT in
+per-source subfolders, see DDM.md), and `database/cache/
+engine_cache.db` — created by `data_sources/_cache.py`, holding
+`engine_cache`/`engine_periods`/`engine_cache_meta`/`webui_payloads`
+(the payload cache the Financeiro/Screener/Comparação panes ride).
+Two basename collisions across domains (`dividends.db` b3 vs ddm,
+`focus.db` ddm vs bcb) — always print the full path in errors.
+
 
 ## Source Code Reference
 
@@ -350,7 +396,7 @@ Browser
   │  routes/pages.py → company_overview()
   │    │
   │    ▼
-  │  services/company.py → CompanyService.header("PETR4")
+  │  services/empresa/company.py → CompanyService.header("PETR4")
   │    │
   │    ▼
   │  skills/cvm/_shared_report/company_header.py → build_company_header()
@@ -367,7 +413,7 @@ Browser
   │  routes/api.py → company_tab_fragment()
   │    │
   │    ▼
-  │  services/company.py → CompanyService.ratios("PETR4")
+  │  services/empresa/company.py → CompanyService.ratios("PETR4")
   │    │
   │    ▼
   │  skills/cvm/calculations/_registry → compute_all_ratios()

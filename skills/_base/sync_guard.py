@@ -645,7 +645,11 @@ def ensure_fresh(
     # [Tier 0 #2] Parallelize CVM HEAD checks — was 8 sequential HTTP requests
     # (3-40s), now concurrent (~5s max). The sync itself stays sequential
     # (same DB files), but the HEAD check is the slow part.
-    cvm_sources_in_list = [s for s in sources if s in _CVM_SOURCES]
+    # [1.0.0.31] the seam audit's P3 — ITR NEVER SUBMITS TO THE POOL: its
+    # result is discarded by _CVM_HEAD_SKIP's own window rule, so the
+    # HEAD was a pure wasted request (5s timeout on failure, 1h cache).
+    cvm_sources_in_list = [s for s in sources
+                           if s in _CVM_SOURCES and s not in _CVM_HEAD_SKIP]
     cvm_head_results: dict[str, bool] = {}  # source → has_new_data
 
     if cvm_sources_in_list and not skip_sync:
