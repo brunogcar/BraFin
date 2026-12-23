@@ -1418,8 +1418,17 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
      and bold + 8px of padding needs ~64px; the ellipsis ate the
      year exactly on the cell the highlight exists to draw the eye
      to). The tail pays the 6px (minmax(44px, 1fr) keeps the
-     never-vanish contract). */
-  grid-template-columns: 52px 44px 72px 64px minmax(44px, 1fr);
+     never-vanish contract).
+     [1.0.0.30] THE DUE TRACK IS FIXED NOW TOO (the user's second
+     report: a highlighted DATA PAG read "30/12/2…" — the 1.0.0.29
+     fix widened the EX track but left the due cell on the elastic
+     tail, and the tail collapses at the 2-column width exactly when
+     the bold amber chip needs its ~64px). The ELASTIC cell is the
+     DPA chip (it ellipsizes by design — the tooltip discloses; a
+     highlighted DATE never may): pill · badge · chip(flex) · ex 64 ·
+     due 64. No font grows — the highlight stays the 10.5px bold +
+     amber tint the user asked to keep. */
+  grid-template-columns: 52px 44px minmax(44px, 1fr) 64px 64px;
 }
 .home-alert-item .alert-ex {
   /* [v2.2.2.6] the smaller data font (the user's ask — "reduce the
@@ -1560,7 +1569,10 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    (the user's ask: "make DPA header centered") and the tail owns the
    44px minimum (the never-vanish contract above) */
 .home-alert-cols.home-alert-cols-ex {
-  grid-template-columns: 52px 44px 72px 64px minmax(44px, 1fr);
+  /* [1.0.0.30] mirrors the row template below — the DPA header rides
+  the elastic track now (the dates own their 64px, the header and
+  every row answer the same x) */
+  grid-template-columns: 52px 44px minmax(44px, 1fr) 64px 64px;
 }
 .home-alert-cols.home-alert-cols-ex span:nth-child(3) {
   text-align: center;
@@ -1753,8 +1765,11 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   /* [v2.2.2.6] the same 64px ex track + the 44px-minimum tail the
      base shape owns (one template, every surface — the review's
      never-vanish contract; [1.0.0.29] the 58→64px fix rides the
-     family, see the base rule above) */
-  grid-template-columns: 52px 44px 72px 64px minmax(44px, 1fr);
+     family, see the base rule above). [1.0.0.30] the 1.0.0.30
+     template: the DPA chip rides the elastic track, BOTH date
+     tracks are fixed 64px (a highlighted Data pag. never
+     ellipsizes) */
+  grid-template-columns: 52px 44px minmax(44px, 1fr) 64px 64px;
   column-gap: 6px;
 }
 .home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-tk,

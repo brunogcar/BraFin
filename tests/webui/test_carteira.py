@@ -4408,17 +4408,34 @@ class Test10029BaselinesShelf:
         """The 60s TTL door: a second read for the SAME held set never
         re-pays the walk, and a handed-out row is a fresh copy (the
         originals-never-shared rule _replay_for owns — mutating a
-        served dict never poisons the shelf)."""
+        served dict never poisons the shelf). [1.0.0.30] HERMETIC —
+        the 1.0.0.29 cut called the REAL walk (and the real
+        cotahist stamp): on the user's synced machine, with the
+        server's sync writing, the stamp moved between two reads a
+        second apart and the shelf never hit (the user's own local
+        run: "the second read rides the shelf" assert 2 == 1). The
+        walk is stubbed to a COMPLETE shape (a real month_session —
+        an empty walk is never parked, the 1.0.0.30 rule) and the
+        data-side key is FROZEN: this test owns the SHELF MECHANICS
+        (keying · TTL · copies · eviction), the stamp's own move-on-
+        a-sync behavior is the live-data §16 suite's ground."""
         import time
         import webui.services.carteira.portfolio_perf as pp
         walks = {"n": 0}
-        real = pp._resumo_baselines
 
-        def _counting(held):
+        def _stub(held):
             walks["n"] += 1
-            return real(held)
+            return {"month_session": "2026-10-09",
+                    "year_gate": "2026-01-01",
+                    "month_close": {tk: 10.0 for tk in held},
+                    "year_close": {tk: 8.0 for tk in held},
+                    "month_carried": []}
 
-        monkeypatch.setattr(pp, "_resumo_baselines", _counting)
+        monkeypatch.setattr(pp, "_resumo_baselines", _stub)
+        # the frozen data-side key (path·mtime·BRT-date in production)
+        monkeypatch.setattr(pp, "_baselines_cotahist_key",
+                            lambda: ("/frozen/cotahist.db", 1,
+                                     "2026-12-23"))
         pp._BASELINES_SHELF.clear()
         try:
             held = {"PETR4": 100.0, "VALE3": 50.0}
@@ -4431,6 +4448,32 @@ class Test10029BaselinesShelf:
             # a different book is a different key (a fresh walk)
             pp._resumo_baselines_cached({"ITUB4": 10.0})
             assert walks["n"] == 2
+            # [1.0.0.30] the data-side key moving (a sync landed, a
+            # root switch, the BRT midnight) IS a different read —
+            # the shelf never serves the previous generation's walk
+            monkeypatch.setattr(pp, "_baselines_cotahist_key",
+                                lambda: ("/frozen/cotahist.db", 2,
+                                         "2026-12-23"))
+            pp._resumo_baselines_cached(held)
+            assert walks["n"] == 3, "a moved data-side key re-walks"
+            # [1.0.0.30] claude 1's P3 — a FAILED walk (no calendar)
+            # is answered but never parked: the shelf never serves
+            # parked empties, the next render re-pays the cheap walk
+            monkeypatch.setattr(pp, "_baselines_cotahist_key",
+                                lambda: ("/frozen/cotahist.db", 3,
+                                         "2026-12-23"))
+            walks["n"] = 0
+
+            def _empty(held):
+                walks["n"] += 1
+                return {"month_session": "", "year_gate": "",
+                        "month_close": {}, "year_close": {},
+                        "month_carried": []}
+            monkeypatch.setattr(pp, "_resumo_baselines", _empty)
+            e1 = pp._resumo_baselines_cached(held)
+            e2 = pp._resumo_baselines_cached(held)
+            assert walks["n"] == 2, "an empty walk is never shelved"
+            assert e1["month_session"] == "" and e2["month_session"] == ""
         finally:
             pp._BASELINES_SHELF.clear()
 
@@ -4446,9 +4489,12 @@ class Test10029BaselinesShelf:
             pp, "_resumo_baselines",
             lambda held: (walks).__setitem__(
                 "n", walks["n"] + 1) or {
-                "month_session": "", "year_gate": "",
+                "month_session": "2026-10-09", "year_gate": "",
                 "month_close": {}, "year_close": {},
                 "month_carried": []})
+        monkeypatch.setattr(pp, "_baselines_cotahist_key",
+                            lambda: ("/frozen/cotahist.db", 1,
+                                     "2026-12-23"))
         pp._BASELINES_SHELF.clear()
         try:
             books = [{"A": 1.0}, {"B": 1.0}, {"C": 1.0}, {"D": 1.0},
@@ -4461,10 +4507,10 @@ class Test10029BaselinesShelf:
             # a stale row (older than the TTL) re-walks — the newest
             # key (books[-1]) is guaranteed still shelved (the FIFO
             # evicted the OLDEST book, books[0], on the fifth insert);
-            # the key carries the cotahist stamp too (the 1.0.0.29
-            # suite-caught isolation fix)
+            # the key carries the data-side identity too (the
+            # 1.0.0.29 suite-caught isolation fix, the 1.0.0.30 key)
             key = (tuple(sorted(books[-1])),
-                   pp._baselines_cotahist_stamp())
+                   pp._baselines_cotahist_key())
             with pp._BASELINES_GUARD:
                 _t, _bl = pp._BASELINES_SHELF[key]
                 pp._BASELINES_SHELF[key] = (
@@ -4488,6 +4534,20 @@ class Test10029BaselinesShelf:
             "status": "ok", "session_date": "2026-12-05",
             "symbols": [{"ticker": "PETR4", "close": 10.00,
                          "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        # [1.0.0.30] a COMPLETE walk (a real month_session — the empty
+        # walk is never parked, the 1.0.0.30 shelf rule) with the
+        # data-side key frozen: the report must ride the shelf door
+        # and PARK the walk, on any machine, synced or not.
+        monkeypatch.setattr(pp, "_resumo_baselines",
+                            lambda held: {
+                                "month_session": "2026-11-05",
+                                "year_gate": "2026-01-01",
+                                "month_close": {t: 9.0 for t in held},
+                                "year_close": {t: 8.0 for t in held},
+                                "month_carried": []})
+        monkeypatch.setattr(pp, "_baselines_cotahist_key",
+                            lambda: ("/frozen/cotahist.db", 1,
+                                     "2026-12-23"))
         pp._BASELINES_SHELF.clear()
         with pp._LEG_STAMP_LOCK:
             pp._LEG_STAMP.clear()

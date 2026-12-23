@@ -97,6 +97,10 @@ def test_css_and_asset_versions():
     # every range bar's wrap + the 58→64px ex-date track; 10-flight-
     # charts — fetchWithBudget + the medians poller; 30-ticker-tools —
     # the comparison pane's medians poll).
+    # [1.0.0.30] app.css v=204 → v=205 (the proventos-date round: BOTH
+    # date tracks fixed 64px — the DPA chip owns the elastic track, a
+    # highlighted "Data pag." never ellipsizes; the JS family rides
+    # 215 unchanged — no JS touched this round).
     # [1.0.0.26] the JS family v=212 → v=213 AND app.css v=201 → v=202
     # (the debugging + data_sources round: every fix is python-side —
     # the launcher pair, the class-digit map, the R$ mil re-denomination,
@@ -105,7 +109,7 @@ def test_css_and_asset_versions():
     # ALWAYS rule alone: a browser holding the old family must never
     # serve one file from the new round beside a cached mate).
     assert "00-bootstrap.js?v=215" in _BASE
-    assert "app.css?v=204" in _BASE
+    assert "app.css?v=205" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot",
@@ -115,7 +119,7 @@ def test_css_and_asset_versions():
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=204" in base
+    assert "app.css?v=205" in base
     assert "00-bootstrap.js?v=215" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
@@ -722,18 +726,30 @@ def test_the_ex_date_track_fits_the_bold_hoje_date():
     regular dd/mm/aaaa but .alert-today adds BOLD + padding — the
     ellipsis ate the YEAR exactly on the highlighted cell. The ex
     track rides 64px in every has-ex shape (base, tabbed, and the
-    narrow budget keeps its own tighter pair)."""
+    narrow budget keeps its own tighter pair).
+    [1.0.0.30] the user's SECOND report (a highlighted DATA PAG read
+    "30/12/2…"): the 1.0.0.29 fix widened the EX track but left the
+    due cell on the elastic tail, which collapses at the 2-column
+    width. BOTH date tracks are fixed 64px now — the DPA chip (which
+    ellipsizes by design, tooltip and all) owns the elastic track."""
     assert _CSS.count(
-        "grid-template-columns: 52px 44px 72px 64px "
-        "minmax(44px, 1fr);") >= 3, (
-        "the has-ex family (base + tabbed + the family comment) all "
-        "ride the 64px ex track")
+        "grid-template-columns: 52px 44px minmax(44px, 1fr) "
+        "64px 64px;") >= 3, (
+        "the has-ex family (base + tabbed + the header) all ride the "
+        "fixed 64px EX and DUE tracks — the elastic cell is the DPA "
+        "chip, never a date")
     # the amber chip's own padding fits INSIDE the track now
     import re as _re
     m = _re.search(
         r"\.home-alert-item \.alert-ex\.alert-today,\s*\n"
         r"\.home-alert-item \.alert-due\.alert-today \{[^}]*\}", _CSS)
     assert m and "padding: 0 2px" in m.group(0)
+    # [1.0.0.30] the highlight never GROWS the font (the user: "no
+    # need to make the font bigger, just highlight") — bold + the
+    # amber tint are the whole vocabulary, no font-size override
+    assert "font-size" not in m.group(0), (
+        "the HOJE highlight must stay the same font size — the bold "
+        "weight + the amber tint carry it (the user's explicit ask)")
 
 
 def test_the_financeiro_fetch_budget_helper():

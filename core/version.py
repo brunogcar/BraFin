@@ -1,5 +1,60 @@
 """core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
 
+[1.0.0.30] THE ROOT-CAUSE + INCREMENTAL ROUND — the user's four
+reports + the four 1.0.0.29 reviews (claude 1 · deepseek · openai ·
+claude 2), all answered: (1) **THE SLOW 💼 CARD'S ROOT CAUSE, FOUND**
+(the user's FOURTH straight report — 12.8s → 12.3s → 14.1s → the
+baselines leg pinned at 10.5s): recent_sessions' DISTINCT over the
+IN-list built a TEMP B-TREE over the WHOLE table before the LIMIT
+could stop it (EXPLAIN's own words), and closes_on_or_before's
+outer join walked the full market_type×bdi index probing the
+co-routine — both O(table) per call, ~10.5s per card rebuild on a
+real cotahist, the shelf never had a chance. The per-bdi GROUP BY
+streams the index and stops at n sessions (0.92s → 0.02s on a
+3.2M-row bench); the per-symbol two-seek read answers the question,
+never the table (1.5s → 0.000s). (2) **THE INCREMENTAL BRIDGE** (the
+user's ask: "fetch just what changed, instead of syncing all one by
+one every time"): the bulk walk re-linked ALL ~819 tickers with
+force=True on every stale pass — each ticker's dividends ensure
+re-fetching ([b3_div] Fetching ×819, a ~14-minute WAL-churning pass).
+A ticker whose link is <24h now SKIPS; b3.dividends' own per-root
+cache decides the fetch; the __bulk_run__ marker (the b3_dividends
+1.0.0.11 contract, ported) stamps the PASS — a no-op run is honestly
+fresh, a failed majority stays stale. (3) **CI GREEN AGAIN, ALL
+THREE**: the baselines-shelf and after-hours tests now run
+HERMETICALLY (they depended on the machine's own DBs — the user's
+synced Windows run failed exactly there), the Windows medians
+cold-miss failure gets the payload-cache's transient-open RETRY
+(a just-created engine_cache.db reopened can hit an AV/lock hold —
+swallowed into a silent miss before) and the bg build's park is
+HONEST now (set_webui_payload's None is checked — "landed" never
+logs over a row that was never stored). (4) **THE REVIEWS' P2s**:
+the fp-less force that arrived during an inflight build registers a
+PENDING follow-up (never swallowed — the real-threaded pin the
+reviews asked for), the medians park at the SECTOR level + the
+sector-level inflight fence (a moving fingerprint can no longer
+spawn one walk per poll; PETR3 rides PETR4's row re-labelled, and
+the subject's double-counted sibling class left the medians' own
+membership), the dividends fingerprint carries COUNT+SUM (an
+older-dated announcement, a corrected rate, a retracted row — all
+detected, never stale DY/DPA), the ladder memo rides the snapshot's
+own rev, fp=None answers building on the route (the in-memory
+shelf), run.ps1's never-started boot answers 1 (never a stale 0) +
+the equals-form on boolean flags drops the tail (never "--port 1")
++ -host joins the hostname lane, the §16 pins refuse the vacuous
+pass (compared-count guards), the leg stamp is request-local with
+an "other" leg, and the Windows CI parse step rides the real
+Parser::ParseFile (the tokenizer found token errors, not parser
+errors) with a stub-proof shim capture. (5) **THE PROVENTOS DATES**:
+the highlighted "Data pag." read "30/12/2…" — both date tracks are
+FIXED 64px now (the DPA chip, which ellipsizes by design, owns the
+elastic track; no font grows), and a credit landing TODAY rides the
+💰 Últimos card (the strict < excluded exactly the payday — the
+HOJE highlight could never fire on the one day it means something).
+(6) **ONE SNAPSHOT PER CARD BUILD** (openai's Q1): resumo_report ·
+cash_ledger · the account catalog shared three copies of the whole
+tx list per rebuild — the card takes ONE and hands it down.
+
 [1.0.0.29] THE TABS-WRAP + MEDIANAS-BUILDING + 💼-CARD-TELEMETRY
 ROUND — the user's five reports + the two 1.0.0.28 reviews (openai's
 P2-1/P2-2 + z.ai's P2-1/P2-2, both answered) + the skills/ audit's
@@ -878,4 +933,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.29"
+__version__ = "1.0.0.30"

@@ -4926,18 +4926,75 @@ class TestThe10029InteractionsRound(unittest.TestCase):
         """[1.0.0.29] the interactions audit's A4: the zero-row early
         return reads the same column-family gate the populated table
         owns — a BDI-rescued (avg-price-only) db never paints four
-        OHLC columns no row could ever fill."""
+        OHLC columns no row could ever fill. [1.0.0.30] HERMETIC —
+        the 1.0.0.29 cut ran against whatever after_hours.db the
+        MACHINE carried: on the user's synced machine the db is the
+        LEGACY shape (LastPric present), the empty answer painted
+        the full 10-column header and the lean assertion failed
+        (the user's own local run). The db is now SEEDED both ways
+        under a temp root — the lean BDI shape AND the legacy OHLC
+        shape — so the gate is pinned on any machine, synced or
+        not."""
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        import shutil
+        from core.config import cfg
         from webui.services.extra.extra import ExtraService
-        svc = ExtraService()
-        res = svc.after_hours("ZZZZ9")
-        self.assertEqual(res["status"], "ok")
-        table = next(s for s in res["sections"]
-                     if s.get("type") == "table")
-        self.assertEqual(table["rows"], [])
-        # the lean shape (no BDI after-hours db in the test root):
-        # NO OHLC columns on an empty answer
-        self.assertNotIn("Último", table["columns"])
-        self.assertNotIn("Mín", table["columns"])
-        # the closing-price column still rides (the 1.0.0.28 ask)
-        self.assertIn("Preço (fechamento)", table["columns"])
-        self.assertIn("Preço médio", table["columns"])
+
+        def _root(shape: str) -> Path:
+            tmp = Path(tempfile.mkdtemp())
+            (tmp / "b3").mkdir(parents=True)
+            c = sqlite3.connect(tmp / "b3" / "after_hours.db")
+            if shape == "bdi":
+                c.execute("CREATE TABLE after_hours (TckrSymb TEXT,"
+                          " RptDt TEXT, TradAvrgPric REAL,"
+                          " FinInstrmQty REAL, NtlFinVol REAL)")
+            else:
+                c.execute("CREATE TABLE after_hours (TckrSymb TEXT,"
+                          " RptDt TEXT, LastPric REAL, OscnPctg REAL,"
+                          " MinPric REAL, MaxPric REAL,"
+                          " TradAvrgPric REAL, TradQty REAL,"
+                          " NtlFinVol REAL)")
+            c.commit()
+            c.close()
+            return tmp
+
+        old_root = cfg.database_root
+        roots: list = []
+        try:
+            # the BDI (avg-price-only) shape: NO OHLC columns on an
+            # empty answer — four '—' columns no row could ever fill
+            tmp = _root("bdi")
+            roots.append(tmp)
+            cfg.database_root = str(tmp)
+            svc = ExtraService()
+            res = svc.after_hours("ZZZZ9")
+            self.assertEqual(res["status"], "ok")
+            table = next(s for s in res["sections"]
+                         if s.get("type") == "table")
+            self.assertEqual(table["rows"], [])
+            self.assertNotIn("Último", table["columns"])
+            self.assertNotIn("Mín", table["columns"])
+            # the closing-price column still rides (the 1.0.0.28 ask)
+            self.assertIn("Preço (fechamento)", table["columns"])
+            self.assertIn("Preço médio", table["columns"])
+
+            # the legacy (OHLC) shape: the SAME empty answer keeps the
+            # full 10-column header — the gate answers the DB's own
+            # shape, not the row count
+            tmp = _root("legacy")
+            roots.append(tmp)
+            cfg.database_root = str(tmp)
+            res = ExtraService().after_hours("ZZZZ9")
+            self.assertEqual(res["status"], "ok")
+            table = next(s for s in res["sections"]
+                         if s.get("type") == "table")
+            self.assertEqual(table["rows"], [])
+            self.assertIn("Último", table["columns"])
+            self.assertIn("Mín", table["columns"])
+            self.assertIn("Preço (fechamento)", table["columns"])
+        finally:
+            cfg.database_root = old_root
+            for r in roots:
+                shutil.rmtree(r, ignore_errors=True)

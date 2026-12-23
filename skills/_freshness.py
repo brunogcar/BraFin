@@ -184,17 +184,40 @@ def get_freshness() -> dict[str, str]:
             except Exception:
                 result[name] = ""
 
-        # Bridge — sync_log table
+        # Bridge — sync_log table. [1.0.0.30] THE __bulk_run__ MARKER
+        # RULE (the mirror of b3_dividends' 1.0.0.10→12 probe): the
+        # incremental pass (the 1.0.0.30 walk) SKIPS fresh tickers —
+        # no per-ticker log rows ride the table — so the LAST row is a
+        # poor verdict (an all-fresh no-op pass read stale forever,
+        # re-triggering the source on every startup/schedule; a
+        # per-ticker sync after a failed bulk made the LAST row read
+        # fresh over roots that never landed — deepseek's exact
+        # b3_dividends finding). The NEWEST marker row decides
+        # whenever one exists; a marker-less db keeps the legacy
+        # last-row read.
         try:
             bp = bridge_path()
             if bp.exists():
                 conn = sqlite3.connect(f"file:{bp}?mode=ro", uri=True)
                 conn.row_factory = sqlite3.Row
-                row = conn.execute(
-                    "SELECT synced_at FROM sync_log ORDER BY rowid DESC LIMIT 1"
-                ).fetchone()
-                result["bridge"] = str(row["synced_at"]) if row and row["synced_at"] else ""
-                conn.close()
+                try:
+                    row = conn.execute(
+                        "SELECT synced_at FROM sync_log"
+                        " WHERE ticker = '__bulk_run__'"
+                        " ORDER BY rowid DESC LIMIT 1"
+                    ).fetchone()
+                    if row is not None:
+                        result["bridge"] = str(row["synced_at"] or "")
+                    else:
+                        row2 = conn.execute(
+                            "SELECT synced_at FROM sync_log"
+                            " ORDER BY rowid DESC LIMIT 1"
+                        ).fetchone()
+                        result["bridge"] = (str(row2["synced_at"])
+                                           if row2 and row2["synced_at"]
+                                           else "")
+                finally:
+                    conn.close()
             else:
                 result["bridge"] = ""
         except Exception:

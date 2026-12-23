@@ -160,9 +160,15 @@ jobs:
       - name: run.ps1 parses on real Windows PowerShell 5.1
         shell: powershell   # 5.1 — the interpreter run.bat actually invokes
         run: |
-          $errs = $null
-          $null = [System.Management.Automation.PSParser]::Tokenize(
-            (Get-Content run.ps1 -Raw), [ref]$errs)
+          # [1.0.0.30] the real parser, not the tokenizer (claude 1's
+          # P3 on the 1.0.0.29 round): PSParser::Tokenize catches
+          # TOKEN errors only — a parser error like the missing `}`
+          # class of the cp1252 lesson parses tokens fine and fails at
+          # run time. Parser::ParseFile answers the script's own
+          # syntax verdict.
+          $tokens = $null; $errs = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            "$PWD\run.ps1", [ref]$tokens, [ref]$errs)
           if ($errs.Count -gt 0) {
             Write-Host "run.ps1 parse errors (the cp1252 lesson):"
             $errs | ForEach-Object { Write-Host $_.Message }
@@ -235,7 +241,16 @@ jobs:
       - name: Stage the noisy-python shims (the P2-2 pin's fixtures)
         shell: powershell   # 5.1 — staging only, no launcher behavior here
         run: |
-          $real = (Get-Command python).Source
+          # [1.0.0.30] STUB-PROOF (deepseek's P3-6 on the 1.0.0.29
+          # round): if PATH resolves `python` to the WindowsApps store
+          # stub the shim would delegate to the stub and the leg
+          # answers 1 (a false red). sys.executable is the real
+          # interpreter this job's own python is running on.
+          $real = (python -c "import sys; print(sys.executable)").Trim()
+          if ($real -like "*WindowsApps*") {
+            Write-Host "resolved python is the Store stub: $real"
+            exit 1
+          }
           New-Item -ItemType Directory -Force shimbin | Out-Null
           Set-Content shimbin\py.cmd '@exit /b 1'
           Set-Content shimbin\python.cmd '@exit /b 1'

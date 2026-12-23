@@ -859,6 +859,16 @@ def test_the_live_ddm_agenda_has_no_near_com_equal_rate_republications():
     finally:
         conn.close()
     pairs: list[tuple] = []
+    # [1.0.0.30] THE VACUOUS-PASS GUARDS (claude 1's P3 · deepseek's
+    # P3-5 · openai's Q8 — the 1.0.0.29 skip-on-missing-rate could
+    # answer the republication question with ZERO compared pairs, a
+    # silent pass): the pin now counts what it could COMPARE. Zero
+    # near-com candidate pairs at all → a VISIBLE skip (the agenda
+    # genuinely carries nothing to ask). Candidates present but every
+    # pair rate-missing → a LOUD failure (the dataset regressed into
+    # unanswerable — that is a coverage bug, not a clean verdict).
+    _candidates = 0
+    _skipped_missing = 0
     for i, a in enumerate(rows):
         for b in rows[i + 1:]:
             if b[0] != a[0] or b[1] != a[1]:
@@ -870,6 +880,7 @@ def test_the_live_ddm_agenda_has_no_near_com_equal_rate_republications():
                 continue
             if delta == 0 or delta > 5:
                 continue            # same PK row or plainly distinct
+            _candidates += 1
             # [1.0.0.29] openai's P3-4 on 1.0.0.28 — a MISSING rate is
             # not evidence of EQUAL rates: the old predicate counted a
             # pair when either side's value was None, failing the §16
@@ -879,15 +890,30 @@ def test_the_live_ddm_agenda_has_no_near_com_equal_rate_republications():
             # the tolerance stays explicit — 0,5 mil absolute or 2%
             # relative, whichever is larger.
             if a[2] is None or b[2] is None:
+                _skipped_missing += 1
                 continue
             if abs(float(a[2]) - float(b[2])) \
                     <= max(0.0005, abs(float(a[2])) * 0.02):
                 pairs.append((a[0], a[1], str(a[3])[:10], str(b[3])[:10],
                               a[2]))
+    if _candidates == 0:
+        pytest.skip(
+            f"o agenda DDM sincronizado não carrega NENHUM par near-com "
+            f"com-only (0 candidatos, {len(rows)} linhas com-only) — a "
+            f"pergunta da republicação não tem com o que responder "
+            f"neste conjunto; o pin volta a correr quando o agenda "
+            f"ganhar pares")
+    assert _candidates - _skipped_missing >= 1, (
+        f"{_candidates} par(es) near-com com-only encontrados e TODOS "
+        f"sem rate comparável (value NULL) — o pin não pode responder "
+        f"a pergunta da republicação sobre um conjunto sem rates: "
+        f"verifique a sincronização DDM (as linhas chegam sem value)")
     assert not pairs, (
         f"o merge com-only revertido encontra {len(pairs)} par(es) de "
         f"republicação provável no agenda DDM (mesmo ticker+tipo, "
         f"com a ≤5 dias, rate igual, ambos com-only) que o TTM "
         f"contaria DUAS vezes: {pairs[:8]}{'…' if len(pairs) > 8 else ''} "
         f"— a 1.0.0.29 deve decidir (restaurar o merge rate-equal "
-        f"para o com-only, ou aceitar e divulgar o duplo)")
+        f"para o com-only, ou aceitar e divulgar o duplo) "
+        f"[{_candidates - _skipped_missing} pares comparados, "
+        f"{_skipped_missing} sem rate]")

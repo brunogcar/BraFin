@@ -162,44 +162,72 @@ def _bulk_targets() -> tuple[list[str], bool]:
 
 
 def sync_all(
-    force: bool = True,
+    force: bool = False,
     trace_id: str = "",
     on_progress=None,
 ) -> dict:
-    """[v1.5 fix1] Re-link every bridged ticker (WebUI painel entry point).
+    """[v1.5 fix1] Re-link the bridged tickers (WebUI painel entry
+    point).
 
-    The painel can't pass a company, and sync() without a ticker is a
-    hard error — which the old dispatch silently reported as success
-    (the bridge row stayed "desatualizado" forever). This bulk entry
-    point:
+    [1.0.0.30] THE INCREMENTAL WALK (the user's ask: "everything
+    wasn't updated from one day to the other — isn't there a way to
+    fetch just what changed, instead of syncing all one by one
+    every time?"): the old walk re-linked ALL ~819 tickers with
+    force=True on EVERY stale pass — each tickers' dividends ensure
+    re-fetched ([b3_div] Fetching …×819, ~1/s ≈ a 14-minute pass),
+    the whole run churning every db's WAL for nothing the data
+    already carried. The b3_dividends engine's own 1.0.0.10
+    incremental contract rides here now:
 
-      1. Targets = every ticker in ticker_map (seeded from acoes.db when
-         the map is empty).
-      2. Re-links each with force=True (freshness reads the LAST sync_log
-         row, so a no-op run must still write rows). FCA resolution is
-         local for virtually every listed ticker, so this is seconds for
-         the full universe; only FCA misses touch the dividends API.
-      3. Reports per-ticker progress via the optional on_progress
-         callback: {"ticker", "status", "done", "total"}.
+      · A ticker is FRESH when its ticker_map row's synced_at is
+        younger than _TICKER_TTL_S (24h — the links themselves move
+        on CAD/FCA republishes, a daily cadence at most). Fresh
+        tickers SKIP — no relink, no dividends ensure, no log row.
+      · force=True (the manual full door) walks everything as ever.
+      · The dividends ensure rides force=False ALWAYS in the bulk
+        walk: b3.dividends' own per-root cache decides what actually
+        needs a fetch (the [b3_div] Fetching spam was the
+        force=True re-fetch, the pass's real cost).
+      · The __bulk_run__ MARKER row stamps the pass itself — the
+        source-level freshness (the Sincronização row) answers the
+        PASS, not the last per-ticker log row, so a no-op pass is
+        honestly fresh and a partial pass stays stale (the
+        healthy-majority gate, the b3_dividends 1.0.0.11 rule).
 
-    Returns {"status": "ok"|"error", "total", "linked", "errors", ...}.
+    Returns {"status": "ok"|"error", "total", "linked", "errors",
+             "skipped_fresh", ...}.
     """
     targets, seeded = _bulk_targets()
 
     if not targets:
+        _write_bulk_marker(_now(), ok=True)
         return {
             "status": "ok", "total": 0, "linked": 0, "skipped": 0,
-            "errors": 0,
+            "skipped_fresh": 0, "errors": 0,
             "detail": "nenhum ticker para sincronizar (bridge vazio e "
                       "acoes.db ausente)",
         }
 
+    walked = targets
+    skipped_fresh = 0
+    if not force:
+        fresh = _fresh_tickers(targets)
+        walked = [t for t in targets if t not in fresh]
+        skipped_fresh = len(targets) - len(walked)
+        if skipped_fresh:
+            _progress(f"[bridge] sync_all: {skipped_fresh}/{len(targets)}"
+                      " tickers fresh (<24h) — walking only what changed")
+
     linked = errors = 0
-    _progress(f"[bridge] sync_all: {len(targets)} tickers"
+    _progress(f"[bridge] sync_all: {len(walked)}/{len(targets)} tickers"
               f"{' (seeded from acoes.db)' if seeded else ''}...")
 
-    for i, tkr in enumerate(targets, 1):
-        r = _sync_one(tkr, force=force, trace_id=trace_id)
+    for i, tkr in enumerate(walked, 1):
+        # force=True inside the walk — the FILTER decided who walks,
+        # and a chosen ticker's map row needs the overwrite; the
+        # dividends ensure rides incremental (ensure_force=False).
+        r = _sync_one(tkr, force=True, trace_id=trace_id,
+                      ensure_force=False)
         st = r.get("status")
         if st == "ok":
             linked += 1
@@ -210,27 +238,117 @@ def sync_all(
         if on_progress is not None:
             try:
                 on_progress({"ticker": tkr, "status": st, "done": i,
-                             "total": len(targets)})
+                             "total": len(walked)})
             except Exception:
                 pass
 
-    skipped = len(targets) - linked - errors
-    _progress(f"[bridge] sync_all done: {linked} linked, {errors} errors")
+    skipped = len(walked) - linked - errors
+    _progress(f"[bridge] sync_all done: {linked} linked, "
+              f"{errors} errors, {skipped_fresh} skipped fresh")
+    # the healthy-majority gate (b3_dividends' 1.0.0.11/16 rule): a
+    # fully-OK or majority-OK pass stamps now; an all-error pass
+    # writes the EMPTY marker (the honest poison — the source reads
+    # stale and the next pass retries what did not land).
+    ok = not walked or errors < len(walked)
+    _write_bulk_marker(_now(), ok=ok)
     return {
-        "status": "ok" if errors < len(targets) else "error",
+        "status": "ok" if errors < len(walked) or not walked else "error",
         "total": len(targets),
+        "walked": len(walked),
         "linked": linked,
         "skipped": skipped,
+        "skipped_fresh": skipped_fresh,
         "errors": errors,
         "seeded": seeded,
     }
 
 
+# [1.0.0.30] THE INCREMENTAL CONTRACT'S TWO HELPERS — the per-ticker
+# freshness set (ONE read for the whole universe; a ticker without a
+# row is stale by definition) and the pass-level marker row the
+# source freshness reads (the Sincronização page's "bridge" row must
+# answer the PASS, never the last per-ticker log row).
+_TICKER_TTL_S = 24 * 3600.0
+_BULK_MARKER = "__bulk_run__"
+
+
+def _fresh_tickers(targets: list[str]) -> set[str]:
+    """The targets whose ticker_map.synced_at is younger than the TTL.
+
+    ONE query for the whole universe; a parse that fails reads as
+    STALE (a malformed stamp re-walks — the safe side of the fence).
+    """
+    out: set[str] = set()
+    if not targets:
+        return out
+    try:
+        import datetime as _dt
+        conn = connect(read_only=True)
+        try:
+            rows = conn.execute(
+                "SELECT ticker, synced_at FROM ticker_map "
+                "WHERE ticker IN (%s)"
+                % ",".join("?" * len(targets)), targets).fetchall()
+        finally:
+            conn.close()
+        # the writer's own clock: _now() stamps NAIVE LOCAL isoformat —
+        # compare against the same (a tz-aware stamp converts to local
+        # first, never the naive writer's the other way around)
+        now = _dt.datetime.now()
+        for r in rows:
+            try:
+                st = str(r["synced_at"] or "")
+                ts = _dt.datetime.fromisoformat(st)
+                if ts.tzinfo is not None:
+                    ts = ts.astimezone().replace(tzinfo=None)
+                if (now - ts).total_seconds() < _TICKER_TTL_S:
+                    out.add(str(r["ticker"]))
+            except ValueError:
+                continue
+    except Exception:
+        return set()
+    return out
+
+
+def _write_bulk_marker(now: str, ok: bool = True) -> None:
+    """[1.0.0.30] The bridge's own __bulk_run__ marker — the mirror of
+    b3_dividends' 1.0.0.10→16 marker: the freshness probe (skills/
+    _freshness.py) prefers the NEWEST marker row, so an all-fresh no-op
+    pass (no per-ticker log rows at all) still stamps the source FRESH,
+    while a failed majority writes the EMPTY stamp (stale — the next
+    pass retries). See _freshness.py's bridge arm."""
+    try:
+        conn = connect(read_only=False)
+        ensure_schema(conn)
+        try:
+            conn.execute(
+                "INSERT INTO sync_log (synced_at, ticker, action, "
+                "cd_cvm, cnpj, detail) VALUES (?, ?, 'bulk', '', '', ?)",
+                ((now if ok else ""), _BULK_MARKER,
+                 "the pass's own stamp (ok-gated)"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
 # ── Per-ticker sync ──────────────────────────────────────────────────────────
 
 def _sync_one(ticker: str, force: bool, trace_id: str,
-              light: bool = False) -> dict:
-    """Sync a single ticker: check bridge -> ensure dividends -> CAD join -> upsert."""
+              light: bool = False,
+              ensure_force: bool | None = None) -> dict:
+    """Sync a single ticker: check bridge -> ensure dividends -> CAD join -> upsert.
+
+    [1.0.0.30] ``ensure_force`` decouples the dividends ensure's own
+    force from the relink's: the bulk walk relinks with force=True (a
+    CHOSEN ticker's map row needs the overwrite) but ensures
+    dividends INCREMENTALLY (b3.dividends' per-root cache decides —
+    the old force=True ride re-fetched every root on every pass, the
+    14-minute [b3_div] Fetching storm). Default None = follow
+    ``force`` (the single-ticker door's contract, unchanged)."""
+    _ensure_force = force if ensure_force is None else ensure_force
     now = _now()
 
     # 1. Check bridge.db -- skip if already mapped (unless force)
@@ -290,7 +408,8 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
             # too — b3.dividends.sync checks its own sync_state cache,
             # so this is a no-op when the rows already exist.
             try:
-                _ensure_dividends(ticker, force=force, trace_id=trace_id)
+                _ensure_dividends(ticker, force=_ensure_force,
+                                  trace_id=trace_id)
             except Exception as e:  # dividends failure never fails the bridge
                 _progress(f"[bridge] {ticker}: dividends ensure failed: {e}")
             return {
@@ -303,7 +422,7 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
 
         # 2. Ensure dividends data (sync checks its own cache)
         cd_cvm, trading_name, div_status, div_detail = _ensure_dividends(
-            ticker, force=force, trace_id=trace_id,
+            ticker, force=_ensure_force, trace_id=trace_id,
         )
 
         # 3. No codeCVM -> try ISIN fallback (dividends DB isin -> ISIN ZIP -> CNPJ -> CAD)

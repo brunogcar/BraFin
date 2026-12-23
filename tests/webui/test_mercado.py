@@ -3515,6 +3515,17 @@ def test_the_r_mil_cotahist_cross_check():
     if not measured:
         pytest.skip("nenhum pregão comum entre investor_volume e "
                     "cotahist — sincronize as duas fontes para o pin")
+    # [1.0.0.30] openai's Q8 — THE MINIMUM-COVERAGE GUARD: the 1.0.0.29
+    # cut could pass on ONE measured pregão (weak evidence for a
+    # ten-date probe). A machine that carries BOTH DBs must measure at
+    # least 5 of the window's pregões — fewer is a VISIBLE sync-
+    # coverage failure, never a silent one-date verdict.
+    assert len(measured) >= 5, (
+        f"apenas {len(measured)} pregão(ões) comum(ns) medido(s) na "
+        f"janela de 10 (investor_volume: {len(inv_dates)} datas) — uma "
+        f"máquina com ambos os DBs deve medir ≥5: verifique a "
+        f"sincronização do cotahist (o pin não aceita veredicto de "
+        f"unidade sobre cobertura insuficiente)")
     # (b) the order-of-magnitude pin — ×1000 lands [0.5, 100] × cash;
     # the probe's measured window was 6.0-18.9 (whole-exchange read)
     # [1.0.0.29] openai's P3-5 / z.ai's P2-1 on 1.0.0.28 — EVERY

@@ -410,7 +410,13 @@ def test_comparison_namespace_bumped():
 # ── 10. [v1.28.4] the Comparação's Mediana do Setor payload ──────────────────
 
 def _medians_stub(monkeypatch, entries, peers=None, subject="PETR4"):
-    """sector_medians() over a stubbed sector (no engines, no cache)."""
+    """sector_medians() over a stubbed sector (no engines, no cache).
+
+    [1.0.0.30] the fp=None leg now rides the BUILDING contract over
+    the in-memory fp-less shelf (never a synchronous route walk): the
+    stub runs the bg inline and polls once — the second call serves
+    the parked row, which is what the old assertions always meant."""
+    import threading as _threading
     from webui.services.tools.screener import ScreenerService
     if peers is None:
         peers = [{"ticker": e["ticker"], "is_subject": e["ticker"] == subject}
@@ -419,10 +425,23 @@ def _medians_stub(monkeypatch, entries, peers=None, subject="PETR4"):
                         lambda self, tk: (SECTOR, peers), raising=False)
     monkeypatch.setattr(ScreenerService, "_fetch_all",
                         lambda self, p: entries, raising=False)
-    # None → the webui_payloads read/write is skipped entirely
+    # None → the webui_payloads read/write is skipped entirely (the
+    # fp-less shelf owns the park)
     monkeypatch.setattr(ScreenerService, "_fingerprint",
                         staticmethod(lambda tks: None), raising=False)
-    return ScreenerService().sector_medians(subject)
+    monkeypatch.setattr(_threading, "Thread", _InlineMedThread)
+    ScreenerService._MED_INFLIGHT.clear()
+    ScreenerService._MED_INFLIGHT_SECTOR.clear()
+    ScreenerService._MED_FAILED.clear()
+    ScreenerService._MED_FPLESS_CACHE.clear()
+    r1 = ScreenerService().sector_medians(subject)
+    assert r1.get("building") is True, (
+        "the fp-less first poll answers building, never a synchronous "
+        "route walk")
+    r2 = ScreenerService().sector_medians(subject)
+    assert r2.get("building") is None, (
+        "the landed fp-less row must serve the second poll")
+    return r2
 
 
 def test_sector_medians_payload_shape(monkeypatch):
@@ -481,6 +500,10 @@ def test_sector_medians_validation_and_error_paths(monkeypatch):
     assert r["status"] == "error"
     assert "setor" in r["error"]
     # a sector with NO data at all → the PT-BR sources hint
+    # [1.0.0.30] the fp=None leg rides the building contract: the
+    # first poll answers building, the bg's failed build parks the
+    # failure, the second poll surfaces it (the same grace the fp
+    # path owns).
     empty = [_entry("AAAA"), _entry("BBBB")]
     monkeypatch.setattr(ScreenerService, "_sector_companies",
                         lambda self, tk: (SECTOR, [{"ticker": "AAAA"},
@@ -490,9 +513,19 @@ def test_sector_medians_validation_and_error_paths(monkeypatch):
                         lambda self, p: empty, raising=False)
     monkeypatch.setattr(ScreenerService, "_fingerprint",
                         staticmethod(lambda tks: None), raising=False)
+    import threading as _threading
+    monkeypatch.setattr(_threading, "Thread", _InlineMedThread)
+    ScreenerService._MED_INFLIGHT.clear()
+    ScreenerService._MED_INFLIGHT_SECTOR.clear()
+    ScreenerService._MED_FAILED.clear()
+    ScreenerService._MED_FPLESS_CACHE.clear()
+    r = svc.sector_medians("AAAA")
+    assert r.get("building") is True, (
+        "the fp-less empty-sector first poll answers building")
     r = svc.sector_medians("AAAA")
     assert r["status"] == "error"
     assert "indicador" in r["error"]
+    ScreenerService._MED_FAILED.clear()
 
 
 def test_sector_medians_route_registered(database_root):
@@ -1869,11 +1902,43 @@ def test_medians_cold_miss_answers_building_and_parks_the_payload(
     assert r1.get("company_count") == 3
     # the inline bg build landed + parked in the payload cache
     assert not S._MED_INFLIGHT, "the inflight registry must clear"
+    # [1.0.0.30] THE PARK, PINNED DIRECTLY — the 1.0.0.29 Windows CI
+    # failure (run 51228872834) logged "landed" but the next read
+    # MISSED: set_webui_payload answers None on every failure path
+    # and the bg logged success regardless. The park is now asserted
+    # through the cache layer itself (same fingerprint — the composite
+    # is memoized 60s in-process), so a failed park fails HERE with
+    # the cause named, never two lines later as a mysterious re-kick.
+    from data_sources import _cache as _dc
+    _sector, peers = svc._sector_companies("PETR4")
+    _fp = S._fingerprint([p["ticker"] for p in peers])
+    assert _fp, "the composite fingerprint must resolve"
+    # [1.0.0.30] the row parks under the SECTOR digest (one walk
+    # serves every ticker of the sector), not the asked ticker
+    import hashlib as _hl
+    _sector_key = ("sector:"
+                   + _hl.sha1(_fp.encode("utf-8", "ignore")).hexdigest()[:16])
+    parked = _dc.get_webui_payload(S._MED_NS, _sector_key, _fp)
+    assert parked is not None, (
+        "the bg build's set_webui_payload park FAILED (the build "
+        "logged landed but no row is readable under the same "
+        "fingerprint) — see the [webui] park FAILED stderr line")
     r2 = svc.sector_medians("PETR4")
     assert r2.get("building") is None
     assert r2["status"] == "ok" and r2["medians"], (
         "the landed payload must serve the next poll")
     assert r2.get("cache_note"), "the served row carries the ⚡ note"
+    # [1.0.0.30] claude 1's P2-4 — the SAME walk serves the sector's
+    # OTHER tickers: PETR3 (same peers, same composite fingerprint)
+    # reads the SAME parked row (re-labelled), never a second
+    # 40-peer walk of its own.
+    r3 = svc.sector_medians("PETR3")
+    assert r3.get("building") is None, (
+        "a sibling class of the same sector must ride the sector's "
+        "parked row, never answer building")
+    assert r3["status"] == "ok" and r3.get("medians")
+    assert r3.get("ticker") == "PETR3", (
+        "the sector row serves re-labelled with the asked ticker")
 
 
 def test_medians_dedupes_on_the_sector_fingerprint(sector_root, monkeypatch):
@@ -1951,11 +2016,16 @@ def test_medians_bg_failure_surfaces_to_every_poller(sector_root,
     S._MED_FAILED.clear()
 
 
-def test_medians_fp_none_keeps_the_synchronous_build(sector_root,
-                                                    monkeypatch):
-    """``fp is None`` (the payload-cache layer down) keeps the
-    synchronous build — screen()'s own no-cache degrade, exactly the
-    pre-contract behavior for the degraded path."""
+def test_medians_fp_none_answers_building_and_serves_the_fpless_shelf(
+        sector_root, monkeypatch):
+    """[1.0.0.30] ``fp is None`` (the payload-cache layer down) rides
+    the BUILDING contract over the in-memory shelf — the 1.0.0.29 cut
+    kept the SYNCHRONOUS 40-peer walk on the HTTP route for exactly
+    the degraded state the contract exists for (claude 1's P3 ·
+    deepseek's P3-4 · openai's P2). The first poll answers building
+    (never a synchronous walk), the bg build parks on the fp-less
+    shelf, and the second poll serves it — re-labelled for a sibling
+    ticker too (the shelf is the SECTOR's)."""
     import threading as _threading
     from core.config import cfg
     from webui.services.tools.screener import ScreenerService as S
@@ -1967,8 +2037,29 @@ def test_medians_fp_none_keeps_the_synchronous_build(sector_root,
     monkeypatch.setattr(S, "_fingerprint",
                         staticmethod(lambda tks: None))
     S._MED_INFLIGHT.clear()
+    S._MED_INFLIGHT_SECTOR.clear()
     S._MED_FAILED.clear()
-    r = S().sector_medians("PETR4")
-    assert r.get("building") is None
-    assert r["status"] == "ok" and r["medians"], (
-        "fp None answers the payload itself, synchronously")
+    S._MED_FPLESS_CACHE.clear()
+    try:
+        r = S().sector_medians("PETR4")
+        assert r.get("building") is True, (
+            "the fp-less route leg answers building, never the "
+            "synchronous walk")
+        assert not S._MED_INFLIGHT, "the inline bg build drained"
+        # the fp-less shelf parked the landed payload
+        assert S._MED_FPLESS_CACHE, "the bg parked on the fp-less shelf"
+        r2 = S().sector_medians("PETR4")
+        assert r2.get("building") is None
+        assert r2["status"] == "ok" and r2["medians"], (
+            "the landed fp-less row serves the second poll")
+        assert "pré-calculado" in (r2.get("cache_note") or "")
+        # the shelf is the SECTOR's: a sibling ticker serves the same
+        # row re-labelled, no second walk
+        r3 = S().sector_medians("PETR3")
+        assert r3.get("building") is None and r3["status"] == "ok"
+        assert r3.get("ticker") == "PETR3"
+    finally:
+        S._MED_FPLESS_CACHE.clear()
+        S._MED_INFLIGHT.clear()
+        S._MED_INFLIGHT_SECTOR.clear()
+        S._MED_FAILED.clear()

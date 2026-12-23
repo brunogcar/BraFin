@@ -84,10 +84,14 @@ def syncable_sources() -> list[str]:
 # semantics — issuers whose root is fresh (<24h) are skipped, the
 # __bulk_run__ marker stamps the source; the user's report: the bulk
 # walk "never ends" — a same-day re-click re-fetching 2,584 issuers
-# was the never-ending run). bridge keeps force=True (its walk is a
-# local-file relink — seconds, no network).
+# was the never-ending run). [1.0.0.30] bridge rides force=False TOO
+# (the user's ask: "fetch just what changed, instead of syncing all
+# one by one every time"): the engine skips tickers whose link is
+# <24h, walks only what changed, and its own __bulk_run__ marker
+# stamps the source — the ~14-minute ×819 relink+re-fetch pass is
+# gone (the FCA resolve itself stays local/fast for whoever walks).
 _BULK_SYNC: dict[str, tuple[str, str, bool]] = {
-    "bridge":       ("data_sources.cvm.bridge.sync_engine", "sync_all", True),
+    "bridge":       ("data_sources.cvm.bridge.sync_engine", "sync_all", False),
     "b3_dividends": ("data_sources.b3.dividends.sync_engine", "sync_all", False),
 }
 

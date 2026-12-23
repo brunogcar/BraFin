@@ -446,3 +446,58 @@ class TestRange52w:
                        "window_from": "", "ref_date": ""}
         # garbage shapes are dropped by the _SYMBOL_RE guard → same shape
         assert range_52w(["not a ticker!"])["status"] == "ok"
+
+
+def test_the_baseline_reads_are_seek_bound(cotahist_db):
+    """[1.0.0.30] THE O(TABLE)→O(SEEK) REWRITE'S OWN PIN (the user's
+    FOURTH straight slow-💼 report — the baselines leg pinned at 10.5s):
+    recent_sessions' DISTINCT over the IN-list built a TEMP B-TREE over
+    the WHOLE table before the LIMIT could stop it, and
+    closes_on_or_before's outer join walked the full market_type×bdi
+    index — both O(table) per call on a real cotahist (0.92s and 1.5s
+    on a 3.2M-row bench; ~20M real ≈ 6-10s), the 1.0.0.29 shelf never
+    had a chance. The plans are pinned now: the per-bdi GROUP BY
+    STREAMS the index (no temp structure), and the per-symbol MAX
+    read rides the symbol_date index — the cost answers the QUESTION,
+    never the table (EXPLAIN plans are data-size-independent, so the
+    pin is deterministic on any db)."""
+    from data_sources.b3.cotahist.catalog import ensure_indexes, connect
+
+    # the belt is the production boot's own step — the fixture seeds the
+    # table, the belt guarantees the plans below
+    conn = connect(read_only=False)
+    try:
+        ensure_indexes(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+    conn = connect(read_only=True)
+    try:
+        # (1) the sessions calendar — the production per-bdi GROUP BY
+        # shape: index-streamed, LIMIT-stoppable
+        plan = "\n".join(
+            str(r[3]) for r in conn.execute(
+                "EXPLAIN QUERY PLAN SELECT refdate FROM cotahist"
+                " WHERE market_type = 10 AND bdi_code = 2"
+                " GROUP BY refdate"
+                " ORDER BY refdate DESC LIMIT 22"))
+        assert "TEMP B-TREE" not in plan, (
+            f"the session calendar went back to a temp structure "
+            f"(the O(table) DISTINCT shape — the slow 💼 card's "
+            f"baselines leg): {plan}")
+        assert "idx_cotahist_mt_bdi_date" in plan, plan
+
+        # (2) the per-symbol MAX read — the two-seek shape: the
+        # symbol_date index bounds both the symbol and the refdate<= arm
+        plan2 = "\n".join(
+            str(r[3]) for r in conn.execute(
+                "EXPLAIN QUERY PLAN SELECT MAX(refdate) FROM cotahist"
+                " WHERE symbol = ? AND market_type = 10"
+                " AND refdate <= ?", ("PETR4", "2025-12-31")))
+        assert "SCAN cotahist" not in plan2, (
+            f"the per-symbol baseline read scans the table again "
+            f"(the O(table) outer-join shape): {plan2}")
+        assert "idx_cotahist_symbol_date" in plan2, plan2
+    finally:
+        conn.close()

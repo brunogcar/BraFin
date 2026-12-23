@@ -135,6 +135,30 @@ class ScreenerService:
     # window (the second pane sees the SAME error, never a spin).
     _MED_INFLIGHT: set[str] = set()
     _MED_INFLIGHT_GUARD = threading.Lock()
+    # [1.0.0.30] THE FP-LESS SHELF (claude 1's P3 · deepseek's P3-4 ·
+    # openai's P2 — "the route should answer building there too"):
+    # a broken cache layer (fingerprint None) used to fall back to
+    # the SYNCHRONOUS 40-peer walk ON THE HTTP ROUTE — exactly the
+    # minutes-long first-visit stall the building contract exists to
+    # kill, resurrected in the degraded state. The fp-less leg now
+    # rides the same serve-or-kick shape over an IN-MEMORY shelf
+    # (the payload cache is down — that's the whole premise), keyed
+    # on the normalized sector, 15-minute TTL, bounded like every
+    # shelf this repo owns.
+    _MED_FPLESS_CACHE: dict = {}
+    _MED_FPLESS_GUARD = threading.Lock()
+    _MED_FPLESS_TTL_S = 15 * 60.0
+    _MED_FPLESS_MAX = 8
+    # [1.0.0.30] THE SECTOR-LEVEL INFLIGHT — claude 1's P2-3: the
+    # dedupe keyed on the composite fingerprint alone let a MOVING
+    # fingerprint (a sync landing between polls re-stamps one peer)
+    # spawn one peer walk PER POLL — his simulation: 6 polls, 6
+    # concurrent 40-peer walks, exactly what a running sync does. A
+    # walk for a SECTOR now fences the sector: while any build for the
+    # sector is inflight, every poller (any fingerprint) rides the
+    # building answer; the next poll after the landing can kick
+    # again if its fingerprint still differs.
+    _MED_INFLIGHT_SECTOR: set = set()
     _MED_FAILED: dict[str, tuple[float, str]] = {}
     _MED_FAILED_GUARD = threading.Lock()
     _MED_FAILED_GRACE_S = 120.0
@@ -230,9 +254,9 @@ class ScreenerService:
         polls — the landed payload parks in the payload cache, and the
         next poll serves it with the ⚡ note. A fresh failure answers
         the canonical error payload to every poller for a short grace
-        window. ``fp is None`` (the cache layer itself is down) keeps
-        the synchronous build — the no-cache fallback, screen()'s own
-        contract.
+        window. ``fp is None`` (the cache layer itself is down) rides
+        the SAME building contract over the in-memory shelf — the
+        route never walks synchronously, in any state.
         """
         tk, err = self.validate(ticker)
         if err:
@@ -247,35 +271,103 @@ class ScreenerService:
                           "CAD para o mapeamento ticker → setor"),
             }
 
-        tks = [p["ticker"] for p in peers]
+        # [1.0.0.30] THE MEDIANS' OWN MEMBERSHIP — the screen table's
+        # subject-first insertion adds the subject's class BESIDE its
+        # own sibling when it lost the company dedup (PETR3 rides
+        # beside PETR4 — the table needs the subject visible), but the
+        # medians are the SECTOR's per-COMPANY numbers: the sibling
+        # already represents the company there, and the inserted
+        # subject would count Petrobras TWICE (the very double-count
+        # the group dedup exists to kill) AND fork the fingerprint —
+        # PETR3's peers ≠ PETR4's peers, so PETR3 missed the parked
+        # sector row and re-walked the whole sector (claude 1's P2-4).
+        # The medians ride the subject-INDEPENDENT membership: the
+        # subject's own class only stays when it won its group.
+        med_peers = peers
+        _sub = next((p for p in peers if p["ticker"] == tk), None)
+        if _sub is not None:
+            _sub_iss = (_sub.get("issuing") or tk[:4]).upper()
+            _sib = any(
+                (p.get("issuing") or p["ticker"][:4]).upper() == _sub_iss
+                for p in peers if p["ticker"] != tk)
+            if _sib:
+                med_peers = [p for p in peers if p["ticker"] != tk]
+
+        tks = [p["ticker"] for p in med_peers]
         fp = self._fingerprint(tks)
+        # [1.0.0.30] THE SECTOR-LEVEL PARKING KEY — claude 1's P2-4:
+        # the payload used to park under the ASKED ticker, so a second
+        # ticker of the SAME sector (PETR3 beside PETR4 — same peers,
+        # same composite fingerprint) MISSED, answered building through
+        # the inflight fence, then started a SECOND full 40-peer walk
+        # of its own. The medians are the SECTOR's (the ticker only
+        # labels the answer), so the row parks under a digest of the
+        # fingerprint — one walk serves the whole sector; the serve
+        # re-labels the payload with the asked ticker.
+        cache_key = ("sector:"
+                     + __import__("hashlib").sha1(
+                         fp.encode("utf-8", "ignore")).hexdigest()[:16]) \
+            if fp else tk
+        # [1.0.0.30] THE FP-LESS SERVE (the degraded cache layer's own
+        # building contract — see _MED_FPLESS_CACHE): a fresh in-memory
+        # row serves NOW; a miss answers building + kicks, exactly the
+        # fp path's shape. The synchronous route walk is gone.
+        _norm = self._norm_sector(sector)
+        if not fp:
+            import time as _time
+            with self._MED_FPLESS_GUARD:
+                _hit = self._MED_FPLESS_CACHE.get(_norm)
+            if (_hit is not None
+                    and _time.monotonic() - _hit[0] <= self._MED_FPLESS_TTL_S):
+                out = dict(_hit[1])
+                out["ticker"] = tk
+                out["cache_note"] = ("pré-calculado (em memória — a camada "
+                                     "de cache está indisponível)")
+                return out
+            return self._medians_serve_or_kick(tk, sector, med_peers, fp,
+                                               cache_key)
         if fp:
             try:
                 from data_sources import _cache as _dc
-                cached = _dc.get_webui_payload(self._MED_NS, tk, fp)
+                cached = _dc.get_webui_payload(self._MED_NS, cache_key, fp)
             except Exception:
                 cached = None
             if cached is not None:
+                cached["ticker"] = tk
                 note = self._cache_note(cached.pop("_cached_at", None))
                 if note:
                     cached["cache_note"] = note
                 return cached
-            return self._medians_serve_or_kick(tk, sector, peers, fp)
-        # fp is None — the payload-cache layer is unavailable: the
-        # synchronous build stays (screen()'s own degrade), and the
-        # answer is the payload itself, exactly as before.
-        return self._build_medians(tk, sector, peers)
+            return self._medians_serve_or_kick(tk, sector, med_peers, fp,
+                                               cache_key)
+        # unreachable today (the fp-less serve above owns the fp None
+        # leg) — kept as the belt: never a synchronous route walk.
+        return self._medians_serve_or_kick(tk, sector, med_peers, fp,
+                                           cache_key)
 
     def _medians_serve_or_kick(self, tk: str, sector: str,
                                peers: list[dict[str, Any]],
-                               fp: str) -> dict[str, Any]:
+                               fp: str,
+                               cache_key: str | None = None) -> dict[str, Any]:
         """[1.0.0.29] The cold-miss door: the fresh-failure grace read,
         the building answer, and the ONE background kick (the same
-        single-flight discipline financials._cold_miss_kick owns)."""
+        single-flight discipline financials._cold_miss_kick owns).
+        [1.0.0.30] ``cache_key`` parks the payload at the SECTOR level
+        (one walk serves every ticker of the sector) and the inflight
+        fence is the SECTOR's too (a moving fingerprint can no longer
+        spawn one walk per poll — claude 1's P2-3)."""
         import time as _time
+        _cache_key = cache_key or tk
+        _sector_key = f"sector:{sector}"
+        # [1.0.0.30] the fp-less leg keys the failure/inflight
+        # registries on the fp-INDEPENDENT sector identity (the
+        # fingerprint is None by premise — the old code keyed these
+        # on None-adjacent values and the sector's pollers could not
+        # share the fence)
+        _fp_key = fp or f"fpless|{self._norm_sector(sector)}"
         # the fresh-failure read (the grace window the second pane's
         # poller must see the SAME error inside)
-        fail = self._MED_FAILED.get(fp)
+        fail = self._MED_FAILED.get(_fp_key)
         if fail is not None:
             age = _time.monotonic() - fail[0]
             if age <= self._MED_FAILED_GRACE_S:
@@ -285,7 +377,7 @@ class ScreenerService:
                 return {"status": "error",
                         "error": f"O cálculo das medianas falhou: {fail[1]}"}
             with self._MED_FAILED_GUARD:
-                self._MED_FAILED.pop(fp, None)
+                self._MED_FAILED.pop(_fp_key, None)
 
         def _bg() -> None:
             try:
@@ -295,46 +387,85 @@ class ScreenerService:
                     # all) is a FAILURE to the poller — never parked in
                     # the payload cache, where it would answer forever
                     with self._MED_FAILED_GUARD:
-                        self._MED_FAILED[fp] = (
+                        self._MED_FAILED[_fp_key] = (
                             _time.monotonic(),
                             str(payload.get("error") or "sem indicadores"))
                     print(f"[webui] sector_medians({tk}) bg build FAILED: "
                           f"{payload.get('error')}", file=sys.stderr)
                     return
+                # [1.0.0.30] THE HONEST PARK — openai's observability
+                # find: set_webui_payload answers None on every failure
+                # path, and the old code logged "landed" regardless —
+                # the Windows CI medians case (a park that never stored)
+                # looked like a success while the next poll re-kicked
+                # forever. The return is checked now: a failed park
+                # parks the FAILURE (the poller sees the honest error,
+                # never an eternal building), a stored one logs
+                # landed. The fp-less leg parks on the IN-MEMORY shelf
+                # (the payload cache is down by premise).
+                if not fp:
+                    with self._MED_FPLESS_GUARD:
+                        self._MED_FPLESS_CACHE[self._norm_sector(sector)] = (
+                            _time.monotonic(), payload)
+                        while len(self._MED_FPLESS_CACHE) > \
+                                self._MED_FPLESS_MAX:
+                            self._MED_FPLESS_CACHE.pop(
+                                next(iter(self._MED_FPLESS_CACHE)))
+                    print(f"[webui] sector_medians({tk}) bg build landed "
+                          f"({len(peers)} empresas — fp-less shelf)",
+                          file=sys.stderr)
+                    return
                 try:
                     from data_sources import _cache as _dc
-                    _dc.set_webui_payload(self._MED_NS, tk, fp, payload)
+                    stored = _dc.set_webui_payload(
+                        self._MED_NS, _cache_key, fp, payload)
+                    if stored is None:
+                        with self._MED_FAILED_GUARD:
+                            self._MED_FAILED[_fp_key] = (
+                                _time.monotonic(),
+                                "o payload foi construído mas o park no "
+                                "cache falhou (set_webui_payload None)")
+                        print(f"[webui] sector_medians({tk}) bg build "
+                              f"OK but the payload-cache park FAILED "
+                              f"(set_webui_payload answered None)",
+                              file=sys.stderr)
+                        return
                     print(f"[webui] sector_medians({tk}) bg build landed "
-                          f"({len(peers)} empresas)", file=sys.stderr)
+                          f"({len(peers)} empresas, computed_at "
+                          f"{stored[:19]})", file=sys.stderr)
                 except Exception as e:
                     with self._MED_FAILED_GUARD:
-                        self._MED_FAILED[fp] = (_time.monotonic(),
-                                                f"{e}")
+                        self._MED_FAILED[_fp_key] = (_time.monotonic(),
+                                                     f"{e}")
             except Exception as e:
                 with self._MED_FAILED_GUARD:
-                    self._MED_FAILED[fp] = (_time.monotonic(),
-                                            str(e) or "build errored")
+                    self._MED_FAILED[_fp_key] = (_time.monotonic(),
+                                                 str(e) or "build errored")
                 print(f"[webui] sector_medians({tk}) bg build FAILED: {e}",
                       file=sys.stderr)
             finally:
                 with self._MED_INFLIGHT_GUARD:
-                    self._MED_INFLIGHT.discard(fp)
+                    self._MED_INFLIGHT.discard(_fp_key)
+                    self._MED_INFLIGHT_SECTOR.discard(_sector_key)
 
         print(f"[webui] sector_medians({tk}) cache miss ({sector}, "
               f"{len(peers)} empresas) — answering building:true + "
               f"kicking the bg build", file=sys.stderr)
         with self._MED_INFLIGHT_GUARD:
-            if fp in self._MED_INFLIGHT:
+            if (_fp_key in self._MED_INFLIGHT
+                    or _sector_key in self._MED_INFLIGHT_SECTOR):
                 return {"status": "ok", "ticker": tk, "sector": sector,
                         "company_count": len(peers), "building": True}
-            self._MED_INFLIGHT.add(fp)
+            self._MED_INFLIGHT.add(_fp_key)
+            self._MED_INFLIGHT_SECTOR.add(_sector_key)
         try:
             threading.Thread(target=_bg,
                              name=f"sector-medians-{tk}",
                              daemon=True).start()
         except Exception as e:
             with self._MED_INFLIGHT_GUARD:
-                self._MED_INFLIGHT.discard(fp)
+                self._MED_INFLIGHT.discard(_fp_key)
+                self._MED_INFLIGHT_SECTOR.discard(_sector_key)
             with self._MED_FAILED_GUARD:
                 self._MED_FAILED[fp] = (_time.monotonic(),
                                          f"não foi possível iniciar a "

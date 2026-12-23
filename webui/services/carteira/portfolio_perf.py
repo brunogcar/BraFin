@@ -532,7 +532,8 @@ def _brazil_today() -> "date":
 
 
 def cash_ledger(scope: str, offline: bool = False,
-                today: str | None = None) -> dict[str, Any]:
+                today: str | None = None,
+                _snap: dict | None = None) -> dict[str, Any]:
     """The caixa: ONE chronological walk over aportes/retiradas +
     proventos (payment-dated, net) + buys/sells, with IMPLICIT DEPOSITS
     filling every uncovered buy (the money must come from somewhere —
@@ -546,7 +547,13 @@ def cash_ledger(scope: str, offline: bool = False,
     implicit − retiradas).
     """
     svc = portfolio_service()
-    snap = svc._snapshot()
+    # [1.0.0.30] openai's Q1 — THE CALLER'S SNAPSHOT: the port card
+    # used to pay THREE copies (resumo_report's, this walk's, the
+    # catalog's — each a copy of the whole tx list, work proportional
+    # to the book on every card rebuild). A caller that already HOLDS
+    # the generation hands it down; the standalone callers keep their
+    # own (the default None is the old behavior).
+    snap = _snap if _snap is not None else svc._snapshot()
     accounts = _scope_accounts(snap, scope)
     account_ids = {a["id"] for a in accounts}
     txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
@@ -856,21 +863,35 @@ _BASELINES_SHELF: dict[tuple, tuple[float, dict[str, Any]]] = {}
 _BASELINES_GUARD = threading.Lock()
 
 
-def _baselines_cotahist_stamp() -> int:
-    """[1.0.0.29] THE COTAHIST'S OWN STAMP rides the shelf key (the
-    suite's own caught-it case): the shelf's first cut keyed the held
-    set alone with a 60s TTL, so a cotahist SYNC inside the window
-    (or two test seeds over the same book) served the PREVIOUS
-    content's baselines. The wal-aware mtime (the 1.0.0.24 stamp —
-    a sync's writes ride the -wal sidecar) joins the key: the data
-    moving IS a different read, the TTL only bounds the shelf's size
-    in time now."""
+def _baselines_cotahist_key() -> tuple:
+    """[1.0.0.30] THE SHELF KEY'S DATA-SIDE COMPONENT — the 1.0.0.29
+    stamp answered only the wal-aware MTIME, and the three 1.0.0.29
+    reviews each caught a different hole the mtime alone leaves open:
+
+    · openai's Q3 — the DB IDENTITY: two data roots can carry the
+      same mtime (a fresh sync under root B while A's card renders,
+      or a copied tree) — the PATH rides the key so a root switch is
+      always a different read.
+    · deepseek's P2-2 — the CALENDAR: the baselines are
+      calendar-dependent (the year gate reads Jan 1 of
+      _brazil_today()), and at midnight BRT the answer moves with
+      NO mtime change — an entry built at 23:59:30 served yesterday's
+      gates until 00:00:30. The BRT DATE rides the key (a cheap
+      string; the year gate's own boundary is the one it guards).
+    · the user's own local run — the 1.0.0.29 shelf test failed on
+      the synced machine exactly this way: with the server's sync
+      writing, the stamp MOVED between two reads a second apart and
+      the shelf never hit. The path+date+mtime triple keeps the
+      honest moves honest and gives the test a stable pin.
+    """
     try:
         from data_sources.b3.cotahist.catalog import db_path as _cot
         from data_sources._base.catalog import wal_aware_mtime_ns
-        return wal_aware_mtime_ns(_cot())
+        p = _cot()
+        return (str(p), wal_aware_mtime_ns(p),
+                _brazil_today().isoformat())
     except Exception:
-        return 0
+        return ("", 0, _brazil_today().isoformat())
 
 
 def _baselines_copy(bl: dict[str, Any]) -> dict[str, Any]:
@@ -887,9 +908,13 @@ def _baselines_copy(bl: dict[str, Any]) -> dict[str, Any]:
 
 def _resumo_baselines_cached(held: dict[str, float]) -> dict[str, Any]:
     """The TTL'd door over _resumo_baselines (same degrades — an inner
-    failure parks the EMPTY baselines shape, never a half-read, so the
-    cache can never pin a broken generation)."""
-    key = (tuple(sorted(held)), _baselines_cotahist_stamp())
+    failure answers the EMPTY baselines shape, never a half-read —
+    and [1.0.0.30] claude 1's P3: a FAILED read is never PARKED. The
+    empty answer was shelved for 60s, so a transient failure (a
+    locked db mid-sync) pinned its empties for a full minute; now
+    only a walk that actually read a calendar (month_session) rides
+    the shelf — the failure path stays honest and self-healing)."""
+    key = (tuple(sorted(held)), _baselines_cotahist_key())
     now = time.monotonic()
     with _BASELINES_GUARD:
         hit = _BASELINES_SHELF.get(key)
@@ -897,9 +922,14 @@ def _resumo_baselines_cached(held: dict[str, float]) -> dict[str, Any]:
             return _baselines_copy(hit[1])
     bl = _resumo_baselines(held)
     with _BASELINES_GUARD:
-        _BASELINES_SHELF[key] = (time.monotonic(), bl)
-        while len(_BASELINES_SHELF) > _BASELINES_MAX:
-            _BASELINES_SHELF.pop(next(iter(_BASELINES_SHELF)))
+        # [1.0.0.30] park only a COMPLETE walk — a read that found no
+        # calendar (missing db, locked db, <22 sessions) is answered
+        # but never cached: the next render re-pays a CHEAP failing
+        # walk instead of serving 60s of parked empties.
+        if bl.get("month_session"):
+            _BASELINES_SHELF[key] = (time.monotonic(), bl)
+            while len(_BASELINES_SHELF) > _BASELINES_MAX:
+                _BASELINES_SHELF.pop(next(iter(_BASELINES_SHELF)))
     return _baselines_copy(bl)
 
 
@@ -970,12 +1000,26 @@ def resumo_report(scope: str = "all",
                            "empty": ""}
     # [1.0.0.29] the leg clocks (see _LEG_STAMP) — the slow-card line
     # names the INNER offender on the user's next report.
+    # [1.0.0.30] TWO UPGRADES (the 1.0.0.29 reviews' shared P3 —
+    # claude 1's misreport · openai's table): (a) the SNAPSHOT has
+    # its own clock now (the copy of the tx list was replay's
+    # invisible head, and openai's table called it out), and (b) the
+    # legs ride the REPORT TOO (``_legs``) — the Painel card reads
+    # ITS OWN call's legs instead of the module global, which a
+    # CONCURRENT report (another card, the /resumo route) could
+    # overwrite between park and read. An ``other`` leg = report
+    # total − Σlegs makes the untimed remainder visible instead of
+    # hiding inside the neighbors. The global publish stays (the
+    # 1.0.0.29 pins + any external reader).
+    _t_report = time.monotonic()
     _t0_legs: dict[str, float] = {}
     svc = portfolio_service()
     # [v2.2.1.17] F6 — the batch hands its ONE snapshot down (A+U
     # deep copies of the whole tx list was its own line item on the
     # directory's wall time); the single-scope walk keeps its own.
+    _tsnap = time.monotonic()
     snap = (_shared or {}).get("snap") or svc._snapshot()
+    _t0_legs["snapshot"] = time.monotonic() - _tsnap
     # [v2.2.1.14] openai 2 — a book of FUND MOVEMENTS with no buy/sell
     # transactions is still a book: aportes exist, positions don't (the
     # old gate answered "Sem carteira ainda" over a funded caixa). The
@@ -1165,16 +1209,24 @@ def resumo_report(scope: str = "all",
     cash_ok = True
     try:
         _tc0 = time.monotonic()
-        led = cash_ledger(scope, offline=True)
+        led = cash_ledger(scope, offline=True, _snap=snap)
         _t0_legs["ledger"] = time.monotonic() - _tc0
         cash = float(led.get("balance_today") or 0.0)
     except Exception:
         cash = 0.0
         cash_ok = False
     # [1.0.0.29] park the leg clocks for the Painel card's slow line
+    # [1.0.0.30] + the ``other`` leg (the report's untimed remainder:
+    # snapshot aside, anything the named legs don't cover — the
+    # reviews' "untimed work hides" note) and the REQUEST-LOCAL copy
+    # (``out["_legs"]``) the card prefers over the global.
+    _t0_legs["other"] = max(
+        0.0, (time.monotonic() - _t_report)
+        - sum(_t0_legs.values()))
     with _LEG_STAMP_LOCK:
         _LEG_STAMP.clear()
         _LEG_STAMP.update(_t0_legs)
+    out["_legs"] = dict(_t0_legs)
     # [v2.2.1.13] THE USER'S GRID ORDER ("💼 Patrimônio - 💰 Caixa
     # disponível / 📈 Resultado (dia) - 🗓️ Resultado (mês) / 📅
     # Resultado (ano) - 🎯 Resultado (total)") — the card's 2-column
@@ -3889,9 +3941,18 @@ def intraday_report(scope: str) -> dict[str, Any]:
     day_credit = 0.0
     try:
         if book_date:
+            # [1.0.0.30] ``txs_rev`` rides down (claude 2's P2 + the
+            # 1.0.0.29 reviews' trace): the call used to fall back to
+            # the LIVE counter, so a write that landed between this
+            # scope's snapshot and the walk could park a ladder memo
+            # under the NEW revision with the OLD snapshot's rows —
+            # the memo then served a stale ladder until the next
+            # mutation. The snapshot's own rev fences the memo, same
+            # as every other ladder caller owns.
             flows, _prov_meta = _dividend_cashflows(accounts, txs,
                                                     book_date,
-                                                    offline=True)
+                                                    offline=True,
+                                                    txs_rev=snap.get("rev"))
             day_credit = math.fsum(cash for pay, cash, _acc in flows
                                    if pay == book_date)
     except Exception:

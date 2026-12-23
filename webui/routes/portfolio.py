@@ -680,7 +680,13 @@ def _report(get, *args, **kwargs):
     always render a PT-BR error instead of a parse crash.
     """
     try:
-        return JSONResponse(get(*args, **kwargs))
+        out = get(*args, **kwargs)
+        # [1.0.0.30] the request-local leg clocks (resumo_report's
+        # telemetry for the Painel card's slow line) are INTERNAL —
+        # never serialized into the HTTP payload.
+        if isinstance(out, dict):
+            out.pop("_legs", None)
+        return JSONResponse(out)
     except Exception as e:  # noqa: BLE001 — the never-plain-text-500 rule
         import sys
         print(f"[webui] report {getattr(get, '__name__', get)} failed: "

@@ -395,11 +395,21 @@ def _get_cotahist_fingerprint(ticker: str) -> str | None:
         from data_sources.b3.cotahist.catalog import connect as connect_cot
         conn = connect_cot(read_only=True)
         try:
+            # [1.0.0.30] THE COUNT+SUM CONTENT STAMP (the same class
+            # the dividends fingerprint fixed this round — claude 1's
+            # P2-5 applied to the quotes side): MAX(refdate) misses a
+            # BACKFILLED older session and a corrected historical row;
+            # COUNT(*) catches the backfill/delete, SUM(volume) moves
+            # on any rewritten row (the day's tape is volume-bearing).
             row = conn.execute(
-                "SELECT MAX(refdate) as max_date FROM cotahist WHERE symbol = ?",
+                "SELECT COUNT(*) AS n, COALESCE(SUM(volume), 0) AS s, "
+                "MAX(refdate) as max_date FROM cotahist WHERE symbol = ?",
                 (ticker,),
             ).fetchone()
-            return row["max_date"] if row and row["max_date"] else None
+            if row and row["n"]:
+                return (f"{row['n']}:{row['s']:.0f}:"
+                        f"{row['max_date'] or ''}")
+            return None
         finally:
             conn.close()
     except Exception:
@@ -482,14 +492,25 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
         from data_sources.b3.dividends.catalog import connect as connect_b3
         conn = connect_b3(read_only=True)
         try:
+            # [1.0.0.30] THE COUNT+SUM CONTENT STAMP (claude 1's P2-5 ·
+            # openai's Q6): MAX(date) alone is not a change detector —
+            # a newly ANNOUNCED event dated BELOW the current maximum,
+            # a corrected rate, or a backfilled row left it unchanged and
+            # DY/DPA served stale. COUNT(*) catches inserts/deletes/
+            # backfills, SUM(rate) catches same-date corrections, the
+            # MAX keeps the old coverage. (One-time cost: the composite
+            # moves for every cached ticker once, then the payload row
+            # REPLACES itself under (namespace, key) — no orphans.)
             row = conn.execute(
-                "SELECT MAX(COALESCE(payment_date, last_date_prior, "
+                "SELECT COUNT(*) AS n, COALESCE(SUM(rate), 0) AS s, "
+                "MAX(COALESCE(payment_date, last_date_prior, "
                 "approved_on)) as max_date FROM cash_dividends "
                 "WHERE ticker = ?",
                 (ticker,),
             ).fetchone()
-            if row and row["max_date"]:
-                parts.append("b3:" + str(row["max_date"]))
+            if row and row["n"]:
+                parts.append(f"b3:{row['n']}:{row['s']:.4f}:"
+                             f"{row['max_date'] or ''}")
         finally:
             conn.close()
     except Exception:
@@ -499,12 +520,17 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
         conn = connect_ddm(read_only=True)
         try:
             row = conn.execute(
-                "SELECT MAX(COALESCE(payment_date, ex_date, record_date))"
+                "SELECT COUNT(*) AS n, COALESCE(SUM(value), 0) AS s, "
+                "MAX(COALESCE(payment_date, ex_date, record_date))"
                 " as max_date FROM dividends WHERE ticker = ?",
                 (ticker,),
             ).fetchone()
-            if row and row["max_date"]:
-                parts.append("ddm:" + str(row["max_date"]))
+            # [1.0.0.30] the same COUNT+SUM content stamp the B3 leg
+            # owns — an older-dated ANNOUNCEMENT insert and a same-date
+            # rate correction move it, not just a new maximum date.
+            if row and row["n"]:
+                parts.append(f"ddm:{row['n']}:{row['s']:.4f}:"
+                             f"{row['max_date'] or ''}")
         finally:
             conn.close()
     except Exception:
@@ -1227,6 +1253,40 @@ def webui_fingerprint_statements(ticker: str) -> str | None:
     return composite
 
 
+def _payload_attempt(fn):
+    """[1.0.0.30] THE TRANSIENT-OPEN RETRY — run one payload-cache
+    attempt (connect + query + close), retrying once on any failure.
+
+    THE WINDOWS-CI MEDIAN CASE (run 51228872834's Windows job,
+    test_medians_cold_miss…): the inline bg build LOGGED "landed"
+    (set_webui_payload swallows every failure into None) and the
+    very next read MISSED — a db file JUST CREATED and immediately
+    reopened read-only can hit a transient open failure (the AV/
+    Defender scan hold on a fresh file · a sharing violation · a
+    lock handoff), which the old code swallowed into a silent MISS
+    and the medians poller then re-kicked forever. One 0.25s retry
+    converts the transient into a hit; a PERSISTENT failure still
+    degrades to the caller's miss — the pre-1.0.0.30 behavior, just
+    honestly once."""
+    last: Exception | None = None
+    for i in range(2):
+        try:
+            return fn()
+        except FileNotFoundError:
+            # a MISSING db is not transient — retrying it would bill
+            # every fresh-clone payload read a 0.25s nap for nothing
+            # (the miss answers now, as it always did)
+            raise
+        except Exception as e:  # noqa: BLE001 — the caller owns the verdict
+            last = e
+            if i + 1 < 2:
+                import time as _time
+                _time.sleep(0.25)
+    if last is not None:
+        raise last
+    return None
+
+
 def get_webui_payload(namespace: str, key: str,
                       fingerprint: str | None) -> dict | None:
     """Read a cached WebUI payload. None on miss / mismatch / any error.
@@ -1240,16 +1300,19 @@ def get_webui_payload(namespace: str, key: str,
     if not is_enabled() or not fingerprint:
         return None
     try:
-        with _lock:
-            conn = connect(read_only=True)
-            try:
-                row = conn.execute(
-                    "SELECT fingerprint, payload_json, computed_at "
-                    "FROM webui_payloads WHERE namespace = ? AND key = ?",
-                    (namespace, key),
-                ).fetchone()
-            finally:
-                conn.close()
+        def _read():
+            with _lock:
+                conn = connect(read_only=True)
+                try:
+                    return conn.execute(
+                        "SELECT fingerprint, payload_json, computed_at "
+                        "FROM webui_payloads WHERE namespace = ? "
+                        "AND key = ?",
+                        (namespace, key),
+                    ).fetchone()
+                finally:
+                    conn.close()
+        row = _payload_attempt(_read)
         if row is None or row["fingerprint"] != fingerprint:
             return None
         payload = json.loads(row["payload_json"])
@@ -1275,16 +1338,19 @@ def get_webui_payload_stale(namespace: str, key: str) -> dict | None:
     if not is_enabled():
         return None
     try:
-        with _lock:
-            conn = connect(read_only=True)
-            try:
-                row = conn.execute(
-                    "SELECT fingerprint, payload_json, computed_at "
-                    "FROM webui_payloads WHERE namespace = ? AND key = ?",
-                    (namespace, key),
-                ).fetchone()
-            finally:
-                conn.close()
+        def _read():
+            with _lock:
+                conn = connect(read_only=True)
+                try:
+                    return conn.execute(
+                        "SELECT fingerprint, payload_json, computed_at "
+                        "FROM webui_payloads WHERE namespace = ? "
+                        "AND key = ?",
+                        (namespace, key),
+                    ).fetchone()
+                finally:
+                    conn.close()
+        row = _payload_attempt(_read)
         if row is None:
             return None
         payload = json.loads(row["payload_json"])
@@ -1316,7 +1382,13 @@ def set_webui_payload(namespace: str, key: str, fingerprint: str | None,
     if len(payload_json) > 4_000_000:
         return None
     now = datetime.now().isoformat()
-    try:
+
+    def _write():
+        # [1.0.0.30] the same transient-open retry the read owns — a
+        # JUST-CREATED engine_cache.db reopened can hit the AV/lock
+        # hold on a fresh file; the old single attempt swallowed it
+        # into None and the caller logged "landed" over a row that
+        # was never stored.
         with _lock:
             conn = connect(read_only=False)
             try:
@@ -1329,6 +1401,8 @@ def set_webui_payload(namespace: str, key: str, fingerprint: str | None,
                 conn.commit()
             finally:
                 conn.close()
+    try:
+        _payload_attempt(_write)
         return now
     except Exception:
         return None

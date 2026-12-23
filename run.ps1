@@ -77,17 +77,34 @@ Set-Location -LiteralPath $Repo
 # an unknown `-x=v` passes through VERBATIM (run.py's argparse is the
 # judge of the equals shape; splitting a token the launcher does not
 # own would change what run.py sees).
-$_launcherFlags = @(
-    "port", "hostname", "host", "reload", "nosync", "no-sync",
+# [1.0.0.30] THE EQUALS FORM IS FOR VALUE FLAGS ONLY (deepseek's
+# P3-1 on the 1.0.0.29 round): `-reload=1` used to expand to
+# `-reload 1`, the walk set $Reload, and the orphaned `1` then
+# matched the bare-port lane with $Port still empty - run.py
+# received `--port 1` for a user who typed a boolean flag's
+# equals form. The boolean launcher flags now DROP the `=v` tail
+# (the flag IS the answer; the tail is muscle memory, never
+# data); only the value-taking flags (port - hostname - host)
+# expand to two tokens.
+$_launcherValueFlags = @(
+    "port", "hostname", "host"
+)
+$_launcherBoolFlags = @(
+    "reload", "nosync", "no-sync",
     "setup", "skipsetup", "skip-setup"
 )
+$_launcherFlags = @($_launcherValueFlags + $_launcherBoolFlags)
 $items = @()
 foreach ($a in @($args)) {
     $t = [string]$a
     if ($t -match '^(-{1,2})([A-Za-z0-9-]+)=(.*)$' -and
             $_launcherFlags -contains $Matches[2].ToLowerInvariant()) {
-        $items += $Matches[1] + $Matches[2]
-        $items += $Matches[3]
+        if ($_launcherBoolFlags -contains $Matches[2].ToLowerInvariant()) {
+            $items += $Matches[1] + $Matches[2]
+        } else {
+            $items += $Matches[1] + $Matches[2]
+            $items += $Matches[3]
+        }
     } else {
         $items += $t
     }
@@ -116,7 +133,11 @@ while ($k -lt $items.Count) {
     # three spellings are the launcher's now, each mapping to run.py's
     # `--host` (one home: the launcher normalizes, run.py keeps a
     # single flag).
-    if (($low -eq "-hostname" -or $low -eq "--hostname" -or $low -eq "--host") -and $val -ne $null -and -not $val.StartsWith("-")) {
+    # [1.0.0.30] `-host` joins the lane (deepseek's P3-2): the
+    # equals-expansion list owned it, the walk did not - `-host=...`
+    # expanded into a token the parser then passed through to
+    # run.py's argparse (which knows --host only).
+    if (($low -eq "-hostname" -or $low -eq "--hostname" -or $low -eq "--host" -or $low -eq "-host") -and $val -ne $null -and -not $val.StartsWith("-")) {
         $HostName = $val; $k += 2; continue
     }
     if ($low -eq "-reload" -or $low -eq "--reload")   { $Reload = $true;    $k += 1; continue }
@@ -259,8 +280,18 @@ Write-Host "[launcher] run.py $($runArgs -join ' ')"
 # masked code). The boot line alone relaxes EAP: stderr passes
 # through untouched (run.py owns it), the launcher's own gates
 # above keep the strict mode.
+# [1.0.0.30] THE NEVER-STARTED BOOT (deepseek's P2-1 on the
+# 1.0.0.29 round): under Continue, a boot that CANNOT start (a
+# deleted run.py, an unreadable interpreter path) answers a
+# non-terminating CommandNotFoundException and $LASTEXITCODE
+# keeps the PREVIOUS native call's code (the probe's or pip's 0)
+# - the launcher exited 0 over a boot that never ran. Pre-seeding
+# $global:LASTEXITCODE = 1 makes the not-started shape answer 1;
+# a boot that RUNS overwrites it with run.py's own code.
 $ErrorActionPreference = "Continue"
+$global:LASTEXITCODE = 1
 & $pyExe @pyArgs run.py @runArgs
 $_bootCode = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
+if ($null -eq $_bootCode) { $_bootCode = 1 }
 exit $_bootCode

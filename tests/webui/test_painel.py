@@ -426,6 +426,68 @@ def test_prov_last_orders_by_data_ex_newest_first(
                for i in items)
 
 
+def test_prov_last_includes_a_credit_landing_today(
+        tmp_path, monkeypatch):
+    """[1.0.0.30] the user's ask ("same behavior is expected when its
+    date today on both data ex and data pag also in card 💰 Últimos
+    proventos"): the window's strict ``credit < today`` excluded
+    exactly the PAYDAY — a payment landing today never rode the card,
+    so the shared renderer's HOJE highlight could never fire on the
+    one day it means something. TODAY is in the window now: the row
+    rides with its due date (today) for the client to paint amber,
+    alongside a com/ex-fallback row whose entitlement date is today.
+    """
+    from webui.ports import brazil_now
+
+    def _iso2br(d: str) -> str:
+        y, m, dd = str(d)[:10].split("-")
+        return f"{dd}/{m}/{y}"
+
+    homemod = _isolated_settings(tmp_path, monkeypatch)
+    _today = brazil_now().date().isoformat()
+    _past = (brazil_now().date()
+             - timedelta(days=10)).isoformat()
+
+    class _FakeSvc:
+        def events_for(self, tk, offline=False):
+            return [
+                # (a) the payday: paid TODAY, ex a week ago
+                {"rate": 1.5,
+                 "ex_date": (brazil_now().date()
+                             - timedelta(days=7)).isoformat(),
+                 "data_ex": None, "pay_date": _today,
+                 "type_key": "div"},
+                # (b) the entitlement fallback: no pay date, ex TODAY
+                {"rate": 0.9, "ex_date": _today, "data_ex": _today,
+                 "pay_date": None, "type_key": "jcp"},
+                # (c) an old credit — the window's own floor
+                {"rate": 2.0, "ex_date": _past, "data_ex": None,
+                 "pay_date": _past, "type_key": "div"},
+            ]
+
+    monkeypatch.setattr(homemod, "_proventos_service",
+                        lambda: _FakeSvc())
+    monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                        staticmethod(lambda: {"PETR4"}), raising=False)
+    card = homemod.HomeService._prov_last_card()
+    mine = [t for t in card["tabs"] if t["key"] == "mine"][0]
+    items = mine["items"]
+    # all three ride: today's payment, today's entitlement, the old
+    # credit — never the payday dropped by a strict '<'
+    assert len(items) == 3, (
+        "a credit landing TODAY rides the 💰 card (the strict < "
+        "excluded exactly the payday)")
+    dues = {i["due_br"] for i in items}
+    assert any(i["due_br"] == _iso2br(_today) for i in items), (
+        "today's due date rides the payload for the client's HOJE "
+        f"highlight (dues: {sorted(dues)})")
+    # the com/ex-fallback row with today's entitlement highlights too
+    fb = [i for i in items if i.get("due_fb")]
+    assert fb and any(i["due_br"] == _iso2br(_today) for i in fb), (
+        "the com/ex-fallback row whose date is today also rides "
+        "(the record date is today)")
+
+
 def test_prov_cards_link_each_row_to_its_company_proventos_page(
         tmp_path, monkeypatch):
     """[1.0.0.21] THE ROW LINK (the user's ask: "painel > 💰 Últimos

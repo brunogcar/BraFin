@@ -3602,8 +3602,17 @@ class HomeService:
             pay = str(ev.get("pay_date") or "")[:10]
             # the CREDIT date decides (pay when known, ex otherwise) —
             # inside the window and already landed.
+            # [1.0.0.30] TODAY IS IN (the user's ask: "same behavior
+            # is expected when its date today on both data ex and data
+            # pag also in card 💰 Últimos proventos"): the strict <
+            # excluded exactly the PAYDAY — a credit landing today
+            # never rode the card, so its "Data pag. HOJE" highlight
+            # could never happen on the one day it means something.
+            # The credit-< today contract was the user's original
+            # "already landed" window; a payment that LANDED today is
+            # landed, and the shared renderer paints it amber.
             credit = pay or ex
-            if not credit or credit >= today.isoformat():
+            if not credit or credit > today.isoformat():
                 return None
             if credit < window_start:
                 return None
@@ -5286,7 +5295,15 @@ class HomeService:
             # in portfolio_perf._LEG_STAMP).
             import time as _t
             _t0 = _t.monotonic()
-            rep = resumo_report("all")
+            # [1.0.0.30] openai's Q1 — THE ONE SNAPSHOT PER CARD BUILD:
+            # resumo_report("all") · cash_ledger · the account catalog
+            # below each took their OWN copy (three per rebuild, each
+            # proportional to the book). The card takes ONE and hands
+            # it down — the batch's own _shared discipline, ported to
+            # the single-scope card.
+            from webui.services.carteira.portfolio import portfolio_service
+            _card_snap = portfolio_service()._snapshot()
+            rep = resumo_report("all", _shared={"snap": _card_snap})
             _resumo_s = _t.monotonic() - _t0
             card["items"] = rep.get("items") or []
             if rep.get("empty"):
@@ -5299,7 +5316,8 @@ class HomeService:
             # blanks the six numbers that already built.
             try:
                 from webui.services.carteira.portfolio import portfolio_service
-                snap = portfolio_service()._snapshot()
+                snap = (_card_snap if _card_snap is not None
+                        else portfolio_service()._snapshot())
                 users_by_id = {str(u.get("id")): u
                                for u in snap["users"]}
                 accounts_out: list[dict[str, Any]] = []
@@ -5352,9 +5370,18 @@ class HomeService:
         _total_s = _t.monotonic() - _t0
         if _total_s > 1.0:
             try:
-                from webui.services.carteira import portfolio_perf as _pf
-                with _pf._LEG_STAMP_LOCK:
-                    _legs = dict(_pf._LEG_STAMP)
+                # [1.0.0.30] REQUEST-LOCAL LEGS — the card reads ITS OWN
+                # call's clocks (rep["_legs"]) instead of the module
+                # global, which a CONCURRENT report (another card, the
+                # /resumo route) could overwrite between park and read
+                # (claude 1's misreport note). The global stays as the
+                # fallback for callers that don't attach legs.
+                _legs = dict(rep.get("_legs") or {})
+                if not _legs:
+                    from webui.services.carteira import \
+                        portfolio_perf as _pf
+                    with _pf._LEG_STAMP_LOCK:
+                        _legs = dict(_pf._LEG_STAMP)
                 _legs["catalog"] = _total_s - _resumo_s
                 _legs_txt = " · ".join(
                     f"{k} {_legs[k]:.1f}s" for k in _legs)

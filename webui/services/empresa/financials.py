@@ -282,6 +282,17 @@ class FinancialsService:
     _FPLESS_GUARD = threading.Lock()
     _FPLESS_TTL_S = 15 * 60.0
     _FPLESS_MAX = 8
+    # [1.0.0.30] THE PENDING-FORCE REGISTRY (the three 1.0.0.29
+    # reviews' shared P2 — claude 1 #2 · openai Q5 · claude 2): a
+    # forced retry that arrived while an UNFORCED build was inflight
+    # used to be swallowed (building:true, then the OLD build's
+    # payload parked over the shelf) — the RETRY contract ("a fresh
+    # calculation") was silently broken. A force that meets an
+    # inflight build now registers here, and the build's finally
+    # schedules EXACTLY ONE forced follow-up (deduped — a retry
+    # button hammered during a build still runs one fresh walk after
+    # it, never N).
+    _FPLESS_PENDING_FORCE: set = set()
     # [v2.2.1.8] A stale row older than this serves the build
     # synchronously instead (3 days: a "reloading from yesterday"
     # that quietly serves week-old numbers reads like a bug, not a
@@ -1041,15 +1052,47 @@ class FinancialsService:
             finally:
                 with self._SWR_INFLIGHT_GUARD:
                     self._SWR_INFLIGHT.discard(guard_key)
+                # [1.0.0.30] THE PENDING-FORCE FOLLOW-UP — a forced
+                # retry that arrived while THIS (unforced) build was
+                # inflight was swallowed by the single-flight answer
+                # (the three reviews' shared P2): the old build's
+                # payload parked and the next poll served IT — the
+                # "force means a fresh calculation" contract was
+                # broken. Exactly ONE forced follow-up runs now (the
+                # registry dedupes a hammered retry button); its own
+                # bg re-enters this same path with nothing registered,
+                # so the chain ends here.
+                with self._FPLESS_GUARD:
+                    force_next = guard_key in self._FPLESS_PENDING_FORCE
+                    if force_next:
+                        self._FPLESS_PENDING_FORCE.discard(guard_key)
+                if force_next:
+                    print(f"[webui] financials.overview({tk},{view}) "
+                          f"pending FORCE — re-kicking the fresh build "
+                          f"the retry asked for", file=sys.stderr)
+                    self._fpless_serve_or_kick(ns, tk, view, force=True)
 
         print(f"[webui] financials.overview({tk},{view}) fingerprint "
               f"UNRESOLVED — answering building:true + parking the build "
               f"on the in-memory shelf", file=sys.stderr)
         with self._SWR_INFLIGHT_GUARD:
-            if guard_key in self._SWR_INFLIGHT:
+            inflight = guard_key in self._SWR_INFLIGHT
+            if not inflight:
+                self._SWR_INFLIGHT.add(guard_key)
+        if inflight:
+            # [1.0.0.30] a FORCE that meets an inflight build registers
+            # the pending follow-up (never the swallowed retry the
+            # 1.0.0.29 contract promised); an ordinary poll just rides
+            # the building answer.
+            if force:
+                with self._FPLESS_GUARD:
+                    self._FPLESS_PENDING_FORCE.add(guard_key)
                 return {"ticker": tk, "view": view, "building": True,
-                        "cache_note": None}
-            self._SWR_INFLIGHT.add(guard_key)
+                        "cache_note": ("reconstrução em andamento — a "
+                                       "forçada entra na fila e roda "
+                                       "assim que esta terminar")}
+            return {"ticker": tk, "view": view, "building": True,
+                    "cache_note": None}
         try:
             threading.Thread(target=_bg, name=f"swr-fpless-{ns}-{tk}",
                              daemon=True).start()

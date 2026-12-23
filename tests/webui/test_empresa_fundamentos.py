@@ -866,8 +866,14 @@ def test_webui_fingerprint_composite(tmp_path, monkeypatch):
     b3 = tmp_path / "b3"
     b3.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(str(b3 / "cotahist.db"))
-    c.execute("CREATE TABLE cotahist (symbol TEXT, refdate TEXT)")
-    c.execute("INSERT INTO cotahist VALUES ('PETR4', '2026-11-20')")
+    # [1.0.0.30] volume joins the fake schema (the 1.0.0.30 COUNT+SUM
+    # content stamp reads it — the v1.28.9 lesson AGAIN: the fake must
+    # seed the REAL schema or the pin goes green over a query the
+    # production table cannot answer)
+    c.execute("CREATE TABLE cotahist (symbol TEXT, refdate TEXT,"
+              " volume REAL)")
+    c.execute("INSERT INTO cotahist VALUES ('PETR4', '2026-11-20',"
+              " 1.5e9)")
     c.commit()
     c.close()
 
@@ -881,7 +887,8 @@ def test_webui_fingerprint_composite(tmp_path, monkeypatch):
     assert "2026-11-20" in fp
     # a new quote date changes the composite (cache invalidation)
     c = sqlite3.connect(str(b3 / "cotahist.db"))
-    c.execute("INSERT INTO cotahist VALUES ('PETR4', '2026-11-21')")
+    c.execute("INSERT INTO cotahist VALUES ('PETR4', '2026-11-21',"
+              " 2.0e9)")
     c.commit()
     c.close()
     _dc._fp_cache.clear()                  # (TTL bypass — deterministic)
@@ -921,6 +928,69 @@ def test_dividends_fingerprint_fixed(tmp_path, monkeypatch):
     assert fp is not None
     assert "b3:" in fp and "ddm:" in fp
     assert "2026-02-01" in fp             # DDM side must invalidate too
+
+
+def test_dividends_fingerprint_detects_older_inserts_and_rate_fixes(
+        tmp_path, monkeypatch):
+    """[1.0.0.30] claude 1's P2-5 + openai's Q6 — MAX(date) alone is
+    NOT a change detector: a newly ANNOUNCED event dated BELOW the
+    current maximum, a corrected rate, or a backfilled row all left
+    the fingerprint unchanged and DY/DPA served stale. The COUNT+SUM
+    content stamp catches all three (a same-date-swap that cancels the
+    SUM stays invisible — the documented residual, one rebuild per
+    upstream republish)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    ddm = tmp_path / "ddm"
+    ddm.mkdir(parents=True, exist_ok=True)
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.executescript(DDM_SCHEMA)
+    # the current maximum: one event, 2026-06-01, value 2.0
+    d.execute("INSERT INTO dividends (ticker, tipo, value, record_date, "
+              "ex_date, payment_date) VALUES "
+              "('PETR4', 'Dividendo', 2.0, '2026-05-10', '2026-05-15', "
+              "'2026-06-01')")
+    d.commit()
+    d.close()
+
+    from data_sources import _cache as _dc
+    fp0 = _dc._get_dividends_fingerprint("PETR4")
+    assert fp0 and "ddm:" in fp0
+
+    # (1) an OLDER-DATED announcement insert — below the current
+    # maximum, invisible to MAX(date), caught by COUNT
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.execute("INSERT INTO dividends (ticker, tipo, value, record_date, "
+              "ex_date, payment_date) VALUES "
+              "('PETR4', 'Dividendo', 0.5, '2026-02-01', '2026-02-05', "
+              "'2026-02-20')")
+    d.commit()
+    d.close()
+    fp1 = _dc._get_dividends_fingerprint("PETR4")
+    assert fp1 != fp0, (
+        "an older-dated announced insert must move the fingerprint "
+        "(COUNT) — never serve stale DY/DPA")
+
+    # (2) a RATE CORRECTION on the existing event — same dates, same
+    # count, caught by SUM
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.execute("UPDATE dividends SET value = 3.0 WHERE ticker = 'PETR4' "
+              "AND payment_date = '2026-06-01'")
+    d.commit()
+    d.close()
+    fp2 = _dc._get_dividends_fingerprint("PETR4")
+    assert fp2 != fp1, (
+        "a same-date rate correction must move the fingerprint (SUM) "
+        "— never serve stale DY/DPA")
+
+    # (3) a DELETE (a retracted announcement) — caught by COUNT
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.execute("DELETE FROM dividends WHERE ticker = 'PETR4' "
+              "AND payment_date = '2026-02-20'")
+    d.commit()
+    d.close()
+    fp3 = _dc._get_dividends_fingerprint("PETR4")
+    assert fp3 != fp2, "a retracted event must move the fingerprint (COUNT)"
 
 
 # ── 3. [v1.28.6 fix 1 + v1.28.7] the generation stamps ───────────────────────
@@ -4505,6 +4575,7 @@ def _fpless_fixture(tmp_path, monkeypatch):
     F._FPLESS_CACHE.clear()
     F._SWR_INFLIGHT.clear()
     F._SWR_FAILED.clear()
+    F._FPLESS_PENDING_FORCE.clear()
     return F, calls
 
 
@@ -4533,6 +4604,93 @@ def test_fpless_force_bypasses_the_shelf_hit(tmp_path, monkeypatch):
         F._FPLESS_CACHE.clear()
         F._SWR_INFLIGHT.clear()
         F._SWR_FAILED.clear()
+
+
+def test_fpless_force_during_inflight_schedules_one_forced_followup(
+        tmp_path, monkeypatch):
+    """[1.0.0.30] the three 1.0.0.29 reviews' shared P2 — a forced
+    retry that arrives while an UNFORCED build is inflight was
+    SWALLOWED: building:true, then the OLD build's payload parked and
+    served. The contract: exactly ONE forced follow-up build runs
+    after the inflight one lands (deduped — a hammered retry button
+    still schedules one, never N). This is the REAL-THREADED pin the
+    reviews asked for (the inline stand-in cannot see the
+    interleaving): the build blocks on an event, the force arrives
+    mid-build, the event releases, and the follow-up must run."""
+    import threading as _threading
+    from webui.services.empresa.financials import FinancialsService as F
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+
+    gate = _threading.Event()
+    started = _threading.Event()
+    calls = {"n": 0}
+    lock = _threading.Lock()
+
+    def fake_build(self, tk, view="full", stage_writer=None):
+        with lock:
+            calls["n"] += 1
+            n = calls["n"]
+        if n == 1:
+            started.set()
+            assert gate.wait(timeout=10), "the gate must release"
+        return {"ticker": tk, "view": view, "status": "ok",
+                "payload_gen": n}
+
+    monkeypatch.setattr(F, "_build_overview", fake_build)
+    monkeypatch.setattr(F, "_resolve_fp",
+                        classmethod(lambda cls, tk, view: None))
+    F._FPLESS_CACHE.clear()
+    F._SWR_INFLIGHT.clear()
+    F._SWR_FAILED.clear()
+    F._FPLESS_PENDING_FORCE.clear()
+    try:
+        svc = F()
+        t1 = _threading.Thread(
+            target=lambda: svc.overview("PETR4", view="main"))
+        t1.start()
+        assert started.wait(timeout=10), "the first build must start"
+        # the forced retry meets the inflight build: building + queued
+        r = svc.overview("PETR4", view="main", force=True)
+        assert r.get("building") is True
+        assert r.get("cache_note"), (
+            "the queued-force answer must say the forced build is "
+            "scheduled, not silently swallow the retry")
+        assert "fila" in r["cache_note"]
+        # a second force while still inflight: still ONE follow-up
+        r = svc.overview("PETR4", view="main", force=True)
+        assert r.get("building") is True
+        gate.set()                      # release the slow build
+        t1.join(timeout=10)
+        assert not t1.is_alive()
+        # the forced follow-up ran on its own thread — wait for it
+        # to land on the shelf (bounded poll)
+        import time as _time
+        from webui.services.empresa.financials import _fpless_root_key
+        _shelf_key = (_fpless_root_key(),
+                      "financials_overview_main_v1|PETR4")
+        _t0 = _time.monotonic()
+        while _time.monotonic() - _t0 < 10:
+            with F._FPLESS_GUARD:
+                hit = F._FPLESS_CACHE.get(_shelf_key)
+            if hit is not None and hit[1].get("payload_gen") == 2:
+                break
+            _time.sleep(0.05)
+        with F._FPLESS_GUARD:
+            hit = F._FPLESS_CACHE.get(_shelf_key)
+        assert hit is not None and hit[1].get("payload_gen") == 2, (
+            "the forced follow-up must run and park ITS payload over "
+            "the inflight (unforced) build's")
+        assert calls["n"] == 2, (
+            "exactly one follow-up — the hammered retry dedupes")
+        assert not F._FPLESS_PENDING_FORCE, "the registry must drain"
+    finally:
+        gate.set()
+        F._FPLESS_CACHE.clear()
+        F._SWR_INFLIGHT.clear()
+        F._SWR_FAILED.clear()
+        F._FPLESS_PENDING_FORCE.clear()
 
 
 def test_fpless_shelf_discards_when_the_fingerprint_resolves(
@@ -4626,6 +4784,8 @@ def test_the_shadowed_dividends_fingerprint_twin_is_merged(tmp_path,
     d.close()
     from data_sources import _cache as _dc
     fp = _dc._get_dividends_fingerprint("PETR4")
-    assert fp is not None and "ddm:2026-03-15" in fp, (
+    # [1.0.0.30] the COUNT+SUM content stamp: ddm:<n>:<sum>:<max-date>
+    assert fp is not None and "2026-03-15" in fp and fp.startswith(
+        "ddm:1:2.0000:"), (
         "the announced event's EX date must move the fingerprint "
         "(payment still NULL)")

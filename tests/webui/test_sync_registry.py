@@ -95,11 +95,15 @@ def test_the_bulk_dispatch_rides_the_per_source_force():
     rides force=False (the engine's own INCREMENTAL semantics: issuers
     fresh within 24h are skipped, the __bulk_run__ marker stamps the
     source; the user's report — the bulk walk "never ends" — a
-    same-day re-click re-fetching the whole universe was the point);
-    bridge keeps force=True (its walk is a local-file relink)."""
+    same-day re-click re-fetching the whole universe was the point).
+    [1.0.0.30] bridge rides force=False TOO (the user's ask: "fetch
+    just what changed"): the engine skips tickers whose link is
+    <24h, walks only what changed, and its own __bulk_run__ marker
+    stamps the source — the ~14-minute ×819 relink+re-fetch pass is
+    gone."""
     from webui.services.sync import _BULK_SYNC
     assert _BULK_SYNC["b3_dividends"][2] is False    # incremental
-    assert _BULK_SYNC["bridge"][2] is True           # local relink
+    assert _BULK_SYNC["bridge"][2] is False          # incremental
 
 
 def test_every_registry_key_rides_the_sync_page_table():
@@ -435,3 +439,160 @@ def test_the_partial_and_degraded_verdicts_are_their_own_states():
     assert "job:failed" in evs
     assert any(level == "error" and "FALHOU" in msg
                for level, msg in logged), logged
+
+
+# ── [1.0.0.30] THE BRIDGE'S OWN INCREMENTAL WALK ──────────────────────────────
+
+def test_the_bridge_bulk_walk_skips_fresh_tickers(monkeypatch):
+    """[1.0.0.30] THE USER'S ASK ("everything wasn't updated from one
+    day to the other — isn't there a way to fetch just what changed,
+    instead of syncing all one by one every time?"): the bulk walk
+    re-linked ALL ~819 tickers with force=True on every stale pass —
+    each ticker's dividends ensure re-fetched (the ~14-minute
+    [b3_div] Fetching storm). The incremental walk SKIPS tickers
+    whose ticker_map.synced_at is <24h and walks only what changed;
+    force=True keeps the full door. The __bulk_run__ marker stamps
+    the pass itself."""
+    import sqlite3
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    import data_sources.cvm.bridge.sync_engine as se
+    import data_sources.cvm.bridge.catalog as _cat
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "bridge.db"
+        conn = sqlite3.connect(str(p))
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS ticker_map (
+            ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+            trading_name TEXT, cnpj TEXT, denom_social TEXT,
+            denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+            tp_merc TEXT, synced_at TEXT);
+        CREATE TABLE IF NOT EXISTS sync_log (
+            synced_at TEXT, ticker TEXT, action TEXT,
+            cd_cvm TEXT, cnpj TEXT, detail TEXT);
+        """)
+        now = datetime.now(timezone.utc)
+        fresh = (now - timedelta(hours=2)).isoformat()
+        stale = (now - timedelta(days=3)).isoformat()
+        for tk in ("FRES1", "FRES2"):
+            conn.execute(
+                "INSERT INTO ticker_map (ticker, synced_at) "
+                "VALUES (?, ?)", (tk, fresh))
+        conn.execute("INSERT INTO ticker_map (ticker, synced_at) "
+                     "VALUES ('STAL1', ?)", (stale,))
+        conn.commit()
+        conn.close()
+
+        old_path = _cat.db_path
+        _cat.db_path = lambda: p
+        # the engine's own connect (which resolves db_path() per call)
+        # follows the patched path — the read-only _fresh_tickers read
+        # and the marker's write both land on the temp db
+        monkeypatch.setattr(
+            se, "connect",
+            lambda read_only=True: _cat.connect(read_only=read_only),
+            raising=False)
+        try:
+            walked = []
+
+            def _fake_sync_one(ticker, force, trace_id="",
+                               light=False, ensure_force=None):
+                walked.append((ticker, force, ensure_force))
+                return {"status": "ok", "ticker": ticker}
+
+            monkeypatch.setattr(se, "_sync_one", _fake_sync_one)
+            monkeypatch.setattr(
+                se, "_bulk_targets",
+                lambda: (["FRES1", "FRES2", "STAL1"], False))
+
+            r = se.sync_all(force=False)
+            # ONLY the stale ticker walks — and its dividends ensure
+            # rides INCREMENTAL (ensure_force=False), never the
+            # re-fetch storm
+            assert [w[0] for w in walked] == ["STAL1"], (
+                "the <24h links skip; only what changed walks")
+            assert all(w[1] is True for w in walked), (
+                "a CHOSEN ticker relinks with force=True (the map row "
+                "needs the overwrite)")
+            assert all(w[2] is False for w in walked), (
+                "the dividends ensure rides incremental — b3_div's "
+                "own per-root cache decides, never a forced re-fetch")
+            assert r["skipped_fresh"] == 2 and r["walked"] == 1
+            assert r["status"] == "ok"
+
+            # the pass-level marker row: the source freshness answers
+            # the PASS (a no-op-all-fresh pass is honestly fresh)
+            c = sqlite3.connect(str(p))
+            row = c.execute(
+                "SELECT synced_at FROM sync_log WHERE ticker = "
+                "'__bulk_run__' ORDER BY rowid DESC LIMIT 1").fetchone()
+            assert row and row[0], "the ok pass stamps its moment"
+            c.close()
+
+            # force=True keeps the full door — everything walks
+            walked.clear()
+            r = se.sync_all(force=True)
+            assert len(walked) == 3 and r["skipped_fresh"] == 0, (
+                "the manual force door still walks the whole universe")
+        finally:
+            _cat.db_path = old_path
+
+
+def test_the_bridge_bulk_marker_decides_the_sources_freshness():
+    """[1.0.0.30] THE MARKER-AWARE PROBE (the mirror of b3_dividends'
+    1.0.0.10→12 probe — deepseek's own finding, ported to the bridge):
+    the incremental pass skips fresh tickers (no per-ticker log
+    rows), so the LAST row is a poor verdict — an all-fresh no-op
+    pass would read stale forever (re-triggering every startup/
+    schedule), and a per-ticker sync after a FAILED bulk would mask
+    the poison. The NEWEST __bulk_run__ marker decides whenever one
+    exists; a marker-less db keeps the legacy last-row read."""
+    import sqlite3
+    import tempfile
+    from pathlib import Path
+    from skills._freshness import get_freshness
+    import data_sources.cvm._db as _cvmdb
+
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "cvm" / "bridge.db"
+        p.parent.mkdir(parents=True)
+
+        def _mk(rows):
+            conn = sqlite3.connect(str(p))
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS sync_log (synced_at TEXT,"
+                " ticker TEXT, action TEXT, cd_cvm TEXT, cnpj TEXT,"
+                " detail TEXT)")
+            for row in rows:
+                conn.execute(
+                    "INSERT INTO sync_log (synced_at, ticker, action)"
+                    " VALUES (?, ?, 'x')", row)
+            conn.commit()
+            conn.close()
+
+        old = _cvmdb.bridge_db_path
+        _cvmdb.bridge_db_path = lambda: p
+        try:
+            # (1) the ok marker — the pass's own moment is the verdict
+            _mk([("2026-12-22T10:00:00", "PETR4"),
+                 ("2026-12-22T11:00:00", "__bulk_run__")])
+            assert get_freshness()["bridge"] == "2026-12-22T11:00:00"
+
+            # (2) the POISON marker — a failed-majority pass writes the
+            # EMPTY stamp: stale, whatever per-ticker rows sit under it
+            _mk([("2026-12-22T11:00:00", "__bulk_run__"),
+                 ("", "__bulk_run__"),
+                 ("2026-12-22T13:00:00", "VALE5")])
+            assert get_freshness()["bridge"] == "", (
+                "a per-ticker sync after a failed bulk must NOT mask "
+                "the poison marker (the newest marker decides)")
+
+            # (3) the LEGACY shape — no marker at all: the last row's
+            # own stamp answers (the pre-1.0.0.30 behavior)
+            p.unlink()
+            _mk([("2026-12-22T09:00:00", "PETR4")])
+            assert get_freshness()["bridge"] == "2026-12-22T09:00:00"
+        finally:
+            _cvmdb.bridge_db_path = old

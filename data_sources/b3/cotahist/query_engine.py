@@ -747,20 +747,41 @@ def recent_sessions(n: int = 22) -> dict:
         # public contract promises a status dict, never an exception).
         return {"status": "error", "sessions": [], "error": str(e)}
     try:
-        rows = [r[0] for r in conn.execute(
-            # [v2.2.1.16] deepseek 2 — the calendar counts sessions a
-            # SHARE-LIKE paper printed (the quote universe's own
-            # market_type=10 + _BDI_IN + no-DIR/REC scope): a refdate
-            # that exists ONLY as a DIR/REC stub or a fractional-only
-            # print is NOT a session of the equity calendar — without
-            # the scope it shifted the 21-session window by one and the
-            # baseline read fell back one phantom session older.
-            "SELECT DISTINCT refdate FROM cotahist"
-            f" WHERE market_type = 10 AND bdi_code IN {_BDI_IN}"
-            f" {_NOT_DIRREC}"
-            " ORDER BY refdate DESC LIMIT ?",
-            (wanted,),
-        ).fetchall()]
+        # [1.0.0.30] THE PER-BDI GROUP BY — the single DISTINCT over
+        # the IN-list built a TEMP B-TREE over EVERY qualifying row
+        # (EXPLAIN: "USE TEMP B-TREE FOR DISTINCT") before the LIMIT
+        # could stop it: O(table) per call on a full cotahist — the
+        # user's THIRD straight slow-💼 report (12.8s → 12.3s → 14.1s)
+        # pinned the card's own leg clock on baselines (10.5s), and
+        # recent_sessions was the bulk of it (0.92s on a 3.2M-row
+        # bench, ~20M real → ~6-8s, EVERY card rebuild the shelf
+        # missed). GROUP BY refdate over the same
+        # idx_cotahist_mt_bdi_date arm streams the index in refdate
+        # order — no temp structure — and the LIMIT stops each arm
+        # after n sessions (0.02s on the same bench). The merge is
+        # exact: a date inside the global last-n is inside EVERY
+        # bdi arm's own last-n that carries it (at most n-1 dates
+        # sit above it globally, so no arm's n-window can cut it),
+        # and the Python union takes the top n — the same session
+        # list the single query answered.
+        # [v2.2.1.16] deepseek 2 — the calendar counts sessions a
+        # SHARE-LIKE paper printed (the quote universe's own
+        # market_type=10 + _BDI_IN + no-DIR/REC scope): a refdate
+        # that exists ONLY as a DIR/REC stub or a fractional-only
+        # print is NOT a session of the equity calendar — without
+        # the scope it shifted the 21-session window by one and the
+        # baseline read fell back one phantom session older.
+        seen: set[str] = set()
+        for _bdi in sorted(BDI_SHARE_LIKE):
+            for r in conn.execute(
+                "SELECT refdate FROM cotahist"
+                " WHERE market_type = 10 AND bdi_code = ?"
+                f" {_NOT_DIRREC}"
+                " GROUP BY refdate"
+                " ORDER BY refdate DESC LIMIT ?",
+                (_bdi, wanted),
+            ).fetchall():
+                seen.add(str(r[0] or ""))
     except sqlite3.Error as e:
         return {"status": "error", "sessions": [], "error": str(e)}
     finally:
@@ -773,7 +794,7 @@ def recent_sessions(n: int = 22) -> dict:
             conn.close()
         except Exception:
             pass
-    sessions = sorted(str(r) for r in rows if r)
+    sessions = sorted(d for d in seen if d)[-wanted:]
     if not sessions:
         return {"status": "not_found", "sessions": []}
     return {"status": "ok", "sessions": sessions}
@@ -870,56 +891,62 @@ def closes_on_or_before(symbols: list[str], on_or_before: str) -> dict:
         return {"status": "not_synced", "error": str(e)}
     out: dict[str, dict] = {}
     try:
-        # [1.0.0.23] THE MAX-JOIN READ — the old query pulled EVERY
-        # historical print of every asked symbol (``refdate <= ?`` with
-        # no lower bound) and kept the last per symbol in Python; on a
-        # real cotahist (months of history × a held-positions book)
-        # that was the 💼 Carteira (resumo) card's own 8.6s (the user's
-        # report) — the resumo's two baseline reads walked it TWICE.
-        # The MAX(refdate) join returns ONE row per symbol (the same
-        # shape _trades_latest owns); the same-day duplicates (a BDI-2
-        # fractional stub beside the lote-padrão row) resolve in
-        # Python — a handful of rows, never the whole history.
-        # SQLite's default host-parameter limit is 999 — chunk defensively.
-        for i in range(0, len(wanted), 500):
-            chunk = wanted[i:i + 500]
-            marks = ",".join("?" * len(chunk))
-            rows = conn.execute(
-                f"""
-                SELECT c.symbol, c.refdate, c.close
-                FROM cotahist c
-                JOIN (
-                    SELECT symbol, MAX(refdate) mx
-                    FROM cotahist
-                    WHERE market_type = 10
-                      AND bdi_code IN {_BDI_IN}
-                      AND close IS NOT NULL AND close > 0
-                      AND refdate <= ?
-                      AND symbol IN ({marks})
-                      {_NOT_DIRREC}
-                    GROUP BY symbol
-                ) m ON c.symbol = m.symbol AND c.refdate = m.mx
-                WHERE c.market_type = 10
-                  AND c.bdi_code IN {_BDI_IN}
-                  AND c.close IS NOT NULL AND c.close > 0
-                  {_NOT_DIRREC}
-                ORDER BY c.symbol, c.volume, c.trade_count, c.close
-                """,
-                [on_or_before, *chunk],
+        # [1.0.0.30] THE PER-SYMBOL TWO-SEEK READ — the 1.0.0.23
+        # MAX-join answered the inner subquery through
+        # idx_cotahist_symbol_date fine, but the OUTER join's planner
+        # arm (EXPLAIN: "SEARCH c USING INDEX
+        # idx_cotahist_mt_bdi_date") walked the WHOLE market_type×bdi
+        # index probing the co-routine per row — O(table) regardless
+        # of the asked set (1.5s for 14 symbols on the 3.2M-row
+        # bench; the user's full cotahist pays ~2-3s PER baseline
+        # read, twice per 💼 card). The per-symbol loop makes the
+        # cost answer the QUESTION, not the table: ONE indexed
+        # MAX(refdate) seek (idx_cotahist_symbol_date bounds both
+        # the symbol and the refdate<= arm) + ONE indexed fetch of
+        # that date's rows (a handful — the same-day duplicates the
+        # tie-break exists for) per symbol. 0.000s for the same 14
+        # on the same bench; a 500-symbol universe stays seeks-bound,
+        # never a table walk.
+        for sym in wanted:
+            mx = conn.execute(
+                "SELECT MAX(refdate) FROM cotahist"
+                " WHERE symbol = ? AND market_type = 10"
+                f" AND bdi_code IN {_BDI_IN}"
+                " AND close IS NOT NULL AND close > 0"
+                " AND refdate <= ?"
+                f" {_NOT_DIRREC}",
+                (sym, on_or_before),
+            ).fetchone()
+            if not mx or not mx[0]:
+                continue
+            # [v2.2.1.16] the same-day duplicate resolves to the
+            # day's MOST-traded print (volume, then trade_count,
+            # then close — the lote-padrão row beats the BDI-2
+            # fractional stub; the same volume-first preference the
+            # quote universe owns), decided in Python over ONLY that
+            # date's few rows — never an arbitrary row order.
+            day = conn.execute(
+                "SELECT refdate, close, volume, trade_count"
+                " FROM cotahist"
+                " WHERE symbol = ? AND refdate = ?"
+                " AND market_type = 10"
+                f" AND bdi_code IN {_BDI_IN}"
+                " AND close IS NOT NULL AND close > 0"
+                f" {_NOT_DIRREC}",
+                (sym, str(mx[0])),
             ).fetchall()
-            for r in rows:
-                # ORDER BY symbol ASC + the volume/trade_count ASC
-                # tie-break: the LAST row per symbol IS its latest
-                # qualifying date, and WITHIN that date the walk's last
-                # write is the day's MOST-traded print (volume ASC puts
-                # the lote-padrão row AFTER the fractional stub — a
-                # same-day BDI-2/BDI-96 duplicate or a doubled snapshot
-                # resolves deterministically to the heavier print, the
-                # same volume-first preference the quote universe owns).
-                out[(r["symbol"] or "").strip().upper()] = {
-                    "date": str(r["refdate"]),
-                    "close": float(r["close"]),
-                }
+            if not day:
+                continue
+            best = sorted(
+                day,
+                key=lambda r: ((r["volume"] or 0.0),
+                               (r["trade_count"] or 0),
+                               (r["close"] or 0.0)),
+            )[-1]
+            out[sym] = {
+                "date": str(best["refdate"]),
+                "close": float(best["close"]),
+            }
     finally:
         conn.close()
     return {"status": "ok", "symbols": out, "date": on_or_before}
