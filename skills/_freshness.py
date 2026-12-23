@@ -11,23 +11,28 @@ Sincronização page reads webui/services/freshness.py on top of the
 same registry.
 
 Functions:
-  - get_freshness()        -> {"ddm": str, "ddm-juros": str,
+  - get_freshness()        -> {"ddm-inflation": str, "ddm-juros": str,
                                "ddm-poupanca": str, "ddm-acoes": str,
-                               "ddm-focus": str, "ddm-fluxo": str}
+                               "ddm-focus": str, "ddm-fluxo": str,
+                               "ddm-dividends": str}
     Each value is the ISO timestamp of the most recent ``sync_state`` row
     in the corresponding DB, or ``""`` if not synced yet.
 
-The DDM family currently has 6 sub-domains:
+The DDM family currently has 7 sub-domains:
   - ddm          (inflation: IGP-M, IPCA, INPC)               -> inflation.db
   - ddm-juros    (Selic, Meta Selic, CDI)                     -> juros.db
   - ddm-poupanca (Poupanca - savings account yield)           -> poupanca.db
   - ddm-acoes    (B3 listed stocks - PETR4, VALE3...)         -> acoes.db
-  - ddm-focus    (Boletim Focus - market expectations survey) -> focus.db
+  - ddm-focus    (Boletim Focus - market expectations survey)  -> focus.db
   - ddm-fluxo    (B3 investment flow by investor type)        -> fluxo.db
+  - ddm-dividends (the DDM provents agenda - dividends.db, the
+    [1.0.0.20] merge source the proventos surfaces read)
 
-All 6 DBs live in the shared ``database/ddm/`` folder. The sync guard
-(``skills/_base._trigger_sync.sync_map``) has a separate entry per
-sub-domain so the dashboard can refresh only what's stale.
+All 7 DBs live in the shared ``database/ddm/`` folder. The sync guard
+(``skills/_base/sync_guard``'s registry — the [1.0.0.28] honest-map
+sweep: the old ``_trigger_sync.sync_map`` citation named a module the
+1.0.0.x rounds renamed away) has a separate entry per sub-domain so
+the dashboard can refresh only what's stale.
 """
 from __future__ import annotations
 

@@ -251,12 +251,19 @@ def _parse_zip(raw_bytes: bytes) -> dict[str, str]:
 
 # ── Sync (download + cache) ──────────────────────────────────────────────────
 
-def sync(force: bool = False, trace_id: str = "") -> dict:
+def sync(force: bool = False, trace_id: str = "",
+         download: bool = True) -> dict:
     """Download the B3 ISIN ZIP and populate isin_index.db cache.
 
     Args:
         force: Re-download even if cache is fresh.
         trace_id: Tracer ID.
+        download: [1.0.0.28] THE READ-PATH BUDGET (the financeiro
+            hang's network half): False serves WHATEVER cached index
+            exists (fresh or stale) and never touches the network — a
+            missing cache answers the honest ``cache_absent`` verdict
+            (the full ZIP download, up to 120s, belongs to the explicit
+            Sincronização routes only, never inside a page read).
 
     Returns:
         Dict with sync status + entry count.
@@ -264,6 +271,27 @@ def sync(force: bool = False, trace_id: str = "") -> dict:
     tid = trace_id or ""
     now = datetime.now()
     now_iso = now.isoformat()
+
+    # [1.0.0.28] the light read path FIRST: any cached index serves
+    # as-is, no freshness walk, no network, no clock
+    if not download:
+        try:
+            conn = _connect(read_only=True)
+            try:
+                count = conn.execute(
+                    "SELECT COUNT(*) as n FROM isin_cnpj").fetchone()["n"]
+            finally:
+                conn.close()
+            if count:
+                return {"status": "skipped",
+                        "reason": "light read (cache as-is, fresh or stale)",
+                        "entries": count, "synced_at": _get_cache_date()}
+        except Exception:
+            pass
+        return {"status": "cache_absent",
+                "detail": "nenhum índice isin em cache — o download "
+                          "completo pertence ao sync explícito "
+                          "(Sincronização)"}
 
     # Check cache freshness
     if not force and _cache_is_fresh():

@@ -4733,11 +4733,20 @@ class TestTheEntriesByDate10023Round(unittest.TestCase):
                 tab = [s for s in out["sections"]
                        if s.get("type") == "table"][0]
                 # the OHLC columns DROPPED — the avg family stays
+                # ([1.0.0.28] the closing-price column rides BOTH
+                # shapes, before the Preço médio — the user's ask)
                 self.assertEqual(
                     tab["columns"],
-                    ["Ticker", "Pregão", "Preço médio", "Qtd",
-                     "Vol. (R$)"])
+                    ["Ticker", "Pregão", "Preço (fechamento)",
+                     "Preço médio", "Qtd", "Vol. (R$)"])
                 self.assertNotIn("Último", tab["columns"])
+                # the closing cell is honest without a cotahist in the
+                # root — "—", never a wrong number
+                first_close = tab["rows"][0][2]
+                close_txt = (first_close.get("text")
+                             if isinstance(first_close, dict)
+                             else first_close)
+                self.assertEqual(close_txt, "—")
                 # the note names the why
                 self.assertIn("não existem nesta fonte", tab["note"])
                 # the chart — the renamed price × quantidade shape

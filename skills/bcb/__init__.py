@@ -2,9 +2,13 @@
 
 Called directly by the WebUI's services (the dispatcher of the
 origin agent repo never made the spin-off; this router's own
-route()/MANIFEST layer is exercised by tests/skills/b3/*/test_route.py
-and documented in docs/skills/). Scans skills/bcb/ for sub-domain
-packages (macro) with MANIFEST + route().
+route()/MANIFEST layer has NO dedicated suite — the bcb family is
+exercised through the WebUI read layer (tests/webui/test_mercado.py's
+macro family calls skills.bcb.macro.route); the tests/skills/b3/*/
+test_route.py pattern is the reference the day this family earns its
+own suite — [1.0.0.28] the honest-map sweep, z.ai's P3-1 on 1.0.0.27:
+this citation used to name the B3 test path by copy-paste). Scans
+skills/bcb/ for sub-domain packages (macro) with MANIFEST + route().
 
 Skills are analytical views that COMBINE multiple BCB data sources with
 domain reasoning. They are read-only - no sync. The route() wrapper in each

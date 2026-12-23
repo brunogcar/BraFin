@@ -931,8 +931,14 @@ _PROV_SERVICE: Any = None
 def _proventos_service() -> Any:
     global _PROV_SERVICE
     if _PROV_SERVICE is None:
-        from webui.services.empresa.proventos import ProventosService
-        _PROV_SERVICE = ProventosService()
+        # [1.0.0.28] THE ONE INSTANCE, DELEGATED (the slow 💼 Carteira
+        # (resumo) card's duplicated walk): the service module owns the
+        # process-wide singleton now — the carteira's cash-ledger leg
+        # (portfolio_provents) rides the SAME events cache these cards
+        # warm, instead of a second private instance re-paying the
+        # whole per-ticker walk.
+        from webui.services.empresa.proventos import shared_service
+        _PROV_SERVICE = shared_service()
     return _PROV_SERVICE
 
 

@@ -250,3 +250,60 @@ def test_index_belt_names_is_derived_from_the_sql_constants():
         "idx_cotahist_mt_bdi_date"}
     assert len(
         {n for n in INDEX_BELT_NAMES if n.startswith("idx_deriv")}) == 6
+
+
+def test_an_inline_block_comment_leaves_whitespace_behind():
+    """[1.0.0.28] openai's P3-2 on the 1.0.0.27 round: a block comment
+    SEPARATING TOKENS (``CREATE/* c */INDEX``) used to leave NOTHING
+    behind — the merged ``CREATEINDEX`` failed the belt's CREATE INDEX
+    regex and the index was SILENTLY skipped (the 1.0.0.27 tests only
+    covered comments on their own line). The scanner leaves the
+    comment's newlines (error line numbers keep their shape), or a
+    single space — the token boundary survives either way."""
+    from data_sources.b3.cotahist.catalog import _split_sql_statements
+    stmts = _split_sql_statements(
+        "CREATE/* inline */INDEX IF NOT EXISTS ix_inline ON t(a);\n"
+        "CREATE INDEX IF NOT EXISTS ix_after ON t(b);")
+    assert len(stmts) == 2, stmts
+    assert "CREATEINDEX" not in "".join(stmts)
+    conn = _conn("CREATE TABLE t (a TEXT, b TEXT)")
+    built = _run_index_belt(
+        conn, "t",
+        "CREATE/* inline */INDEX IF NOT EXISTS ix_inline ON t(a);\n"
+        "CREATE INDEX IF NOT EXISTS ix_after ON t(b);",
+        "cotahist")
+    assert set(built) == {"ix_inline", "ix_after"}
+    # a MULTI-LINE block comment keeps its newline count (the belt's
+    # one-at-a-time execute error lines stay honest) — the comment sits
+    # BETWEEN statements, so its newlines ride the NEXT fragment's head
+    stmts = _split_sql_statements(
+        "CREATE INDEX IF NOT EXISTS ix_a ON t(a); /* multi\nline */\n"
+        "CREATE INDEX IF NOT EXISTS ix_b ON t(b);")
+    assert len(stmts) == 2 and "\n" in stmts[1], stmts
+
+
+def test_the_boot_pre_print_is_table_aware(capsys):
+    """[1.0.0.28] openai's P3-1 on the 1.0.0.27 round: the boot
+    pre-print compared the WHOLE 11-name belt against a db that may
+    carry only ONE of the two tables — a fully-indexed cotahist with
+    NO cotahist_derivatives table answered "always missing the six
+    idx_deriv_*" and printed the one-time building line on EVERY
+    boot. The expected set is now the union of exactly the belts
+    whose tables exist (INDEX_BELT_BY_TABLE): this db says nothing at
+    boot, while a db missing a real index still pre-announces it."""
+    conn = _conn(
+        "CREATE TABLE cotahist (regtype TEXT, refdate TEXT, symbol TEXT,"
+        " isin TEXT, market_type INTEGER, bdi_code INTEGER)")
+    _run_index_belt(conn, "cotahist", COTAHIST_INDEX_SQL, "cotahist")
+    capsys.readouterr()                       # flush the build lines
+    import run as _run                        # the hook lives at run.py
+    hook = _run._index_post_hooks()["cotahist.db"]
+    hook(conn)                                # cotahist-only, all built
+    err = capsys.readouterr().err
+    assert "building cotahist.db indexes" not in err, err
+    # the honest leg: drop ONE index and the pre-print fires again
+    conn.execute("DROP INDEX idx_cotahist_mt_bdi_date")
+    hook(conn)
+    err = capsys.readouterr().err
+    assert "building cotahist.db indexes" in err, err
+    assert "cotahist.db indexes built: idx_cotahist_mt_bdi_date" in err

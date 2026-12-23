@@ -264,11 +264,7 @@ class InvestidoresService:
         # 1.0.0.25): the portal's own column metadata names the unit —
         # Purchase is "Compras (R$) mil" / "Purchases (BRL) K", Partmil
         # "Vendas (R$) mil" — the raw values are R$ THOUSANDS, and the
-        # column name Partmil itself carries the 'mil'. Every R$
-        # figure on this page read 1000× low (the live 2026-12-18:
-        # raw bilateral 737.549.197 rendered "R$ 737,5 mi" for a true
-        # R$ 737,5 BI — the sanity check that killed the reais read:
-        # Ibovespa alone traded R$ 26,4 bi that day). ONE
+        # column name Partmil itself carries the 'mil'. ONE
         # normalization right after the read — the db keeps the
         # portal's raw values, everything downstream (KPIs · doughnut ·
         # table · líquido · tooltips) rides the reais. The two % reads
@@ -283,6 +279,23 @@ class InvestidoresService:
         # builds its OWN rows now; the query engine's contract
         # (raw R$ mil, documented at investor_volume itself) stays
         # untouched.
+        # [1.0.0.28] THE UNIVERSE, SETTLED WITH THE PORTAL'S OWN DATA
+        # (the 1.0.0.27 §16 pin failed at ratio 18.9 — the ground-truth
+        # probe of 2026-12-23 settled why): the ×1000 is RIGHT (B3's
+        # own column metadata above), but the table is the WHOLE
+        # EXCHANGE, not the cash equity market — the column tooltips
+        # say "Total que cada tipo de investidor gastou em compras de
+        # ATIVOS" / "Em relação ao total de compras no MERCADO", and
+        # the measured whole-exchange bilateral (×1000) ran 6.0-18.9×
+        # the cotahist cash-only volume across six live pregões
+        # (12-15→12-22), moving with the day's cash/derivatives mix.
+        # The numbers look huge because the universe IS huge — the
+        # old "Ibovespa alone traded R$ 26,4 bi" sanity argument
+        # (12-18) compared an INDEX basket's cash print against a
+        # whole-exchange bilateral: the wrong denominator, the right
+        # conclusion. The page's copy names the universe everywhere
+        # an R$ figure appears (the KPIs below), so "R$ 737,55 bi"
+        # reads as what it is: todos os mercados da B3.
         def _scale_mil(row: dict) -> dict:
             out = dict(row)
             for _k in ("Purchase", "Partmil"):
@@ -326,18 +339,29 @@ class InvestidoresService:
             # buyer's purchase AND a seller's sale (bilateral gross).
             # The label now names its own basis; the tooltip keeps the
             # full story (the two participações divide this one total).
+            # [1.0.0.28] THE UNIVERSE IN THE COPY (the §16 probe's
+            # verdict): the numbers are whole-exchange (todos os
+            # mercados da B3 — ações à vista, fracionário, opções,
+            # termo, direto e o complexo de derivativos), NOT the
+            # cash equity market alone — the tooltip names the basis
+            # so "R$ 737,55 bi" never reads as an equity-only figure.
             kpi("Volume bilateral (R$)", _brl_compact(total),
                 "Compras + vendas de todos os tipos no pregão — o volume "
                 "BRUTO bilateral (cada negócio conta o lado compra E o "
-                "lado venda), a soma dos dois lados da tabela abaixo."),
+                "lado venda), a soma dos dois lados da tabela abaixo. A "
+                "base é TODOS OS MERCADOS DA B3 (à vista, fracionário, "
+                "opções, termo, direto e derivativos — a fonte mede "
+                "compras e vendas de ATIVOS), não só o mercado à vista "
+                "de ações: por isso o número é maior que o volume de "
+                "ações do dia."),
             kpi("Compras (R$)", _brl_compact(tot_buy),
                 "Somatório do volume financeiro de compras dos cinco "
-                "tipos de investidor no pregão — o denominador da "
-                "coluna Particip. compras."),
+                "tipos de investidor no pregão (todos os mercados da "
+                "B3) — o denominador da coluna Particip. compras."),
             kpi("Vendas (R$)", _brl_compact(tot_sell),
                 "Somatório do volume financeiro de vendas dos cinco "
-                "tipos de investidor no pregão — o denominador da "
-                "coluna Particip. vendas."),
+                "tipos de investidor no pregão (todos os mercados da "
+                "B3) — o denominador da coluna Particip. vendas."),
             kpi(
                 "Maior comprador",
                 (f"{top_buy['TckrSymb']} · "

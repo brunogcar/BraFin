@@ -819,3 +819,66 @@ def test_both_com_only_ddm_rows_stay_two_events_now(
     assert len(got) == 2
     assert sorted(e["event_date"] for e in got) == [
         "2027-03-01", "2027-03-04"]
+
+
+def test_the_live_ddm_agenda_has_no_near_com_equal_rate_republications():
+    """[1.0.0.28] THE 1.0.0.27 REVERSAL, MEASURED ON THE LIVE AGENDA
+    (deepseek's P2-2 + z.ai's P2-2 on the 1.0.0.27 round, both marked
+    "verify with the data"): the both-com-only com bridge is now the
+    identity ONLY on equal com dates, and the source's own PK
+    (ticker, record_date, tipo) makes every PK-legal pair carry
+    DIFFERENT record dates — so a republication with a corrected com
+    (one declaration, two rows) lands as TWO events and the TTM
+    DPA/yield would count it twice. Whether that double-count is REAL
+    is a question only the synced agenda can answer: this §16 pin
+    counts the pairs it would affect — same ticker AND tipo, |Δ
+    record_date| ≤ 5 days, EQUAL per-share rate, both rows com-only
+    (no ex_date and no payment_date) — and asserts ZERO.
+
+    Zero → the reversal is harmless on the real data and stays (the
+    conservative verdict keeps both rows; the evidence is this pin).
+    Non-zero → the failure message lists the pairs: 1.0.0.29 must
+    decide (restore a rate-equal near-com merge for the com-only leg,
+    or accept the double-count with the disclosure) — the count is the
+    decision's evidence. Fresh clones skip (no dividends.db), the §16
+    contract."""
+    import sqlite3
+    from datetime import date as _d, timedelta as _td
+    from data_sources.ddm.dividends.catalog import db_path as _ddm_db
+    _p = _ddm_db()
+    if not _p.exists():
+        pytest.skip("dividends.db real ausente — o contrato CI §16: "
+                    "o pin roda na máquina sincronizada")
+    conn = sqlite3.connect(f"file:{_p}?mode=ro", uri=True)
+    try:
+        rows = conn.execute(
+            "SELECT ticker, tipo, value, record_date FROM dividends "
+            "WHERE (ex_date IS NULL OR ex_date = '') "
+            "AND (payment_date IS NULL OR payment_date = '') "
+            "ORDER BY ticker, tipo, record_date").fetchall()
+    finally:
+        conn.close()
+    pairs: list[tuple] = []
+    for i, a in enumerate(rows):
+        for b in rows[i + 1:]:
+            if b[0] != a[0] or b[1] != a[1]:
+                break               # sorted — a mismatch ends a's block
+            try:
+                delta = abs((_d.fromisoformat(str(b[3])[:10])
+                             - _d.fromisoformat(str(a[3])[:10])).days)
+            except ValueError:
+                continue
+            if delta == 0 or delta > 5:
+                continue            # same PK row or plainly distinct
+            if (a[2] is None or b[2] is None
+                    or abs(float(a[2]) - float(b[2]))
+                    <= max(0.0005, abs(float(a[2])) * 0.02)):
+                pairs.append((a[0], a[1], str(a[3])[:10], str(b[3])[:10],
+                              a[2]))
+    assert not pairs, (
+        f"o merge com-only revertido encontra {len(pairs)} par(es) de "
+        f"republicação provável no agenda DDM (mesmo ticker+tipo, "
+        f"com a ≤5 dias, rate igual, ambos com-only) que o TTM "
+        f"contaria DUAS vezes: {pairs[:8]}{'…' if len(pairs) > 8 else ''} "
+        f"— a 1.0.0.29 deve decidir (restaurar o merge rate-equal "
+        f"para o com-only, ou aceitar e divulgar o duplo)")

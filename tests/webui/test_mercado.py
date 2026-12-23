@@ -3421,20 +3421,44 @@ def test_the_r_mil_denomination_pin(investor_root):
 
 
 def test_the_r_mil_cotahist_cross_check():
-    """[1.0.0.27] THE UNIT, SETTLED WITH DATA (claude 1's P2-1 + claude
-    2's P2 on the 1.0.0.26 round — both marked "(verify)"): the ×1000
-    re-denomination rests on the portal's "(R$) mil" column label and
-    the Ibovespa-day sanity argument; this is the cross-check against
-    the repo's OWN cotahist the reviews asked for. The scaled bilateral
-    Σ(Purchase)+Σ(Partmil) ×1000 for a common pregão must sit within a
-    broad band of 2 × Σ(cotahist cash-market volume) — the exact ratio
-    depends on the investor table covering more than cash equities
-    (the auction/direct markets, unit prices vs financial volume
-    conventions), but ONLY the ×1000 read can land inside the band:
-    the old ×1 read answers ~0.001 and a ×1000² read ~1000. The
-    machine verdict is the user's (the §16 DB-gate: the pin runs only
-    where both DBs exist — a fresh clone skips); the failure message
-    prints the ratio so the band can be narrowed on real evidence."""
+    """[1.0.0.28] THE UNIT, SETTLED WITH THE PORTAL'S OWN DATA (the
+    1.0.0.27 pin's [0.3, 3.0] band failed on the user's machine with
+    ratio 18.920 — the verdict that forced the ground-truth probe):
+
+    THE PROBE (2026-12-23, the BDI export route + B3's own COTAHIST
+    files, same pregões): SharesInvesVolum's raw Σ(Purchase)+
+    Σ(Partmil) answered 503.7M / 552.5M / 608.9M / 737.5M / 799.9M /
+    954.5M for 12-15→12-22 — and the user's own investor_volume.db
+    matches the portal EXACTLY (12-18 compras 368.774.599, 12-21
+    bilateral 799.932.829 — no duplication, no date confusion). The
+    cotahist cash volume (market_type 10+20) the same days: R$
+    23,2/45,9/27,5/33,7/21,2bn. So NEITHER clean unit read lands in
+    the old band: ×1 answers ~0.011 and ×1000 answers 6.0-18.9 —
+    because the RATIO MOVES with the day's cash/derivatives mix.
+
+    THE VERDICT: the ×1000 re-denomination is RIGHT — B3's own column
+    metadata says the unit ("Compras (R$) mil" / "Purchases (BRL) K",
+    verified live in the export's columns[].friendlyName) — but the
+    table's UNIVERSE is the WHOLE EXCHANGE, not cash equities: the
+    column tooltips say "compras de ativos" / "em relação ao total de
+    compras no mercado", and the whole-exchange daily volume (cash
+    equities R$ 21-46bn + the derivatives complex) is exactly the R$
+    250-480bn/side the ×1000 read answers. A cash-only cross-check
+    can never validate the unit — the 1.0.0.27 band assumed the wrong
+    universe.
+
+    THE PIN NOW HOLDS TWO THINGS THE DATA CAN ACTUALLY SUPPORT:
+      (a) THE LANDING CONTRACT — every retained date carries exactly
+          5 rows (one per investor type, the table's own shape): a
+          duplicated or partial landing (the first suspect for a
+          contaminated Σ) fails loudly here;
+      (b) THE ORDER-OF-MAGNITUDE UNIT PIN — the ×1000 read must sit
+          in [0.5, 100] × the cash volume: the ×1 read answers ~0.01,
+          a ×1000² read ~19.000, and the measured whole-exchange read
+          lives at 6.0-18.9 (printed on success for the record — the
+          band can be narrowed on evidence, never widened on hope).
+    The machine verdict is the user's (the §16 DB-gate: the pin runs
+    only where both DBs exist — a fresh clone skips)."""
     import sqlite3
     from data_sources.b3.api.catalog import db_path as _api_db
     from data_sources.b3.cotahist.catalog import db_path as _cot_db
@@ -3444,6 +3468,17 @@ def test_the_r_mil_cotahist_cross_check():
                     "o contrato CI §16: o pin roda na máquina sincronizada")
     inv = sqlite3.connect(f"file:{_inv_p}?mode=ro", uri=True)
     try:
+        # (a) the landing contract: 5 rows per retained pregão
+        per_date = inv.execute(
+            "SELECT substr(RptDt, 1, 10), COUNT(*) FROM investor_volume "
+            "GROUP BY 1 ORDER BY 1").fetchall()
+        assert per_date, "investor_volume.db carries no pregões"
+        bad = [(str(d), n) for d, n in per_date if int(n) != 5]
+        assert not bad, (
+            f"investor_volume perdeu o contrato '5 linhas por pregão' "
+            f"(um por tipo de investidor — o mesmo Σ que o pin (b) "
+            f"mede): {bad[:5]}{'…' if len(bad) > 5 else ''}; um "
+            f"landing duplicado/parcial contaminou a data")
         inv_dates = [str(r[0])[:10] for r in inv.execute(
             "SELECT DISTINCT RptDt FROM investor_volume "
             "ORDER BY RptDt DESC LIMIT 10")]
@@ -3452,8 +3487,7 @@ def test_the_r_mil_cotahist_cross_check():
     assert inv_dates, "investor_volume.db carries no pregões"
     cot = sqlite3.connect(f"file:{_cot_p}?mode=ro", uri=True)
     try:
-        ratio = None
-        day = bilateral = None
+        measured: list[tuple[str, float, float, float]] = []
         for d in inv_dates:
             row = cot.execute(
                 "SELECT SUM(volume) FROM cotahist "
@@ -3475,18 +3509,27 @@ def test_the_r_mil_cotahist_cross_check():
                 continue
             bilateral = raw * 1000.0         # the ×1000 read under test
             ratio = bilateral / (2.0 * cot_vol)
-            day = d
-            break
+            measured.append((d, bilateral, cot_vol, ratio))
     finally:
         cot.close()
-    if ratio is None:
+    if not measured:
         pytest.skip("nenhum pregão comum entre investor_volume e "
                     "cotahist — sincronize as duas fontes para o pin")
-    assert 0.3 <= ratio <= 3.0, (
+    # (b) the order-of-magnitude pin — ×1000 lands [0.5, 100] × cash;
+    # the probe's measured window was 6.0-18.9 (whole-exchange read)
+    for d, bilateral, cot_vol, ratio in measured:
+        print(f"[r_mil pin] {d}: bilateral R$ {bilateral:,.0f} vs "
+              f"2×cotahist cash R$ {2 * cot_vol:,.0f} — razão "
+              f"{ratio:.2f} (o universo é toda a B3, não só o "
+              f"à vista; a janela medida no probe: 6.0-18.9)")
+    d, bilateral, cot_vol, ratio = measured[0]
+    assert 0.5 <= ratio <= 100.0, (
         f"o ×1000 do Participação B3 não se sustenta contra o "
-        f"cotahist ({day}: bilateral {bilateral:,.0f} R$ vs "
-        f"2×volume cotahist — razão {ratio:.3f}); reveja a "
-        f"denominação em webui/services/mercado/investidores.py")
+        f"cotahist ({d}: bilateral {bilateral:,.0f} R$ vs "
+        f"2×volume cotahist {2 * cot_vol:,.0f} R$ — razão "
+        f"{ratio:.3f}; o universo medido é toda a B3, a janela "
+        f"esperada é 6.0-18.9); reveja a denominação em "
+        f"webui/services/mercado/investidores.py")
 
 
 def test_the_percent_semantics_pin(investor_root):

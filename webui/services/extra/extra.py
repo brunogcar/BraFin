@@ -3794,12 +3794,21 @@ class ExtraService:
                     > ((cur["vol"] or 0.0), (cur["qty"] or 0.0)):
                 _best[r["d"]] = r
         rows = sorted(_best.values(), key=lambda r: r["d"], reverse=True)
+        # [1.0.0.28] THE CLOSING-PRICE COLUMN (the user's ask: "before
+        # column preço medio, add column with preço (fechamento)") —
+        # the reference EOD read the receipts page owns: the cotahist
+        # à-vista close of the SAME pregão (on-or-before, the same join
+        # the termo/rights pages ride), so the after-market prints read
+        # against the regular session they follow. Every row rides tk
+        # (the own-ticker fence above), one lookup serves them all.
+        spot = _spot_closes([tk])
         if not rows:
             return {"ticker": tk, "status": "ok", "kpis": [],
                     "sections": [table_section(
                         "After Hours (negócios pós-pregão)",
                         ["Ticker", "Pregão", "Último", "Osc.", "Mín",
-                         "Máx", "Preço médio", "Qtd", "Vol. (R$)"],
+                         "Máx", "Preço (fechamento)", "Preço médio",
+                         "Qtd", "Vol. (R$)"],
                         [], sortable=True,
                         note="Nenhum negócio da sessão pós-pregão para "
                              + tk + " — o after-market é um leilão de "
@@ -3825,14 +3834,18 @@ class ExtraService:
                         or r.get("max") is not None
                         for r in rows)
         ah_cols = (["Ticker", "Pregão", "Último", "Osc.", "Mín",
-                    "Máx", "Preço médio", "Qtd", "Vol. (R$)"]
+                    "Máx", "Preço (fechamento)", "Preço médio",
+                    "Qtd", "Vol. (R$)"]
                    if _has_ohlc else
-                   ["Ticker", "Pregão", "Preço médio", "Qtd",
-                    "Vol. (R$)"])
+                   ["Ticker", "Pregão", "Preço (fechamento)",
+                    "Preço médio", "Qtd", "Vol. (R$)"])
         trows: list[list[Any]] = []
         for r in rows:
             osc_cls = ("val-pos" if (r["osc"] or 0) > 0 else
                        "val-neg" if (r["osc"] or 0) < 0 else "")
+            # [1.0.0.28] the closing price, read ONCE (the cell below
+            # checks None and formats the same value)
+            _close = _spot_close(spot, r["tk"], r["d"])
             full = [
                 _pill(r["tk"], _suffix_color(r["tk"]),
                       "A classe que negociou no after-market (a paleta "
@@ -3851,6 +3864,17 @@ class ExtraService:
                     else "—",
                 _fmt_num(r["max"], decimals=2) if r["max"] is not None
                     else "—",
+                # [1.0.0.28] the closing price sits BEFORE the average —
+                # the regular session's reference the after-market
+                # prints read against (a pregão the cotahist still
+                # misses reads the last close ON-OR-BEFORE it, the
+                # tooltip names the fallback)
+                ({"text": _fmt_num(_close, decimals=2),
+                  "tooltip": "O fechamento à vista do pregão regular "
+                             "(cotahist — referência EOD); a leitura cai "
+                             "no último fechamento conhecido quando o "
+                             "pregão ainda não está no cotahist."}
+                 if _close is not None else "—"),
                 _fmt_num(r["avg"], decimals=2) if r["avg"] is not None
                     else "—",
                 _fmt_num(r["qty"], decimals=0) if r["qty"] is not None

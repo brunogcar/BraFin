@@ -291,7 +291,16 @@ def _auto_sync_bridge(ticker: str) -> bool:
         _auto_sync_tried.add(tk)
     try:
         from data_sources.cvm.bridge.sync_engine import sync as bridge_sync
-        result = bridge_sync(ticker=tk, force=False)
+        # [1.0.0.28] THE LIGHT READ-PATH BUDGET (the financeiro hang's
+        # network half): the auto-sync rides inside a PAGE READ, and
+        # the ISIN fallback's full-ZIP download (up to 120s) used to
+        # push a first visit past the client's 3-minute watchdog — the
+        # POMO4 page hung on exactly this storm (dividends probe +
+        # fetch + the 120s ZIP, once per process). light=True keeps
+        # the storm bounded (~15s worst case): a cached isin index
+        # answers, no cache reads as an honest miss, and the FULL
+        # download stays with the explicit Sincronização routes.
+        result = bridge_sync(ticker=tk, force=False, light=True)
         return result.get("status") == "ok"
     except Exception:
         return False

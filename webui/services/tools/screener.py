@@ -278,15 +278,26 @@ class ScreenerService:
     @staticmethod
     def _fingerprint(tks: list[str]) -> str | None:
         """Composite of every sector company's DFP+ITR × COTAHIST
-        fingerprint + the peer list (membership changes invalidate)."""
+        fingerprint + the peer list (membership changes invalidate).
+
+        [1.0.0.28] AN UNRESOLVED PEER NO LONGER KILLS THE WHOLE
+        COMPOSITE (the financeiro hang's medians leg): the old ``if not
+        fp: return None`` made ONE partial-bridge peer (a small cap
+        whose CNPJ no source resolves — the POMO4 shape) poison the
+        SECTOR's medians cache forever — every Financeiro visit
+        rebuilt all 40 peers' ratios walk in the request thread, the
+        pane's render gated on it, and the visit never converged. The
+        unresolved peer now rides the composite AS A DETERMINISTIC
+        marker (``tk:none``): the payload stays cacheable, and the
+        moment that peer gains data its fingerprint changes and the
+        composite (with it) rebuilds — the honest invalidation
+        without the permanent rebuild storm."""
         try:
             from data_sources import _cache as _dc
             parts = []
             for tk in tks:
                 fp = _dc.webui_fingerprint(tk)
-                if not fp:
-                    return None
-                parts.append(f"{tk}:{fp}")
+                parts.append(f"{tk}:{fp or 'none'}")
             return "|".join(parts) + f"|members={','.join(tks)}"
         except Exception:
             return None

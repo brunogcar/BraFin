@@ -2,9 +2,15 @@
 
 Called directly by the WebUI's services (the dispatcher of the
 origin agent repo never made the spin-off; this router's own
-route()/MANIFEST layer is exercised by tests/skills/b3/*/test_route.py
-and documented in docs/skills/). Scans skills/cvm/ for sub-domain
-packages (shareholders, dividends, etc.) with MANIFEST + route().
+route()/MANIFEST layer has NO dedicated suite — the cvm family's
+skills are exercised through their own layers (tests/skills/cvm/
+financials/ for the financials engine work, tests/webui/* for the
+WebUI read layer that dispatches through route()); the
+tests/skills/b3/*/test_route.py pattern is the reference the day this
+family earns its own suite — [1.0.0.28] the honest-map sweep, z.ai's
+P3-1 on 1.0.0.27: this citation used to name the B3 test path by
+copy-paste). Scans skills/cvm/ for sub-domain packages
+(shareholders, dividends, etc.) with MANIFEST + route().
 
 Skills are analytical views that COMBINE multiple CVM data sources (dfp, itr,
 fre, ipe, cad, bridge) with domain reasoning. They are read-only — no sync.

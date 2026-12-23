@@ -3637,8 +3637,14 @@ td[title], .kpi-card[title] { cursor: help; }
 .prov-table th.sortable::after { content: " ⇅"; font-size: 9px; opacity: 0.45; }
 
 /* Histórico table tweaks over .val-table — dates left, badge col centered,
-   related_to not right-aligned (val-table right-aligns the last cell). */
-.prov-table td:nth-child(4) { text-align: center; }
+   related_to not right-aligned (val-table right-aligns the last cell).
+   [1.0.0.28] :not(.val-val) — the badge-column rule leaked into the two
+   SECONDARY prov tables, whose 4th column is a NUMERIC val-val cell
+   (Fator, Preço/Unit): the tie with .val-table td.val-val was broken by
+   source order and the number centered under its right-aligned th-num
+   (the user's POMO4 report). Only the main table's badge td (no class)
+   stays centered under its th-ctr. */
+.prov-table td:nth-child(4):not(.val-val) { text-align: center; }
 .prov-table td:last-child {
   text-align: left; font-family: inherit; white-space: normal;
 }

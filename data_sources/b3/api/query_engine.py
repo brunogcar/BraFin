@@ -1223,6 +1223,15 @@ def investor_volume(date: str = "") -> dict:
       Partmil   "Vendas (R$) mil"       (sales, R$ thousands)
       PartPer   "Participação (%)"      (Partmil's share of the total)
 
+    [1.0.0.28] THE UNIVERSE (the §16 cross-check probe, 2026-12-23):
+    the table measures the WHOLE EXCHANGE, not cash equities — B3's
+    own column tooltips say "compras de ativos" / "o total de compras
+    no mercado", and the measured bilateral (×1000) ran 6.0-18.9× the
+    cotahist cash-only volume across six live pregões, moving with
+    the day's cash/derivatives mix. Consumers comparing these figures
+    against equity-market volumes must name the basis (the WebUI read
+    layer's copy does).
+
     Args:
         date: "YYYY-MM-DD" — honored exactly when given. Default: the
               table's newest day (max(RptDt)).

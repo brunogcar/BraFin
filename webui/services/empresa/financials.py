@@ -250,6 +250,23 @@ class FinancialsService:
     # re-kicks (the auto-retry), and the client's RETRY (force=True)
     # clears it immediately.
     _SWR_FAILED_GRACE_S = 30.0
+    # [1.0.0.28] THE FP-LESS PAYLOAD SHELF — the unresolved-fingerprint
+    # path (a ticker whose CNPJ no fingerprint source resolves — the
+    # partial-bridge small-cap shape behind the financeiro hang) used
+    # to build SYNCHRONOUSLY in the request thread under the build
+    # lock: the pane never answered, the client's 3-minute watchdog
+    # fired, and every reload queued behind the same minutes-long
+    # build. The scoped views now answer building:true + kick exactly
+    # like the cold-miss path, and the finished payload parks on this
+    # in-memory shelf (there is no fingerprint to key the payload
+    # cache with) — a degraded but honest cache for a degraded but
+    # honest fingerprint, self-healing the moment a sync lands the
+    # bridge row (the resolved fp owns the payload cache from then on,
+    # and the shelf's park is discarded).
+    _FPLESS_CACHE: dict[str, "tuple[float, dict]"] = {}
+    _FPLESS_GUARD = threading.Lock()
+    _FPLESS_TTL_S = 15 * 60.0
+    _FPLESS_MAX = 8
     # [v2.2.1.8] A stale row older than this serves the build
     # synchronously instead (3 days: a "reloading from yesterday"
     # that quietly serves week-old numbers reads like a bug, not a
@@ -915,6 +932,110 @@ class FinancialsService:
             return "ttl"
         return None
 
+    def _fpless_serve_or_kick(self, ns: str, tk: str, view: str,
+                              force: bool = False) -> dict[str, Any]:
+        """[1.0.0.28] THE UNRESOLVED-FINGERPRINT BUILDING ANSWER (the
+        financeiro hang's structural half — the Explore trace of the
+        POMO4 page): a ticker whose fingerprint resolves to None (the
+        partial-bridge small-cap shape) used to reach the synchronous
+        build under the lock — a minutes-long request the client's
+        3-minute watchdog killed, with every reload queued behind the
+        same build. This helper mirrors the cold-miss contract for the
+        fp-less leg: a fresh row parked on the in-memory shelf serves
+        NOW; a fresh failure surfaces as the pane's _error (the same
+        grace read); everything else answers building:true + ONE
+        background kick (deduped on the very _SWR_INFLIGHT registry
+        the fp path rides), the build parking its payload on the
+        shelf. The ``full`` view never rides here (its synchronous
+        one-payload contract stays)."""
+        import time as _time
+        guard_key = f"{ns}|{tk}"
+        with self._FPLESS_GUARD:
+            hit = self._FPLESS_CACHE.get(guard_key)
+        if hit is not None and (_time.monotonic() - hit[0]) \
+                <= self._FPLESS_TTL_S:
+            out = dict(hit[1])
+            out["cache_note"] = ("pré-calculado (em memória — o ticker "
+                                 "está sem impressão digital de fontes)")
+            return out
+        # the same FRESH-FAILURE read the cold-miss path owns
+        fail = self._swr_failure(ns, tk)
+        if fail is not None:
+            age = _time.monotonic() - fail[0]
+            if age <= self._SWR_FAILED_GRACE_S and not force:
+                print(f"[webui] financials.overview({tk},{view}) bg build "
+                      f"FAILED ({age:.0f}s atrás) — surfacing the error",
+                      file=sys.stderr)
+                return {"ticker": tk,
+                        "_error": f"O cálculo falhou: {fail[1]}"}
+            with self._SWR_FAILED_GUARD:
+                self._SWR_FAILED.pop(guard_key, None)
+
+        def _fail(msg: str) -> None:
+            with self._SWR_FAILED_GUARD:
+                self._SWR_FAILED[guard_key] = (_time.monotonic(), msg)
+
+        def _bg() -> None:
+            try:
+                with self._build_lock(tk + ":" + view):
+                    # the shelf may have landed while we waited on the
+                    # lock (single-flight — the same dedup the fp path
+                    # owns, in shelf form)
+                    with self._FPLESS_GUARD:
+                        hit = self._FPLESS_CACHE.get(guard_key)
+                    if hit is not None and (_time.monotonic() - hit[0]) \
+                            <= self._FPLESS_TTL_S:
+                        return
+                    result = self._build_overview(tk, view=view)
+                    if isinstance(result, dict) and "_error" in result:
+                        _fail(str(result.get("_error") or "build errored"))
+                        return
+                    # SELF-HEALING: a bridge row the auto-sync landed
+                    # mid-build resolves the fingerprint — the payload
+                    # cache owns the ticker from now on and the parked
+                    # row would shadow it. Park only while STILL
+                    # fp-less (the resolve is cheap and local).
+                    if self._resolve_fp(tk, view):
+                        print(f"[webui] financials.overview({tk},{view}) "
+                              f"fp-less build DISCARDED (the fingerprint "
+                              f"resolved during the build — o payload "
+                              f"cache é o dono agora)", file=sys.stderr)
+                        return
+                    with self._FPLESS_GUARD:
+                        self._FPLESS_CACHE[guard_key] = (
+                            _time.monotonic(), result)
+                        while len(self._FPLESS_CACHE) > self._FPLESS_MAX:
+                            self._FPLESS_CACHE.pop(
+                                next(iter(self._FPLESS_CACHE)))
+            except Exception as e:
+                _fail(str(e) or "build crashed")
+            finally:
+                with self._SWR_INFLIGHT_GUARD:
+                    self._SWR_INFLIGHT.discard(guard_key)
+
+        print(f"[webui] financials.overview({tk},{view}) fingerprint "
+              f"UNRESOLVED — answering building:true + parking the build "
+              f"on the in-memory shelf", file=sys.stderr)
+        with self._SWR_INFLIGHT_GUARD:
+            if guard_key in self._SWR_INFLIGHT:
+                return {"ticker": tk, "view": view, "building": True,
+                        "cache_note": None}
+            self._SWR_INFLIGHT.add(guard_key)
+        try:
+            threading.Thread(target=_bg, name=f"swr-fpless-{ns}-{tk}",
+                             daemon=True).start()
+        except Exception as e:
+            with self._SWR_INFLIGHT_GUARD:
+                self._SWR_INFLIGHT.discard(guard_key)
+            _fail(f"não foi possível iniciar a reconstrução em segundo "
+                  f"plano ({e}) — tente novamente")
+            return {"ticker": tk, "_error":
+                    "O cálculo falhou: a reconstrução em segundo plano "
+                    "não pôde ser iniciada (recursos de thread esgotados "
+                    "no servidor) — tente novamente"}
+        return {"ticker": tk, "view": view, "building": True,
+                "cache_note": None}
+
     def _cold_miss_kick(self, ns: str, tk: str, view: str, fp: str,
                         why: str = "cold miss") -> dict[str, Any]:
         """[1.0.0.21] THE ONE COLD-MISS KICK — the immediate
@@ -1010,10 +1131,22 @@ class FinancialsService:
         # reads exactly like "its not caching at all" from the outside).
         # One stderr line pins it (a data source the fingerprint reads
         # is missing/offline for this ticker).
+        # [1.0.0.28] THE FP-LESS BUILDING ANSWER (the financeiro hang's
+        # structural fix): the scoped views no longer fall through to
+        # the SYNCHRONOUS build under the lock — a minutes-long request
+        # the client's 3-minute watchdog killed (the POMO4 page hung on
+        # exactly this shape, every reload queuing behind the same
+        # build). They ride the same building:true + bg-kick contract
+        # the cold-miss path owns, the finished payload parking on the
+        # in-memory shelf (_fpless_serve_or_kick); only the legacy
+        # ``full`` view keeps its synchronous one-payload contract.
         if not fp:
             print(f"[webui] financials.overview({tk},{view}) fingerprint "
                   f"UNRESOLVED — payload cache skipped (every load "
                   f"builds)", file=sys.stderr)
+            if view != "full":
+                return self._fpless_serve_or_kick(ns, tk, view,
+                                                   force=force)
 
         # ── [v1.26.1] payload cache ──
         if fp:

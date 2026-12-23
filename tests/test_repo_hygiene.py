@@ -319,8 +319,27 @@ def test_run_ps1_has_no_param_block():
     for tok in ('-eq "-port"', '-eq "--port"', '-eq "-setup"',
                 '-eq "-skipsetup"', '-eq "-reload"', '-eq "-nosync"'):
         assert tok in ps1_txt, tok
+    # [1.0.0.28] the hostname lane (z.ai's P3-3 on the 1.0.0.27
+    # round): --hostname/-hostname are the launcher's too, mapping to
+    # run.py's --host (the sdnext habit no longer dies on argparse)
+    for tok in ('-eq "-hostname"', '-eq "--hostname"', '-eq "--host"'):
+        assert tok in ps1_txt, tok
+    # [1.0.0.28] the equals form (deepseek's P3-1): the launcher's
+    # own flags expand `-flag=value` before the walk
+    assert "$_launcherFlags" in ps1_txt
     # ...and the Store-stub probe (claude 1's P2-5): a bare-name rung
     # (python3/python) is RUN before it is accepted — Get-Command
     # alone also succeeds on the Microsoft Store alias stub
     assert "Get-Command $cand.Exe" in ps1_txt
-    assert '& $cand.Exe -c "pass"' in ps1_txt
+    # [1.0.0.28] the version probe (openai's P3-4): every rung — the
+    # venv ones included — must prove Python >= 3.11, the project's
+    # floor (the old `-c "pass"` probe accepted any 3.x)
+    assert "$VerProbe" in ps1_txt
+    assert "sys.version_info >= (3, 11)" in ps1_txt
+    # [1.0.0.28] the EAP-scoped boot (z.ai's P1-1(b)): run.py's own
+    # [startup] banner rides stderr on every boot — under EAP=Stop a
+    # redirected launch (CI, `run.bat > log 2>&1`) died on the first
+    # banner line; the boot line alone relaxes EAP and restores it
+    # after, exit code honest
+    assert '$ErrorActionPreference = "Continue"' in ps1_txt
+    assert "exit $_bootCode" in ps1_txt

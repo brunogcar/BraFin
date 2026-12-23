@@ -4045,8 +4045,12 @@ function renderProvHistorico(panel, data) {
   // ── Corporate actions (bonificações / desdobramentos / grupamentos) ──
   var actions = data.actions || [];
   if (actions.length) {
+    // [1.0.0.28] Tipo rides a PLAIN th — the body's badge cell is
+    // left-aligned, and the th-ctr (centered) header the 1.0.0.26 round
+    // gave it read diagonally against its own data (the user's POMO4
+    // report: "Tipo column header not aligned with data")
     html += '<div class="val-section"><div class="reg-title">Bonificações, Desdobramentos e Grupamentos</div>' +
-            '<table class="val-table prov-table"><thead><tr><th>Data Ex</th><th>Aprovação</th><th class="th-ctr">Tipo</th><th class="th-num">Fator</th><th>ISIN Emitido</th></tr></thead><tbody>';
+            '<table class="val-table prov-table"><thead><tr><th>Data Ex</th><th>Aprovação</th><th>Tipo</th><th class="th-num">Fator</th><th>ISIN Emitido</th></tr></thead><tbody>';
     actions.forEach(function(a) {
       // [v1.28.6 fix 1] Eventos badges — the user's eventos_proventos.png
       // set (dark solid + white text: Desdobramento green, Bonificação

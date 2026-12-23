@@ -32,10 +32,13 @@ def _ev_key(ticker: str) -> tuple:
     cross-root hit).
     [1.0.0.23] the key gained the events' own SOURCE SIGNATURE (the
     three source files' mtimes — the cache serves a data-generation,
-    a sync bumps it): the seeding sites speak the full triple."""
+    a sync bumps it): the seeding sites speak the full triple.
+    [1.0.0.28] the key gained the with_prices leg (the carteira
+    cash-ledger reads share the cache with a no-price variant): the
+    surface reads seeded here are price-bearing (with_prices=True)."""
     from webui.services.empresa.proventos import _data_root_key, \
         _events_source_sig
-    return (_data_root_key(), ticker, _events_source_sig())
+    return (_data_root_key(), ticker, _events_source_sig(), True)
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -2347,3 +2350,51 @@ def test_a_missing_pay_defers_to_the_bridge_partial_field_rule(
     events = ProventosService()._fetch_events("PETR4")
     ddm = [e for e in events if e["source"] == "ddm" and e["rate"] == 0.20]
     assert len(ddm) == 1
+
+
+def test_10028_one_service_instance_and_the_priceless_cash_leg(
+        tmp_path, monkeypatch):
+    """[1.0.0.28] THE SLOW 💼 Carteira (resumo) CARD'S TWO STRUCTURAL
+    FIXES, PINNED:
+    (a) ONE ProventosService process-wide — the Painel's prov cards
+        (home._proventos_service) and the carteira's cash-ledger leg
+        (portfolio_provents._events) used to keep TWO private
+        instances, two per-instance events caches for the same
+        (root, ticker, sig) keys, and the port card's cash leg re-paid
+        the whole per-ticker walk the prov cards had just paid. Both
+        delegate to the service module's shared_service() now.
+    (b) the cash leg reads with_prices=False — the canonical builder's
+        pure engine path (price_map=None): no yield-at-ex, no
+        full-history cotahist scan per held ticker per cold walk (the
+        ledger consumes only ex_date/pay_date/rate/type), and the
+        flag rides the cache key so a price-bearing entry can never
+        serve it."""
+    from webui.services.empresa.proventos import shared_service
+    from webui.services.carteira import portfolio_provents
+    from webui.services.painel import home
+    one = shared_service()
+    assert home._proventos_service() is one
+    # the cash-leg module's lazy singleton resolves to the SAME one
+    portfolio_provents._events("ZZZZ4", offline=True)
+    assert portfolio_provents._prov_svc is one
+
+    # (b) the priceless read speaks the engine's None contract, and
+    # the with_prices flag rides the cache key
+    from webui.services.empresa import proventos as _prov_mod
+    seen: list = []
+
+    def _fake_build(tk, price_map=None):
+        seen.append(price_map)
+        return [_prov_event("2026-03-10", "2026-03-30", 1.0)]
+
+    monkeypatch.setattr(_prov_mod, "_engine_build_events", _fake_build)
+    svc = one
+    svc._events_cache.clear()
+    got = svc.events_for("ZZZZ4", offline=True, with_prices=False)
+    assert len(got) == 1 and seen == [None]
+    key_none = [k for k in svc._events_cache if k[3] is False]
+    assert key_none, "the with_prices=False leg must key its own cache"
+    got2 = svc.events_for("ZZZZ4", offline=True)   # price-bearing read
+    assert len(got2) == 1 and seen == [None, _prov_mod.ProventosService
+                                       ._price_map]
+    assert any(k[3] is True for k in svc._events_cache)

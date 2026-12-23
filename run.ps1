@@ -57,12 +57,42 @@
 # gate - and every token the parser does not recognize rides run.py
 # verbatim (run.py's own argparse is the judge: --port=7860 in the
 # equals form, --host, --reload, --no-sync all pass straight through).
+# [1.0.0.28] the launcher's own flags answer the equals form too
+# (-port=7860, --hostname=0.0.0.0 - deepseek's P3-1 + z.ai's P3-3 on
+# the 1.0.0.27 round): known -flag=value tokens expand before the
+# walk, --hostname/-hostname/--host all map to run.py's --host, and
+# unknown tokens keep riding verbatim.
 
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $Repo
 
 # -- the hand-parsed arg walk (sdnext-style, engine-proof) -----------
+# [1.0.0.28] THE EQUALS FORM (deepseek's P3-1 on the 1.0.0.27 round):
+# `-port=7860` fell through to run.py's argparse, which rejects the
+# single-dash equals token (only `--port=7860` parses) - a user typing
+# the habit shape got an argparse error instead of a boot. The
+# launcher's OWN known flags now expand `-flag=value` into the
+# two-token form BEFORE the walk - and ONLY the launcher's own flags:
+# an unknown `-x=v` passes through VERBATIM (run.py's argparse is the
+# judge of the equals shape; splitting a token the launcher does not
+# own would change what run.py sees).
+$_launcherFlags = @(
+    "port", "hostname", "host", "reload", "nosync", "no-sync",
+    "setup", "skipsetup", "skip-setup"
+)
+$items = @()
+foreach ($a in @($args)) {
+    $t = [string]$a
+    if ($t -match '^(-{1,2})([A-Za-z0-9-]+)=(.*)$' -and
+            $_launcherFlags -contains $Matches[2].ToLowerInvariant()) {
+        $items += $Matches[1] + $Matches[2]
+        $items += $Matches[3]
+    } else {
+        $items += $t
+    }
+}
+$items = @($items)
 $Port = ""
 $HostName = ""
 $Reload = $false
@@ -70,7 +100,6 @@ $NoSync = $false
 $Setup = $false
 $SkipSetup = $false
 $passThrough = @()
-$items = @($args)
 $k = 0
 while ($k -lt $items.Count) {
     $tok = [string]$items[$k]
@@ -80,7 +109,14 @@ while ($k -lt $items.Count) {
     if (($low -eq "-port" -or $low -eq "--port") -and $val -ne $null -and $val -match "^\d+$") {
         $Port = $val; $k += 2; continue
     }
-    if (($low -eq "-hostname" -or $low -eq "--host") -and $val -ne $null -and -not $val.StartsWith("-")) {
+    # [1.0.0.28] THE HOSTNAME LANE (z.ai's P3-3 on the 1.0.0.27
+    # round): the parser owned `-hostname` and `--host` but NOT
+    # `--hostname` - the sdnext muscle-memory shape rode through and
+    # run.py's argparse (which owns `--host` only) rejected it. All
+    # three spellings are the launcher's now, each mapping to run.py's
+    # `--host` (one home: the launcher normalizes, run.py keeps a
+    # single flag).
+    if (($low -eq "-hostname" -or $low -eq "--hostname" -or $low -eq "--host") -and $val -ne $null -and -not $val.StartsWith("-")) {
         $HostName = $val; $k += 2; continue
     }
     if ($low -eq "-reload" -or $low -eq "--reload")   { $Reload = $true;    $k += 1; continue }
@@ -97,6 +133,17 @@ while ($k -lt $items.Count) {
 # literally named "py -3" - with $ErrorActionPreference = "Stop" that
 # aborted the launcher on any machine that reached the rung without
 # a .venv (claude 1's P2). Every call below splats @pyArgs.
+# [1.0.0.28] THE VERSION PROBE (openai's P3-4 on the 1.0.0.27 round):
+# the rungs proved only that the interpreter STARTS (`-c "pass"`),
+# so the py -3 rung could select any installed 3.x below the
+# project's floor, and the .venv rungs were accepted on file
+# EXISTENCE alone - a stale 3.9 venv booted into an import-error
+# wall (the Windows CI run #23 machine-verified the milder shape:
+# the launcher selected the runner's default py -3 instead of the
+# interpreter the job had just installed). Every rung now runs the
+# SAME probe - sys.version_info >= (3, 11), the project's documented
+# floor - and a rung answering the wrong version falls to the next.
+$VerProbe = "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
 $pyExe = $null
 $pyArgs = @()
 foreach ($cand in @(
@@ -106,34 +153,28 @@ foreach ($cand in @(
     @{ Exe = "python3"; Args = @() },
     @{ Exe = "python";  Args = @() }
 )) {
-    if ($cand.Args.Count -eq 0) {
-        if (Test-Path -LiteralPath (Join-Path $Repo $cand.Exe)) {
-            $pyExe = $cand.Exe; break
-        }
+    if ($cand.Args.Count -eq 0 -and
+        -not (Test-Path -LiteralPath (Join-Path $Repo $cand.Exe))) {
         # [1.0.0.27] THE STORE-STUB PROBE (claude 1's P2-5 on the
         # 1.0.0.26 round): Get-Command python ALSO succeeds on the
         # Microsoft Store alias stub (a shim that lives on PATH when
         # no real Python is installed) - accepting it made the ladder
         # report "pip install failed" instead of "No Python found",
         # the most misleading verdict for exactly the user who has no
-        # Python yet. The bare-name rungs now RUN the candidate
-        # (-c "pass") and read the exit code before accepting it -
-        # the same probe the py rung always had (the stub exits
-        # non-zero / opens the Store, a real interpreter answers 0).
-        if (Get-Command $cand.Exe -ErrorAction SilentlyContinue) {
-            try {
-                & $cand.Exe -c "pass" 2>$null
-                if ($LASTEXITCODE -eq 0) { $pyExe = $cand.Exe; break }
-            } catch { }
+        # Python yet. The bare-name rungs RUN the candidate and read
+        # the exit code before accepting it - the version probe every
+        # rung gets (the stub exits non-zero / opens the Store, a
+        # real 3.11+ answers 0).
+        if (-not (Get-Command $cand.Exe -ErrorAction SilentlyContinue)) {
+            continue
         }
-    } else {
-        try {
-            & $cand.Exe @($cand.Args) -c "pass" 2>$null
-            if ($LASTEXITCODE -eq 0) {
-                $pyExe = $cand.Exe; $pyArgs = @($cand.Args); break
-            }
-        } catch { }
     }
+    try {
+        & $cand.Exe @($cand.Args) -c $VerProbe 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $pyExe = $cand.Exe; $pyArgs = @($cand.Args); break
+        }
+    } catch { }
 }
 if (-not $pyExe) {
     Write-Host "[launcher] No Python found (looked for .venv, venv, py -3, python3, python)." -ForegroundColor Red
@@ -180,5 +221,21 @@ if ($NoSync)           { $runArgs += "--no-sync" }
 $runArgs += @($passThrough)
 
 Write-Host "[launcher] run.py $($runArgs -join ' ')"
+# [1.0.0.28] THE EAP-SCOPED BOOT (z.ai's P1-1(b) on the 1.0.0.27
+# round, machine-verified by the Windows CI run #23): under
+# $ErrorActionPreference = "Stop" on Windows PowerShell 5.1, a
+# native child's stderr surfaces as TERMINATING ErrorRecords
+# whenever this script's own handles are redirected (CI logs,
+# `run.bat > log 2>&1`, a scheduled task) - and run.py prints its
+# own [startup] banner to stderr on EVERY boot, so any redirected
+# launch died at the FIRST banner line and never reached
+# `exit $LASTEXITCODE` (a perfectly healthy boot answered exit 1;
+# the observed CI exit 1, not run.py's 2, was this death, not a
+# masked code). The boot line alone relaxes EAP: stderr passes
+# through untouched (run.py owns it), the launcher's own gates
+# above keep the strict mode.
+$ErrorActionPreference = "Continue"
 & $pyExe @pyArgs run.py @runArgs
-exit $LASTEXITCODE
+$_bootCode = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+exit $_bootCode

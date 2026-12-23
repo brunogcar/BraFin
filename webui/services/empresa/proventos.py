@@ -101,6 +101,11 @@ from skills.cvm.calculations.engines.dividends import (  # noqa: E402
 # TTL for the per-ticker events cache — one dividends.db scan + (optional)
 # cotahist range scan serves all three subtabs (mirrors PriceService).
 _EVENTS_TTL = 60.0
+# [1.0.0.28] THE NEGATIVE WINDOW — how long an OFFLINE-EMPTY verdict
+# serves other offline reads (the v2.1.10 self-heal contract stays:
+# the ONLINE path never serves it and re-walks; see the read-side
+# rule in _events). 60s, the split chain's own negative-TTL pattern.
+_EVENTS_NEG_TTL = 60.0
 # [1.0.0.23] THE MTIME-STAMPED LONG TTL — the events are a pure
 # function of their three source files, so a signature-stable entry
 # may serve for a long window (the mtime bump on a sync is the real
@@ -356,7 +361,8 @@ class ProventosService:
 
     # ── shared: all events, deduped + enriched + cached ─────────────────────
 
-    def events_for(self, ticker: str, offline: bool = False) -> list[dict]:
+    def events_for(self, ticker: str, offline: bool = False,
+                   with_prices: bool = True) -> list[dict]:
         """[v1.22.3] PUBLIC read of ``_events`` for the Carteira join
         (proventos per position / yield-on-cost) — same deduped,
         normalized, cached events; an empty list on any failure (the
@@ -366,14 +372,22 @@ class ProventosService:
         the Painel's two proventos cards ride it (the grid must never
         wait on the network: the v2.1.8 30s-grid-stall report; the
         per-ticker walk stays local-SQL and the sync happens where the
-        user asked for it — the Sincronização page / the company page)."""
+        user asked for it — the Sincronização page / the company page).
+        [1.0.0.28] ``with_prices=False`` (the carteira cash-ledger leg
+        — the slow 💼 Carteira (resumo) card's hidden cost): skips the
+        yield-at-ex enrichment entirely (the canonical builder's
+        pure-engine path, price_map=None), because the cash ledger
+        consumes only ex_date/pay_date/rate/type — no full-history
+        cotahist scan per held ticker per cold walk."""
         try:
-            return self._events(ticker, offline=offline)
+            return self._events(ticker, offline=offline,
+                                with_prices=with_prices)
         except Exception as e:
             _log_err("proventos events_for", e)
             return []
 
-    def _events(self, ticker: str, offline: bool = False) -> list[dict]:
+    def _events(self, ticker: str, offline: bool = False,
+                with_prices: bool = True) -> list[dict]:
         """All cash provents for `ticker` — deduped, normalized, enriched.
 
         Each event: the canonical model (data_com, data_ex, pagamento,
@@ -412,7 +426,7 @@ class ProventosService:
         # miss), with a long TTL as the backstop — the first walk per
         # data-generation pays, the rest of the day rides free.
         sig = _events_source_sig()
-        key = (_data_root_key(), tk, sig)
+        key = (_data_root_key(), tk, sig, with_prices)
         hit = self._events_cache.get(key)
         # [1.0.0.23] the TTL reads the signature: a hit under the
         # CURRENT signature is signature-stable (the sources have not
@@ -431,9 +445,24 @@ class ProventosService:
             # by a NON-offline read (a heal already ran — a verdict);
             # an offline-empty entry is only served to another offline
             # read (which never heals anyway).
-            if hit[1] or not hit[2] or offline:
+            # [1.0.0.28] THE NEGATIVE TTL (the slow 💼 card's biggest
+            # single line — the v2.1.10 rule taken one step further):
+            # the offline-empty entry used to be written NOWHERE, so
+            # every rebuild re-paid the FULL canonical walk (the
+            # dividends read + the ISIN read + the DDM merge) for every
+            # held ticker with no events — BDRs, non-payers, unsynced
+            # names, a portfolio full of them. It now parks under a
+            # SHORT 60s negative window: offline reads inside the
+            # window serve it instantly (they never heal anyway), the
+            # first read past it re-pays the walk (the self-heal
+            # contract intact), and the ONLINE path never serves it.
+            if (hit[1] or not hit[2] or offline) and (
+                    hit[1] or not hit[2]
+                    or time.monotonic() - hit[0] < _EVENTS_NEG_TTL):
                 return hit[1]
-        events = self._fetch_events(tk)
+        events = (self._fetch_events(tk) if with_prices
+                  else self._fetch_events(tk, price_map=None,
+                                          _use_default=False))
         # [v1.28.6 fix 1] The self-heal NEVER fires under pytest or the
         # CVM_SKIP_SYNC escape hatch (the established convention — tests
         # stay hermetic, no network from the suite).
@@ -455,8 +484,10 @@ class ProventosService:
         # [v2.1.10] an OFFLINE EMPTY result is not cached as a verdict
         # (the self-heal path re-reads on the next call); everything
         # else caches under the same 60s TTL.
-        if events or not offline:
-            self._events_cache[key] = (time.monotonic(), events, offline)
+        # [1.0.0.28] the offline-empty verdict parks too — under the
+        # negative window the read-side rule above serves (60s for
+        # other offline reads; the online path re-walks and heals).
+        self._events_cache[key] = (time.monotonic(), events, offline)
         return events
 
     # [v2.2.1.16] THE UNIFICATION DELEGATE — the canonical event
@@ -467,7 +498,8 @@ class ProventosService:
     # adds the webui chips on top; every other field (data_com/data_ex/
     # pagamento, rate/rate_adj, jcp_gross, share_class, unit_composed,
     # source — the engine's model) rides as built.
-    def _fetch_events(self, tk: str) -> list[dict]:
+    def _fetch_events(self, tk: str, price_map=None,
+                      _use_default: bool = True) -> list[dict]:
         """The canonical events for `tk` + the webui chip pair.
 
         Sorted by event date ASC; see the engine module's model block —
@@ -475,8 +507,16 @@ class ProventosService:
         type, type_key, rate, rate_adj, yield_ex, related_to, remarks,
         classes, future, source, and the new date trio data_com/data_ex/
         pagamento) all ride the canonical build.
+
+        [1.0.0.28] ``price_map=None`` IS a value (the PURE ENGINE path
+        — no yield-at-ex, no full-history cotahist read): the default
+        keeps the class's own cotahist map; the carteira cash-ledger
+        leg passes None explicitly with ``_use_default=False`` (the
+        engine's price_map=None contract, dividends.py's docstring).
         """
-        events = _engine_build_events(tk, price_map=self._price_map)
+        if _use_default:
+            price_map = self._price_map
+        events = _engine_build_events(tk, price_map=price_map)
         for e in events:
             e["rate_color"] = _dpa_color(e.get("rate"))
             e["yield_color"] = _divyield_chip(e.get("yield_ex"))
@@ -2262,3 +2302,27 @@ class ProventosService:
                         "has_value": hist_val_any,
                         "unit": hist_unit},
         }
+
+
+# [1.0.0.28] THE ONE SERVICE INSTANCE (the slow 💼 Carteira (resumo)
+# card's duplicated walk): the Painel's prov cards (home.py's
+# _PROV_SERVICE) and the carteira's cash-ledger leg
+# (portfolio_provents.py's _prov_svc) each kept a PRIVATE
+# ProventosService — two per-instance events caches for the SAME
+# (root, ticker, sig) keys, so the port card's cash leg re-paid the
+# whole per-ticker events walk the prov cards had just paid (or would
+# pay again one second later). The singleton lives in the SERVICE'S
+# OWN module now — the one home every caller shares; the per-instance
+# state stays valid because the cache keys carry the resolved data
+# root (the [v2.2.0.9] G15 rule).
+_SHARED_SERVICE: "ProventosService | None" = None
+
+
+def shared_service() -> "ProventosService":
+    """The process-wide ProventosService (its events cache is the one
+    60s/signature-stable store the prov cards and the carteira's cash
+    leg both ride)."""
+    global _SHARED_SERVICE
+    if _SHARED_SERVICE is None:
+        _SHARED_SERVICE = ProventosService()
+    return _SHARED_SERVICE

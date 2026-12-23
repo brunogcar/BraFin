@@ -138,12 +138,25 @@ def _index_post_hooks() -> dict:
         # INDEX_BELT_NAMES is derived from the two SQL constants
         # themselves: a seventh index added to either belt can never
         # miss the pre-print again.
-        from data_sources.b3.cotahist.catalog import INDEX_BELT_NAMES
-        _expected = set(INDEX_BELT_NAMES)
-        _has_table = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND "
-            "name='cotahist'").fetchone()
-        if _has_table and (_expected - _belt_names()):
+        # [1.0.0.28] TABLE-AWARE EXPECTED SET (openai's P3-1 on the
+        # 1.0.0.27 round): the pre-print used to compare the WHOLE
+        # 11-name belt while only checking that the cotahist table
+        # exists — a db with cotahist but no cotahist_derivatives
+        # answered "always missing the six idx_deriv_*" and printed
+        # the one-time building line on EVERY boot, though
+        # ensure_indexes itself correctly skipped the absent half.
+        # The expected set is now the union of exactly the BELTS WHOSE
+        # TABLES EXIST (INDEX_BELT_BY_TABLE).
+        from data_sources.b3.cotahist.catalog import INDEX_BELT_BY_TABLE
+        _present = {
+            t for t in INDEX_BELT_BY_TABLE
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND "
+                "name=?", (t,)).fetchone()}
+        _expected = (set().union(*(INDEX_BELT_BY_TABLE[t]
+                                   for t in _present))
+                     if _present else set())
+        if _expected - _belt_names():
             print("[startup] building cotahist.db indexes (one-time — "
                   "may take a moment on a large db)…",
                   file=sys.stderr, flush=True)

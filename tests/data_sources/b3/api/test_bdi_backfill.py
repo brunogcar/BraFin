@@ -1002,3 +1002,85 @@ def test_a_fresh_date_zero_after_a_populated_session_is_marked_suspect(
         assert "SUSPEITO" in err and "2 linhas" in err, err
     finally:
         conn.close()
+
+
+def test_a_registered_but_unimplemented_spec_fails_closed(monkeypatch):
+    """[1.0.0.28] THE IMPLEMENTATION REGISTRY (openai's P3-3 on the
+    1.0.0.27 round): a spec that REGISTERED its vocabulary in
+    catalog.BDI_FILTER_VOCABULARY but never got its classifier branch
+    in _keep() used to fall through to ``return True`` — a fail-OPEN
+    landing of the whole unfiltered payload under a filter the table
+    never asked to disable. The registry is explicit now: a spec with
+    vocabulary but no implementation is a LOUD fail-closed verdict
+    (None), exactly like the unregistered one (z.ai's P3-4 fence,
+    pinned one block up)."""
+    from data_sources.b3.api import catalog as _cat
+    cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
+    lines: list[str] = []
+    monkeypatch.setattr(se, "_progress", lambda m: lines.append(m),
+                        raising=False)
+    monkeypatch.setitem(
+        _cat.BDI_FILTER_VOCABULARY, "phantom_spec", frozenset({"SHARES"}))
+    monkeypatch.setattr(
+        se, "B3_TABLES",
+        {**se.B3_TABLES, "phantom_flagged": {
+            "bdi_row_filter": "phantom_spec", "table": "phantom_flagged"}})
+    try:
+        out = se._bdi_row_filter_rows("phantom_flagged", cols, [
+            ["2026-12-18", "PETR4", "SHARES", "CASH"],
+        ])
+        assert out is None
+        assert any("nenhum classificador implementado" in ln
+                   for ln in lines), lines
+    finally:
+        monkeypatch.undo()
+
+
+def test_the_forced_exact_date_escape_lands_the_zero_behind_the_fences(
+        monkeypatch, capsys):
+    """[1.0.0.28] THE ESCAPE THE DOCS ALWAYS PROMISED (z.ai's P2 on the
+    1.0.0.27 round): the drift guard's log line and API.md both say
+    "force o pregão exato para gravar o zero", but the rows-is-None
+    branch never looked at allow_zero_wipe — the pasted escape command
+    answered skipped_partial again, forever. The forced exact-date sync
+    (allow_zero_wipe=True) against a RENAMED-family payload (the
+    drift-guard None verdict) now lands the operator's explicit zero:
+    the day's stale rows go, the recorded session carries 0. The
+    automatic paths keep the fence — the unforced leg below still
+    refuses with the day standing."""
+    from data_sources.b3.api.catalog import connect, ensure_schema
+    cols = ["RptDt", "TckrSymb", "SctyCtgyNm", "SgmtNm"]
+    lines: list[str] = []
+    monkeypatch.setattr(se, "_progress", lambda m: lines.append(m),
+                        raising=False)
+    conn = connect("extra_catalog", read_only=False)
+    try:
+        ensure_schema(conn, "extra_catalog", cols)
+        # the good day: two family rows standing on 12-18
+        se._upsert_table(conn, "extra_catalog", cols, [
+            ["2026-12-18", "BSLI10", "RECEIPTS", "CASH"],
+            ["2026-12-18", "AMER14", "RIGHTS", "CASH"],
+        ], "2026-12-18")
+        # the renamed-family payload (the drift-guard None verdict)
+        renamed = [
+            ["2026-12-18", "PETR4", "SHARES", "CASH"],
+            ["2026-12-18", "BSLI10", "RECIBO", "CASH"],
+        ]
+        # (a) the AUTOMATIC path keeps the fence — the day stands
+        res = se._upsert_table(conn, "extra_catalog", cols, renamed,
+                               "2026-12-18")
+        assert res["status"] == "skipped_partial"
+        assert (conn.execute(
+            "SELECT COUNT(*) FROM extra_catalog WHERE RptDt LIKE '2026-12-18%'"
+        ).fetchone()[0]) == 2
+        # (b) the FORCED exact-date ask pierces it — the zero lands
+        res = se._upsert_table(conn, "extra_catalog", cols, renamed,
+                               "2026-12-18", allow_zero_wipe=True)
+        assert res["status"] == "ok", res
+        assert res["rows"] == 0
+        assert (conn.execute(
+            "SELECT COUNT(*) FROM extra_catalog WHERE RptDt LIKE '2026-12-18%'"
+        ).fetchone()[0]) == 0
+        assert any("zero explícito" in ln for ln in lines), lines
+    finally:
+        conn.close()

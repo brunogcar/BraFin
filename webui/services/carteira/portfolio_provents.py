@@ -68,15 +68,23 @@ _MAX_EVENT_ROWS = 300          # the events table cap (newest first)
 # ProventosService._events_cache/_selfheal_tried are keyed by
 # (resolved data root, ticker), so this long-lived instance can never
 # serve the previous root's events after a data-root switch.
+# [1.0.0.28] THE ONE INSTANCE, DELEGATED (the slow 💼 Carteira (resumo)
+# card's duplicated walk): the service module owns the process-wide
+# singleton now — these reads share the Painel's prov cards' events
+# cache instead of a second private instance re-paying the whole
+# per-ticker walk. The cash-ledger leg also drops the yield-at-ex
+# price read (with_prices=False — the canonical builder's pure
+# engine path): the ledger consumes only ex_date/pay_date/rate/type.
 _prov_svc = None
 
 
 def _events(ticker: str, offline: bool = False) -> list[dict]:
     global _prov_svc
     if _prov_svc is None:
-        from webui.services.empresa.proventos import ProventosService
-        _prov_svc = ProventosService()
-    return _prov_svc.events_for(ticker, offline=offline)
+        from webui.services.empresa.proventos import shared_service
+        _prov_svc = shared_service()
+    return _prov_svc.events_for(ticker, offline=offline,
+                                with_prices=False)
 
 
 def _brl(v: float | None) -> str | None:

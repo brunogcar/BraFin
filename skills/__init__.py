@@ -9,6 +9,8 @@ calculations' 46 engines + 63 metrics), ddm (dividends · fluxo ·
 juros · poupanca · acoes · focus · inflation), plus the shared kit
 (_base · _colors · _freshness). The WebUI's services call the skill
 INTERNALS directly (modes, engines, helpers); each skill's own
-route()/MANIFEST layer is the agent-era contract, exercised by
-tests/skills/ and documented in docs/skills/.
+route()/MANIFEST layer is the agent-era contract, exercised where it
+has suites (the b3 routers' tests/skills/b3/*/test_route.py, the
+financials engine work in tests/skills/cvm/financials/) and
+documented in docs/skills/.
 """

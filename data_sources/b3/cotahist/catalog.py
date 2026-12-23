@@ -241,8 +241,23 @@ def _split_sql_statements(sql: str) -> list[str]:
         if ch == "/" and sql.startswith("/*", i):
             j = sql.find("*/", i + 2)
             if j == -1:
+                # unterminated — the rest is comment; one space keeps
+                # the last token from gluing to EOF noise
+                buf.append(" ")
                 i = n
             else:
+                # [1.0.0.28] A BLOCK COMMENT LEAVES WHITESPACE BEHIND
+                # (openai's P3-2 on the 1.0.0.27 round): the scanner
+                # dropped ``/* ... */`` with NOTHING, so
+                # ``CREATE/* c */INDEX`` landed as ``CREATEINDEX`` —
+                # the belt's CREATE INDEX regex then missed it and the
+                # index was SILENTLY skipped (the tests only covered a
+                # comment on its own line, never one separating
+                # tokens). The comment's own newlines ride (error
+                # line numbers keep their shape); otherwise a single
+                # space.
+                body = sql[i:j + 2]
+                buf.append("\n" * body.count("\n") or " ")
                 i = j + 2
             continue
         if ch == ";":
@@ -581,12 +596,37 @@ CREATE INDEX IF NOT EXISTS idx_deriv_type ON cotahist_derivatives(derivative_typ
 # due stayed silent through a potentially expensive CREATE). The set
 # is DERIVED from the two SQL constants: a seventh index added to
 # either belt can never miss the pre-print again.
-INDEX_BELT_NAMES: frozenset[str] = frozenset(
-    m.group(1)
-    for _sql in (COTAHIST_INDEX_SQL, DERIVATIVES_INDEX_SQL)
-    for m in _re.finditer(
-        r"CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)",
-        _sql, _re.IGNORECASE))
+#
+# [1.0.0.28] THE DERIVATION'S OWN BOUND (z.ai's P3-4 on the 1.0.0.27
+# round, future-proofed as a comment): the names are regexed from the
+# RAW constants above while _run_index_belt executes the
+# comment-STRIPPED output — a comment placed BETWEEN tokens (inside
+# ``CREATE /* x */ INDEX``) would defeat the regex while the belt
+# still built the index. The house rule stands: comments live BETWEEN
+# statements (or on their own lines), never inside one — every
+# constant here obeys it, and the block-comment scanner keeps
+# whitespace so an inline comment could not glue tokens anyway.
+#
+# [1.0.0.28] TABLE-AWARE (openai's P3-1 on the 1.0.0.27 round): the
+# boot pre-print used to compare the WHOLE 11-name belt against a db
+# that may carry only ONE of the two tables — a cotahist without a
+# cotahist_derivatives table answered "always missing the six
+# idx_deriv_*" and printed the one-time building line on EVERY boot,
+# though ensure_indexes itself correctly skipped the absent half. The
+# names are derived PER TABLE now; run.py's pre-print asks
+# INDEX_BELT_BY_TABLE for exactly the tables that exist.
+INDEX_BELT_BY_TABLE: dict[str, frozenset[str]] = {
+    "cotahist": frozenset(
+        m.group(1) for m in _re.finditer(
+            r"CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)",
+            COTAHIST_INDEX_SQL, _re.IGNORECASE)),
+    "cotahist_derivatives": frozenset(
+        m.group(1) for m in _re.finditer(
+            r"CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)",
+            DERIVATIVES_INDEX_SQL, _re.IGNORECASE)),
+}
+INDEX_BELT_NAMES: frozenset[str] = frozenset().union(
+    *INDEX_BELT_BY_TABLE.values())
 
 
 def ensure_derivatives_schema(conn) -> None:

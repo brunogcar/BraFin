@@ -1722,8 +1722,24 @@ window.initFinVisaoGeral = function(ticker) {
   // (the old Promise.all contract — a cold sector's own walk warms
   // WHILE the overview builds/polls; a sequential fetch would SUM the
   // two cold waits instead of taking the max).
+  // [1.0.0.28] THE MEDIANS FETCH OWNS A TIMEOUT (the financeiro hang's
+  // client half): a cold sector's first 40-peer walk can run for
+  // minutes in the request thread, and a fetch that never rejects
+  // held the pane's final render past the 180s watchdog — the pane
+  // painted "O carregamento não terminou em 3 min" while the server
+  // kept walking. The timeout (180s, the watchdog's own budget)
+  // renders the pane WITHOUT the medians column when the first build
+  // outlasts it; the server-side fingerprint fix caches the built
+  // payload, so the next visit renders it whole.
+  var mediansCtrl = (typeof AbortController !== 'undefined')
+    ? new AbortController() : null;
+  if (mediansCtrl) {
+    setTimeout(function() { try { mediansCtrl.abort(); } catch (e) {} },
+               180000);
+  }
   var mediansP = fetch('/api/webui/tools/comparison/medians?ticker=' +
-    encodeURIComponent(ticker))
+    encodeURIComponent(ticker),
+    mediansCtrl ? { signal: mediansCtrl.signal } : undefined)
     .then(function(r) { return r.json(); })
     .catch(function() { return null; });
   finFetchOverview(ticker, 'main', tab, function(data) {

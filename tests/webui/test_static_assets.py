@@ -87,6 +87,10 @@ def test_css_and_asset_versions():
     # cards' icones-b3 company icon; app.css — the .home-tk-icon pair,
     # the Sync page's .sync-coverage column + the .sync-group-row
     # bands).
+    # [1.0.0.28] the JS family v=213 → v=214 AND app.css v=202 → v=203
+    # (the POMO4 alignment round: app.css's prov-table badge leak,
+    # 20-company-charts's Tipo header, 10-flight-charts's medians
+    # timeout).
     # [1.0.0.26] the JS family v=212 → v=213 AND app.css v=201 → v=202
     # (the debugging + data_sources round: every fix is python-side —
     # the launcher pair, the class-digit map, the R$ mil re-denomination,
@@ -94,19 +98,19 @@ def test_css_and_asset_versions():
     # live-quote walk off the reader's path — so the pins move on the
     # ALWAYS rule alone: a browser holding the old family must never
     # serve one file from the new round beside a cached mate).
-    assert "00-bootstrap.js?v=213" in _BASE
-    assert "app.css?v=202" in _BASE
+    assert "00-bootstrap.js?v=214" in _BASE
+    assert "app.css?v=203" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap"):
-        assert f"{name}.js?v=213" in _BASE
+        assert f"{name}.js?v=214" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=202" in base
-    assert "00-bootstrap.js?v=213" in base
+    assert "app.css?v=203" in base
+    assert "00-bootstrap.js?v=214" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -132,9 +136,9 @@ def test_the_changed_module_is_explicitly_pinned():
     module's payload changed — the pins ride the ALWAYS rule alone
     (the debugging + data_sources round's fixes are python-side; the
     header's own note)."""
-    assert "00-bootstrap.js?v=213" in _BASE
+    assert "00-bootstrap.js?v=214" in _BASE
     assert '00-bootstrap.js?v=212"' not in _BASE
-    assert "10-flight-charts.js?v=213" in _BASE
+    assert "10-flight-charts.js?v=214" in _BASE
     assert '10-flight-charts.js?v=212"' not in _BASE
 
 

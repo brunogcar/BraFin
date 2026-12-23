@@ -56,14 +56,26 @@
 # existed): pytest-windows runs the SAME suite on windows-latest —
 # the user's own machine class (their local-only reds — 1.0.0.22's
 # four, 1.0.0.25's proventos cache — were invisible to an ubuntu-only
-# CI) — plus the LAUNCHER pair's real-machine pins: run.bat boots
-# run.ps1 through Windows PowerShell 5.1's -File into run.py --help
-# (the cp1252 parse lesson + the z.ai 5.1 -File binding question, now
-# engine-proof by the hand-parse), and a failing run.py exit code
-# PROPAGATES through both launchers (deepseek's P2 fix). NOTE: GitHub
+# CI) — plus the LAUNCHER pair's real-machine pins. NOTE: GitHub
 # bills Windows minutes at 2x on private repos — the job runs in
 # ~2-3 min; delete this block if the minutes ever matter more than
 # the verdicts.
+#
+# [1.0.0.28] THE JOB KEPT ITS SEAT BY EARNING IT: run #23 (the 1.0.0.27
+# push) caught a REAL launcher bug no ubuntu job could see — under
+# $ErrorActionPreference="Stop" on Windows PowerShell 5.1, a
+# redirected launch (any `run.bat > log 2>&1`, a scheduled task, CI)
+# died on run.py's own [startup] stderr banner and never reached
+# `exit $LASTEXITCODE` (z.ai's P1, fixed in run.ps1 this round). The
+# round also makes the job HONEST and FASTER: the launcher steps ride
+# `shell: cmd` (the real Windows door — no pwsh wrapper appending
+# `exit $LASTEXITCODE`, which made the assertion structurally
+# red-on-success), the --help boot pins the .venv rung with the deps
+# pip already installed (no second `pip install` for the py -3 rung
+# the ladder used to pick — deepseek's P2-4), the propagation pins
+# assert run.py's EXACT argparse exit code 2 through both doors
+# (openai's P2), and the BRT clock is set with tzutil — the TZ env
+# var is a no-op for Windows Python (deepseek's P2-3).
 
 name: lint
 
@@ -120,8 +132,6 @@ jobs:
   pytest-windows:
     name: pytest — the Windows suite + the launchers' machine verdicts
     runs-on: windows-latest
-    env:
-      TZ: America/Sao_Paulo
     steps:
       - name: Checkout (SHA-256 repository — manual)
         shell: bash
@@ -135,9 +145,18 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.11"
+      # [1.0.0.28] the BRT clock, SET FOR REAL (deepseek's P2-3 +
+      # z.ai's P3-2 on the 1.0.0.27 round): the `TZ: America/Sao_Paulo`
+      # env this job used to carry is a NO-OP for Windows Python (it
+      # reads the OS zone, not the environment) — the runner's clock
+      # is set with tzutil instead, so the Windows suite answers the
+      # user's zone the ubuntu job pins with TZ.
+      - name: Pin the runner clock to BRT (Windows ignores the TZ env var)
+        shell: cmd
+        run: tzutil /s "E. South America Standard Time"
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
-      # ── the launchers' real-machine pins (the [1.0.0.27] round) ──
+      # ── the launchers' real-machine pins ──
       - name: run.ps1 parses on real Windows PowerShell 5.1
         shell: powershell   # 5.1 — the interpreter run.bat actually invokes
         run: |
@@ -149,18 +168,50 @@ jobs:
             $errs | ForEach-Object { Write-Host $_.Message }
             exit 1
           }
+      # [1.0.0.28] THE VENV DOOR, DEPS INCLUDED (deepseek's P2-4 on
+      # the 1.0.0.27 round): the ladder prefers `py -3` over the
+      # setup-python interpreter, so the dependency gate used to
+      # re-install requirements.txt for a SECOND interpreter (~1 min
+      # of network inside the job). The step wraps the setup-python
+      # interpreter in a --system-site-packages venv instead: the
+      # ladder's FIRST rung finds it, the deps are the ones pip just
+      # installed, and the venv rung — the user's most common door —
+      # is the one the end-to-end boot pins. `shell: cmd` is the real
+      # Windows door (the [1.0.0.28] header note — no pwsh wrapper).
       - name: run.bat boots run.py end-to-end (cmd -powershell 5.1 -File- run.py --help)
+        shell: cmd
         run: |
-          cmd /c run.bat --help
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "run.bat --help exited $LASTEXITCODE"
-            exit 1
-          }
-      - name: a failing run.py exit code propagates through both launchers
+          python -m venv --system-site-packages .venv
+          call run.bat --help
+          if %ERRORLEVEL% NEQ 0 (
+            echo run.bat --help exited %ERRORLEVEL%
+            exit /b 1
+          )
+          exit /b 0
+      # the propagation pins run the py -3 door (no venv) with
+      # -SkipSetup: run.py's argparse rejects the flag before any
+      # heavy import, so the deps do not matter and the gate must not
+      # re-install them; the assertion is the EXACT code — run.py's
+      # argparse answers 2 for a usage error, and BOTH launchers must
+      # hand it back unmunged (openai's P2-1 on the 1.0.0.27 round)
+      - name: a failing run.py exit code propagates through run.bat
+        shell: cmd
         run: |
-          cmd /c run.bat --definitely-not-a-flag
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "run.bat masked run.py's failure (the deepseek P2 shape is back)"
-            exit 1
-          }
-          Write-Host "propagated exit code: $LASTEXITCODE"
+          if exist .venv rmdir /s /q .venv
+          call run.bat -SkipSetup --definitely-not-a-flag
+          if %ERRORLEVEL% NEQ 2 (
+            echo run.bat answered %ERRORLEVEL% - expected run.py's argparse exit 2
+            exit /b 1
+          )
+          echo run.bat propagated exit code: %ERRORLEVEL%
+          exit /b 0
+      - name: a failing run.py exit code propagates through run.ps1 directly
+        shell: cmd
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File run.ps1 -SkipSetup --definitely-not-a-flag
+          if %ERRORLEVEL% NEQ 2 (
+            echo run.ps1 answered %ERRORLEVEL% - expected run.py's argparse exit 2
+            exit /b 1
+          )
+          echo run.ps1 propagated exit code: %ERRORLEVEL%
+          exit /b 0

@@ -58,6 +58,7 @@ def sync(
     tickers: list[str] | None = None,
     force: bool = False,
     trace_id: str = "",
+    light: bool = False,
 ) -> dict:
     """Sync one or more tickers into the bridge.
 
@@ -66,6 +67,11 @@ def sync(
         tickers: List of tickers. Takes precedence over `ticker`.
         force: Re-fetch dividends AND re-join CAD even if already bridged.
         trace_id: Tracer ID (forwarded to dividends sync).
+        light: [1.0.0.28] THE READ-PATH BUDGET (the financeiro hang's
+            network half): skip the ISIN full-ZIP DOWNLOAD — a fresh
+            or stale cached index still answers, no cache reads as a
+            miss. The explicit Sincronização routes (the default,
+            light=False) keep the full 120s ZIP path.
 
     Returns:
         For a single ticker: the per-ticker result dict.
@@ -85,13 +91,14 @@ def sync(
 
     # Single ticker -- return the per-ticker result directly
     if len(targets) == 1:
-        return _sync_one(targets[0], force=force, trace_id=trace_id)
+        return _sync_one(targets[0], force=force, trace_id=trace_id,
+                         light=light)
 
     # Multiple tickers -- aggregate
     results: dict[str, dict] = {}
     linked = skipped = errors = 0
     for tkr in targets:
-        r = _sync_one(tkr, force=force, trace_id=trace_id)
+        r = _sync_one(tkr, force=force, trace_id=trace_id, light=light)
         results[tkr] = r
         st = r.get("status")
         if st == "ok":
@@ -221,7 +228,8 @@ def sync_all(
 
 # ── Per-ticker sync ──────────────────────────────────────────────────────────
 
-def _sync_one(ticker: str, force: bool, trace_id: str) -> dict:
+def _sync_one(ticker: str, force: bool, trace_id: str,
+              light: bool = False) -> dict:
     """Sync a single ticker: check bridge -> ensure dividends -> CAD join -> upsert."""
     now = _now()
 
@@ -299,9 +307,12 @@ def _sync_one(ticker: str, force: bool, trace_id: str) -> dict:
         )
 
         # 3. No codeCVM -> try ISIN fallback (dividends DB isin -> ISIN ZIP -> CNPJ -> CAD)
+        # [1.0.0.28] light=True (the READ-path auto-sync) skips the ZIP
+        # download — a cached index answers, no cache reads as a miss
         if not cd_cvm:
             _progress(f"[bridge] {ticker}: no codeCVM from dividends, trying ISIN fallback...")
-            fallback = _try_isin_fallback(ticker, trace_id=trace_id)
+            fallback = _try_isin_fallback(ticker, trace_id=trace_id,
+                                          light=light)
             if fallback.get("cnpj"):
                 # ISIN fallback got a CNPJ -> CAD lookup by cnpj
                 cnpj = fallback["cnpj"]
@@ -556,12 +567,20 @@ def _try_fca_resolution(ticker: str) -> dict:
 
 # ── ISIN fallback ────────────────────────────────────────────────────────────
 
-def _try_isin_fallback(ticker: str, trace_id: str = "") -> dict:
+def _try_isin_fallback(ticker: str, trace_id: str = "",
+                      light: bool = False) -> dict:
     """ISIN fallback: ticker -> dividends.db isin -> ISIN ZIP -> CNPJ.
 
     Called when the primary path (dividends API -> codeCVM) fails.
     Uses the ISIN stored in dividends.db.cash_dividends (from a prior dividends
     sync) to look up the CNPJ via the B3 ISIN ZIP index.
+
+    [1.0.0.28] ``light=True`` (the READ-path auto-sync's budget — the
+    financeiro hang's network half): the isin index serves from WHATEVER
+    cache exists (fresh or stale) and is never DOWNLOADED here — a
+    ticker the cache cannot answer stays unresolved until the next
+    EXPLICIT bridge sync builds the index (the full ZIP download, up
+    to 120s, never belongs inside a page read again).
 
     Returns:
         {"cnpj": "33000167000101", "isin": "BRPETRACNPR6"} on success
@@ -572,13 +591,21 @@ def _try_isin_fallback(ticker: str, trace_id: str = "") -> dict:
     if not isin:
         return {"cnpj": "", "detail": "no ISIN in dividends.db for this ticker"}
 
-    # 2. Ensure ISIN index is cached (downloads ZIP if stale/missing)
+    # 2. Ensure ISIN index is cached (downloads ZIP if stale/missing —
+    #    unless the light read-path budget says otherwise)
     from data_sources.cvm.bridge import isin_fetcher
     try:
-        sync_result = isin_fetcher.sync(trace_id=trace_id)
+        sync_result = isin_fetcher.sync(trace_id=trace_id,
+                                        download=not light)
     except Exception as e:
         return {"cnpj": "", "isin": isin,
                 "detail": f"isin_fetcher.sync raised: {e}"}
+
+    # [1.0.0.28] the light path with NO cached index: an honest miss,
+    # never an index error (the download belongs to the explicit sync)
+    if sync_result.get("status") == "cache_absent":
+        return {"cnpj": "", "isin": isin,
+                "detail": sync_result.get("detail", "isin index absent")}
 
     if sync_result.get("status") == "error":
         return {"cnpj": "", "isin": isin,

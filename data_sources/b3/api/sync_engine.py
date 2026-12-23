@@ -358,6 +358,25 @@ def _upsert_table(conn: sqlite3.Connection, table: str, columns: list[str],
     # row_count=0 sync_state rows too, this round) never re-walks it.
     rows = _bdi_row_filter_rows(table, columns, rows)
     if B3_TABLES[table].get("bdi_row_filter"):
+        # [1.0.0.28] THE FORCED EXACT-DATE ESCAPE PIERCES THE NONE
+        # VERDICTS (z.ai's P2 on the 1.0.0.27 round): the drift
+        # guard's own log line and API.md both promise "force o pregão
+        # exato para gravar o zero" as the operator's exit for EVERY
+        # fence, but this branch never looked at allow_zero_wipe — the
+        # pasted escape command answered skipped_partial AGAIN, forever
+        # (the documented repair no code path performs, the exact
+        # anti-pattern the 1.0.0.26 belt fix named). On the forced
+        # path the operator has explicitly accepted the zero: the
+        # fail-closed verdict converts to the honest recorded zero-row
+        # session (the per-date delete below empties the day, the
+        # sync_state row carries 0). Every automatic path (the startup
+        # walk · the daily sync · the backfill) keeps the fence.
+        if rows is None and allow_zero_wipe:
+            _progress(
+                f"[b3_sync] {table}: veredito fail-closed sobreposto pelo "
+                f"sync exato forçado — o zero explícito do operador "
+                f"grava ({actual_date})")
+            rows = []
         if rows is None:
             _progress(
                 f"[b3_sync] Keeping previous {table} for {actual_date} — "
@@ -809,6 +828,19 @@ _BDI_BACKFILL_MAX_MISS = 3       # consecutive silent attempts → breaker
 # FLAGGED table whose payload lacks the predicate's columns lands
 # NOTHING (fail-closed — see the function's docstring: the 1.0.0.23
 # fail-open turn would have swallowed a portal schema change).
+# [1.0.0.28] THE FILTER IMPLEMENTATION REGISTRY — the specs _keep()
+# below actually knows how to CLASSIFY. A spec in this set MUST have
+# its own branch in _keep (and its vocabulary in
+# catalog.BDI_FILTER_VOCABULARY); a spec outside it fails closed in
+# _bdi_row_filter_rows (openai's P3-3 on the 1.0.0.27 round — the old
+# ``return True`` fallback fail-OPENED any registered-but-unimplemented
+# spec).
+_BDI_FILTER_IMPLEMENTATIONS = frozenset({
+    "extra_families",    # extra_catalog — the equities extra families
+    "stock_future",      # futures_catalog — the stock-futures roll
+})
+
+
 def _bdi_row_filter_rows(table: str, columns: list[str],
                          rows: list[list[str]]
                          ) -> list[list[str]] | None:
@@ -860,6 +892,22 @@ def _bdi_row_filter_rows(table: str, columns: list[str],
                   f"vocabulário registrado em BDI_FILTER_VOCABULARY "
                   f"— payload não pousa (fail-closed; registre o "
                   f"spec ou remova a flag)")
+        return None
+    # [1.0.0.28] THE IMPLEMENTATION REGISTRY (openai's P3-3 on the
+    # 1.0.0.27 round): the vocabulary fence above catches the spec that
+    # forgot to REGISTER; this one catches the spec that REGISTERED
+    # but never got its classifier branch in _keep — the old walk
+    # fell through to ``return True`` for it, a fail-OPEN landing of
+    # the whole payload under a filter the table never asked to
+    # disable. The supported implementations are an explicit set now:
+    # the vocabulary and the classifier must move together, and a
+    # spec outside the set is a loud fail-closed verdict exactly like
+    # the unregistered one.
+    if spec not in _BDI_FILTER_IMPLEMENTATIONS:
+        _progress(f"[b3_sync] {table}: o filtro '{spec}' tem vocabulário "
+                  f"em BDI_FILTER_VOCABULARY mas nenhum classificador "
+                  f"implementado em _bdi_row_filter_rows — payload "
+                  f"não pousa (fail-closed; implemente o ramo do spec)")
         return None
     if not rows:
         # [1.0.0.25] an EMPTY payload on a FLAGGED table is the

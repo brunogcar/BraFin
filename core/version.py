@@ -1,5 +1,75 @@
 """core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
 
+[1.0.0.28] THE SKILLS-INTERACTIONS + HANGS ROUND — the user's own
+focus ("lets continue on focusing on debuging, and improving
+skills/ … the interations with the data_sources and webui … find
+bugs, edge cases, things we missed") + the five 1.0.0.27 reviews +
+the user's four reports: (1) **THE R$ MIL SETTLED WITH THE PORTAL'S
+OWN DATA** (the user's red §16 pin, ratio 18.920 — the ground-truth
+probe of 2026-12-23 fetched SharesInvesVolum from the BDI export
+route AND B3's own COTAHIST for the same six pregões: the ×1000
+re-denomination is RIGHT (B3's own column metadata: "Compras (R$)
+mil") but the table's UNIVERSE is the WHOLE EXCHANGE — the measured
+bilateral ran 6.0-18.9× the cash-only volume, moving with the day's
+cash/derivatives mix; the pin now holds the 5-rows-per-date landing
+contract + a universe-aware [0.5, 100] order-of-magnitude band with
+the ratio printed, and the page's copy names the basis everywhere an
+R$ figure appears). (2) **THE POMO4 FINANCEIRO HANG** (the 3-minute
+watchdog), three legs: the fp=None path builds SYNCHRONOUSLY under
+the lock — the scoped views now answer building:true + park the
+finished payload on an in-memory shelf (self-healing the moment the
+bridge resolves); the read-path bridge auto-sync fired a 120s ISIN
+ZIP download inside the page read — light=True serves any cached
+index and never downloads (the full ZIP stays with Sincronização);
+the sector-median fingerprint returned None on ONE unresolvable
+peer, so every visit rebuilt the 40-peer walk — the unresolved peer
+rides the composite as a deterministic "tk:none" marker now, and the
+client's medians fetch owns a 180s timeout. (3) **THE SLOW 💼
+CARTERIA (resumo) CARD** (12.8s): the Painel's prov cards and the
+carteira's cash-leg walked TWO private ProventosService instances
+(one module-level shared_service() now), the offline-empty events
+verdict was cached NOWHERE (every rebuild re-paid the full canonical
+walk per no-event ticker — a 60s negative window now), and the cash
+leg pays the yield-at-ex full-history price scan it never consumed
+(with_prices=False rides the engine's price_map=None path). (4)
+**THE PROVENTOS/AFTER-HOURS TABLES** (the user's POMO4 report): the
+.prov-table badge-column CSS rule leaked into the secondary tables'
+numeric 4th cells (Fator · Preço/Unit centered under right-aligned
+th-num headers — :not(.val-val) now), the Bonificações Tipo header
+aligns with its badge cell, and the after-hours Negócios table gains
+the "Preço (fechamento)" column before the Preço médio (the cotahist
+EOD reference read, the same join the termo/rights pages own). (5)
+**THE LAUNCHER/CI LESSONS FROM RUN #23** (z.ai's P1, machine-read:
+the Windows job went red for real): the boot line died on run.py's
+own [startup] stderr banner under $ErrorActionPreference="Stop" in
+any redirected launch — the boot alone relaxes EAP and restores it;
+the launcher steps now ride shell:cmd (no pwsh wrapper — the old
+assertion was structurally red-on-success), the --help boot pins the
+.venv rung with the deps pip already installed (no second pip for
+the py -3 rung the ladder used to pick), the propagation pins assert
+run.py's EXACT argparse exit 2 through both doors, and the BRT clock
+is set with tzutil (the TZ env is a no-op on Windows Python). (6)
+**THE FENCES' PROMISED ESCAPE** (z.ai's P2): the exact-date forced
+sync now PIERCES the rows-is-None verdicts (the drift-guard's own
+log line and API.md always promised it; the pinned operator command
+answered skipped_partial again, forever). (7) **THE BELT + THE
+REGISTRY** (openai's P3s): a block comment now leaves whitespace
+behind in the SQL splitter (CREATE/*c*/INDEX used to become
+CREATEINDEX and the index was silently skipped), the boot pre-print
+compares only the belts whose TABLES exist (a cotahist without
+cotahist_derivatives printed the one-time building line on every
+boot), and the BDI filter implementation registry fails closed (a
+spec with vocabulary but no classifier branch used to fail OPEN).
+(8) **THE HONEST-MAP SWEEP, skills/**: the two copy-pasted B3 test
+citations (bcb · cvm routers), the _freshness 6-db/old-module
+stale map, and the live-DDM republication evidence pin
+(deepseek's P2-2 + z.ai's P2-2, both "verify with the data" — the
+§16 pin counts near-com equal-rate pairs and asserts zero). Also
+run.ps1: the ≥3.11 version probe on every rung (openai's P3-4), the
+-port=7860 equals form (deepseek's P3-1) and the --hostname lane
+(z.ai's P3-3). deepseek's P2-1 (the SUSPEITO SQL) verified a FALSE
+POSITIVE — the landed code is correct and already pinned.
+
 [1.0.0.26] THE DEBUGGING + data_sources ROUND — the user's own focus
 ("lets do another round of focusing on debuging, and improving
 data_sources/ … find bugs, edge cases, things we missed") + the
@@ -771,4 +841,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.27"
+__version__ = "1.0.0.28"

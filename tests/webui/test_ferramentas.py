@@ -1051,7 +1051,15 @@ def test_screen_payload_cache_roundtrip(sector_root, monkeypatch):
 
 def test_fingerprint_composites_the_peer_list(sector_root, monkeypatch):
     """The fingerprint carries the PEER LIST — a bridge resync that
-    changes the sector membership invalidates the cached payload."""
+    changes the sector membership invalidates the cached payload.
+
+    [1.0.0.28] AN UNRESOLVED PEER IS A DETERMINISTIC MARKER, NOT A
+    CACHE KILLER (the financeiro hang's medians leg): the old
+    ``unknown → None`` made ONE partial-bridge small cap poison the
+    SECTOR's medians cache — every Financeiro visit rebuilt the
+    40-peer ratios walk in the request thread. The marker
+    (``tk:none``) keeps the payload cacheable and still invalidates
+    honestly the moment the peer gains data."""
     from core.config import cfg
     monkeypatch.setattr(cfg, "sector_root", str(sector_root), raising=False)
     import data_sources._cache as _dc
@@ -1059,10 +1067,18 @@ def test_fingerprint_composites_the_peer_list(sector_root, monkeypatch):
     monkeypatch.setattr(_dc, "webui_fingerprint", lambda tk: "x")
     fp = ScreenerService._fingerprint(["PETR4", "PRIO3", "UGPA3"])
     assert fp == "PETR4:x|PRIO3:x|UGPA3:x|members=PETR4,PRIO3,UGPA3"
-    # ANY unknown ticker → None → the cache is skipped entirely
+    # an unknown ticker rides as the DETERMINISTIC none marker — the
+    # payload stays cacheable, and the marker CHANGES (a different
+    # fingerprint) when the peer resolves, the honest invalidation
     monkeypatch.setattr(_dc, "webui_fingerprint",
                         lambda tk: None if tk == "UGPA3" else "x")
-    assert ScreenerService._fingerprint(["PETR4", "PRIO3", "UGPA3"]) is None
+    fp_none = ScreenerService._fingerprint(["PETR4", "PRIO3", "UGPA3"])
+    assert fp_none == (
+        "PETR4:x|PRIO3:x|UGPA3:none|members=PETR4,PRIO3,UGPA3")
+    assert fp_none != fp
+    # and the moment the peer RESOLVES, the composite moves again
+    monkeypatch.setattr(_dc, "webui_fingerprint", lambda tk: "x")
+    assert ScreenerService._fingerprint(["PETR4", "PRIO3", "UGPA3"]) == fp
 
 
 def test_screen_unknown_sector_and_single_company_sector(sector_root, monkeypatch):
