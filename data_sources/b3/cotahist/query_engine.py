@@ -778,7 +778,16 @@ def series_range(symbol: str) -> dict:
     (the third private ``_cotahist_db`` import retires with it).
     ``{"first": "YYYY-MM-DD", "last": "YYYY-MM-DD"}``; empty strings
     when the symbol carries no clean rows (the caller answers its own
-    honest error)."""
+    honest error).
+    [1.0.0.33] openai's P3-9 (the 1.0.0.32 reviews) — THE RANGE RIDES
+    THE SERIES' OWN PREDICATE: the old read used the bare
+    ``market_type = 10`` filter while price_series owns the
+    ``bdi_code = 2``-preferred ladder + the DIR/REC exclusion — a
+    DIR/REC-only session could extend the ADVERTISED range without
+    ever contributing a price to the backtest (the form's dates and
+    the chart's dates disagreed). Same ladder, same exclusion, one
+    MIN/MAX: the range now brackets exactly the series the backtest
+    walks."""
     tk = (symbol or "").strip().upper()
     if not _symbol_ok(tk):
         return {"first": "", "last": ""}
@@ -787,13 +796,17 @@ def series_range(symbol: str) -> dict:
     except Exception:
         return {"first": "", "last": ""}
     try:
-        row = conn.execute(
-            "SELECT MIN(refdate), MAX(refdate) FROM cotahist "
-            "WHERE symbol = ? AND market_type = 10 "
-            "AND close IS NOT NULL AND close > 0",
-            (tk,),
-        ).fetchone()
-        return {"first": str(row[0] or ""), "last": str(row[1] or "")}
+        for bdi_filter in ("AND bdi_code = 2", ""):
+            row = conn.execute(
+                "SELECT MIN(refdate), MAX(refdate) FROM cotahist "
+                "WHERE symbol = ? AND market_type = 10 "
+                "AND close IS NOT NULL AND close > 0 "
+                f"{bdi_filter} {_NOT_DIRREC}",
+                (tk,),
+            ).fetchone()
+            if row and row[0]:
+                return {"first": str(row[0]), "last": str(row[1] or "")}
+        return {"first": "", "last": ""}
     except Exception:
         return {"first": "", "last": ""}
     finally:

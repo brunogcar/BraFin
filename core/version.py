@@ -1,5 +1,54 @@
 """core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
 
+[1.0.0.33] THE CLOCK-0 + SEAM-AUDIT ROUND — the user's three reports
+(CI reds · the proventos cards' UI), both 1.0.0.32 reviews (openai ·
+z.ai) executed, and the webui↔skills↔data_sources seam audit: (1)
+**THE CLOCK-0 SENTINEL CLASS (both CI reds, RAN twice)**: the origin
+echo's ``get(tk, 0.0)`` made "never echoed" the clock VALUE 0.0 — on
+any machine up for less than the 30-min window (a CI runner booted
+minutes before the job; the user's own fresh boot) the FIRST echo
+was silently suppressed, and the medians fence-lease test's lone
+negative stamp lost to the falsy 0.0 default. None is the real
+sentinel; the test seeds BOTH keys; the 0.0 convention is written
+down where the next reviewer will read it. (2) **THE PROVENTOS
+CARDS' THREE UI REPORTS** (💰 Últimos / 📅 Próximos): the 1.0.0.30
+track widening bottomed the row out at 316px — past a 2-unit painel
+card (~305px) — and .home-card-scroll's overflow-y:auto computed
+overflow-x to auto: the SIDE SCROLLBAR; the DPA chip clamped to its
+track and ellipsized to exactly the "R$ 0,0…" the user quoted; and
+the chip rode the 12px line's baseline a couple of pixels HIGH. The
+family rides 40px badge · 4px gaps · 10px sides (~300px floor), the
+DPA reads ONE decimal (the user's ask, the full rate in the
+tooltip), and the chip cells are flex-centered. (3) **openai's P2
+SET, EXECUTED**: the B3 straggler's late failure can no longer
+poison a newer success (the two-sided publication guard, module-
+level and behaviorally pinned — a first attempt deadlocked on the
+non-reentrant _lock and the direct repro caught it); the medians
+publication is generation-ATOMIC (probe + publish + failure entry
+in ONE guard section — the TOCTOU the 1.0.0.32 gate left); the
+TradingView B3 fallback carries its OWN observation date (the fetch
+day — the scanner answered seconds ago) so the fail-closed session
+guard stops structurally rejecting one of the two live providers;
+the sync chain's thread-start failure no longer strands a whole
+file group queued forever (the honest unwind: every owned job
+fails, the registry frees, never a 500). (4) **z.ai's SET**: the
+thread-start sweep reached trigger_sync + the portfolio backfill/
+meta-refresh spawns (the 500s and the stranded inflight keys); the
+chain runs ONLY its owned members (the double-sync window closed);
+the "chain" pseudo-job is gone from the started list. (5) **THE SEAM
+AUDIT (the user's ask — the webui in general)**: the skills price
+engine now DELEGATES to the promoted clean-series reader (the
+DIR/REC stubs and ISIN-variant duplicates reached the Trajetória
+Anual and yield-at-ex reads); the public ``resolve_ticker()`` ships
+the three-way verdict (found · not_found · unavailable — a locked db
+is never a miss; resolve_company never auto-syncs over an
+unavailable local layer); the evolucao-taxas deep link lands on the
+Evolução view (the slug-map drift); extra_catalog.db joins the
+Diagnóstico inventory; the caps probe's connection finally closes
+on the exception path; the colors-registry anti-drift guard SHIPPED
+(the three citations named a test that never existed); the conftest
+map is the tree again.
+
 [1.0.0.32] THE USER-REPORTS + REVIEWS-EXECUTED ROUND — the user's
 three 1.0.0.31 reports, both 1.0.0.31 reviews (openai · z.ai)
 executed, and the two Q7 seam promotions: (1) **THE 💼 CARD'S OWN
@@ -1054,4 +1103,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.32"
+__version__ = "1.0.0.33"

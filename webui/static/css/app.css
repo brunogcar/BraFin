@@ -1427,8 +1427,45 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
      DPA chip (it ellipsizes by design — the tooltip discloses; a
      highlighted DATE never may): pill · badge · chip(flex) · ex 64 ·
      due 64. No font grows — the highlight stays the 10.5px bold +
-     amber tint the user asked to keep. */
-  grid-template-columns: 52px 44px minmax(44px, 1fr) 64px 64px;
+     amber tint the user asked to keep.
+     [1.0.0.33] THE SIDE-SCROLLBAR KILLED (the user's report: both
+     proventos cards "with side scroll bar"): the 1.0.0.30 widening
+     pushed the family's minimum row to 316px (52+44+44+64+64 + 4×6
+     gaps + 2×12 padding) — wider than a 2-unit painel card at a
+     1366px laptop (~305px), and .home-card-scroll's overflow-y:auto
+     computes overflow-x to auto, so the rows grew a HORIZONTAL
+     scrollbar. The badge track tightens 44→40 ("REND" fits; the
+     rare "OUTROS" ellipsizes) and the family rides 4px gaps: the
+     whole row bottoms out at ~300px and the 1-decimal DPA chip
+     ("R$ 0,1" ≈ 40px) never ellipsizes its 44px-minimum track —
+     the "R$ 0,0…" the user quoted is gone at the source. */
+  grid-template-columns: 52px 40px minmax(44px, 1fr) 64px 64px;
+  column-gap: 4px;
+  /* [1.0.0.33] the base twin's own padding — the [1.0.0.33] budget
+     (see the comment above) needs the 10px sides here too; and the
+     same flex-centering the tabbed twin owns below (the chip never
+     rides the baseline high on EITHER shape) */
+  padding: 4px 10px;
+}
+.home-alert-item.home-alert-has-ex .alert-tk,
+.home-alert-item.home-alert-has-ex .alert-type {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.home-alert-item.home-alert-has-ex .alert-val {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+.home-alert-item.home-alert-has-ex .alert-val .dpa-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.home-alert-item.home-alert-has-ex .alert-tk .v-pill {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .home-alert-item .alert-ex {
   /* [v2.2.2.6] the smaller data font (the user's ask — "reduce the
@@ -1571,8 +1608,11 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 .home-alert-cols.home-alert-cols-ex {
   /* [1.0.0.30] mirrors the row template below — the DPA header rides
   the elastic track now (the dates own their 64px, the header and
-  every row answer the same x) */
-  grid-template-columns: 52px 44px minmax(44px, 1fr) 64px 64px;
+  every row answer the same x)
+  [1.0.0.33] mirrors the [1.0.0.33] row rework (40px badge track,
+  4px gaps) — the header's labels stay on the rows' own x */
+  grid-template-columns: 52px 40px minmax(44px, 1fr) 64px 64px;
+  column-gap: 4px;
 }
 .home-alert-cols.home-alert-cols-ex span:nth-child(3) {
   text-align: center;
@@ -1583,11 +1623,19 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 /* the tabbed prov cards' rows wear the 6px column-gap + the
    space-3 horizontal padding (.home-alert-tabbed .home-alert-item's
    own rules) — the header riding the same card must mirror BOTH or
-   its tracks start a few pixels off the rows' */
+   its tracks start a few pixels off the rows'
+   [1.0.0.33] the has-ex family tightened to 4px gaps + 10px sides
+   (the side-scrollbar kill — see the base rule); the header mirrors
+   the rows' own numbers so the labels sit at the same x. */
 .home-alert-tabbed .home-alert-cols {
   gap: 6px;
   column-gap: 6px;
   padding: 5px var(--space-3) 3px;
+}
+.home-alert-tabbed .home-alert-cols.home-alert-cols-ex {
+  gap: 4px;
+  column-gap: 4px;
+  padding: 5px 10px 3px;
 }
 /* [v2.2.2.4-fix1] the tabbed cluster gap mirror rides the cluster
    header too (the tabbed cards' own rules below mirror their rows —
@@ -1768,10 +1816,18 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
      family, see the base rule above). [1.0.0.30] the 1.0.0.30
      template: the DPA chip rides the elastic track, BOTH date
      tracks are fixed 64px (a highlighted Data pag. never
-     ellipsizes) */
-  grid-template-columns: 52px 44px minmax(44px, 1fr) 64px 64px;
-  column-gap: 6px;
+     ellipsizes)
+     [1.0.0.33] THE SIDE-SCROLLBAR KILL (the base rule's own story):
+     6px gaps + 12px side padding + the 44px badge track bottomed the
+     row out at 316px — past a 2-unit card's ~305px. The tabbed twin
+     mirrors the base: 4px gaps, 10px sides, 40px badge — ~300px. */
+  grid-template-columns: 52px 40px minmax(44px, 1fr) 64px 64px;
+  column-gap: 4px;
+  padding: 4px 10px;
 }
+/* [1.0.0.33] THE VERTICAL ALIGNMENT — see the base twin's flex rules
+   above (the same .home-alert-item.home-alert-has-ex class chain
+   covers the tabbed rows; the chip never rides the baseline high). */
 .home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-tk,
 .home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-type,
 .home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-val,

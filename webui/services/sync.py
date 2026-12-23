@@ -307,10 +307,31 @@ class SyncService:
         job = self._register_job(source)
         if job.get("already_running"):
             return job
-        threading.Thread(
-            target=self._run_sync_locked, args=(job["job_id"], source),
-            daemon=True,
-        ).start()
+        try:
+            threading.Thread(
+                target=self._run_sync_locked, args=(job["job_id"], source),
+                daemon=True,
+            ).start()
+        except Exception as e:
+            # [1.0.0.33] THE START-FAILURE HONEST UNWIND (z.ai's P2-3 on
+            # the 1.0.0.32 reviews, RAN: the job was registered running
+            # + mapped in _running_by_source BEFORE Thread.start(); on
+            # a start failure ("can't start new thread" — thread/memory
+            # exhaustion, a real RuntimeError on capped boxes) NO worker
+            # ever ran _run_sync's own finally: the job sat "running"
+            # forever, that source answered already_running to every
+            # future click until process restart, and the exception
+            # ESCAPED into the route (a raw 500 — the v1.5 hardening
+            # rule owns a PT-BR message). Fail the job honestly, free
+            # the registry, tell the SSE stream, return the job).
+            print(f"[webui-sync] thread start FAILED for {source}: {e}",
+                  file=sys.stderr)
+            self._finish_job(
+                job["job_id"], source, "failed",
+                f"Sync {source}: não foi possível iniciar a thread — "
+                f"tente novamente")
+            self._publish({"event": "sync.failed", "job_id": job["job_id"],
+                           "source": source, "status": "failed"})
         return job
 
     def _run_sync_locked(self, job_id: str, source: str) -> None:
@@ -346,29 +367,61 @@ class SyncService:
         "Sincronizar tudo" finds every member owned and starts
         nothing. Each turn acquires the file lock — a source the
         chain doesn't own (an outside runner on the same file) is
-        WAITED OUT, never raced."""
+        WAITED OUT, never raced.
+        [1.0.0.33] THE OWNED FILTER (z.ai's P3-1 on the 1.0.0.32
+        reviews): trigger_sync_all now passes ONLY the owned members
+        (``sources`` == ``[s for s in sources if s in owned]``) — a
+        member that was already_running at registration and FINISHED
+        before the chain reached it used to hit the register-now
+        branch below, re-register and re-run a FULL second sync
+        minutes-wide (the file lock serializes but does not dedupe).
+        Direct calls with owned=None keep today's register-now
+        behavior.
+        [1.0.0.33] THE BELT (z.ai's P2-2 tail): _run_sync owns its
+        own try/except, but an exception BETWEEN the per-source
+        turns (the lock/registry sections) would strand every
+        REMAINING owned job as queued forever — the loop is wrapped
+        now and the not-yet-run owned members fail honestly."""
         owned = owned if owned is not None else {}
-        for src in sources:
-            job_id = owned.get(src)
-            if job_id is None:
-                # direct call (no up-front registration): register now
-                try:
-                    job = self._register_job(src, queued=True)
-                except ValueError:
-                    continue
-                if job.get("already_running"):
-                    continue
-                job_id = job["job_id"]
-            lk = self._file_lock(_shared_db_key(src))
-            with lk:
-                with self._lock:
-                    j = self._jobs.get(job_id)
-                    if j is None or j.get("status") != "queued":
-                        # claimed/finished elsewhere — not ours to run
+        try:
+            for src in sources:
+                job_id = owned.get(src)
+                if job_id is None:
+                    # direct call (no up-front registration): register now
+                    try:
+                        job = self._register_job(src, queued=True)
+                    except ValueError:
                         continue
-                    j["status"] = "running"
-                    j["message"] = f"Sincronizando {src}…"
-                self._run_sync(job_id, src)
+                    if job.get("already_running"):
+                        continue
+                    job_id = job["job_id"]
+                lk = self._file_lock(_shared_db_key(src))
+                with lk:
+                    with self._lock:
+                        j = self._jobs.get(job_id)
+                        if j is None or j.get("status") != "queued":
+                            # claimed/finished elsewhere — not ours to run
+                            continue
+                        j["status"] = "running"
+                        j["message"] = f"Sincronizando {src}…"
+                    self._run_sync(job_id, src)
+        except Exception as e:
+            # the belt: the not-yet-run owned members must not sit
+            # "queued" forever (pruning never touches queued — the
+            # chain owns it; a dead chain owns nothing).
+            print(f"[webui-sync] file chain FAILED: {e}\n"
+                  f"{traceback.format_exc()}", file=sys.stderr)
+            for _src, _jid in owned.items():
+                with self._lock:
+                    j = self._jobs.get(_jid)
+                    if j is None or j.get("status") != "queued":
+                        continue        # ran or failed elsewhere
+                self._finish_job(
+                    _jid, _src, "failed",
+                    f"Sync {_src}: a fila não pôde ser concluída — "
+                    f"tente novamente")
+                self._publish({"event": "sync.failed", "job_id": _jid,
+                               "source": _src, "status": "failed"})
 
     def _prune_finished_locked(self) -> None:
         """Cap the finished-job history (caller holds the lock). A
@@ -593,18 +646,41 @@ class SyncService:
                     owned[src] = job["job_id"]
                     started.append(dict(job))
                 if owned:
-                    threading.Thread(
-                        target=self._run_file_chain,
-                        args=(sources, owned),
-                        name="sync-chain", daemon=True,
-                    ).start()
-                    started.append({
-                        "job_id": "chain",
-                        "source": "+".join(sources),
-                        "status": "queued",
-                        "message": ("serializado por arquivo db "
-                                    f"({'+'.join(sources)})"),
-                    })
+                    # [1.0.0.33] THE OWNED FILTER (z.ai's P3-1): the
+                    # chain runs ONLY the members this dispatch owns —
+                    # a member already running elsewhere that finishes
+                    # mid-chain never gets re-registered + re-run (a
+                    # double full sync, minutes wide).
+                    _chain_sources = [s for s in sources if s in owned]
+                    try:
+                        threading.Thread(
+                            target=self._run_file_chain,
+                            args=(_chain_sources, owned),
+                            name="sync-chain", daemon=True,
+                        ).start()
+                    except Exception as e:
+                        # [1.0.0.33] THE START-FAILURE HONEST UNWIND
+                        # (z.ai's P2-2 on the 1.0.0.32 reviews, RAN):
+                        # the group was queued + mapped BEFORE the
+                        # thread start; a start failure left every
+                        # member "queued" FOREVER (no worker would
+                        # ever run its finally — _prune never touches
+                        # queued, _register_job dedupes against it, the
+                        # scheduler's stale pass finds every member
+                        # owned and starts nothing) — the whole file
+                        # group was sync-dead until process restart.
+                        # Fail every owned job honestly, free the
+                        # registry, tell the SSE stream — never raise.
+                        print(f"[webui-sync] chain thread start FAILED "
+                              f"({'+'.join(owned)}): {e}", file=sys.stderr)
+                        for _src, _jid in owned.items():
+                            self._finish_job(
+                                _jid, _src, "failed",
+                                f"Sync {_src}: a fila não pôde ser "
+                                f"iniciada — tente novamente")
+                            self._publish(
+                                {"event": "sync.failed", "job_id": _jid,
+                                 "source": _src, "status": "failed"})
             else:
                 job = self.trigger_sync(sources[0])
                 if job.get("already_running"):

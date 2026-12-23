@@ -2,51 +2,61 @@
 
 [v2.1.12.1] THE REORG + [v2.2.0.12] THE ROUND DISSOLUTION — the
 suite's ONE map (the standing rule of INSTRUCTIONS.md §20: one file
-per AREA, never per-round): the 42 scattered files folded into 18
+per AREA, never per-round): the 42 scattered files folded into the
 topical homes, and the v2.2.0 per-round files (test_v2203_round …
 test_v22010_round) are DISSOLVED into those same homes — every landed
 block carries a "[v2.2.0 → dissolved]" lineage banner naming its
-round. No test_v22*_round.py files remain:
+round. No test_v22*_round.py files remain.
 
-  test_painel.py            — the home page (absorbed test_home.py)
-  test_carteira.py          — the money engine (test_portfolio.py +
-                              test_portfolio_corp_actions.py + the
-                              watch/alvo sections of the round files +
-                              the v2.2.0 fee-mirror books)
-  test_carteira_proventos.py — the portfolio proventos entitlement +
-                              the honest PM ajustado + the income goal
-                              (the v2.2.0.8/9 Visão-geral + donut pins)
-  test_carteira_perf.py     — perf/views + the 💰 projection
+[1.0.0.33] THE MAP IS THE TREE AGAIN (the 1.0.0.33 audit's P3: the
+map below had drifted in BOTH directions — it still named
+test_carteira_proventos.py / test_carteira_perf.py / test_opcoes.py /
+test_colors_registry.py (none exist) while 13 real files were absent,
+which is exactly how a missing guard (the colors-registry drift pin
+the tree cites but never shipped) stayed invisible. The map now
+mirrors `ls tests/webui` one line per file; when a file joins or
+leaves, the map follows it in the same commit):
+
+  test_boundary.py          — the spinoff seam (the import inventory)
+  test_carteira.py          — the money engine's live-overlay +
+                              quotes/alerts/watch books
+  test_carteira_core.py     — the money engine's compact spine (the
+                              1.0.0.1 reduction of the 145-test
+                              battery)
   test_carteira_ir.py       — the IR helper (was test_ir_helper.py)
   test_carteira_operacoes.py — nota import + recurrence
+  test_company_tabs.py      — the empty-tab hides (1.0.0.19)
   test_empresa_fundamentos.py — financials/filers/valuation/historical
-                              (+ the v2.2.0.3 thesis route + FCO fixes)
+  test_empresa_governanca.py — governance/IPE + shareholders
   test_empresa_proventos.py — the dividends family + BDR agenda
-  test_empresa_governanca.py — governance/IPE + shareholders + insiders
-  test_mercado.py           — mercado + índices + correlação + fluxo +
-                              the opções heat/P-C/light-ramp pins
-  test_macro.py             — the macro page's service + the page's own
-                              UI pins (the 20y windows, the CDI daily,
-                              the focus split, the atividade pairs —
-                              was scattered across the v2.2.10 round
-                              file)
-  test_ticker.py            — the 🏷️ Ticker page (the TickersService
-                              sections/snapshot/busca + the page's
-                              listing/busca UI pins)
-  test_ferramentas.py       — comparison + screener + backtest
-  test_opcoes.py            — the opções evolução + maturity pills
+  test_empresa_valuation.py — the ONE valuation snapshot (v2.2.1.16)
   test_engines.py           — quotes/live/sync/db_source + BDRx seed +
                               the SGS transport/preflight health book +
-                              the v2.2.0 root-isolation/rev sweeps
-  test_static_assets.py     — every app.js/app.css/template pin
-                              (absorbed test_nav_polish.py + the
-                              half_ticker frontend tests + every
-                              v2.2.0 round's static pins)
-  test_colors_registry.py   — the vocabulary registry + its JS mirror
+                              the root-isolation/rev sweeps
+  test_extra_lending.py     — the 🤝 Empréstimos subtab (1.0.0.8)
+  test_extra_tab.py         — the company Extra tab (non-common
+                              instruments: futures/recibos/etc.)
+  test_ferramentas.py       — comparison + screener + backtest +
+                              correlação
+  test_first_load_banner.py — the fresh-install banner (1.0.0.8)
+  test_grid_system_round.py — the painel grid system's source pins
+  test_insiders.py          — the insider surfaces' compact suite
+  test_instrument_families.py — the instrument-family registry
+  test_macro.py             — the macro page's service + UI pins
+  test_mcp_server.py        — the casca's MCP door
+  test_mercado.py           — mercado + índices + correlação + fluxo
+  test_painel.py            — the home page (absorbed test_home.py)
+  test_proventos_merge.py   — the DDM↔B3 proventos merge
+  test_public_api.py        — the casca's REST door (/api/v1)
   test_settings.py          — the ⚙️ schema + the accent palettes
-                              (+ the v2.2.0 store-latch hardening)
+  test_static_assets.py     — every app.js/app.css/template pin
+  test_static_assets_colors.py — [1.0.0.33] the colors-registry
+                              anti-drift guard (the JS mirrors ==
+                              skills/_colors/vocab.py)
+  test_sync_registry.py     — the sync registry's own contracts
+  test_ticker.py            — the 🏷️ Ticker page
+  test_version_agreement.py — the ONE version stamp
   test_webui_core.py        — contract + validators + syslog
-  test_boundary.py          — the spinoff seam (unchanged)
 
 The per-area kits below, section by section:
 

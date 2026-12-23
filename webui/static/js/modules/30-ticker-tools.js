@@ -4115,13 +4115,18 @@ function homeAlertBodyHtml(card, list) {
         var tkCss = 'prov-badge prov-badge-' +
           valEsc(tkey === 'atm' ? 'at_monetaria' : tkey);
         var valCell = valEsc(it.value_br || '—');
+        // [1.0.0.33] the tooltip carries the FULL-precision rate (the
+        // payload's dpa_full_br) — the chip itself reads one decimal
+        // now (the user's ask), and the disclosure the shortened read
+        // owes the reader lives here.
+        var _dpaFull = (it.dpa_full_br || it.value_br || '');
         if (it.dpa && it.dpa.bg) {
           // [1.0.0.0] the chip's title carries the FULL value first (the
           // chip now clamps to its 72px track — an absurd-width value
           // ellipsizes, and the tooltip discloses what the cell hid).
           valCell = '<span class="dpa-chip alert-dpa-chip" style="background:' +
             safeColor(it.dpa.bg) + ';color:' + safeColor(it.dpa.color) +
-            '" title="' + valEsc(it.value_br || '') +
+            '" title="' + valEsc(_dpaFull) +
             ' · Faixa de valor (DPA): ' + valEsc(it.dpa.range || '') +
             '">' + valCell + '</span>';
         }
@@ -4214,7 +4219,7 @@ function homeAlertBodyHtml(card, list) {
           // cluster rows link to their OWN company's Insiders page).
           (it.href || card.href || '/webui/carteira') + '" title="' +
           valEsc(it.ticker + ' · ' + (it.type_label || '') + ' · ' +
-                 (it.value_br || '') +
+                 _dpaFull +
                  (it.ex_br ? ' · ex ' + it.ex_br : '') +
                  (it.due_br ? ' · ' + it.due_br : '')) + '">' +
           '<span class="alert-tk">' + tkPillHtml(it.ticker) + '</span>' +

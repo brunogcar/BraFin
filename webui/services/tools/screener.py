@@ -423,12 +423,19 @@ class ScreenerService:
                 self._MED_FAILED.pop(_fp_key, None)
 
         def _bg(_my_gen: int = 0) -> None:
+            def _mine_locked() -> bool:
+                """[1.0.0.33] The ownership probe, LOCKED-CALLER twin:
+                the caller already owns _MED_INFLIGHT_GUARD — the
+                atomic publication sections below need the probe
+                INSIDE their own critical section."""
+                return self._MED_INFLIGHT_GEN.get(_fp_key) == _my_gen
+
             def _mine() -> bool:
                 """[1.0.0.32] the ownership probe — this worker's
                 generation still owns the fence (a lease reclaim
                 re-kicks under a newer one)."""
                 with self._MED_INFLIGHT_GUARD:
-                    return self._MED_INFLIGHT_GEN.get(_fp_key) == _my_gen
+                    return _mine_locked()
 
             try:
                 payload = self._build_medians(tk, sector, peers)
@@ -436,12 +443,25 @@ class ScreenerService:
                     # the honest empty (a sector with no medians at
                     # all) is a FAILURE to the poller — never parked in
                     # the payload cache, where it would answer forever
-                    if not _mine():
+                    # [1.0.0.33] the failure entry + the ownership
+                    # check are ATOMIC (openai's P2-2 tail note): an
+                    # old worker whose lease expired mid-build must
+                    # not park its failure into the grace window a
+                    # REPLACEMENT worker's pollers read.
+                    _skip = True
+                    with self._MED_INFLIGHT_GUARD:
+                        if _mine_locked():
+                            _skip = False
+                            with self._MED_FAILED_GUARD:
+                                self._MED_FAILED[_fp_key] = (
+                                    _time.monotonic(),
+                                    str(payload.get("error")
+                                        or "sem indicadores"))
+                    if _skip:
+                        print(f"[webui] sector_medians({tk}) late worker "
+                              f"skipped (fence reclaimed) — its failure "
+                              f"is not parked", file=sys.stderr)
                         return
-                    with self._MED_FAILED_GUARD:
-                        self._MED_FAILED[_fp_key] = (
-                            _time.monotonic(),
-                            str(payload.get("error") or "sem indicadores"))
                     print(f"[webui] sector_medians({tk}) bg build FAILED: "
                           f"{payload.get('error')}", file=sys.stderr)
                     return
@@ -461,51 +481,89 @@ class ScreenerService:
                 # the fence) publishes NOTHING — its payload is the
                 # STALE one and the replacement is walking the fresh
                 # universe right now.
-                if not _mine():
-                    print(f"[webui] sector_medians({tk}) late worker "
-                          f"skipped (fence reclaimed) — the replacement "
-                          f"build owns the answer", file=sys.stderr)
-                    return
+                # [1.0.0.33] THE GATE IS ATOMIC WITH THE PUBLISH NOW
+                # (openai's P2-2 on the 1.0.0.32 reviews — the TOCTOU
+                # the 1.0.0.32 gate left): the old flow probed _mine()
+                # and published in SEPARATE steps, so a worker whose
+                # lease expired BETWEEN the probe and the write
+                # published its stale payload over the shelf/row the
+                # replacement was about to fill (its finally
+                # correctly left the fence alone — but the answer was
+                # already overwritten). The probe and the publish
+                # (and a failed park's failure entry) live in ONE
+                # _MED_INFLIGHT_GUARD section on every leg now.
                 if not fp:
-                    with self._MED_FPLESS_GUARD:
-                        self._MED_FPLESS_CACHE[
-                            (self._norm_sector(sector), _root_id)] = (
-                            _time.monotonic(), payload)
-                        while len(self._MED_FPLESS_CACHE) > \
-                                self._MED_FPLESS_MAX:
-                            self._MED_FPLESS_CACHE.pop(
-                                next(iter(self._MED_FPLESS_CACHE)))
+                    _skip = True
+                    with self._MED_INFLIGHT_GUARD:
+                        if _mine_locked():
+                            _skip = False
+                            with self._MED_FPLESS_GUARD:
+                                self._MED_FPLESS_CACHE[
+                                    (self._norm_sector(sector), _root_id)] = (
+                                    _time.monotonic(), payload)
+                                while len(self._MED_FPLESS_CACHE) > \
+                                        self._MED_FPLESS_MAX:
+                                    self._MED_FPLESS_CACHE.pop(
+                                        next(iter(self._MED_FPLESS_CACHE)))
+                    if _skip:
+                        print(f"[webui] sector_medians({tk}) late worker "
+                              f"skipped (fence reclaimed) — the replacement "
+                              f"build owns the answer", file=sys.stderr)
+                        return
                     print(f"[webui] sector_medians({tk}) bg build landed "
                           f"({len(peers)} empresas — fp-less shelf)",
                           file=sys.stderr)
                     return
-                try:
-                    from data_sources import _cache as _dc
-                    stored = _dc.set_webui_payload(
-                        self._MED_NS, _cache_key, fp, payload)
-                    if stored is None:
+                from data_sources import _cache as _dc
+                _skip = False
+                _stored: str | None = None
+                with self._MED_INFLIGHT_GUARD:
+                    if not _mine_locked():
+                        _skip = True
+                    else:
+                        # the park itself rides INSIDE the section (a
+                        # small WAL upsert, ms-scale — the pollers that
+                        # briefly wait on the guard buy exactly the
+                        # atomicity this fix exists for).
+                        _stored = _dc.set_webui_payload(
+                            self._MED_NS, _cache_key, fp, payload)
+                        if _stored is None:
+                            with self._MED_FAILED_GUARD:
+                                self._MED_FAILED[_fp_key] = (
+                                    _time.monotonic(),
+                                    "o payload foi construído mas o park no "
+                                    "cache falhou (set_webui_payload None)")
+                if _skip:
+                    print(f"[webui] sector_medians({tk}) late worker "
+                          f"skipped (fence reclaimed) — the replacement "
+                          f"build owns the answer", file=sys.stderr)
+                    return
+                if _stored is None:
+                    print(f"[webui] sector_medians({tk}) bg build "
+                          f"OK but the payload-cache park FAILED "
+                          f"(set_webui_payload answered None)",
+                          file=sys.stderr)
+                    return
+                print(f"[webui] sector_medians({tk}) bg build landed "
+                      f"({len(peers)} empresas, computed_at "
+                      f"{_stored[:19]})", file=sys.stderr)
+            except Exception as e:
+                # [1.0.0.33] the failure entry + the ownership check
+                # are atomic here too (the build/park exception tail —
+                # the same P2-2 contract).
+                _skip = True
+                with self._MED_INFLIGHT_GUARD:
+                    if _mine_locked():
+                        _skip = False
                         with self._MED_FAILED_GUARD:
                             self._MED_FAILED[_fp_key] = (
                                 _time.monotonic(),
-                                "o payload foi construído mas o park no "
-                                "cache falhou (set_webui_payload None)")
-                        print(f"[webui] sector_medians({tk}) bg build "
-                              f"OK but the payload-cache park FAILED "
-                              f"(set_webui_payload answered None)",
-                              file=sys.stderr)
-                        return
-                    print(f"[webui] sector_medians({tk}) bg build landed "
-                          f"({len(peers)} empresas, computed_at "
-                          f"{stored[:19]})", file=sys.stderr)
-                except Exception as e:
-                    with self._MED_FAILED_GUARD:
-                        self._MED_FAILED[_fp_key] = (_time.monotonic(),
-                                                     f"{e}")
-            except Exception as e:
-                if _mine():
-                    with self._MED_FAILED_GUARD:
-                        self._MED_FAILED[_fp_key] = (_time.monotonic(),
-                                                     str(e) or "build errored")
+                                str(e) or "build errored")
+                if _skip:
+                    print(f"[webui] sector_medians({tk}) late worker "
+                          f"skipped (fence reclaimed) — its failure "
+                          f"is not parked", file=sys.stderr)
+                    return
                 print(f"[webui] sector_medians({tk}) bg build FAILED: {e}",
                       file=sys.stderr)
             finally:
@@ -543,6 +601,16 @@ class ScreenerService:
                 # worker's late finally (if it ever runs) recognizes
                 # the fence as no longer its own and touches nothing
                 # (the compare-and-delete in _bg's finally).
+                # [1.0.0.33] THE 0.0 CONVENTION, WRITTEN DOWN (z.ai's
+                # note on the 1.0.0.32 round — it cost the suite a
+                # red): the 0.0 defaults are the "undated fence HOLDS"
+                # convention, NOT a clock value — production kicks
+                # always stamp positive monotonic()s on BOTH keys, so
+                # max() never sees a 0.0 that outranks a real stamp.
+                # Tests that age a stamp past the lease must seed BOTH
+                # keys: a lone NEGATIVE stamp (possible only on a
+                # machine up for less than lease+60s) loses to the
+                # falsy 0.0 default and the reclaim never fires.
                 _kick_at = max(
                     self._MED_INFLIGHT_AT.get(_fp_key, 0.0),
                     self._MED_INFLIGHT_AT.get(_sector_key, 0.0))
@@ -583,12 +651,20 @@ class ScreenerService:
                              daemon=True).start()
         except Exception as e:
             with self._MED_INFLIGHT_GUARD:
-                self._MED_INFLIGHT.discard(_fp_key)
-                self._MED_INFLIGHT_SECTOR.discard(_sector_key)
-                self._MED_INFLIGHT_AT.pop(_fp_key, None)
-                self._MED_INFLIGHT_AT.pop(_sector_key, None)
-                self._MED_INFLIGHT_GEN.pop(_fp_key, None)
-                self._MED_INFLIGHT_GEN.pop(_sector_key, None)
+                # [1.0.0.33] the generation contract rides THIS cleanup
+                # too (openai's P2-2 note): the keys were stamped with
+                # _kick_seq microseconds ago, so no lease reclaim can
+                # have intervened in practice — but the contract stays
+                # consistent on every cleanup path (the compare-and-
+                # delete shape _bg's finally owns).
+                if self._MED_INFLIGHT_GEN.get(_fp_key) == _kick_seq:
+                    self._MED_INFLIGHT.discard(_fp_key)
+                    self._MED_INFLIGHT_AT.pop(_fp_key, None)
+                    self._MED_INFLIGHT_GEN.pop(_fp_key, None)
+                if self._MED_INFLIGHT_GEN.get(_sector_key) == _kick_seq:
+                    self._MED_INFLIGHT_SECTOR.discard(_sector_key)
+                    self._MED_INFLIGHT_AT.pop(_sector_key, None)
+                    self._MED_INFLIGHT_GEN.pop(_sector_key, None)
             with self._MED_FAILED_GUARD:
                 # [1.0.0.31] z.ai's P3-3 — the key is ``_fp_key``, not
                 # ``fp``: on the fp-less leg fp is None, so the 1.0.0.30

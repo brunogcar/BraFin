@@ -1,7 +1,9 @@
 """engines/price.py — COTAHIST daily close price engine.
 
 Standalone module: importable by historical skill + future backtest skill.
-Queries cotahist.db directly for maximum performance.
+[1.0.0.33] Delegates to the promoted clean-series engine
+(data_sources.b3.cotahist.query_engine) — ONE predicate for every
+price read in the tree.
 
 Usage:
     from skills.cvm.calculations.engines.price import price_at, price_series
@@ -12,34 +14,14 @@ Usage:
 
 from __future__ import annotations
 
-import sqlite3
-from pathlib import Path
 from skills._base import engine_cached  # [v1.8 F7]
 
-
-def _cotahist_db() -> Path:
-    """Return the path to cotahist.db.
-
-    [1.0.0.27] THE ONE HOME (the skills round's audit): the
-    hand-derived cvm_db_path().parent/"b3" chain and this file's
-    b3/price twin were the only two cotahist readers in the repo NOT
-    going through the catalog — the same path knowledge in three
-    places (two skills engines + the catalog), and the b3/price twin
-    even carried a cwd fallback that ignored the resolved data root.
-    Both delegate to catalog.db_path() now (the home every other
-    reader uses — the root resolution lives in exactly one place).
-    """
-    from data_sources.b3.cotahist.catalog import db_path
-    return db_path()
-
-
-def _connect() -> sqlite3.Connection:
-    path = _cotahist_db()
-    if not path.exists():
-        raise FileNotFoundError(f"COTAHIST database not found at {path}. Run sync first.")
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    return conn
+# [1.0.0.33] THE PRIVATE SQL IS GONE: both reads delegate to the
+# promoted clean-series engine (data_sources.b3.cotahist.query_engine
+# — the bdi-2 ladder · the DIR/REC exclusion · the per-session
+# highest-volume dedup, ONE predicate for every price read in the
+# tree). The skills module keeps the row shape its consumers import
+# ({"date", "close"}) and the engine_cached memo.
 
 
 @engine_cached
@@ -52,19 +34,26 @@ def price_at(ticker: str, date: str) -> float | None:
 
     Returns:
         Close price as float, or None if no data.
+
+    [1.0.0.33] THE PROMOTED ENGINE OWNS THE PREDICATE (the 1.0.0.33
+    seam audit, P3-1): this twin walked cotahist with the bare
+    ``market_type = 10`` filter — no ``bdi_code = 2`` preference, no
+    DIR/REC exclusion, no highest-volume-per-session dedup — so the
+    DIR/REC stub rows that share the share's own symbol could answer
+    a year-end close (the Trajetória Anual) or a yield-at-ex read.
+    The at-point read is now the LAST row of the promoted clean
+    series (data_sources.b3.cotahist.query_engine.price_series), the
+    exact predicate the WebUI's own price reads own.
     """
     try:
-        conn = _connect()
-        row = conn.execute(
-            "SELECT close FROM cotahist "
-            "WHERE symbol = ? AND refdate <= ? AND market_type = 10 "
-            "AND close IS NOT NULL AND close > 0 "
-            "ORDER BY refdate DESC LIMIT 1",
-            (ticker.strip().upper(), date),
-        ).fetchone()
-        conn.close()
-        return float(row["close"]) if row and row["close"] else None
-    except (FileNotFoundError, Exception):
+        from data_sources.b3.cotahist.query_engine import (
+            price_series as _promoted,
+        )
+        rows = _promoted(ticker.strip().upper(), "", date)
+        if rows:
+            return float(rows[-1]["close"])
+        return None
+    except Exception:
         return None
 
 
@@ -79,19 +68,25 @@ def price_series(ticker: str, date_from: str, date_to: str) -> list[dict]:
 
     Returns:
         List of {"date": "YYYY-MM-DD", "close": float} sorted oldest-first.
+
+    [1.0.0.33] DELEGATES TO THE PROMOTED ENGINE (the 1.0.0.33 seam
+    audit): the private SQL here predated the 1.0.0.32 promotion and
+    never picked up its three fences (bdi-2 preference · DIR/REC
+    exclusion · highest-volume-per-session dedup) — a DIR/REC stub or
+    an ISIN-variant duplicate session could ride this leg straight
+    into the WebUI's Trajetória Anual and yield-at-ex reads. The
+    clean series is the ONE home now; this function is the thin
+    row-shape adapter (``refdate`` → ``date``) the skills consumers
+    (financials · proventos · company · perf) keep importing.
     """
     try:
-        conn = _connect()
-        rows = conn.execute(
-            "SELECT refdate, close FROM cotahist "
-            "WHERE symbol = ? AND refdate >= ? AND refdate <= ? AND market_type = 10 "
-            "AND close IS NOT NULL AND close > 0 "
-            "ORDER BY refdate ASC",
-            (ticker.strip().upper(), date_from, date_to),
-        ).fetchall()
-        conn.close()
-        return [{"date": r["refdate"], "close": float(r["close"])} for r in rows]
-    except (FileNotFoundError, Exception):
+        from data_sources.b3.cotahist.query_engine import (
+            price_series as _promoted,
+        )
+        rows = _promoted(ticker.strip().upper(), date_from, date_to)
+        return [{"date": r["refdate"], "close": float(r["close"])}
+                for r in rows]
+    except Exception:
         return []
 
 

@@ -2445,6 +2445,12 @@ class TestCarteiraViewUrls:
               "evolucao-live": "perf:live",
               "evolucao-live-anual": "perf:live:anual",
               "evolucao-live-mensal": "perf:live:mensal",
+              # [1.0.0.33] THE DRIFT FIXTURE FIX — the 1.0.0.33 audit
+              # caught the ROUTE map missing the JS side's v2.2.0
+              # 'evolucao-taxas' entry, and this fixture (siding with
+              # the route's stale copy) could never see it: the
+              # 💸 Taxas deep link 302'd to the bare conta URL.
+              "evolucao-taxas": "perf",
               # [v2.2.0.8] the Proventos subtabs (the user's ask: the
               # tabs carry URLs — Visão geral is the bare slug's
               # default; the dash slugs arm st.provTab).
@@ -2455,9 +2461,35 @@ class TestCarteiraViewUrls:
 
     def test_the_slug_map_covers_every_view_id(self):
         """The route's map ↔ app.js's CART_VIEW_IDS must never drift (the
-        two maps are the URL contract's two ends)."""
+        two maps are the URL contract's two ends).
+        [1.0.0.33] THE GUARD IS REAL NOW: the old assertion compared
+        the route map against THIS fixture's own copy — the drift
+        class the 1.0.0.33 audit caught (evolucao-taxas: the JS had
+        it since v2.2.0, the route never did, and the fixture sided
+        with the stale route) was invisible BY CONSTRUCTION. The key
+        SETS are now compared straight against the JS source."""
+        import re
+        from pathlib import Path as _P
         from webui.routes.pages import _CARTEIRA_VIEW_SLUGS
         assert _CARTEIRA_VIEW_SLUGS == self._SLUGS
+        # the true cross-side read: every slug the JS boot knows has a
+        # server entry (a JS slug the route lacks 302s to the conta
+        # root; a route slug the JS lacks dead-ends client-side).
+        _js = (_P(__file__).resolve().parents[2]
+               / "webui" / "static" / "js" / "modules"
+               / "60-alerts-global.js").read_text(encoding="utf-8")
+        _m = re.search(r"CART_VIEW_IDS\s*=\s*\{(.*?)\};", _js, re.S)
+        assert _m, "60-alerts-global.js no longer declares CART_VIEW_IDS"
+        # strip the map's own comments (they carry prose + colons),
+        # then read BOTH key shapes (the bare identifiers — posicoes: —
+        # and the quoted dash slugs — 'evolucao-curva':)
+        _body = re.sub(r"//[^\n]*", "", _m.group(1))
+        _js_slugs = set(re.findall(r"['\"]?([a-z][a-z0-9-]*)['\"]?\s*:",
+                                   _body))
+        assert _js_slugs == set(_CARTEIRA_VIEW_SLUGS), (
+            f"the route map and the JS CART_VIEW_IDS drifted: "
+            f"js-only={sorted(_js_slugs - set(_CARTEIRA_VIEW_SLUGS))} "
+            f"route-only={sorted(set(_CARTEIRA_VIEW_SLUGS) - _js_slugs)}")
 
     def test_unknown_view_redirects_to_the_conta_url(self, client):
         r = client.get("/webui/carteira/conta/acc1/naoexiste",
@@ -2886,6 +2918,36 @@ class TestV2115LiveOverlay:
         q2 = svc._quote("PETR4")
         assert q2["close"] == 42.10 and q2.get("live") is True
 
+    def test_the_tradingview_fallback_carries_its_observation_date(
+            self, monkeypatch):
+        """[1.0.0.33] openai's P2-3 (the 1.0.0.32 reviews) — the
+        provider-specific trust policy: the TV B3 fallback rows were
+        built with refdate None, and the 1.0.0.32 fail-closed session
+        guard structurally REJECTED every one of them for portfolio
+        rows with a known base date (one of the two live providers,
+        silently off). The row now stamps its own observation date —
+        the fetch's Brasília day — so the guard can verify it while
+        the genuinely undated providers keep the strict rejection."""
+        import data_sources.quotes.live as livemod
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(livemod, "_yahoo_b3",
+                            lambda tk: (None, "offline"))
+
+        def _tv(syms):
+            return ({s: {"value": 38.0, "prev_close": 37.5,
+                         "source": "tradingview", "as_of": None}
+                     for s in syms}, None)
+
+        monkeypatch.setattr(livemod, "_tradingview_batch", _tv)
+        res = livemod.b3_quotes(["PETR4"], ttl=0.0)
+        row = res["symbols"][0]
+        assert row["source"] == "tradingview" and row["live"] is True
+        # the observation date: TODAY's Brasília iso day (never blank,
+        # never None — the guard can date the session)
+        assert row["refdate"] == livemod._br_today()
+        assert row["refdate"]  # the honest non-empty read
+
     def test_the_live_walk_names_the_books_origin_for_a_dead_name(
             self, svc, monkeypatch, capsys):
         """[1.0.0.32] THE ORIGIN ECHO (the user's GARE12 report: "keeps
@@ -2964,6 +3026,42 @@ class TestV2115LiveOverlay:
             lambda tk: ({"ticker": tk, "close": 12.0}, None))
         livemod.b3_quotes(["NEW04"], ttl=0.0)
         assert "NEW04" not in livemod._B3_NEG
+
+    def test_a_straggler_failure_never_poisons_a_newer_success(
+            self, monkeypatch):
+        """[1.0.0.33] THE TWO-SIDED B3 PUBLICATION (openai's P2-1 on the
+        1.0.0.32 reviews): request A's Yahoo straggler lands AFTER
+        request B already fetched the ticker through TradingView —
+        B's success populated the positive cache and popped the
+        negative entry, and A's LATE failure must not park a negative
+        row under the fresh positive one (the 60s TTL would mask it
+        until it lapsed, then the 24h ladder suppressed a name that
+        IS answering). The module-level _b3_neg_publish seam makes the
+        interleaving behavioral, not source-text."""
+        import time as _time
+        import data_sources.quotes.live as livemod
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        # 1. request B succeeds: the positive row lands (fresh clock)
+        now = _time.monotonic()
+        monkeypatch.setattr(livemod, "_B3_CACHE",
+                            {"PETR4": (now, {"ticker": "PETR4",
+                                             "close": 38.0})})
+        # 2. request A's straggler failure lands late — the guard
+        #    refuses to publish over the live positive row
+        landed = livemod._b3_neg_publish(
+            "PETR4", ["yahoo failed: offline"])
+        assert landed is False
+        assert "PETR4" not in livemod._B3_NEG
+        # 3. the positive row ages past its TTL: a failure CAN publish
+        #    again (the fail-closed ladder still owns a dead name)
+        monkeypatch.setattr(livemod, "_B3_CACHE",
+                            {"PETR4": (now - 120.0, {"ticker": "PETR4",
+                                                      "close": 38.0})})
+        landed = livemod._b3_neg_publish(
+            "PETR4", ["yahoo failed: offline"])
+        assert landed is True
+        assert livemod._B3_NEG["PETR4"][2] == 1
 
     def test_px_two_decimals_for_centavo_landing_quotes(self):
         """[v2.1.15] the user's report: "valor hj column displays

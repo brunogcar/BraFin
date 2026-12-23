@@ -237,21 +237,32 @@ def _company_caps(ticker: str) -> dict[str, bool]:
     try:
         from data_sources.b3.dividends.catalog import \
             connect as _b3div
+        # [1.0.0.33] THE CONNECTION'S OWN FINALLY (the 1.0.0.33 seam
+        # audit, P4): close() ran only on the success path — an
+        # execute() raise (a busy sqlite during a concurrent dividends
+        # sync) left the handle open in the swallowed-exception frame;
+        # on Windows an open handle can stall the WAL checkpoint for
+        # the sync's own writer. The try/finally shape every sibling
+        # probe (company_tabs._one) already owns.
         conn = _b3div(read_only=True)
-        n = conn.execute(
-            "SELECT (SELECT COUNT(*) FROM cash_dividends WHERE ticker=?)"
-            " + (SELECT COUNT(*) FROM subscriptions WHERE ticker=?)"
-            " + (SELECT COUNT(*) FROM stock_dividends WHERE ticker=?)",
-            (tk, tk, tk)).fetchone()[0]
-        conn.close()
+        try:
+            n = conn.execute(
+                "SELECT (SELECT COUNT(*) FROM cash_dividends WHERE ticker=?)"
+                " + (SELECT COUNT(*) FROM subscriptions WHERE ticker=?)"
+                " + (SELECT COUNT(*) FROM stock_dividends WHERE ticker=?)",
+                (tk, tk, tk)).fetchone()[0]
+        finally:
+            conn.close()
         if not n:
             from data_sources.ddm.dividends.catalog import \
                 connect as _ddm
             conn = _ddm(read_only=True)
-            n = conn.execute(
-                "SELECT COUNT(*) FROM dividends WHERE ticker=?",
-                (tk,)).fetchone()[0]
-            conn.close()
+            try:
+                n = conn.execute(
+                    "SELECT COUNT(*) FROM dividends WHERE ticker=?",
+                    (tk,)).fetchone()[0]
+            finally:
+                conn.close()
         caps["has_proventos"] = bool(n)
     except Exception:
         # A missing/locked DB is NOT a "no data" verdict — the tab
@@ -756,6 +767,13 @@ _CARTEIRA_VIEW_SLUGS: dict[str, str] = {
     "evolucao-live": "perf:live",
     "evolucao-live-anual": "perf:live:anual",
     "evolucao-live-mensal": "perf:live:mensal",
+    # [1.0.0.33] THE DRIFT THE 1.0.0.33 AUDIT CAUGHT: the JS twin
+    # (CART_VIEW_IDS in 60-alerts-global.js) has carried
+    # 'evolucao-taxas' → 'perf' since [v2.2.0] (the 💸 Taxas subtab)
+    # — this map never did, so the server 302'd the deep link to the
+    # bare conta URL instead of the Evolução view. The two maps must
+    # never drift (both files' own comment).
+    "evolucao-taxas": "perf",
     # [v2.2.0.8] the Proventos subtabs (the user's ask: assign URLs
     # to the tabs — Visão geral is the new first tab, the bare
     # proventos slug's default). [1.0.0.20] ruff F601 — the bare

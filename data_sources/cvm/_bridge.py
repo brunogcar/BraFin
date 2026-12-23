@@ -76,6 +76,89 @@ def looks_like_ticker(s: str) -> bool:
     return bool(_TICKER_RE.match(s))
 
 
+def _db_readable(path) -> bool:
+    """[1.0.0.33] A db file that exists AND opens read-only (the
+    ``unavailable`` verdict's own probe): a locked or malformed
+    SQLite must never read as a miss. Trivial by design — SELECT 1
+    only, never a schema walk."""
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn.execute("SELECT 1")
+        conn.close()
+        return True
+    except Exception:
+        return False
+
+
+def resolve_ticker(ticker: str) -> dict:
+    """[1.0.0.33] THE PUBLIC LOCAL RESOLVER (openai's Q7 seam
+    recommendation on the 1.0.0.32 reviews): ticker → CNPJ/CD_CVM
+    with the THREE-WAY verdict the private legs could not express —
+    the read-side legs (``_resolve_via_bridge`` · ``_resolve_via_fca``
+    · ``_resolve_via_cad``) swallow every OperationalError into
+    (None, None), so a locked or malformed db was indistinguishable
+    from a genuinely unknown company (openai's P3-10).
+
+    Returns ``{"status": "found" | "not_found" | "unavailable",
+    "cnpj": str | None, "cd_cvm": str | None, "source":
+    "fca" | "bridge" | None}``:
+
+    - ``found`` — a local source answered (cnpj preferred join key).
+    - ``not_found`` — the local layer was consulted and missed (a
+      never-synced db counts: the actionable next step is a sync,
+      which is exactly what resolve_company's auto-sync leg owns).
+    - ``unavailable`` — a db EXISTS but could not be read (locked,
+      malformed): NOT a miss — the caller must not translate this
+      into "unknown company" nor pointlessly re-sync over the lock.
+
+    LOCAL ONLY, no network, no auto-sync (the resolution contract
+    Proventos' ``_ipe_announcements()`` deliberately imports
+    ``_resolve_via_bridge`` for): ``resolve_company()`` stays the
+    network-owning orchestrator above and consults this verdict to
+    decide whether its auto-sync leg should fire at all."""
+    tk = (ticker or "").strip().upper()
+    out: dict = {"status": "not_found", "cnpj": None,
+                 "cd_cvm": None, "source": None}
+    if not looks_like_ticker(tk):
+        return out
+    from data_sources.cvm._db import fca_db_path
+    fca = fca_db_path()
+    bridge = bridge_db_path()
+    # the FCA leg (primary, local)
+    cnpj, cd_cvm = _resolve_via_fca(tk)
+    if cnpj:
+        out.update(status="found", cnpj=cnpj, cd_cvm=cd_cvm,
+                   source="fca")
+        return out
+    # the bridge leg (cached from a prior dividends/CAD sync)
+    if bridge.exists():
+        try:
+            conn = sqlite3.connect(f"file:{bridge}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT cnpj, cd_cvm FROM ticker_map WHERE ticker = ?",
+                (tk,),
+            ).fetchone()
+            conn.close()
+            if row and (row["cnpj"] or row["cd_cvm"]):
+                out.update(status="found",
+                           cnpj=(row["cnpj"] or None),
+                           cd_cvm=(row["cd_cvm"] or None),
+                           source="bridge")
+                return out
+        except Exception:
+            pass
+    # nothing answered: not_found vs unavailable — a db that EXISTS
+    # but cannot open read-only was never actually consulted (the
+    # OperationalError the swallowing legs hid); a db that is absent
+    # or readable-and-missing is the honest miss (sync is actionable).
+    for path in (fca, bridge):
+        if path.exists() and not _db_readable(path):
+            out["status"] = "unavailable"
+            return out
+    return out
+
+
 def _resolve_via_bridge(ticker: str) -> tuple[str | None, str | None]:
     """Resolve a B3 ticker to (cnpj, cd_cvm).
 
@@ -342,7 +425,15 @@ def resolve_company(
 
     # Step 1: B3 ticker → bridge → (cnpj, cd_cvm)
     if looks_like_ticker(query):
-        cnpj, cd_cvm = _resolve_via_bridge(query)
+        # [1.0.0.33] THE VERDICT-BEARING TWIN (openai's P3-10/Q7 on
+        # the 1.0.0.32 reviews): resolve_ticker() answers the same
+        # local legs as _resolve_via_bridge() plus the THREE-WAY
+        # verdict — a locked/malformed local db is "unavailable", not
+        # a miss, and the auto-sync below must NOT fire over it (the
+        # network would re-walk and try to write through the same
+        # locked files). "not_found" keeps the self-healing contract.
+        res = resolve_ticker(query)
+        cnpj, cd_cvm = res.get("cnpj"), res.get("cd_cvm")
         # 1a. Try CNPJ first (preferred join key)
         # [v1.4] Uses _find_empresa_ids() — direct equality (index) + REPLACE fallback
         if cnpj:
@@ -367,7 +458,11 @@ def resolve_company(
         #     first time a ticker is queried, it's fetched + bridged transparently.
         #     Subsequent queries hit the cache (instant).
         #     Disabled when auto_sync=False (e.g., tests, batch operations).
-        if auto_sync and cnpj is None and cd_cvm is None:
+        #     [1.0.0.33] "unavailable" skips the sync: the local dbs exist
+        #     but cannot be READ — the network leg cannot fix that, and
+        #     the CNPJ/name steps below still get their shot.
+        if (auto_sync and cnpj is None and cd_cvm is None
+                and res.get("status") != "unavailable"):
             synced = _auto_sync_bridge(query)
             if synced:
                 cnpj, cd_cvm = _resolve_via_bridge(query)

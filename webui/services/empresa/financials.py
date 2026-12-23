@@ -1022,15 +1022,21 @@ class FinancialsService:
             # was about to replace that row). One re-check under the
             # shadow's own guard closes the interleaving the reviews
             # actually constructed.
+            # [1.0.0.33] openai's P3-7 (the 1.0.0.32 reviews) — THE COPY
+            # RIDES THE SECTION TOO: the recheck still released the
+            # guard BEFORE the row was copied, so a force registering
+            # in that gap got the OLD row served after it. The shadow
+            # probe and the row copy are ONE atomic hit decision now
+            # (the copy is an in-memory dict clone — microseconds).
             with self._SWR_INFLIGHT_GUARD:
                 _shadow_now = (guard_key in self._FPLESS_FORCE_INFLIGHT
                                or guard_key in self._FPLESS_PENDING_FORCE)
-            if _shadow_now:
+                out = None if _shadow_now else dict(hit[1])
+            if out is None:
                 return {"ticker": tk, "view": view, "building": True,
                         "cache_note": ("reconstrução forçada em andamento — "
                                        "a resposta anterior está prestes a "
                                        "ser substituída")}
-            out = dict(hit[1])
             out["cache_note"] = ("pré-calculado (em memória — o ticker "
                                  "está sem impressão digital de fontes)")
             return out

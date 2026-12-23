@@ -1445,11 +1445,20 @@ class ProventosService:
         """
         try:
             from data_sources.cvm._db import connect_ipe
-            from data_sources.cvm._bridge import _resolve_via_bridge
+            # [1.0.0.33] THE PUBLIC RESOLVER (the 1.0.0.33 seam audit):
+            # resolve_ticker() answers the same LOCAL-ONLY legs
+            # _resolve_via_bridge() walks (FCA first, bridge.db second,
+            # no network — this section never triggers an auto-sync)
+            # plus the three-way verdict: a locked/malformed db reads
+            # "unavailable" instead of a false "no company". The
+            # section's own degrade stays [] either way (the honest
+            # empty), but the next seam consumer can finally tell the
+            # difference.
+            from data_sources.cvm._bridge import resolve_ticker
         except ImportError:
             return []
         try:
-            cnpj, _cd = _resolve_via_bridge(tk)
+            cnpj = resolve_ticker(tk).get("cnpj")
         except Exception:
             cnpj = None
         if not cnpj:

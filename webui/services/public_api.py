@@ -119,7 +119,13 @@ def quote_payload(ticker: str) -> dict[str, Any]:
                 out[k] = sym[k]
         out["status"] = "ok"
         out["price"] = sym.get("close")
-        out["date"] = sym.get("refdate") or res.get("session_date")
+        # [1.0.0.33] the dead ``sym.get("refdate")`` term is gone
+        # (the 1.0.0.33 seam audit's P4 wart): quotes_for rows carry
+        # no refdate key, so the date always came from the top-level
+        # session_date — a term that reads as per-row but never was
+        # (and would have answered the BATCH's latest session, not
+        # the row's, if the call ever grew past one symbol).
+        out["date"] = res.get("session_date")
         return out
     except Exception as e:
         return {**out, "status": "error", "error": str(e)}

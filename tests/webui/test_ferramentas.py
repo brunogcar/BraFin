@@ -2235,8 +2235,21 @@ def test_medians_fence_lease_reclaims_a_stale_fence(monkeypatch):
         with S._MED_INFLIGHT_GUARD:
             S._MED_INFLIGHT.add(_fp_key)
             S._MED_INFLIGHT_SECTOR.add(_sector_key)
-            S._MED_INFLIGHT_AT[_fp_key] = (
-                _time.monotonic() - (S._MED_LEASE_S + 60.0))
+            # [1.0.0.33] BOTH keys dated (the 1.0.0.32 CI red —
+            # z.ai's P2-1 note, the clock-0 class): the lease reads
+            # ``max(AT.get(fp, 0.0), AT.get(sector, 0.0))`` and the
+            # 0.0 default means "undated holds". Seeding ONLY the fp
+            # stamp left the sector's at 0.0: on a runner whose
+            # monotonic uptime is under lease+60 the fp stamp is
+            # NEGATIVE, max(negative, 0.0) picks the falsy 0.0 and
+            # the fence held instead of being reclaimed — the same
+            # young-clock environment that reds the origin-echo test.
+            # Two NEGATIVE stamps stay truthy: the reclaim fires at
+            # any uptime (the two-generation pin test's own seed
+            # discipline, copied).
+            _aged = _time.monotonic() - (S._MED_LEASE_S + 60.0)
+            S._MED_INFLIGHT_AT[_fp_key] = _aged
+            S._MED_INFLIGHT_AT[_sector_key] = _aged
         monkeypatch.setattr(_threading, "Thread", _InlineMedThread)
         r = svc.sector_medians("PETR4")
         assert r.get("building") is True, (

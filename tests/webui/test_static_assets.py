@@ -111,8 +111,8 @@ def test_css_and_asset_versions():
     # live-quote walk off the reader's path — so the pins move on the
     # ALWAYS rule alone: a browser holding the old family must never
     # serve one file from the new round beside a cached mate).
-    assert "00-bootstrap.js?v=216" in _BASE
-    assert "app.css?v=205" in _BASE
+    assert "00-bootstrap.js?v=217" in _BASE
+    assert "app.css?v=206" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
     # base.html's ?v=216 tag but NO pin asserted it (10-flight has its
@@ -122,13 +122,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=216" in _BASE
+        assert f"{name}.js?v=217" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=205" in base
-    assert "00-bootstrap.js?v=216" in base
+    assert "app.css?v=206" in base
+    assert "00-bootstrap.js?v=217" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -159,10 +159,10 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=216" in _BASE
+    assert "10-flight-charts.js?v=217" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=216" in _BASE
-    assert "30-ticker-tools.js?v=216" in _BASE
+    assert "20-company-charts.js?v=217" in _BASE
+    assert "30-ticker-tools.js?v=217" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -297,8 +297,12 @@ class TestTheCurrentFrontend:
         import re as _re
         css = _CSS
         js30 = self._js("30-ticker-tools.js")
-        # the chip's title carries the FULL value (the clamp's disclosure)
-        assert "valEsc(it.value_br || '') +" in js30
+        # the chip's title carries the FULL value (the clamp's
+        # disclosure — [1.0.0.33] the dpa_full_br payload field keeps
+        # the full-precision rate where the 1-decimal chip can point)
+        assert "var _dpaFull = (it.dpa_full_br || it.value_br || '');" \
+            in js30
+        assert "valEsc(_dpaFull) +" in js30
         assert "' · Faixa de valor (DPA): '" in js30
         # the non-tabbed chip's compact + clamp twin
         m_chip = _re.search(
@@ -739,15 +743,30 @@ def test_the_ex_date_track_fits_the_bold_hoje_date():
     "30/12/2…"): the 1.0.0.29 fix widened the EX track but left the
     due cell on the elastic tail, which collapses at the 2-column
     width. BOTH date tracks are fixed 64px now — the DPA chip (which
-    ellipsizes by design, tooltip and all) owns the elastic track."""
+    ellipsizes by design, tooltip and all) owns the elastic track.
+    [1.0.0.33] THE SIDE-SCROLLBAR KILL: the family tightened to the
+    40px badge track + 4px gaps + 10px side padding (~300px floor —
+    the 1.0.0.30 template bottomed out at 316px, past a 2-unit
+    painel card, and .home-card-scroll's overflow-y:auto computed
+    overflow-x to auto: the user's "side scroll bar" report). The
+    64px date tracks are UNCHANGED — a highlighted date never
+    ellipsizes."""
     assert _CSS.count(
-        "grid-template-columns: 52px 44px minmax(44px, 1fr) "
+        "grid-template-columns: 52px 40px minmax(44px, 1fr) "
         "64px 64px;") >= 3, (
         "the has-ex family (base + tabbed + the header) all ride the "
         "fixed 64px EX and DUE tracks — the elastic cell is the DPA "
         "chip, never a date")
-    # the amber chip's own padding fits INSIDE the track now
+    # [1.0.0.33] the row's own budget: 4px gaps + the 10px sides
+    # (the scrollbar kill's own arithmetic — see app.css's [1.0.0.33]
+    # comment on the base rule)
     import re as _re
+    m_tab = _re.search(
+        r"\.home-alert-tabbed \.home-alert-item\.home-alert-has-ex "
+        r"\{[^}]*\}", _CSS)
+    assert m_tab and "column-gap: 4px;" in m_tab.group(0) and \
+        "padding: 4px 10px;" in m_tab.group(0)
+    # the amber chip's own padding fits INSIDE the track now
     m = _re.search(
         r"\.home-alert-item \.alert-ex\.alert-today,\s*\n"
         r"\.home-alert-item \.alert-due\.alert-today \{[^}]*\}", _CSS)

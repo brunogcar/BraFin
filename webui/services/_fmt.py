@@ -101,7 +101,11 @@ def pct(v: Any, dec: int = 2) -> str:
     """12.7989... → '12,80%'. None → '-'."""
     if v is None:
         return "-"
-    return fmt_num(v, decimals=dec).replace("-", "-") + "%"
+    # [1.0.0.33] the no-op ``.replace("-", "-")`` is gone (the
+    # 1.0.0.33 audit's P4 wart — a replace of a string by itself,
+    # dead code or a lost intent, misleading in the ONE home of
+    # formatters).
+    return fmt_num(v, decimals=dec) + "%"
 
 
 def brl4(v: Any) -> str:

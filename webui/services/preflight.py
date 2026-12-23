@@ -181,6 +181,21 @@ def _db_inventory() -> list[dict[str, Any]]:
              rows_table="derivatives_mtm",
              date_table="derivatives_mtm", date_col="RptDt",
              state_key="derivatives_mtm"),
+        # [1.0.0.33] THE INVENTORY DRIFT THE 1.0.0.33 AUDIT CAUGHT:
+        # extra_catalog.db is a real synced db (the two 1.0.0.23
+        # per-pregão catalog-history sources — receipts/rights/
+        # warrants/block lots + the stock-futures roll) but never
+        # rode the Diagnóstico panel: a missing or corrupt file was
+        # invisible while every sibling B3-API file had its own row.
+        # (The [1.0.0.25] freshness probe already knows both tables —
+        # this entry just gives the panel its own read.)
+        dict(domain="b3", file="extra_catalog.db",
+             source="b3-api-extra-catalog",
+             label="BDI — catálogos por pregão (recibos/direitos/futuros)",
+             tables=["extra_catalog", "futures_catalog", "sync_state"],
+             rows_table="extra_catalog",
+             date_table="extra_catalog", date_col="RptDt",
+             state_key="extra_catalog"),
         dict(domain="b3", file="lending.db", source="b3-api-lending",
              label="B3 API — empréstimos de ativos",
              tables=["lending_open_positions", "sync_state"],

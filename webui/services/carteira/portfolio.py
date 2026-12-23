@@ -1163,8 +1163,21 @@ class PortfolioService:
                 # now owns EXACTLY the path this check verified.
                 self._spawn_meta_refresh(tk, origin_path)
 
-        threading.Thread(target=_sequencer, daemon=True,
-                         name="portfolio-meta-backfill").start()
+        # [1.0.0.33] THE START-FAILURE UNWIND (z.ai's P2-3 on the
+        # 1.0.0.32 reviews): this spawn runs UNDER self._lock inside
+        # _snapshot() — a Thread.start() failure (thread/memory
+        # exhaustion) raised out of the READ path (every Carteira
+        # snapshot 500s while it persists) AND the completion stamp
+        # above had already armed — the backfill never re-tried for
+        # this path in the process. The stamp is UN-armed on failure
+        # (the next snapshot retries) and the read answers clean.
+        try:
+            threading.Thread(target=_sequencer, daemon=True,
+                             name="portfolio-meta-backfill").start()
+        except Exception as e:
+            print(f"[webui] portfolio meta backfill thread start FAILED: "
+                  f"{e}", file=sys.stderr)
+            self._meta_backfill_done_for = None
 
     def _snapshot(self) -> dict[str, Any]:
         """Deep-enough copy for readers (lists of dicts are re-copied)."""
@@ -1437,13 +1450,26 @@ class PortfolioService:
         origins (\"posição aberta\" · \"⭐ observados\" · \"alerta
         ativo\"). Built by _live_eligible's OWN pass (same snapshot,
         same rev memo — the echo never re-pays a walk); computed
-        lazily only when the memo is somehow absent."""
+        lazily only when the memo is somehow absent.
+        [1.0.0.33] REVISION-AWARE READ (openai's P3-6 on the 1.0.0.32
+        reviews): the memo is (rev, map) but the read returned ANY
+        non-None hit — a walk that lost its publish race (the store
+        mutated mid-walk: an alert deleted while the network chain
+        ran) left the OLD map cached forever, and the echo could
+        attribute a ticker to \"alerta ativo\" minutes after the
+        alert was gone. A hit whose rev no longer matches the store
+        is STALE — rebuild it from a fresh snapshot (the same
+        best-effort ``self._rev`` read the publish guard at
+        _live_eligible's tail already rides; a rev that moves again
+        mid-rebuild simply means the next echo re-checks)."""
         hit = self._live_origin_cache
-        if hit is not None:
+        if hit is not None and hit[0] == self._rev:
             return hit[1]
-        self._live_eligible()          # populates the shared memo
+        self._live_eligible()          # repopulates the shared memo
         hit = self._live_origin_cache
-        return dict(hit[1]) if hit is not None else {}
+        if hit is not None and hit[0] == self._rev:
+            return hit[1]
+        return {}
 
     def _maybe_refresh_live(self, tickers: set[str],
                             wait: bool = False) -> None:
@@ -1594,20 +1620,39 @@ class PortfolioService:
             # the book's own origin, so the next "where is this ticker
             # coming from?" answers itself in the report (the GARE12
             # report). Best-effort: the echo never breaks the walk.
+            # [1.0.0.33] THE CLOCK-0 SENTINEL + THE LOCKED RATE-LIMIT
+            # (openai's P3-5 · z.ai's P2-1, both RAN on 1.0.0.32 — the
+            # CI red): ``get(tk, 0.0)`` made "never echoed" the clock
+            # value 0.0, and on any machine whose monotonic uptime is
+            # younger than the window (a CI runner booted minutes
+            # before the job; the user's own fresh boot) the FIRST
+            # echo was silently suppressed — monotonic() - 0.0 < 1800.
+            # None is the real "never echoed". The check-and-stamp
+            # also moved UNDER _q_lock with the print pulled out
+            # (openai's duplicate-echo note): two overlapping walks —
+            # the 30s inflight guard can expire while a slow one still
+            # runs — could both decide "not echoed" and log twice.
             try:
                 _served = set(rows)
                 _dead = [tk for tk in want if tk not in _served]
+                _to_log: list[tuple[str, str]] = []
                 if _dead:
                     _origins = self._live_origin_map()
                     _now_echo = time.monotonic()
-                    for tk in _dead:
-                        if (_now_echo - self._live_origin_echo.get(tk, 0.0)
-                                < self._LIVE_ORIGIN_ECHO_S):
-                            continue
-                        self._live_origin_echo[tk] = _now_echo
-                        _why = " · ".join(_origins.get(tk) or ["?"])
-                        _live_log(f"{tk} sem cotação — está no book via: "
-                                  f"{_why}")
+                    with self._q_lock:
+                        for tk in _dead:
+                            _last = self._live_origin_echo.get(tk)
+                            if (_last is not None
+                                    and _now_echo - _last
+                                    < self._LIVE_ORIGIN_ECHO_S):
+                                continue
+                            self._live_origin_echo[tk] = _now_echo
+                            _to_log.append(
+                                (tk, " · ".join(
+                                    _origins.get(tk) or ["?"])))
+                for _tk, _why in _to_log:
+                    _live_log(f"{_tk} sem cotação — está no book via: "
+                              f"{_why}")
             except Exception:
                 pass
         except Exception:
@@ -1671,6 +1716,14 @@ class PortfolioService:
             # refdates). The guard now requires the live date to EXIST
             # and be ≥ the base's whenever the base has one; the base
             # row (and its provenance) survives otherwise.
+            # [1.0.0.33] openai's P2-3 (the 1.0.0.32 reviews) — THE
+            # PROVIDER-SPECIFIC POLICY: the strict rejection stays for
+            # GENUINELY unverifiable rows (the other undated
+            # providers); the TradingView B3 fallback now carries its
+            # OWN observation date (live.py stamps the fetch's
+            # Brasília day — the scanner answered this request
+            # seconds ago), so the provider is back in the overlay's
+            # universe while the guard's stale-safety holds.
             if fresh and (not base_date or (live_date
                                             and live_date >= base_date)):
                 merged = dict(base) if base else {}
@@ -1773,8 +1826,22 @@ class PortfolioService:
                 with self._meta_lock:            # [v1.22.1] matched discard
                     self._meta_inflight.discard(inflight_key)
 
-        threading.Thread(target=_work, daemon=True,
-                         name=f"portfolio-meta-{ticker}").start()
+        # [1.0.0.33] THE START-FAILURE UNWIND (z.ai's P2-3 on the
+        # 1.0.0.32 reviews): the inflight key was taken BEFORE the
+        # spawn; on a Thread.start() failure no worker ever ran the
+        # finally's discard — the (root, ticker) key sat in
+        # _meta_inflight FOREVER (that ticker's metadata never
+        # refreshed until process restart) and the exception escaped
+        # into the ↻ endpoint and the tx-path seed. Discard the key,
+        # log, answer clean — the next ask re-arms the fetch.
+        try:
+            threading.Thread(target=_work, daemon=True,
+                             name=f"portfolio-meta-{ticker}").start()
+        except Exception as e:
+            print(f"[webui] portfolio meta({ticker}) thread start FAILED: "
+                  f"{e}", file=sys.stderr)
+            with self._meta_lock:
+                self._meta_inflight.discard(inflight_key)
 
     @staticmethod
     def _fetch_meta(ticker: str) -> dict[str, str] | None:

@@ -225,6 +225,23 @@ def _log(msg: str) -> None:
         pass
 
 
+def _br_today() -> str:
+    """[1.0.0.33] The Brasília CALENDAR DAY as iso text — the
+    observation date the TradingView B3 fallback rows carry (openai's
+    P2-3 on the 1.0.0.32 reviews: the scanner answer has no session
+    column, and the portfolio's fail-closed session guard was
+    rejecting every undated TV row). The FIXED −3 offset (never the
+    host's local date — a UTC host would flip the day between
+    21:00-03:00 UTC), the same arithmetic home.py's agenda fallback
+    owns; data_sources never imports webui's clock seam. Never
+    raises."""
+    try:
+        return ((datetime.now(timezone.utc) - timedelta(hours=3))
+                .date().isoformat())
+    except Exception:
+        return date.today().isoformat()
+
+
 # ── the caches (one lock; the network runs OUTSIDE it) ──────────────────────
 
 _cache: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -749,6 +766,43 @@ def _b3_neg_window(fails: int) -> float:
     return _B3_NEG_STEPS[max(1, min(_f, len(_B3_NEG_STEPS))) - 1]
 
 
+def _b3_neg_publish_locked(tk: str, diag: list[str]) -> bool:
+    """[1.0.0.33] The B3 failure-publication decision — the LOCKED
+    inner half (the caller already owns ``_lock``; b3_quotes' own
+    ``_b3_done`` closure rides this seam). Behaviorally pinned
+    through the public ``_b3_neg_publish()`` twin below (the generic
+    ``_publish()`` discipline — the fence lived inside the closure
+    where source-text assertions were the only pin). Returns True
+    when the failure entry actually landed.
+
+    THE STRAGGLER'S LATE FAILURE CAN'T POISON A NEWER SUCCESS (openai's
+    P2-1 on the 1.0.0.32 reviews): request A's Yahoo straggler can
+    land AFTER request B already fetched the ticker through
+    TradingView — B's ``_b3_done`` populated the positive cache and
+    popped the negative entry, and A's late failure then wrote a
+    ``_B3_NEG`` row UNDER the fresh positive one. The positive cache
+    won for its 60s TTL, but the moment it lapsed the negative
+    ladder (up to 24h by ``_B3_NEG_STEPS``) silently suppressed
+    every refresh of a name that IS answering. The same two-sided
+    publication guard the generic ``_publish()`` owns: a failure
+    never publishes over a live positive row."""
+    hit = _B3_CACHE.get(tk)
+    if hit and time.monotonic() - hit[0] < _B3_TTL:
+        return False    # a fresh row already won this key's chain
+    _old = _B3_NEG.get(tk)
+    _fails = (_old[2] + 1) if _old and len(_old) > 2 else 1
+    _B3_NEG[tk] = (time.monotonic(),
+                   "; ".join(diag) or "sem fonte", _fails)
+    return True
+
+
+def _b3_neg_publish(tk: str, diag: list[str]) -> bool:
+    """The public, lock-owning twin of ``_b3_neg_publish_locked`` —
+    the behavioral test seam (and any future non-b3_quotes caller)."""
+    with _lock:
+        return _b3_neg_publish_locked(tk, diag)
+
+
 # [v2.1.15.1] the cap was a silent truncation all along (deepseek 2 +
 # mistral F1 + claude 6): a 41st held ticker never entered the walk
 # and never rode ``missing`` either — "no quote" was indistinguishable
@@ -892,15 +946,14 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     # the next refreshes of a name that IS answering.
                     _B3_NEG.pop(tk, None)
                 else:
-                    # [1.0.0.32] the failure entry counts its own
-                    # consecutive strikes — the park window escalates
-                    # (see _B3_NEG_STEPS): a name every source keeps
-                    # missing ends up asked once a DAY, not every 2
-                    # minutes, and one success resets the ladder.
-                    _old = _B3_NEG.get(tk)
-                    _fails = (_old[2] + 1) if _old and len(_old) > 2 else 1
-                    _B3_NEG[tk] = (time.monotonic(),
-                                   "; ".join(diag) or "sem fonte", _fails)
+                    # [1.0.0.33] the failure publication moved to the
+                    # module-level seam (the two-sided straggler guard
+                    # + the [1.0.0.32] escalating ladder, one
+                    # behaviorally testable seam). The LOCKED twin —
+                    # this closure already owns _lock (threading.Lock
+                    # is not reentrant; the public wrapper would
+                    # deadlock right here).
+                    _b3_neg_publish_locked(tk, diag)
 
         def _b3_yahoo(tk: str) -> tuple[dict[str, Any] | None, list[str]]:
             row, err = _yahoo_b3(tk)
@@ -1056,13 +1109,32 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     # the price-alert table lost its legit quote date.
                     # None means "this fallback doesn't own the key" —
                     # the merge keeps the base row's own value.
+                    # [1.0.0.33] THE OBSERVATION DATE REPLACES THE
+                    # BLANK (openai's P2-3 on the 1.0.0.32 reviews):
+                    # the 1.0.0.32 fail-closed session guard on the
+                    # portfolio overlay requires a live DATE whenever
+                    # the base row has one — a refdate-None TV row was
+                    # structurally rejected for every normal portfolio
+                    # row, silently disabling one of the two live
+                    # providers. The scanner answer carries no session
+                    # column, but the OBSERVATION is trustworthy: the
+                    # price answered THIS request, seconds ago, and a
+                    # price observed now can never belong to a session
+                    # OLDER than any synced base (base dates are ≤
+                    # today). The row carries the Brasília fetch DATE
+                    # (the fixed −3 offset — data_sources never imports
+                    # webui's clock seam) + the fetch TIMESTAMP as
+                    # as_of; the guard's stale-safety is preserved and
+                    # genuinely unverifiable rows (the other undated
+                    # providers) keep the strict rejection.
+                    _obs = _br_today()
                     row = {"ticker": tk,
                            "close": hit.get("value"),
                            "prev_close": hit.get("prev_close"),
                            "day_high": None, "day_low": None,
-                           "open": None, "refdate": None, "live": True,
+                           "open": None, "refdate": _obs, "live": True,
                            "source": "tradingview",
-                           "as_of": hit.get("as_of")}
+                           "as_of": hit.get("as_of") or _obs}
                     fresh[tk] = row
                     _b3_done(tk, (row, []))
         for tk in to_fetch:
