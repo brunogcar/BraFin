@@ -223,7 +223,11 @@ def proventos_report(scope: str, year: str = "",
             if tk not in raw_by_acc[acc["id"]]:
                 continue
             acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
-            rows = svc._ticker_ladder(acc_txs, tk)
+            # [1.0.0.29] the ladder memo (account_id + the snapshot's
+            # own rev — the _replay_for guard shape)
+            rows = svc._ticker_ladder(acc_txs, tk,
+                                      account_id=acc["id"],
+                                      rev=snap["rev"])
             if rows:
                 user = user_by_id.get(acc.get("user_id"))
                 label = " · ".join(x for x in (user["name"] if user else None,
@@ -967,7 +971,9 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
             eng_qty = 0.0
             for acc in accounts:
                 lots: list[dict[str, float]] = []
-                rows = svc._ticker_ladder(by_acc.get(acc["id"]) or [], tk)
+                rows = svc._ticker_ladder(by_acc.get(acc["id"]) or [], tk,
+                                          account_id=acc["id"],
+                                          rev=snap["rev"])
                 if not rows:
                     continue
                 try:
@@ -1144,7 +1150,9 @@ def _received_by_ticker(scope: str, cutoff: str) -> dict[str, float]:
             total = 0.0
             any_event = False
             for acc in accounts:
-                rows = svc._ticker_ladder(by_acc.get(acc["id"]) or [], tk)
+                rows = svc._ticker_ladder(by_acc.get(acc["id"]) or [], tk,
+                                          account_id=acc["id"],
+                                          rev=snap["rev"])
                 if not rows:
                     continue
                 dates = [r["date"] for r in rows]
@@ -1348,7 +1356,9 @@ def agenda_report(scope: str) -> dict[str, Any]:
                                if t.get("account_id") == acc["id"]]
                     if not acc_txs:
                         continue
-                    ladder = svc._ticker_ladder(acc_txs, tk)
+                    ladder = svc._ticker_ladder(acc_txs, tk,
+                                                account_id=acc["id"],
+                                                rev=snap["rev"])
                     if not ladder:
                         continue
                     dates_l = [r["date"] for r in ladder]
@@ -1407,7 +1417,9 @@ def agenda_report(scope: str) -> dict[str, Any]:
                            if t.get("account_id") == acc["id"]]
                 if not acc_txs:
                     continue
-                ladder = svc._ticker_ladder(acc_txs, tk)
+                ladder = svc._ticker_ladder(acc_txs, tk,
+                                             account_id=acc["id"],
+                                             rev=snap["rev"])
                 if not ladder:
                     continue
                 dates = [r["date"] for r in ladder]
@@ -2096,7 +2108,8 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
     merged = {"qty": 0.0, "cost": 0.0, "realized": 0.0}
     for acc in accounts:
         acc_txs = [t for t in snap["txs"] if t.get("account_id") == acc["id"]]
-        rows = svc._ticker_ladder(acc_txs, tk)
+        rows = svc._ticker_ladder(acc_txs, tk, account_id=acc["id"],
+                                  rev=snap["rev"])
         if not rows:
             continue
         raw = svc._replay_for(
@@ -2274,7 +2287,8 @@ def corp_events_report(scope: str) -> dict[str, Any]:
         if acc is None:
             continue
         acc_txs = [t for t in txs if t.get("account_id") == aid]
-        ladder = svc._ticker_ladder(acc_txs, tk)
+        ladder = svc._ticker_ladder(acc_txs, tk, account_id=aid,
+                                    rev=snap["rev"])
         if not ladder:
             continue
         user = user_by_id.get(acc.get("user_id"))

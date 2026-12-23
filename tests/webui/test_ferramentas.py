@@ -1808,3 +1808,167 @@ def test_company_page_lost_the_backtest_tab(page_client):
     meta = page_client.get("/api/webui/company/PETR4/backtest/meta")
     assert meta.status_code == 200
 
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [1.0.0.29] THE MEDIANS BUILDING CONTRACT (openai's P2-1 on 1.0.0.28 — the
+# financeiro first-visit hang's last synchronous leg)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class _InlineMedThread:
+    """A threading.Thread stand-in that runs the target INLINE on
+    .start() — the bg build lands deterministically before the call
+    returns, no poll-wait flake."""
+
+    def __init__(self, target=None, name=None, daemon=None):
+        self._t = target
+
+    def start(self):
+        self._t()
+
+
+def _medians_screener(sector_root, monkeypatch, entries=None):
+    """The screener over the sector fixture with the entries walk
+    controlled + the bg thread inline."""
+    import threading as _threading
+    from webui.services.tools.screener import ScreenerService
+    monkeypatch.setattr(_threading, "Thread", _InlineMedThread)
+    return _screened_svc(sector_root, monkeypatch, entries)
+
+
+def _screened_svc(database_root, monkeypatch, entries=None):
+    from webui.services.tools.screener import ScreenerService
+    svc = ScreenerService()
+    if entries is not None:
+        monkeypatch.setattr(ScreenerService, "_fetch_all",
+                            lambda self, peers: list(entries))
+    return svc
+
+
+def test_medians_cold_miss_answers_building_and_parks_the_payload(
+        sector_root, monkeypatch):
+    """A cold sector's medians answer ``{"status": "ok", "building":
+    true}`` IMMEDIATELY (never a minutes-long request-thread walk) and
+    the ONE background build parks the landed payload in the payload
+    cache — the next call serves it with the ⚡ note."""
+    import threading as _threading
+    from core.config import cfg
+    from webui.services.tools.screener import ScreenerService as S
+    monkeypatch.setattr(_threading, "Thread", _InlineMedThread)
+    monkeypatch.setattr(cfg, "sector_root", str(sector_root),
+                        raising=False)
+    # the peers walk is controlled — a real medians payload
+    monkeypatch.setattr(S, "_fetch_all",
+                        lambda self, peers: list(SCR_SECTOR_ENTRIES))
+    S._MED_INFLIGHT.clear()
+    S._MED_FAILED.clear()
+    svc = S()
+    r1 = svc.sector_medians("PETR4")
+    # the immediate answer: building, never the walk itself
+    assert r1["status"] == "ok" and r1.get("building") is True
+    assert r1.get("company_count") == 3
+    # the inline bg build landed + parked in the payload cache
+    assert not S._MED_INFLIGHT, "the inflight registry must clear"
+    r2 = svc.sector_medians("PETR4")
+    assert r2.get("building") is None
+    assert r2["status"] == "ok" and r2["medians"], (
+        "the landed payload must serve the next poll")
+    assert r2.get("cache_note"), "the served row carries the ⚡ note"
+
+
+def test_medians_dedupes_on_the_sector_fingerprint(sector_root, monkeypatch):
+    """TWO concurrent cold visits share ONE build (the fingerprint is
+    the sector's identity) — the second answers building:true while
+    the first walk is still inflight, never a duplicate walk."""
+    import threading as _threading
+    from core.config import cfg
+    from webui.services.tools.screener import ScreenerService as S
+    monkeypatch.setattr(_threading, "Thread", _InlineMedThread)
+    monkeypatch.setattr(cfg, "sector_root", str(sector_root),
+                        raising=False)
+    walks = {"n": 0}
+
+    def _slow_fetch(self, peers):
+        walks["n"] += 1
+        return list(SCR_SECTOR_ENTRIES)
+
+    monkeypatch.setattr(S, "_fetch_all", _slow_fetch)
+    S._MED_INFLIGHT.clear()
+    S._MED_FAILED.clear()
+    svc = S()
+
+    # ONE fingerprint in flight: a second serve_or_kick must answer
+    # building without starting another walk
+    tk, sector, peers = "PETR4", "Petróleo e Gás", svc._sector_companies(
+        "PETR4")[1]
+    fp = svc._fingerprint([p["ticker"] for p in peers])
+    assert fp
+    with S._MED_INFLIGHT_GUARD:
+        S._MED_INFLIGHT.add(fp)          # simulate the first build live
+    try:
+        r = svc._medians_serve_or_kick(tk, sector, peers, fp)
+        assert r.get("building") is True
+        assert walks["n"] == 0, ("a rung already inflight must not "
+                                 "start a second walk")
+    finally:
+        with S._MED_INFLIGHT_GUARD:
+            S._MED_INFLIGHT.discard(fp)
+        S._MED_FAILED.clear()
+
+
+def test_medians_bg_failure_surfaces_to_every_poller(sector_root,
+                                                     monkeypatch):
+    """A failed bg build answers the canonical error payload to every
+    poller inside the grace window (the second pane sees the SAME
+    error, never a spin) — and past the grace the next visit re-kicks
+    honestly."""
+    import time as _time
+    import threading as _threading
+    from core.config import cfg
+    from webui.services.tools.screener import ScreenerService as S
+    monkeypatch.setattr(_threading, "Thread", _InlineMedThread)
+    monkeypatch.setattr(cfg, "sector_root", str(sector_root),
+                        raising=False)
+    # the walk itself raises
+    monkeypatch.setattr(S, "_fetch_all",
+                        lambda self, peers: (_ for _ in ()).throw(
+                            RuntimeError("boom")))
+    S._MED_INFLIGHT.clear()
+    S._MED_FAILED.clear()
+    svc = S()
+    r1 = svc.sector_medians("PETR4")
+    assert r1["status"] == "ok" and r1.get("building") is True
+    # the inline bg build FAILED — the marker is fresh
+    r2 = svc.sector_medians("PETR4")
+    assert r2["status"] == "error" and "medianas" in r2["error"].lower()
+    # past the grace the marker expires — a fresh kick answers again
+    with S._MED_FAILED_GUARD:
+        for k in list(S._MED_FAILED):
+            S._MED_FAILED[k] = (
+                _time.monotonic() - (S._MED_FAILED_GRACE_S + 1.0), "old")
+    r3 = svc.sector_medians("PETR4")
+    assert r3["status"] == "ok" and r3.get("building") is True
+    S._MED_FAILED.clear()
+
+
+def test_medians_fp_none_keeps_the_synchronous_build(sector_root,
+                                                    monkeypatch):
+    """``fp is None`` (the payload-cache layer down) keeps the
+    synchronous build — screen()'s own no-cache degrade, exactly the
+    pre-contract behavior for the degraded path."""
+    import threading as _threading
+    from core.config import cfg
+    from webui.services.tools.screener import ScreenerService as S
+    monkeypatch.setattr(_threading, "Thread", _InlineMedThread)
+    monkeypatch.setattr(cfg, "sector_root", str(sector_root),
+                        raising=False)
+    monkeypatch.setattr(S, "_fetch_all",
+                        lambda self, peers: list(SCR_SECTOR_ENTRIES))
+    monkeypatch.setattr(S, "_fingerprint",
+                        staticmethod(lambda tks: None))
+    S._MED_INFLIGHT.clear()
+    S._MED_FAILED.clear()
+    r = S().sector_medians("PETR4")
+    assert r.get("building") is None
+    assert r["status"] == "ok" and r["medians"], (
+        "fp None answers the payload itself, synchronously")

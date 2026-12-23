@@ -3517,19 +3517,28 @@ def test_the_r_mil_cotahist_cross_check():
                     "cotahist — sincronize as duas fontes para o pin")
     # (b) the order-of-magnitude pin — ×1000 lands [0.5, 100] × cash;
     # the probe's measured window was 6.0-18.9 (whole-exchange read)
+    # [1.0.0.29] openai's P3-5 / z.ai's P2-1 on 1.0.0.28 — EVERY
+    # measured pregão asserts now, not just the newest: a contaminated
+    # older day inside the 10-day window (a partial landing that still
+    # answers 5 rows — exactly the shape leg (a) can't see) used to
+    # pass silently while the newest day carried the verdict alone.
+    # The failure message names the band's RATIONALE, never a frozen
+    # measurement window (the "6.0-18.9" text would go stale as the
+    # probe window moves).
     for d, bilateral, cot_vol, ratio in measured:
         print(f"[r_mil pin] {d}: bilateral R$ {bilateral:,.0f} vs "
               f"2×cotahist cash R$ {2 * cot_vol:,.0f} — razão "
               f"{ratio:.2f} (o universo é toda a B3, não só o "
               f"à vista; a janela medida no probe: 6.0-18.9)")
-    d, bilateral, cot_vol, ratio = measured[0]
-    assert 0.5 <= ratio <= 100.0, (
-        f"o ×1000 do Participação B3 não se sustenta contra o "
-        f"cotahist ({d}: bilateral {bilateral:,.0f} R$ vs "
-        f"2×volume cotahist {2 * cot_vol:,.0f} R$ — razão "
-        f"{ratio:.3f}; o universo medido é toda a B3, a janela "
-        f"esperada é 6.0-18.9); reveja a denominação em "
-        f"webui/services/mercado/investidores.py")
+        assert 0.5 <= ratio <= 100.0, (
+            f"o ×1000 do Participação B3 não se sustenta contra o "
+            f"cotahist ({d}: bilateral {bilateral:,.0f} R$ vs "
+            f"2×volume cotahist {2 * cot_vol:,.0f} R$ — razão "
+            f"{ratio:.3f}; o universo é TODA a B3 — à vista, "
+            f"derivativos e o resto — então a banda é a de ordem de "
+            f"grandeza [0.5, 100]: o ×1 responde ~0,01 e o ×1000² "
+            f"responde ~19.000; reveja a denominação em "
+            f"webui/services/mercado/investidores.py")
 
 
 def test_the_percent_semantics_pin(investor_root):

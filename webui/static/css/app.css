@@ -1412,7 +1412,14 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    readable-ellipsized, never vanished, and the header's own title
    tooltip carries the full text on hover). */
 .home-alert-item.home-alert-has-ex {
-  grid-template-columns: 52px 44px 72px 58px minmax(44px, 1fr);
+  /* [1.0.0.29] THE EX TRACK 58→64px (the user's report: a HOJE
+     (amber) date read "22/12/2…" — the 58px track fit the 10.5px
+     regular dd/mm/aaaa, but .alert-today adds BOLD + 0 4px padding,
+     and bold + 8px of padding needs ~64px; the ellipsis ate the
+     year exactly on the cell the highlight exists to draw the eye
+     to). The tail pays the 6px (minmax(44px, 1fr) keeps the
+     never-vanish contract). */
+  grid-template-columns: 52px 44px 72px 64px minmax(44px, 1fr);
 }
 .home-alert-item .alert-ex {
   /* [v2.2.2.6] the smaller data font (the user's ask — "reduce the
@@ -1450,7 +1457,11 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   color: #b45309;
   background: rgba(217, 119, 6, 0.14);
   border-radius: 4px;
-  padding: 0 4px;
+  /* [1.0.0.29] 0 4px → 0 2px (the [1.0.0.1] 19g narrow-budget
+     lesson, applied to the normal width): the amber chip's own
+     padding must fit INSIDE the 64px track beside the bold date —
+     the tint + weight carry the highlight on their own */
+  padding: 0 2px;
   font-weight: 700;
 }
 [data-theme="dark"] .home-alert-item .alert-ex.alert-today,
@@ -1549,7 +1560,7 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    (the user's ask: "make DPA header centered") and the tail owns the
    44px minimum (the never-vanish contract above) */
 .home-alert-cols.home-alert-cols-ex {
-  grid-template-columns: 52px 44px 72px 58px minmax(44px, 1fr);
+  grid-template-columns: 52px 44px 72px 64px minmax(44px, 1fr);
 }
 .home-alert-cols.home-alert-cols-ex span:nth-child(3) {
   text-align: center;
@@ -1642,9 +1653,19 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    rows wrapped onto two lines and the card scrolled: "make it fit on
    that box, it has scroll bar that is not needed"); the four columns
    re-balance for the DPA/data-com and Nd/até pairs, no horizontal
-   overflow ("side scroll bar isnt wanted here"). */
+   overflow ("side scroll bar isnt wanted here").
+   [1.0.0.29] THE ROW WRAPS NOW (the user's report: the tabs needed a
+   horizontal scroll to reach the LAST one — "Todos" — on a narrow
+   card). This bar was the ONE tab row in the app without flex-wrap
+   (every page's nav — company-tabs, subtab-nav, cart-pills, the
+   settings/side-panel rows — wraps); at a span-1 Painel slot the
+   two pills measured 173px against a ~148px track and "Todos" sat
+   past the card's edge, unreachable. The wrap answers the same
+   contract the rest of the app already owns: a pill that does not
+   fit drops to the NEXT line, never out of reach. */
 .home-alert-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 8px var(--space-4) 0;
   border-bottom: 1px solid var(--color-border);
@@ -1729,10 +1750,11 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    fixed tracks; the dates never wrap (a date never splits across
    lines — the ellipsis is the narrow-card fallback). */
 .home-alert-tabbed .home-alert-item.home-alert-has-ex {
-  /* [v2.2.2.6] the same 58px ex track + the 44px-minimum tail the
+  /* [v2.2.2.6] the same 64px ex track + the 44px-minimum tail the
      base shape owns (one template, every surface — the review's
-     never-vanish contract) */
-  grid-template-columns: 52px 44px 72px 58px minmax(44px, 1fr);
+     never-vanish contract; [1.0.0.29] the 58→64px fix rides the
+     family, see the base rule above) */
+  grid-template-columns: 52px 44px 72px 64px minmax(44px, 1fr);
   column-gap: 6px;
 }
 .home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-tk,
@@ -2297,7 +2319,10 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   padding: var(--space-4) var(--space-5);
 }
 .chart-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-4); }
-.range-selector { display: flex; gap: var(--space-1); }
+/* [1.0.0.29] the flex-wrap joins every range bar this round (the
+   tabs-wrap ask): a period pill that does not fit the card drops to
+   the next line, never out of reach. */
+.range-selector { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 
 /* ── Preço tab ── */
 .tab-preco { display: flex; flex-direction: column; gap: var(--space-5); }
@@ -2588,7 +2613,10 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 }
 .fin-stmt-table tr.section-row td.sec-fill { background: var(--color-bg-sec); }
 .indicators-grid { display: flex; flex-direction: column; gap: var(--space-4); }
-.range-bar { display: flex; gap: var(--space-1); padding: var(--space-2) 0; }
+/* [1.0.0.29] flex-wrap joins this bar too (the tabs-wrap ask — the
+   same out-of-reach-last-pill risk the 📅 card's own row owned;
+   .val-range-bar already wrapped). */
+.range-bar { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-2) 0; }
 
 /* ── Fibonacci grid ── */
 .fib-grid {
@@ -6071,7 +6099,9 @@ a .v-pill { text-decoration: none; }
 .cmp-chartcard .chart-container { flex: 1 1 auto; height: auto; min-height: 280px; }
 .cmp-perf-card .chart-container { min-height: 320px; }
 
-.cmp-range-bar { display: flex; gap: 4px; }
+/* [1.0.0.29] flex-wrap joins this bar too (the tabs-wrap ask — the
+   comparison/screener period pills on a narrow host). */
+.cmp-range-bar { display: flex; flex-wrap: wrap; gap: 4px; }
 .cmp-range-btn {
   padding: 3px 10px; font-size: 11px; border: 1px solid var(--color-border);
   background: var(--color-bg-card); color: var(--color-text-sec);

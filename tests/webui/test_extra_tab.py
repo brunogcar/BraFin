@@ -2040,12 +2040,19 @@ class TestTheV22111Round(unittest.TestCase):
                 self.assertEqual(qnt[0], 1000.0)
                 self.assertIsNone(qnt[1])
                 self.assertEqual(qnt[2], 933.33)
-                # the Cotação LINE still paints the raw values (the
-                # honest data — only the derived Ratio is guarded)
+                # [1.0.0.29] the Cotação LINE honors the family
+                # universe now (the interactions-audit P1): the spot
+                # read excludes close<=0 prints exactly like
+                # backtest/comparison always did — a non-positive
+                # print is not an EOD price (the real cotahist never
+                # carries one; the seeded -24.6/0.0 rows are the
+                # ratio-guard's fixtures, not prices). Those sessions
+                # read an honest GAP on the line, and only the derived
+                # Ratio's own guards remain the test's subject.
                 da = {d["label"]: d for d in
                       charts[0]["chart_data"]["data"]["datasets"]}
                 self.assertEqual(da["Cotação (R$)"]["data"],
-                                 [25.0, -24.6, 0.0])
+                                 [25.0, None, None])
                 # the code pins — strictly positive guards (the chart's
                 # own OI/qty sides — the price-guard pair left with the
                 # KPI row the widgets took)
@@ -4524,12 +4531,16 @@ class TestTheEntriesByDate10023Round(unittest.TestCase):
             t.commit()
             t.close()
             # the cotahist close — the underlying's leg
+            # ([1.0.0.29] the seed wears the REAL schema's spec_code +
+            # volume columns — the spot read's universe-guard SQL
+            # reads them; a close=0.90 print with a plain PN spec)
             c = sqlite3.connect(str(b3 / "cotahist.db"))
             c.execute("CREATE TABLE cotahist (refdate TEXT,"
                       " symbol TEXT, market_type INTEGER, bdi_code"
-                      " INTEGER, close REAL)")
+                      " INTEGER, close REAL, volume REAL,"
+                      " spec_code TEXT)")
             c.execute("INSERT INTO cotahist VALUES"
-                      " ('2026-12-18','AMER3',10,12,0.90)")
+                      " ('2026-12-18','AMER3',10,12,0.90,1000,'PN')")
             c.commit()
             c.close()
             os.environ["WEBUI_DATA_ROOT"] = td
@@ -4812,3 +4823,121 @@ class TestTheEntriesByDate10023Round(unittest.TestCase):
                 self.assertIn("Último — PETR4", labels)
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [1.0.0.29] THE INTERACTIONS-AUDIT ROUND (the skills/ × data_sources ×
+# webui sweep): the spot read's universe guards + no-look-ahead + the
+# empty table's honest shape
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class TestThe10029InteractionsRound(unittest.TestCase):
+
+    def _cot_root(self, tmp):
+        """An isolated database root with a cotahist.db carrying the
+        exact universe-guard shapes: a normal PETR4 row, a DIR/REC
+        stub row (R$ 0,40 — the subscription-window print that must
+        never own the map), a close=0 row, and two same-day rows with
+        different volumes (the deterministic tie-break)."""
+        import sqlite3
+        from core.config import cfg
+        root = tmp
+        root.mkdir(parents=True, exist_ok=True)
+        cfg.database_root = str(root)
+        b3 = root / "b3"
+        b3.mkdir(exist_ok=True)
+        c = sqlite3.connect(str(b3 / "cotahist.db"))
+        c.execute("""CREATE TABLE cotahist (
+            symbol TEXT, refdate TEXT, market_type INTEGER,
+            close REAL, volume REAL, spec_code TEXT)""")
+        rows = [
+            # (symbol, refdate, market_type, close, volume, spec_code)
+            ("PETR4", "2026-12-01", 10, 38.00, 1e9, "PN"),
+            ("PETR4", "2026-12-02", 10, 38.50, 1e9, "PN"),
+            # the DIR/REC stub (a subscription window's print, R$ 0,40)
+            ("PETR4", "2026-12-02", 10, 0.40, 5e6, "DIR/REC PETR4"),
+            # a close=0 row must never own the map either
+            ("PETR4", "2026-12-03", 10, 0.0, 1e9, "PN"),
+            # same-day duplicate: the LARGER volume must win
+            ("VALE3", "2026-12-02", 10, 61.00, 100.0, "PN"),
+            ("VALE3", "2026-12-02", 10, 62.00, 900.0, "PN"),
+        ]
+        c.executemany("INSERT INTO cotahist VALUES (?,?,?,?,?,?)", rows)
+        c.commit()
+        c.close()
+        return root
+
+    def test_the_spot_read_universe_guards(self, tmp_path=None):
+        """[1.0.0.29] the interactions audit's P1: the raw read was the
+        ONE cotahist consumer without the family's DIR/REC exclusion
+        and close>0 rule — a stub-priced right row could win the
+        {date: close} map and ride every derived "spot" read. The
+        guards + the deterministic same-day tie-break hold now."""
+        import tempfile
+        from pathlib import Path
+        import shutil
+        tmp = Path(tempfile.mkdtemp())
+        from core.config import cfg
+        old_root = cfg.database_root
+        try:
+            self._cot_root(tmp)
+            from webui.services.extra.extra import _spot_closes, \
+                _spot_close
+            spot = _spot_closes(["PETR4", "VALE3"])
+            # the normal rows own the map
+            assert spot["PETR4"]["2026-12-01"] == 38.00
+            # the DIR/REC stub NEVER owns 2026-12-02 (38.50, not 0.40)
+            assert spot["PETR4"]["2026-12-02"] == 38.50
+            # close=0 never lands (2026-12-03 is absent, not zero)
+            assert "2026-12-03" not in spot["PETR4"]
+            # the same-day tie-break resolves to the MOST-traded print
+            assert spot["VALE3"]["2026-12-02"] == 62.00
+            # the on-or-before read answers the honest close
+            assert _spot_close(spot, "PETR4", "2026-12-02") == 38.50
+        finally:
+            cfg.database_root = old_root
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_the_spot_read_never_looks_ahead(self, tmp_path=None):
+        """[1.0.0.29] the interactions audit's P3: a pregão OLDER than
+        the earliest synced close used to fall through to the LATEST
+        close — a FUTURE EOD price presented as that session's
+        "fechamento". The honest answer is None (the caller's own
+        '—')."""
+        import tempfile
+        from pathlib import Path
+        import shutil
+        tmp = Path(tempfile.mkdtemp())
+        from core.config import cfg
+        old_root = cfg.database_root
+        try:
+            self._cot_root(tmp)
+            from webui.services.extra.extra import _spot_closes, \
+                _spot_close
+            spot = _spot_closes(["PETR4"])
+            assert _spot_close(spot, "PETR4", "2026-11-20") is None, (
+                "a pregão before the earliest synced close must "
+                "answer None, never the latest (future) close")
+        finally:
+            cfg.database_root = old_root
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_the_empty_after_hours_table_wears_the_dbs_own_shape(self):
+        """[1.0.0.29] the interactions audit's A4: the zero-row early
+        return reads the same column-family gate the populated table
+        owns — a BDI-rescued (avg-price-only) db never paints four
+        OHLC columns no row could ever fill."""
+        from webui.services.extra.extra import ExtraService
+        svc = ExtraService()
+        res = svc.after_hours("ZZZZ9")
+        self.assertEqual(res["status"], "ok")
+        table = next(s for s in res["sections"]
+                     if s.get("type") == "table")
+        self.assertEqual(table["rows"], [])
+        # the lean shape (no BDI after-hours db in the test root):
+        # NO OHLC columns on an empty answer
+        self.assertNotIn("Último", table["columns"])
+        self.assertNotIn("Mín", table["columns"])
+        # the closing-price column still rides (the 1.0.0.28 ask)
+        self.assertIn("Preço (fechamento)", table["columns"])
+        self.assertIn("Preço médio", table["columns"])

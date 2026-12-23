@@ -412,7 +412,9 @@ class InvestidoresService:
                 "A fatia de cada tipo de investidor no volume TOTAL do "
                 "pregão — as compras somadas às vendas em R$ de cada tipo "
                 "(quem compra R$ 99,4 bi e vende R$ 92,3 bi move 25,99% "
-                "de um pregão de R$ 737,5 bi). Institucionais · "
+                "de um pregão de R$ 737,5 bi). A base é TODOS os "
+                "mercados da B3 (à vista, derivativos e o resto — nunca "
+                "um número só do mercado de ações). Institucionais · "
                 "Instituições Financeiras · Investidor Estrangeiro · "
                 "Investidores Individuais · Outros."
             ),
@@ -447,7 +449,9 @@ class InvestidoresService:
                 "participação REAL de cada lado: a coluna Particip. "
                 "compras divide as compras do tipo pelo total COMPRADO "
                 "do pregão, e a Particip. vendas pelo total VENDIDO — "
-                "cada coluna soma 100% (o mercado inteiro, todo pregão)."
+                "cada coluna soma 100% (a base é todos os mercados da "
+                "B3 — à vista, derivativos e o resto — nunca só o "
+                "mercado de ações)."
             ),
             note=("Fonte: b3-api-investor-volume (BDI SharesInvesVolum — "
                   "'Tipos de investidores' da B3). OS VOLUMES DA FONTE "

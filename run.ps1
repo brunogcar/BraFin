@@ -143,6 +143,24 @@ while ($k -lt $items.Count) {
 # interpreter the job had just installed). Every rung now runs the
 # SAME probe - sys.version_info >= (3, 11), the project's documented
 # floor - and a rung answering the wrong version falls to the next.
+# [1.0.0.29] THE LADDER'S OWN EAP WINDOW (z.ai's P2-2 on 1.0.0.28 -
+# the run #23 lesson reached the boot line but not the probes): under
+# $ErrorActionPreference = "Stop" on Windows PowerShell 5.1, a
+# redirected native child's stderr (`2>$null` itself wraps the lines
+# as ErrorRecords) turns the FIRST stderr line into a TERMINATING
+# error - the `catch { }` swallowed it and the rung was SKIPPED
+# without ever reading $LASTEXITCODE. The Store-stub skip is the
+# desired verdict; the undesired one is a REAL >=3.11 interpreter
+# that prints anything to stderr at startup (a noisy .pth, a
+# sitecustomize warning, a deprecation banner - the classic
+# broken-but-working install): on such a machine every rung could
+# be skipped and the ladder answer "No Python found" - the same
+# most-misleading-verdict-for-exactly-the-user-who standard the
+# Store-stub fix set. The whole probe ladder + the deps gate ride
+# EAP=Continue (the exit code is the truth, `2>$null` just swallows
+# the noise); the strict mode returns before the boot (which owns
+# its own scoped window below).
+$ErrorActionPreference = "Continue"
 $VerProbe = "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
 $pyExe = $null
 $pyArgs = @()
@@ -177,6 +195,7 @@ foreach ($cand in @(
     } catch { }
 }
 if (-not $pyExe) {
+    $ErrorActionPreference = "Stop"
     Write-Host "[launcher] No Python found (looked for .venv, venv, py -3, python3, python)." -ForegroundColor Red
     Write-Host "[launcher] Install Python 3.11+ or create a venv:  python -m venv .venv"
     exit 1
@@ -205,12 +224,18 @@ if ($Setup -or ($depsMissing -and -not $SkipSetup)) {
     }
     & $pyExe @pyArgs -m pip install -r requirements.txt
     if ($LASTEXITCODE -ne 0) {
+        $ErrorActionPreference = "Stop"
         Write-Host "[launcher] pip install failed - fix the error above and re-run (or pass -SkipSetup to try anyway)." -ForegroundColor Red
         exit 1
     }
 } elseif ($depsMissing) {
+    $ErrorActionPreference = "Stop"
     Write-Host "[launcher] Dependencies missing and -SkipSetup given - run.py will say the honest word." -ForegroundColor Yellow
 }
+# [1.0.0.29] the strict mode returns after the gate's verdicts (the
+# EAP=Continue window above existed for the PROBES alone - the exit
+# code is the truth there, never the stderr noise)
+$ErrorActionPreference = "Stop"
 
 # -- the boot - run.py owns every contract (port/env/sync/WAL) -----------
 $runArgs = @()

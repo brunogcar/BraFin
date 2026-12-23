@@ -4461,3 +4461,171 @@ def test_v2216_statements_real_only_payload_has_no_note(tmp_path, monkeypatch):
     assert "currency_note" not in out
     by_code = {r["codigo"]: r for r in out["statements"]["DRE"]["rows"]}
     assert "3.04" not in by_code            # the deleted row never rides
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [1.0.0.29] THE FP-LESS SHELF'S THREE CONTRACTS (openai's P2-2 + P3-1 on
+# 1.0.0.28): the explicit force semantics, the literal self-heal discard,
+# and the root-isolation key
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class _InlineFinThread:
+    """A threading.Thread stand-in that runs the target INLINE on
+    .start() — the fp-less bg build lands deterministically before the
+    call returns."""
+
+    def __init__(self, target=None, name=None, daemon=None):
+        self._t = target
+
+    def start(self):
+        self._t()
+
+
+def _fpless_fixture(tmp_path, monkeypatch):
+    """The fp-less screener: fingerprint None (the partial-bridge
+    small-cap shape), a counting _build_overview, inline bg threads,
+    and a clean class-level shelf."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    import threading as _threading
+    from webui.services.empresa.financials import FinancialsService as F
+    monkeypatch.setattr(_threading, "Thread", _InlineFinThread)
+
+    calls = {"n": 0}
+
+    def fake_build(self, tk, view="full", stage_writer=None):
+        calls["n"] += 1
+        return {"ticker": tk, "view": view, "status": "ok",
+                "payload_gen": calls["n"]}
+
+    monkeypatch.setattr(F, "_build_overview", fake_build)
+    monkeypatch.setattr(F, "_resolve_fp",
+                        classmethod(lambda cls, tk, view: None))
+    F._FPLESS_CACHE.clear()
+    F._SWR_INFLIGHT.clear()
+    F._SWR_FAILED.clear()
+    return F, calls
+
+
+def test_fpless_force_bypasses_the_shelf_hit(tmp_path, monkeypatch):
+    """[1.0.0.29] openai's P2-2 — the RETRY button (``force=True``)
+    means a FRESH calculation, never a shelf serve: a fresh shelf hit
+    that would serve instantly is bypassed, the single-flight re-check
+    inside the build too, and the new payload parks over the old
+    row."""
+    F, calls = _fpless_fixture(tmp_path, monkeypatch)
+    try:
+        r1 = F().overview("PETR4", view="main")
+        assert r1.get("building") is True and calls["n"] == 1
+        # the shelf serves the next read instantly
+        r2 = F().overview("PETR4", view="main")
+        assert r2.get("building") is None
+        assert r2.get("payload_gen") == 1
+        assert "pré-calculado" in (r2.get("cache_note") or "")
+        # the RETRY re-builds — the shelf hit is bypassed
+        r3 = F().overview("PETR4", view="main", force=True)
+        assert r3.get("building") is True and calls["n"] == 2
+        # the fresh payload parked OVER the old row
+        r4 = F().overview("PETR4", view="main")
+        assert r4.get("payload_gen") == 2
+    finally:
+        F._FPLESS_CACHE.clear()
+        F._SWR_INFLIGHT.clear()
+        F._SWR_FAILED.clear()
+
+
+def test_fpless_shelf_discards_when_the_fingerprint_resolves(
+        tmp_path, monkeypatch):
+    """[1.0.0.29] openai's P3-1 — the self-heal is LITERAL now: the
+    moment a request enters overview() with a resolved fingerprint,
+    the fp-less shelf's old row is discarded (never left to FIFO/TTL
+    eviction — if the fingerprint ever became unresolved again, the
+    stale 15-minute row would serve as if it were fresh)."""
+    F, _calls = _fpless_fixture(tmp_path, monkeypatch)
+    try:
+        F().overview("PETR4", view="main")       # parks the row
+        assert F._FPLESS_CACHE, "the shelf must hold the parked row"
+        # the fingerprint resolves (a bridge sync landed the row)
+        monkeypatch.setattr(F, "_resolve_fp",
+                            classmethod(lambda cls, tk, view: "fp-A"))
+        F().overview("PETR4", view="main")       # any call discards
+        assert not F._FPLESS_CACHE, (
+            "a resolved fingerprint must literally discard the "
+            "shelf's old row")
+    finally:
+        F._FPLESS_CACHE.clear()
+        F._SWR_INFLIGHT.clear()
+        F._SWR_FAILED.clear()
+
+
+def test_fpless_shelf_key_carries_the_data_root(tmp_path, monkeypatch):
+    """[1.0.0.29] openai's P3-1 (root isolation) — the shelf key
+    carries the resolved DATA ROOT (the discipline ProventosService's
+    events cache owns): a root switch mid-process is a DIFFERENT
+    shelf, never a cross-root serve of the previous root's payload."""
+    from core.config import cfg
+    F, _calls = _fpless_fixture(tmp_path, monkeypatch)
+    try:
+        F().overview("PETR4", view="main")       # parks root A's row
+        assert F().overview("PETR4", view="main").get(
+            "payload_gen") == 1
+        # the root switches
+        monkeypatch.setattr(cfg, "database_root",
+                            str(tmp_path / "other-root"),
+                            raising=False)
+        r = F().overview("PETR4", view="main")
+        assert r.get("building") is True, (
+            "a different root must NOT serve the previous root's "
+            "shelf row")
+        assert r.get("building") and len(F._FPLESS_CACHE) == 2, (
+            "both roots' rows live under their own keys")
+    finally:
+        F._FPLESS_CACHE.clear()
+        F._SWR_INFLIGHT.clear()
+        F._SWR_FAILED.clear()
+
+
+def test_the_shadowed_dividends_fingerprint_twin_is_merged(tmp_path,
+                                                          monkeypatch):
+    """[1.0.0.29] the skills-audit P1 — the file carried TWO live-text
+    definitions of _get_dividends_fingerprint ~100 lines apart; the
+    SECOND silently shadowed the first, so the [v2.1.6] intent (an
+    isolated dividends sync invalidates the cached DY/DPA payloads)
+    never actually ran its DDM COALESCE leg. The merge keeps the
+    runtime twin's B3 leg and adopts the shadowed twin's announced-
+    events DDM leg — and exactly ONE definition exists repo-wide."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    import re as _re
+    from pathlib import Path as _P
+    src = Path("data_sources/_cache.py").read_text(encoding="utf-8")
+    defs = _re.findall(r"^def _get_dividends_fingerprint", src, _re.M)
+    assert len(defs) == 1, (
+        "exactly one definition — the shadowed twin is deleted")
+    # the merged DDM leg: an ANNOUNCED, not-yet-payable event (payment
+    # NULL, ex/record set) moves the fingerprint (the staleness class
+    # the shadowed fix claimed to close)
+    assert "COALESCE(payment_date, ex_date, record_date)" in src
+    # and the B3 leg kept the runtime twin's richer coverage (the
+    # three-column COALESCE, in the SQL's own split-string form)
+    assert ("COALESCE(payment_date, last_date_prior, " in src
+            and "approved_on)) as max_date" in src)
+    # the behavioral half: a DDM row with NO payment date (announced
+    # only) still produces a fingerprint that MOVES when it lands
+    ddm = tmp_path / "ddm"
+    ddm.mkdir(parents=True, exist_ok=True)
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.executescript(DDM_SCHEMA)
+    d.execute("INSERT INTO dividends (ticker, tipo, value, record_date, "
+              "ex_date, payment_date) VALUES "
+              "('PETR4', 'Dividendo', 2.0, '2026-03-10', '2026-03-15', "
+              "NULL)")
+    d.commit()
+    d.close()
+    from data_sources import _cache as _dc
+    fp = _dc._get_dividends_fingerprint("PETR4")
+    assert fp is not None and "ddm:2026-03-15" in fp, (
+        "the announced event's EX date must move the fingerprint "
+        "(payment still NULL)")

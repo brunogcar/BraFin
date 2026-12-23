@@ -215,3 +215,41 @@ jobs:
           )
           echo run.ps1 propagated exit code: %ERRORLEVEL%
           exit /b 0
+      # [1.0.0.29] THE NOISY-INTERPRETER PIN (z.ai's P2-2 on 1.0.0.28,
+      # machine-verified the same way the run #23 boot fix was): the
+      # ladder's probe rides `2>$null`, and on Windows PowerShell 5.1
+      # that redirection wraps the child's stderr lines as
+      # ErrorRecords — under the EAP=Stop the ladder used to run in,
+      # the FIRST line terminated the probe (the catch {} swallowed
+      # it, the rung was skipped, $LASTEXITCODE never read). A real
+      # >=3.11 interpreter that prints anything to stderr at startup
+      # (a noisy .pth, a sitecustomize warning — the classic
+      # broken-but-working install) answered "No Python found". The
+      # fix rides the ladder's own EAP=Continue window; this leg pins
+      # it with the exact shape: a python3 shim that prints a warning
+      # to stderr AND delegates to the real interpreter (exit 0),
+      # with py/python shadowed by failing shims so the noisy rung is
+      # the only viable one. Expected: the ladder ACCEPTS it and
+      # run.py's argparse exit 2 propagates (with the bug it answered
+      # 1 — "No Python found").
+      - name: Stage the noisy-python shims (the P2-2 pin's fixtures)
+        shell: powershell   # 5.1 — staging only, no launcher behavior here
+        run: |
+          $real = (Get-Command python).Source
+          New-Item -ItemType Directory -Force shimbin | Out-Null
+          Set-Content shimbin\py.cmd '@exit /b 1'
+          Set-Content shimbin\python.cmd '@exit /b 1'
+          $noisy = "@echo off`r`necho [shim] a noisy .pth deprecation warning 1>&2`r`n`"$real`" %*`r`nexit /b %ERRORLEVEL%"
+          Set-Content shimbin\python3.cmd $noisy
+      - name: the ladder accepts a noisy-but-healthy interpreter (stderr + exit 0)
+        shell: cmd
+        run: |
+          if exist .venv rmdir /s /q .venv
+          set PATH=%CD%\shimbin;%PATH%
+          powershell -NoProfile -ExecutionPolicy Bypass -File run.ps1 -SkipSetup --definitely-not-a-flag
+          if %ERRORLEVEL% NEQ 2 (
+            echo run.ps1 answered %ERRORLEVEL% - the noisy-but-healthy python3 rung was skipped ^(No Python found^)
+            exit /b 1
+          )
+          echo noisy-but-healthy rung accepted; propagated exit code: %ERRORLEVEL%
+          exit /b 0

@@ -854,6 +854,13 @@ class PortfolioService:
         # (rev, raw positions, short ids). _positions_raw itself stays
         # pure; _replay_for() serves the memoized copy.
         self._replay_cache: dict[str, tuple[int, dict, frozenset]] = {}
+        # [1.0.0.29] Ladder memoization (the slow 💼 card's cash leg —
+        # _ticker_ladder is _replay_for's twin walk, re-paid at every
+        # _dividend_cashflows call on every card rebuild): (account,
+        # ticker) → (rev, rows). Same contract as the replay memo —
+        # serve only on the caller's own rev, publish only on the live
+        # one, hand out fresh row copies.
+        self._ladder_cache: dict[tuple[str, str], tuple[int, list]] = {}
         # Filtered quote map memoization (the v1.19-fix-1 single-flight idea,
         # scoped to the tiny ticker set the portfolio needs).
         self._q_lock = threading.Lock()
@@ -948,6 +955,7 @@ class PortfolioService:
         """[v1.22.3] New store generation — drop every replay memo."""
         self._rev += 1
         self._replay_cache.clear()
+        self._ladder_cache.clear()
 
     # ── store plumbing ───────────────────────────────────────────────────────
 
@@ -4731,7 +4739,9 @@ class PortfolioService:
         return out
 
     def _ticker_ladder(self, txs: list[dict],
-                       ticker: str) -> list[dict[str, Any]]:
+                       ticker: str,
+                       account_id: str = "",
+                       rev: int | None = None) -> list[dict[str, Any]]:
         """[v1.22.3] Per-tx PM ladder for ONE ticker (the position-detail
         drawer, roadmap 7).
 
@@ -4741,8 +4751,23 @@ class PortfolioService:
         how each trade moved the position. The final row's state MUST
         equal ``_positions_raw``'s output for the same txs — pinned by
         the regression suite (ladder final == engine final).
+
+        [1.0.0.29] THE REV MEMO (the 💼 card's cash leg): with an
+        ``account_id`` the walk is memoized on (account, ticker) with
+        _replay_for's exact guard — serve on the caller's own ``rev``
+        (default: the live counter), publish only when the store has
+        not moved under the walk. Callers without an account at hand
+        (legacy/tests) keep the pure compute, unmemoized. Served rows
+        are fresh dict copies (the cache never hands out its
+        originals — the _replay_for rule).
         """
         tk = (ticker or "").strip().upper()
+        if account_id:
+            if rev is None:
+                rev = self._rev
+            hit = self._ladder_cache.get((account_id, tk))
+            if hit is not None and hit[0] == rev:
+                return [dict(r) for r in hit[1]]
         # [v1.28.5] INPLIT rows concern BOTH tickers: the origin (the
         # position leaves) and the TARGET (the position arrives — the
         # drawer of the new ticker must show where it came from; the
@@ -4867,6 +4892,10 @@ class PortfolioService:
                 "run_pm": pos["pm"],
                 "note": row_note,
             })
+        # [1.0.0.29] park the memo (only on the live generation — a
+        # racing mutation must neither serve nor publish a stale walk)
+        if account_id and rev == self._rev:
+            self._ladder_cache[(account_id, tk)] = (rev, rows)
         return rows
 
     def _short_flags(self, store: dict) -> set[str]:

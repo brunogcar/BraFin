@@ -129,7 +129,11 @@ for _p, _tag in zip(JS_MODULES, _JS_TAGS):
 # (10-flight-charts.js, the progressive answer's paint flag) and
 # _simCadenceFailed/_simCadenceMarkFailed/_simCadenceClearFailed
 # (40-sim-widgets.js, the failed-tick staleness marker) join.
-EXPECTED_TOP_NAMES = 557
+# [1.0.0.29] 561 — the four-name round: fetchWithBudget +
+# _finMedPolls + finMediansPoll (10-flight-charts.js — the pane-wide
+# fetch budget + the medians poller) and cmpMedPoll
+# (30-ticker-tools.js — the comparison column's own poll) join.
+EXPECTED_TOP_NAMES = 561
 assert len(_NAME_HOME) == EXPECTED_TOP_NAMES, (
     f"the nine modules declare {len(_NAME_HOME)} unique top-level names "
     f"— the pin says {EXPECTED_TOP_NAMES}. A deliberate add/rename "

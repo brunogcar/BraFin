@@ -1706,6 +1706,40 @@ function finBuildPoll(tab, ticker, view, onReady) {
   }, 3000);
 }
 
+// [1.0.0.29] fetchWithBudget — z.ai's P3-2 on 1.0.0.28 (the Financeiro
+// fetch symmetry): only the medians fetch owned a timeout (the 180s
+// abort); the pane's OTHER fetches could never reject on a server-side
+// hang — a Demonstrações request that answered nothing held the pane
+// on "Carregando..." forever. ONE shared helper: every request owns its
+// own budget, rejects on it (the pane's own error net paints the
+// RETRY-able message), and CLEARS its timer when the answer lands
+// (the untidy-leak note on the old medians setTimeout, closed).
+function fetchWithBudget(url, ms) {
+  return new Promise(function(resolve, reject) {
+    var done = false;
+    var t = setTimeout(function() {
+      if (done) return;
+      done = true;
+      reject(new Error('a resposta demorou mais de ' +
+        Math.round((ms || 120000) / 1000) + ' s — tente novamente'));
+    }, ms || 120000);
+    fetch(url)
+      .then(function(r) { return r.json(); })
+      .then(function(j) {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        resolve(j);
+      })
+      .catch(function(e) {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        reject(e);
+      });
+  });
+}
+
 window.initFinVisaoGeral = function(ticker) {
   var tab = document.getElementById('tab-fin-visao-geral'); if (!tab) return;
   // [v2.1.7] THE SECTOR-MEDIAN fetch rides in PARALLEL (the Margens
@@ -1718,37 +1752,62 @@ window.initFinVisaoGeral = function(ticker) {
   // series live on their own subtabs now).
   // [v2.2.1.9] the overview fetch rides finFetchOverview (the cold
   // building pattern) — the medians keep their own parallel fetch.
-  // [v2.2.1.9] the medians fetch rides in PARALLEL with the overview
-  // (the old Promise.all contract — a cold sector's own walk warms
-  // WHILE the overview builds/polls; a sequential fetch would SUM the
-  // two cold waits instead of taking the max).
-  // [1.0.0.28] THE MEDIANS FETCH OWNS A TIMEOUT (the financeiro hang's
-  // client half): a cold sector's first 40-peer walk can run for
-  // minutes in the request thread, and a fetch that never rejects
-  // held the pane's final render past the 180s watchdog — the pane
-  // painted "O carregamento não terminou em 3 min" while the server
-  // kept walking. The timeout (180s, the watchdog's own budget)
-  // renders the pane WITHOUT the medians column when the first build
-  // outlasts it; the server-side fingerprint fix caches the built
-  // payload, so the next visit renders it whole.
-  var mediansCtrl = (typeof AbortController !== 'undefined')
-    ? new AbortController() : null;
-  if (mediansCtrl) {
-    setTimeout(function() { try { mediansCtrl.abort(); } catch (e) {} },
-               180000);
-  }
-  var mediansP = fetch('/api/webui/tools/comparison/medians?ticker=' +
-    encodeURIComponent(ticker),
-    mediansCtrl ? { signal: mediansCtrl.signal } : undefined)
-    .then(function(r) { return r.json(); })
-    .catch(function() { return null; });
+  // [1.0.0.29] THE MEDIANS OWN POLL (openai's P2-1 on 1.0.0.28 — the
+  // financeiro first-visit hang's client half): the server's cold
+  // medians build answers building:true IMMEDIATELY now, so the pane
+  // renders as soon as the OVERVIEW lands and the medians column
+  // FILLS IN when the background walk does (the old flow held the
+  // pane's final render on the medians promise — a cold sector's
+  // minutes-long walk parked "Visão Geral" past the watchdog even
+  // after the overview itself had landed). The 180s AbortController
+  // left with it: every request is short now, the 3s poll's own
+  // budget (~12 min, the overview poller's twin) bounds the wait.
+  var lastData = null;
+  var medPayload = null;
   finFetchOverview(ticker, 'main', tab, function(data) {
-    mediansP.then(function(med) {
-      renderFinVisaoGeral(tab, ticker, data,
-        (med && med.status === 'ok') ? med : null);
-    });
+    lastData = data;
+    renderFinVisaoGeral(tab, ticker, data, medPayload);
+  });
+  finMediansPoll(ticker, tab, function(med) {
+    medPayload = med;
+    if (lastData && document.body.contains(tab)) {
+      renderFinVisaoGeral(tab, ticker, lastData, medPayload);
+    }
   });
 };
+
+// [1.0.0.29] the medians poller — one loop per ticker, superseded by a
+// newer pane visit, stopped when the pane leaves the DOM, ended by the
+// poll budget. The landed payload re-renders the pane WITH the
+// benchmark column; a failure or a budget end leaves the pane as it
+// rendered (no column) — the next visit re-kicks the server.
+var _finMedPolls = {};
+function finMediansPoll(ticker, tab, onLanded) {
+  var key = 'med:' + ticker;
+  var n = (_finMedPolls[key] || 0) + 1;
+  _finMedPolls[key] = n;
+  fetch('/api/webui/tools/comparison/medians?ticker=' +
+    encodeURIComponent(ticker) + '&_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (n !== _finMedPolls[key]) return;  // superseded pane visit
+      if (data && data.building) {
+        if (n > 240) { delete _finMedPolls[key]; return; }  // ~12 min
+        setTimeout(function() {
+          if (n !== _finMedPolls[key]) return;
+          if (!document.body.contains(tab)) {
+            delete _finMedPolls[key];
+            return;
+          }
+          finMediansPoll(ticker, tab, onLanded);
+        }, 3000);
+        return;
+      }
+      delete _finMedPolls[key];
+      if (data && data.status === 'ok') onLanded(data);
+    })
+    .catch(function() { delete _finMedPolls[key]; });
+}
 
 function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   var ttm = data.ttm || null;
@@ -2981,8 +3040,12 @@ function renderFinDemonstracoes(tab, ticker) {
     return;
   }
   var periods = state.period === 'annual' ? 10 : 20;
-  fetch('/api/webui/company/' + encodeURIComponent(ticker) + '/financials-statements?period=' + state.period + '&periods=' + periods + '&_t=' + Date.now())
-    .then(function(r) { return r.json(); })
+  // [1.0.0.29] the statements fetch rides fetchWithBudget (the
+  // pane-wide budget contract — a server-side hang now rejects into
+  // the pane's own error net, never a "Carregando..." forever)
+  fetchWithBudget('/api/webui/company/' + encodeURIComponent(ticker) +
+        '/financials-statements?period=' + state.period +
+        '&periods=' + periods + '&_t=' + Date.now(), 180000)
     .then(function(data) {
       tab._finData[state.period] = data;
       renderFinStatements(tab, ticker, data);

@@ -343,3 +343,25 @@ def test_run_ps1_has_no_param_block():
     # after, exit code honest
     assert '$ErrorActionPreference = "Continue"' in ps1_txt
     assert "exit $_bootCode" in ps1_txt
+    # [1.0.0.29] THE LADDER'S OWN EAP WINDOW (z.ai's P2-2 on 1.0.0.28):
+    # the probes (`2>$null` under EAP=Stop wraps the child's stderr as
+    # terminating ErrorRecords on PS 5.1 — the rung was skipped without
+    # reading $LASTEXITCODE) ride EAP=Continue too; the strict mode
+    # returns at the verdicts. The noisy-interpreter CI leg
+    # (lint.yml's shimbin python3.cmd) machine-verifies the behavior;
+    # these pins hold the window's shape in the file.
+    ladder_eap = ps1_txt.index("$VerProbe")
+    win = ps1_txt.rfind('$ErrorActionPreference = "Continue"', 0, ladder_eap)
+    assert win != -1, "the ladder window must open BEFORE the probe"
+    assert "$_bootCode" in ps1_txt
+    # the window CLOSES again (the strict mode returns after the gate)
+    close_lines = [i for i in range(len(ps1_txt)) if ps1_txt.startswith(
+        '$ErrorActionPreference = "Stop"', i)]
+    assert len(close_lines) >= 4, (
+        "Stop must return: initial + No-Python/pip verdicts + the "
+        "post-gate close")
+    # the CI leg that machine-verifies it (the noisy shim fixtures)
+    wf = (REPO / ".github" / "workflows" / "lint.yml").read_text(
+        encoding="utf-8")
+    assert "shimbin" in wf and "python3.cmd" in wf, (
+        "the noisy-interpreter CI leg must exist")

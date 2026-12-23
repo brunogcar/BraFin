@@ -54,6 +54,7 @@ from __future__ import annotations
 import re
 import statistics
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
@@ -118,6 +119,25 @@ class ScreenerService:
     # too (P/L · PSR · P/VPA · P/EBIT · EV/EBITDA · Dívida Líq./EBITDA ·
     # Cresc. Receita YoY — the same _RANGE_ROWS the grid reads).
     _MED_NS = "tools_sector_medians_v3"
+
+    # [1.0.0.29] THE MEDIANS BUILDING REGISTRY (openai's P2-1 on
+    # 1.0.0.28 — the financeiro first-visit hang's last synchronous
+    # leg): a cold sector's 40-peer medians walk ran MINUTES in the
+    # request thread; the client's 180s abort only stopped WAITING —
+    # the server kept walking and every reload queued behind the same
+    # build. The walk now rides the Financeiro pane's own building
+    # contract: an immediate ``building: true`` answer + ONE
+    # background kick deduped on the SECTOR'S FINGERPRINT (the
+    # composite is the sector's identity — two reference tickers of
+    # the same sector share one in-flight build), the landed payload
+    # parking in the payload cache the polls already read, and a
+    # fresh failure surfaced to every poller for a short grace
+    # window (the second pane sees the SAME error, never a spin).
+    _MED_INFLIGHT: set[str] = set()
+    _MED_INFLIGHT_GUARD = threading.Lock()
+    _MED_FAILED: dict[str, tuple[float, str]] = {}
+    _MED_FAILED_GUARD = threading.Lock()
+    _MED_FAILED_GRACE_S = 120.0
 
     def __init__(self) -> None:
         self._cmp = ComparisonService()
@@ -200,9 +220,20 @@ class ScreenerService:
         values only, exactly like the screener's verdict table). Cached
         on the sector's composite fingerprint — the slow first build
         happens ONCE per sector, then every comparison rides ⚡.
-        """
-        from webui.services.tools.comparison import _ROWS as _cmp_rows
 
+        [1.0.0.29] THE BUILDING CONTRACT (openai's P2-1 on 1.0.0.28):
+        a cache MISS no longer walks 40 peers in the request thread
+        (the minutes-long first visit that held the Financeiro pane's
+        render past the watchdog). The miss answers an immediate
+        ``{"status": "ok", "building": true}`` and ONE background
+        build runs (deduped on the sector's fingerprint); the client
+        polls — the landed payload parks in the payload cache, and the
+        next poll serves it with the ⚡ note. A fresh failure answers
+        the canonical error payload to every poller for a short grace
+        window. ``fp is None`` (the cache layer itself is down) keeps
+        the synchronous build — the no-cache fallback, screen()'s own
+        contract.
+        """
         tk, err = self.validate(ticker)
         if err:
             return {"status": "error", "error": err}
@@ -229,6 +260,99 @@ class ScreenerService:
                 if note:
                     cached["cache_note"] = note
                 return cached
+            return self._medians_serve_or_kick(tk, sector, peers, fp)
+        # fp is None — the payload-cache layer is unavailable: the
+        # synchronous build stays (screen()'s own degrade), and the
+        # answer is the payload itself, exactly as before.
+        return self._build_medians(tk, sector, peers)
+
+    def _medians_serve_or_kick(self, tk: str, sector: str,
+                               peers: list[dict[str, Any]],
+                               fp: str) -> dict[str, Any]:
+        """[1.0.0.29] The cold-miss door: the fresh-failure grace read,
+        the building answer, and the ONE background kick (the same
+        single-flight discipline financials._cold_miss_kick owns)."""
+        import time as _time
+        # the fresh-failure read (the grace window the second pane's
+        # poller must see the SAME error inside)
+        fail = self._MED_FAILED.get(fp)
+        if fail is not None:
+            age = _time.monotonic() - fail[0]
+            if age <= self._MED_FAILED_GRACE_S:
+                print(f"[webui] sector_medians({tk}) bg build FAILED "
+                      f"({age:.0f}s atrás) — surfacing the error",
+                      file=sys.stderr)
+                return {"status": "error",
+                        "error": f"O cálculo das medianas falhou: {fail[1]}"}
+            with self._MED_FAILED_GUARD:
+                self._MED_FAILED.pop(fp, None)
+
+        def _bg() -> None:
+            try:
+                payload = self._build_medians(tk, sector, peers)
+                if payload.get("status") != "ok":
+                    # the honest empty (a sector with no medians at
+                    # all) is a FAILURE to the poller — never parked in
+                    # the payload cache, where it would answer forever
+                    with self._MED_FAILED_GUARD:
+                        self._MED_FAILED[fp] = (
+                            _time.monotonic(),
+                            str(payload.get("error") or "sem indicadores"))
+                    print(f"[webui] sector_medians({tk}) bg build FAILED: "
+                          f"{payload.get('error')}", file=sys.stderr)
+                    return
+                try:
+                    from data_sources import _cache as _dc
+                    _dc.set_webui_payload(self._MED_NS, tk, fp, payload)
+                    print(f"[webui] sector_medians({tk}) bg build landed "
+                          f"({len(peers)} empresas)", file=sys.stderr)
+                except Exception as e:
+                    with self._MED_FAILED_GUARD:
+                        self._MED_FAILED[fp] = (_time.monotonic(),
+                                                f"{e}")
+            except Exception as e:
+                with self._MED_FAILED_GUARD:
+                    self._MED_FAILED[fp] = (_time.monotonic(),
+                                            str(e) or "build errored")
+                print(f"[webui] sector_medians({tk}) bg build FAILED: {e}",
+                      file=sys.stderr)
+            finally:
+                with self._MED_INFLIGHT_GUARD:
+                    self._MED_INFLIGHT.discard(fp)
+
+        print(f"[webui] sector_medians({tk}) cache miss ({sector}, "
+              f"{len(peers)} empresas) — answering building:true + "
+              f"kicking the bg build", file=sys.stderr)
+        with self._MED_INFLIGHT_GUARD:
+            if fp in self._MED_INFLIGHT:
+                return {"status": "ok", "ticker": tk, "sector": sector,
+                        "company_count": len(peers), "building": True}
+            self._MED_INFLIGHT.add(fp)
+        try:
+            threading.Thread(target=_bg,
+                             name=f"sector-medians-{tk}",
+                             daemon=True).start()
+        except Exception as e:
+            with self._MED_INFLIGHT_GUARD:
+                self._MED_INFLIGHT.discard(fp)
+            with self._MED_FAILED_GUARD:
+                self._MED_FAILED[fp] = (_time.monotonic(),
+                                         f"não foi possível iniciar a "
+                                         f"reconstrução ({e})")
+            return {"status": "error",
+                    "error": ("O cálculo das medianas falhou: a "
+                              "reconstrução em segundo plano não pôde "
+                              "ser iniciada — tente novamente")}
+        return {"status": "ok", "ticker": tk, "sector": sector,
+                "company_count": len(peers), "building": True}
+
+    def _build_medians(self, tk: str, sector: str,
+                       peers: list[dict[str, Any]]) -> dict[str, Any]:
+        """[1.0.0.29] The medians walk itself (verbatim extraction of
+        the old request-thread body — never a numeric fork): raises on
+        a broken read, answers the canonical error payload when the
+        sector carries no medians at all."""
+        from webui.services.tools.comparison import _ROWS as _cmp_rows
 
         entries = self._fetch_all(peers)
 
@@ -258,20 +382,13 @@ class ScreenerService:
                           "Cotações na página Sincronização"),
             }
 
-        payload: dict[str, Any] = {
+        return {
             "status": "ok",
             "ticker": tk,
             "sector": sector,
             "company_count": len(peers),
             "medians": medians,
         }
-        if fp:
-            try:
-                from data_sources import _cache as _dc
-                _dc.set_webui_payload(self._MED_NS, tk, fp, payload)
-            except Exception:
-                pass
-        return payload
 
     # ── cache helpers (comparison.py pattern) ────────────────────────────────
 

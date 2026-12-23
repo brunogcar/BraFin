@@ -870,9 +870,18 @@ def test_the_live_ddm_agenda_has_no_near_com_equal_rate_republications():
                 continue
             if delta == 0 or delta > 5:
                 continue            # same PK row or plainly distinct
-            if (a[2] is None or b[2] is None
-                    or abs(float(a[2]) - float(b[2]))
-                    <= max(0.0005, abs(float(a[2])) * 0.02)):
+            # [1.0.0.29] openai's P3-4 on 1.0.0.28 — a MISSING rate is
+            # not evidence of EQUAL rates: the old predicate counted a
+            # pair when either side's value was None, failing the §16
+            # pin for records that cannot establish a rate-equivalent
+            # republication at all. Pairs with either rate missing are
+            # SKIPPED now (outside the count, never a false positive);
+            # the tolerance stays explicit — 0,5 mil absolute or 2%
+            # relative, whichever is larger.
+            if a[2] is None or b[2] is None:
+                continue
+            if abs(float(a[2]) - float(b[2])) \
+                    <= max(0.0005, abs(float(a[2])) * 0.02):
                 pairs.append((a[0], a[1], str(a[3])[:10], str(b[3])[:10],
                               a[2]))
     assert not pairs, (

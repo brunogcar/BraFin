@@ -1,5 +1,42 @@
 """core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
 
+[1.0.0.29] THE TABS-WRAP + MEDIANAS-BUILDING + 💼-CARD-TELEMETRY
+ROUND — the user's five reports + the two 1.0.0.28 reviews (openai's
+P2-1/P2-2 + z.ai's P2-1/P2-2, both answered) + the skills/ audit's
+own four finds: (1) **THE 📅 CARD'S TABS WRAPPED** (the user's
+"scroll to reach the last" — .home-alert-tabs was the ONE tab row in
+the app without flex-wrap; every range bar joined it) and the HOJE
+date's 64px ex track ("22/12/2…" — bold + padding ate the year on the
+highlighted cell). (2) **THE FINANCEIRO FIRST-VISIT'S LAST SYNCHRONOUS
+LEG** (openai's P2-1): the sector medians' cold build answers
+building:true IMMEDIATELY + ONE background kick deduped on the
+sector's fingerprint — the client polls (the medians column FILLS IN;
+"Visão Geral" renders the moment the overview lands) and the pane's
+other fetches ride the shared fetchWithBudget (z.ai's P3-2, the
+red_flags fetch included). (3) **THE SLOW 💼 CARD'S OWN TELEMETRY**
+(the user's third straight report): the baselines shelf (60s TTL —
+the calendar + closes reads only move on a sync) + the ladder
+rev-memo (the _replay_for guard shape) + the >1s line naming the
+INNER leg (replay · baselines · quotes · ledger · catalog) — the next
+report points at the offender directly. (4) **THE SKILLS/ AUDIT'S
+FINDS**: the shadowed _get_dividends_fingerprint twin (the [v2.1.6]
+intent never ran — merged, one definition), the raw spot read's
+DIR/REC + close>0 universe guards (a stub-priced right row could own
+every derived "spot" read), the no-look-ahead rule (a pregão older
+than the earliest synced close answered the LATEST — a future EOD as
+that session's "fechamento"), and the empty after-hours table wearing
+the DB's own shape. (5) **THE RUN.PS1 LADDER'S EAP WINDOW** (z.ai's
+P2-2, machine-verified by the new noisy-interpreter CI leg): the
+probes' `2>$null` under EAP=Stop skipped a noisy-but-healthy ≥3.11
+interpreter without reading $LASTEXITCODE — "No Python found" on a
+broken-but-working install. Plus the fp-less force contract (openai's
+P2-2: the RETRY re-builds, never a shelf serve), the literal
+self-heal + the root-isolated shelf key (P3-1), the thread-safe
+shared_service() (P3-2), the DDM pin's missing-rate predicate (P3-4 —
+a missing rate is not evidence of equal rates), and the R$ mil pin
+asserting EVERY measured pregão (z.ai's P2-1) with the band's
+rationale, never a frozen measurement.
+
 [1.0.0.28] THE SKILLS-INTERACTIONS + HANGS ROUND — the user's own
 focus ("lets continue on focusing on debuging, and improving
 skills/ … the interations with the data_sources and webui … find
@@ -841,4 +878,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.28"
+__version__ = "1.0.0.29"

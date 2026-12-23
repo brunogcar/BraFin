@@ -5278,7 +5278,16 @@ class HomeService:
             # the consolidated "all" body from it — the account select
             # re-scopes through the route, never a re-render here).
             from webui.services.carteira.portfolio_perf import resumo_report
+            # [1.0.0.29] THE INNER-LEG CLOCK (the user's third straight
+            # slow-card report): when the card crosses the 1s line the
+            # log now names the LEGS too — replay · baselines · quotes
+            # · ledger · catalog — so the next report points at the
+            # offender directly (resumo_report parks its own sub-clocks
+            # in portfolio_perf._LEG_STAMP).
+            import time as _t
+            _t0 = _t.monotonic()
             rep = resumo_report("all")
+            _resumo_s = _t.monotonic() - _t0
             card["items"] = rep.get("items") or []
             if rep.get("empty"):
                 card["empty"] = rep["empty"]
@@ -5336,6 +5345,23 @@ class HomeService:
             # [v2.1.13] per-card handler in _alert_cards) renders the
             # honest "Este card falhou ao carregar" card instead.
             raise
+        # [1.0.0.29] the legs line rides the existing >1s card rule:
+        # the slow-card report now names the INNER leg (baselines /
+        # ledger / quotes / replay / catalog), so the next tuning round
+        # starts from the evidence, not a guess.
+        _total_s = _t.monotonic() - _t0
+        if _total_s > 1.0:
+            try:
+                from webui.services.carteira import portfolio_perf as _pf
+                with _pf._LEG_STAMP_LOCK:
+                    _legs = dict(_pf._LEG_STAMP)
+                _legs["catalog"] = _total_s - _resumo_s
+                _legs_txt = " · ".join(
+                    f"{k} {_legs[k]:.1f}s" for k in _legs)
+                print(f"[webui] port card legs: {_legs_txt}",
+                      file=sys.stderr)
+            except Exception:
+                pass
         return card
 
 

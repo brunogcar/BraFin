@@ -84,6 +84,9 @@ INVENTORY: dict[str, set[str]] = {
     # joins the chain: company's header memo/inflight, ir_helper's
     # asset-class memo and portfolio_perf's px/CDI/DARF caches.
     "data_sources._base.catalog": {"webui.services.carteira.portfolio",
+                                    # [1.0.0.29] the fp-less shelf's
+                                    # root-identity key (openai's P3-1)
+                                    "webui.services.empresa.financials",
                                     "webui.services.carteira.portfolio_provents",
                                     "webui.services.preflight",
                                     "webui.services.empresa.proventos",
@@ -213,6 +216,10 @@ INVENTORY: dict[str, set[str]] = {
     "data_sources.b3.cotahist.catalog": {"webui.services.tools.correlacao",
                                          "webui.services.carteira.portfolio_views",
                                          "webui.services.extra.extra",
+                                         # [1.0.0.29] the baselines
+                                         # shelf's cotahist stamp (the
+                                         # suite-caught isolation key)
+                                         "webui.services.carteira.portfolio_perf",
                                          "webui.services.empresa.company_tabs"},
     # [v2.2.1.0] webui.services.extra.extra (the Extra tab's RIGHTS subtab
     # reads the subscriptions history) + webui.routes.pages (the

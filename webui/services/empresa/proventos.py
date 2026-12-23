@@ -71,6 +71,7 @@ from __future__ import annotations
 import math
 import os
 import sys
+import threading
 import time
 import traceback
 from bisect import bisect_left
@@ -2315,7 +2316,15 @@ class ProventosService:
 # OWN module now — the one home every caller shares; the per-instance
 # state stays valid because the cache keys carry the resolved data
 # root (the [v2.2.0.9] G15 rule).
+# [1.0.0.29] THE INIT LOCK (openai's P3-2 on 1.0.0.28): two
+# simultaneous first requests could both observe None, build separate
+# instances and answer different objects — the guarantee the singleton
+# exists for (the duplicate-walk bug) was racing at startup. The lock
+# makes "the one instance" real under concurrent boot traffic; the
+# lazy wrappers that delegate here (home.py's _proventos_service,
+# portfolio_provents' _events) inherit the guarantee through the call.
 _SHARED_SERVICE: "ProventosService | None" = None
+_SHARED_SERVICE_LOCK = threading.Lock()
 
 
 def shared_service() -> "ProventosService":
@@ -2324,5 +2333,7 @@ def shared_service() -> "ProventosService":
     leg both ride)."""
     global _SHARED_SERVICE
     if _SHARED_SERVICE is None:
-        _SHARED_SERVICE = ProventosService()
+        with _SHARED_SERVICE_LOCK:
+            if _SHARED_SERVICE is None:
+                _SHARED_SERVICE = ProventosService()
     return _SHARED_SERVICE

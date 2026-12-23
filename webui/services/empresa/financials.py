@@ -70,6 +70,21 @@ _ANNUAL_PERIODS = 10
 _QUARTERLY_PERIODS = 8
 
 
+def _fpless_root_key() -> str:
+    """[1.0.0.29] THE SHELF'S ROOT IDENTITY (openai's P3-1 on
+    1.0.0.28 — the root-isolation discipline ProventosService's events
+    cache already owns): the fp-less shelf was keyed by (ns, ticker)
+    alone, so a data-root switch mid-process could serve the PREVIOUS
+    root's payload for the 15-minute TTL's remainder. The resolved
+    root joins every shelf key — a different root is a different
+    shelf, never a cross-root serve."""
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        return str(resolve_data_root()[0])
+    except Exception:
+        return ""
+
+
 def _rf_paragraph_lines(text: str) -> list[str]:
     """[v2.2.0.2] A paragraph folded into readable lines: split on
     sentence boundaries (. ; : followed by a space+capital or a number)
@@ -947,13 +962,24 @@ class FinancialsService:
         background kick (deduped on the very _SWR_INFLIGHT registry
         the fp path rides), the build parking its payload on the
         shelf. The ``full`` view never rides here (its synchronous
-        one-payload contract stays)."""
+        one-payload contract stays).
+
+        [1.0.0.29] THE FORCE CONTRACT IS EXPLICIT NOW (openai's P2-2
+        on 1.0.0.28): ``force=True`` — the pane's RETRY button — means
+        a FRESH calculation, never a shelf serve: the fresh shelf hit
+        is bypassed, the single-flight re-check inside the build too,
+        and the new payload parks over the old row. The shelf's key
+        also carries the resolved DATA ROOT (openai's P3-1 — the same
+        root-isolation discipline ProventosService's events cache
+        owns): a root switch is a different shelf, never a cross-root
+        serve."""
         import time as _time
         guard_key = f"{ns}|{tk}"
+        shelf_key = (_fpless_root_key(), guard_key)
         with self._FPLESS_GUARD:
-            hit = self._FPLESS_CACHE.get(guard_key)
-        if hit is not None and (_time.monotonic() - hit[0]) \
-                <= self._FPLESS_TTL_S:
+            hit = self._FPLESS_CACHE.get(shelf_key)
+        if (not force and hit is not None
+                and (_time.monotonic() - hit[0]) <= self._FPLESS_TTL_S):
             out = dict(hit[1])
             out["cache_note"] = ("pré-calculado (em memória — o ticker "
                                  "está sem impressão digital de fontes)")
@@ -980,11 +1006,14 @@ class FinancialsService:
                 with self._build_lock(tk + ":" + view):
                     # the shelf may have landed while we waited on the
                     # lock (single-flight — the same dedup the fp path
-                    # owns, in shelf form)
+                    # owns, in shelf form). [1.0.0.29] force skips it:
+                    # the RETRY asked for a fresh walk, and a row that
+                    # landed while we queued IS the answer it wants.
                     with self._FPLESS_GUARD:
-                        hit = self._FPLESS_CACHE.get(guard_key)
-                    if hit is not None and (_time.monotonic() - hit[0]) \
-                            <= self._FPLESS_TTL_S:
+                        hit = self._FPLESS_CACHE.get(shelf_key)
+                    if (not force and hit is not None
+                            and (_time.monotonic() - hit[0])
+                            <= self._FPLESS_TTL_S):
                         return
                     result = self._build_overview(tk, view=view)
                     if isinstance(result, dict) and "_error" in result:
@@ -1002,7 +1031,7 @@ class FinancialsService:
                               f"cache é o dono agora)", file=sys.stderr)
                         return
                     with self._FPLESS_GUARD:
-                        self._FPLESS_CACHE[guard_key] = (
+                        self._FPLESS_CACHE[shelf_key] = (
                             _time.monotonic(), result)
                         while len(self._FPLESS_CACHE) > self._FPLESS_MAX:
                             self._FPLESS_CACHE.pop(
@@ -1126,6 +1155,17 @@ class FinancialsService:
         # [v2.2.1.8] the rule lives in _resolve_fp (the SWR background
         # rebuild reads the SAME rule — see _swr_kick).
         fp = self._resolve_fp(tk, view)
+        # [1.0.0.29] THE SHELF SELF-HEALS LITERALLY NOW (openai's
+        # P3-1 on 1.0.0.28): a resolved fingerprint means the payload
+        # cache owns this (view, ticker) — the fp-less shelf's old row
+        # (parked before the resolve) is discarded HERE, never left to
+        # FIFO/TTL eviction (while the fingerprint stays resolved the
+        # row is dead weight; if it ever becomes UNRESOLVED again the
+        # stale 15-minute row would serve as if it were fresh).
+        if fp:
+            with self._FPLESS_GUARD:
+                self._FPLESS_CACHE.pop(
+                    (_fpless_root_key(), f"{ns}|{tk}"), None)
         # [v2.2.1.8] THE UNRESOLVED-FINGERPRINT LINE — fp None means the
         # cache is SKIPPED entirely (every visit builds from scratch —
         # reads exactly like "its not caching at all" from the outside).

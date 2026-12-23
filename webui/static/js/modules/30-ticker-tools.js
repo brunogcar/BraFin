@@ -2101,71 +2101,84 @@ function cmpGridHtml(data) {
 // placeholders pulse), it is CANCELED by a new comparison / by
 // Cancelar (cmpMedStop), and its answer only fills the cells while it
 // still owns the pane (the seq ticket — the cmpLoad rule).
+// [1.0.0.29] THE POLL (openai's P2-1 — the server's building
+// contract): a cold sector answers building:true IMMEDIATELY and the
+// walk runs in a background thread; this poller re-asks every 3s
+// until the payload lands (or the ~12 min budget ends — the column
+// then degrades to "—", the grid itself already rendered). The seq
+// ticket still owns the pane: a newer comparison (or Cancelar)
+// invalidates the loop at its next check.
 var cmpMedSeq = 0;
-var cmpMedAbort = null;
 
 function cmpMedStop() {
   cmpMedSeq++;
-  if (cmpMedAbort) { try { cmpMedAbort.abort(); } catch (e) { /* noop */ } cmpMedAbort = null; }
+}
+
+function cmpMedFill(data) {
+  var note = document.getElementById('cmp-med-note');
+  var sectorEl = document.getElementById('cmp-med-sector');
+  if (!data || data.status !== 'ok') {
+    // the column degrades to "—" — the comparison itself stands
+    var pend = document.querySelectorAll('.cmp-med-cell .cmp-med-pending');
+    Array.prototype.forEach.call(pend, function(el) { el.textContent = '—'; });
+    if (note) note.textContent = '';
+    return;
+  }
+  if (sectorEl) {
+    sectorEl.textContent = data.sector + ' · ' + data.company_count +
+      ' empresa' + (data.company_count > 1 ? 's' : '');
+  }
+  Array.prototype.forEach.call(
+    document.querySelectorAll('.cmp-med-cell'), function(cell) {
+        var label = cell.getAttribute('data-cmp-med') || '';
+        var m = (data.medians || {})[label];
+        // [v1.28.8] the four fundamentalist rows' medians wear the
+        // same range chip as the company cells (the payload carries
+        // m.chip server-side, from the same skills/_colors schemes).
+        if (m && m.chip && m.chip.bg) {
+          cell.innerHTML = '<span class="dpa-chip" style="background:' + safeColor(m.chip.bg) +
+            ';color:' + safeColor(m.chip.color) + '" title="Faixa de ' + esc(label) +
+            ': ' + valEsc(m.chip.range || '') + '">' + esc(m.fmt) + '</span>';
+        } else {
+          cell.textContent = m ? m.fmt : '—';
+        }
+      });
+  if (note) {
+    note.textContent = 'A coluna Mediana do Setor compara cada linha com ' +
+      'as ' + data.company_count + ' empresas do setor de ' +
+      (data.ticker || '') + '.';
+  }
+}
+
+function cmpMedPoll(ref, seq, n) {
+  if (seq !== cmpMedSeq) return;  // superseded — a newer comparison owns the pane
+  fetch('/api/webui/tools/comparison/medians?ticker=' +
+        encodeURIComponent(ref) + '&_t=' + Date.now())
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (seq !== cmpMedSeq) return;
+      if (data && data.building) {
+        if (n > 240) {
+          // the honest budget end — the column degrades to "—"
+          cmpMedFill(null);
+          return;
+        }
+        setTimeout(function() { cmpMedPoll(ref, seq, n + 1); }, 3000);
+        return;
+      }
+      cmpMedFill(data);
+    })
+    .catch(function() {
+      if (seq !== cmpMedSeq) return;  // superseded — stay quiet
+      cmpMedFill(null);
+    });
 }
 
 function cmpLoadMedians() {
   var ref = cmpState.tickers[0];
   if (!ref) return;
   var seq = ++cmpMedSeq;
-  if (cmpMedAbort) { try { cmpMedAbort.abort(); } catch (e) { /* noop */ } }
-  var ac = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-  cmpMedAbort = ac;
-  fetch('/api/webui/tools/comparison/medians?ticker=' +
-        encodeURIComponent(ref) + '&_t=' + Date.now(),
-        ac ? { signal: ac.signal } : undefined)
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (seq !== cmpMedSeq) return;  // superseded — a newer comparison owns the pane
-      if (cmpMedAbort === ac) cmpMedAbort = null;
-      var note = document.getElementById('cmp-med-note');
-      var sectorEl = document.getElementById('cmp-med-sector');
-      if (!data || data.status !== 'ok') {
-        // the column degrades to "—" — the comparison itself stands
-        var pend = document.querySelectorAll('.cmp-med-cell .cmp-med-pending');
-        Array.prototype.forEach.call(pend, function(el) { el.textContent = '—'; });
-        if (note) note.textContent = '';
-        return;
-      }
-      if (sectorEl) {
-        sectorEl.textContent = data.sector + ' · ' + data.company_count +
-          ' empresa' + (data.company_count > 1 ? 's' : '');
-      }
-      Array.prototype.forEach.call(
-        document.querySelectorAll('.cmp-med-cell'), function(cell) {
-          var label = cell.getAttribute('data-cmp-med') || '';
-          var m = (data.medians || {})[label];
-          // [v1.28.8] the four fundamentalist rows' medians wear the
-          // same range chip as the company cells (the payload carries
-          // m.chip server-side, from the same skills/_colors schemes).
-          if (m && m.chip && m.chip.bg) {
-            cell.innerHTML = '<span class="dpa-chip" style="background:' + safeColor(m.chip.bg) +
-              ';color:' + safeColor(m.chip.color) + '" title="Faixa de ' + esc(label) +
-              ': ' + valEsc(m.chip.range || '') + '">' + esc(m.fmt) + '</span>';
-          } else {
-            cell.textContent = m ? m.fmt : '—';
-          }
-        });
-      if (note) {
-        note.textContent = 'A coluna Mediana do Setor compara cada linha com ' +
-          'as ' + data.company_count + ' empresas do setor de ' +
-          (data.ticker || '') + '.';
-      }
-    })
-    .catch(function(err) {
-      if (seq !== cmpMedSeq) return;  // superseded — stay quiet
-      if (cmpMedAbort === ac) cmpMedAbort = null;
-      if (ac && err && err.name === 'AbortError') return;
-      var pend = document.querySelectorAll('.cmp-med-cell .cmp-med-pending');
-      Array.prototype.forEach.call(pend, function(el) { el.textContent = '—'; });
-      var note = document.getElementById('cmp-med-note');
-      if (note) note.textContent = '';
-    });
+  cmpMedPoll(ref, seq, 0);
 }
 
 // ── the charts ──

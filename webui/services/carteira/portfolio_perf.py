@@ -398,7 +398,8 @@ def _qty_at(rows: list[dict], dates: list[str], when: str) -> float:
 
 
 def _dividend_cashflows(accounts: list[dict], txs: list[dict],
-                        today: str, offline: bool = False
+                        today: str, offline: bool = False,
+                        txs_rev: int | None = None
                         ) -> tuple[list[tuple[str, float, str]], dict]:
     """[(payment_date, net_cash, account_id)] — every provento this
     scope was ENTITLED to (ex-date join) and has been PAID
@@ -449,7 +450,13 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
             if (str(acc["id"]), tk) not in pairs:
                 continue    # never traded here — no ladder to build
             from webui.services.carteira.portfolio import portfolio_service as _psvc
-            rows = _psvc()._ticker_ladder(acc_txs, tk)
+            # [1.0.0.29] account_id + the snapshot's own rev — the
+            # ladder memo (every _dividend_cashflows call used to
+            # re-walk every (account, ticker) pair from scratch). The
+            # rev is the SNAPSHOT'S OWN (openai F8's rule: a walk over
+            # rev-N txs never publishes under rev-N+1).
+            rows = _psvc()._ticker_ladder(
+                acc_txs, tk, account_id=str(acc["id"]), rev=txs_rev)
             if rows:
                 ladders.append((rows, [r["date"] for r in rows], acc["id"]))
         if not ladders:
@@ -589,7 +596,8 @@ def cash_ledger(scope: str, offline: bool = False,
             movs.append((t.get("date") or today, q * p - fees, "sell",
                          t.get("account_id") or ""))
     divs, div_meta = _dividend_cashflows(accounts, txs, today,
-                                        offline=offline)
+                                        offline=offline,
+                                        txs_rev=snap.get("rev"))
     # [v2.0.10] Per-account dividend cashflows (see _dividend_cashflows):
     # each (date, cash, account_id) credits/debits its OWN account's lane
     # — the account that held the position at the cum-date.
@@ -829,6 +837,81 @@ def _resumo_baselines(held) -> dict[str, Any]:
             "month_carried": month_carried}
 
 
+# [1.0.0.29] THE BASELINES SHELF (the slow 💼 Carteira (resumo) card's
+# remaining DB-scaling leg — the user's third straight report, 12.8s →
+# 12.3s): the calendar scan + the two closes_on_or_before reads ran on
+# EVERY card rebuild, and every live-quote landing rebuilds the card —
+# so a book held across a sync's worth of cotahist re-paid the whole
+# walk on each tick. The calendar and the closes only move on a
+# cotahist SYNC, so a 60s TTL (the same order the quote map's own 30s
+# and the live overlay's 60s ride) serves the held-union reads
+# honestly; the shelf is keyed by the held set (a different book is a
+# different read) and bounded (the card, the /resumo route and the
+# batch's UNION read are the three callers — a fourth union would
+# evict FIFO, never grow). Handed-out rows are COPIES (the same
+# originals-never-shared rule _replay_for owns).
+_BASELINES_TTL_S = 60.0
+_BASELINES_MAX = 4
+_BASELINES_SHELF: dict[tuple, tuple[float, dict[str, Any]]] = {}
+_BASELINES_GUARD = threading.Lock()
+
+
+def _baselines_cotahist_stamp() -> int:
+    """[1.0.0.29] THE COTAHIST'S OWN STAMP rides the shelf key (the
+    suite's own caught-it case): the shelf's first cut keyed the held
+    set alone with a 60s TTL, so a cotahist SYNC inside the window
+    (or two test seeds over the same book) served the PREVIOUS
+    content's baselines. The wal-aware mtime (the 1.0.0.24 stamp —
+    a sync's writes ride the -wal sidecar) joins the key: the data
+    moving IS a different read, the TTL only bounds the shelf's size
+    in time now."""
+    try:
+        from data_sources.b3.cotahist.catalog import db_path as _cot
+        from data_sources._base.catalog import wal_aware_mtime_ns
+        return wal_aware_mtime_ns(_cot())
+    except Exception:
+        return 0
+
+
+def _baselines_copy(bl: dict[str, Any]) -> dict[str, Any]:
+    """[1.0.0.29] the shelf's hand-out rule — the copy that never
+    explodes a value (the suite's caught-it case): dicts copy as
+    dicts, lists/tuples copy as lists, and STRINGS/SCALARS ride as
+    the immutables they are (the first cut's blanket ``list(v)``
+    turned the "2026-10-09" session into ['2','0','2','6',…] — a
+    char list that failed every string gate downstream)."""
+    return {k: (dict(v) if isinstance(v, dict)
+               else (list(v) if isinstance(v, (list, tuple)) else v))
+            for k, v in bl.items()}
+
+
+def _resumo_baselines_cached(held: dict[str, float]) -> dict[str, Any]:
+    """The TTL'd door over _resumo_baselines (same degrades — an inner
+    failure parks the EMPTY baselines shape, never a half-read, so the
+    cache can never pin a broken generation)."""
+    key = (tuple(sorted(held)), _baselines_cotahist_stamp())
+    now = time.monotonic()
+    with _BASELINES_GUARD:
+        hit = _BASELINES_SHELF.get(key)
+        if hit is not None and now - hit[0] <= _BASELINES_TTL_S:
+            return _baselines_copy(hit[1])
+    bl = _resumo_baselines(held)
+    with _BASELINES_GUARD:
+        _BASELINES_SHELF[key] = (time.monotonic(), bl)
+        while len(_BASELINES_SHELF) > _BASELINES_MAX:
+            _BASELINES_SHELF.pop(next(iter(_BASELINES_SHELF)))
+    return _baselines_copy(bl)
+
+
+# [1.0.0.29] THE LEG STAMP — resumo_report's own sub-second clocks
+# (replay · baselines · quotes · ledger) for the Painel card's slow
+# line: the next "[webui] slow card: 💼 …" report names the INNER leg,
+# not just the card (the reviewer's trace-first ask, answered with the
+# telemetry the user's machine already owns).
+_LEG_STAMP: dict[str, float] = {}
+_LEG_STAMP_LOCK = threading.Lock()
+
+
 def resumo_report(scope: str = "all",
                  _shared: dict[str, Any] | None = None) -> dict[str, Any]:
     """[v2.2.1.12] The 💼 Carteira (resumo) widget's OWN read — the six
@@ -885,6 +968,9 @@ def resumo_report(scope: str = "all",
         return (("+" if v >= 0 else "−") + _fmt_brl(abs(v)))
     out: dict[str, Any] = {"ok": True, "scope": scope, "items": [],
                            "empty": ""}
+    # [1.0.0.29] the leg clocks (see _LEG_STAMP) — the slow-card line
+    # names the INNER offender on the user's next report.
+    _t0_legs: dict[str, float] = {}
     svc = portfolio_service()
     # [v2.2.1.17] F6 — the batch hands its ONE snapshot down (A+U
     # deep copies of the whole tx list was its own line item on the
@@ -917,6 +1003,7 @@ def resumo_report(scope: str = "all",
     # completeness only flags a PM that is genuinely MISSING (None /
     # NaN), never a free position (openai 2).
     pm_missing: set[str] = set()
+    _tl0 = time.monotonic()
     for acc in accounts:
         acc_txs = [t for t in snap["txs"]
                    if t.get("account_id") == acc["id"]]
@@ -936,6 +1023,7 @@ def resumo_report(scope: str = "all",
                     continue
                 cost_by_tk[tk] = (cost_by_tk.get(tk, 0.0)
                                   + pos["qty"] * pm)
+    _t0_legs["replay"] = time.monotonic() - _tl0
     if not held:
         # [v2.2.1.14] openai 2 — THE CASH-ONLY BOOK: movements in the
         # ledger (aportes/retiradas, or a fully-sold book's residual
@@ -984,7 +1072,9 @@ def resumo_report(scope: str = "all",
         out["empty"] = ("Posição zerada — o resumo acende com a primeira "
                         "posição aberta ou movimentação liquidada.")
         return out
+    _tq0 = time.monotonic()
     svc._refresh_quotes(set(held))
+    _t0_legs["quotes"] = time.monotonic() - _tq0
     # [v2.2.1.14] THE TRUE 21-MARKET-SESSION BASELINE (the roadmap's
     # [painel] item — openai P1 3.3 on v2.1.11): the old read took
     # the ticker's OWN 22nd-from-last print (``closes[-22]``), so a
@@ -1006,7 +1096,10 @@ def resumo_report(scope: str = "all",
     if _shared is not None and "month_session" in (_shared or {}):
         bl = _shared
     else:
-        bl = _resumo_baselines(held)
+        # [1.0.0.29] the shelf door (60s TTL — see _resumo_baselines_cached)
+        _tb0 = time.monotonic()
+        bl = _resumo_baselines_cached(held)
+        _t0_legs["baselines"] = time.monotonic() - _tb0
     month_session = str(bl.get("month_session") or "")
     year_gate = str(bl.get("year_gate") or "")
     _mc = bl.get("month_close") or {}
@@ -1071,11 +1164,17 @@ def resumo_report(scope: str = "all",
     cash = 0.0
     cash_ok = True
     try:
+        _tc0 = time.monotonic()
         led = cash_ledger(scope, offline=True)
+        _t0_legs["ledger"] = time.monotonic() - _tc0
         cash = float(led.get("balance_today") or 0.0)
     except Exception:
         cash = 0.0
         cash_ok = False
+    # [1.0.0.29] park the leg clocks for the Painel card's slow line
+    with _LEG_STAMP_LOCK:
+        _LEG_STAMP.clear()
+        _LEG_STAMP.update(_t0_legs)
     # [v2.2.1.13] THE USER'S GRID ORDER ("💼 Patrimônio - 💰 Caixa
     # disponível / 📈 Resultado (dia) - 🗓️ Resultado (mês) / 📅
     # Resultado (ano) - 🎯 Resultado (total)") — the card's 2-column
@@ -1186,7 +1285,10 @@ def resumo_batch(scopes: list[str]) -> dict[str, dict[str, Any]]:
             svc._refresh_quotes(set(union))
         except Exception:
             pass           # the per-scope reports degrade per quote
-    bl = _resumo_baselines(union) if union else {
+    # [1.0.0.29] the union read rides the SAME 60s shelf the
+    # single-scope read owns (see _resumo_baselines_cached) — the
+    # batch's per-page wall time was the shelf's founding report.
+    bl = _resumo_baselines_cached(dict.fromkeys(union)) if union else {
         "month_session": "", "year_gate": "",
         "month_close": {}, "year_close": {}, "month_carried": []}
     shared = dict(bl)

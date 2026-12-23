@@ -788,3 +788,29 @@ def test_the_live_walk_landing_busts_the_home_memo(tmp_path, monkeypatch):
     # and the reader used for the signature is the shared singleton's
     # own counter (the isolated module still sees the real service)
     assert homemod._live_version_key() == v0 + 1
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [1.0.0.29] THE SLOW-CARD LINE NAMES ITS INNER LEG (the user's third
+# straight slow-💼 report — the telemetry the next tuning round reads)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def test_the_port_card_names_its_inner_legs():
+    """When the 💼 card crosses the 1s line, the slow-card report now
+    prints the INNER leg clock line (replay · baselines · quotes ·
+    ledger · catalog) from portfolio_perf._LEG_STAMP — the next report
+    points at the offender directly, not just the card."""
+    from pathlib import Path
+    REPO = Path(__file__).resolve().parents[2]
+    src = (REPO / "webui" / "services" / "painel" / "home.py"
+           ).read_text(encoding="utf-8")
+    assert "port card legs:" in src
+    assert "_LEG_STAMP" in src and "_LEG_STAMP_LOCK" in src
+    assert 'import time as _t' in src
+    # resumo_report parks the sub-clocks (portfolio_perf owns the
+    # stamp registry)
+    perf = (REPO / "webui" / "services" / "carteira" /
+            "portfolio_perf.py").read_text(encoding="utf-8")
+    assert '_LEG_STAMP: dict[str, float] = {}' in perf
+    for leg in ('"replay"', '"quotes"', '"baselines"', '"ledger"'):
+        assert leg in perf, leg

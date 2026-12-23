@@ -2398,3 +2398,49 @@ def test_10028_one_service_instance_and_the_priceless_cash_leg(
     assert len(got2) == 1 and seen == [None, _prov_mod.ProventosService
                                        ._price_map]
     assert any(k[3] is True for k in svc._events_cache)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [1.0.0.29] THE INIT LOCK (openai's P3-2 on 1.0.0.28): two simultaneous
+# first requests must both receive THE ONE instance
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def test_shared_service_is_thread_safe_on_first_init(monkeypatch):
+    """Two simultaneous first calls used to both observe None, build
+    separate services and answer different objects (the duplicate-walk
+    bug racing at startup). The module-level lock makes the one
+    instance real under concurrent boot traffic — a slow __init__
+    proves the race is closed."""
+    import threading
+    import webui.services.empresa.proventos as _prov_mod
+
+    # a SLOW init widens the race window both threads used to lose
+    class _SlowProventos(_prov_mod.ProventosService):
+        def __init__(self):
+            import time
+            time.sleep(0.05)
+            super().__init__()
+
+    monkeypatch.setattr(_prov_mod, "ProventosService", _SlowProventos)
+    monkeypatch.setattr(_prov_mod, "_SHARED_SERVICE", None)
+
+    got: list = []
+    barrier = threading.Barrier(4)
+
+    def _worker():
+        barrier.wait()
+        got.append(_prov_mod.shared_service())
+
+    threads = [threading.Thread(target=_worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    try:
+        assert len(got) == 4
+        assert all(s is got[0] for s in got), (
+            "every concurrent first caller must receive THE ONE "
+            "instance — the singleton guarantee the shared events "
+            "cache exists for")
+    finally:
+        monkeypatch.setattr(_prov_mod, "_SHARED_SERVICE", None)

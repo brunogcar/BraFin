@@ -1011,9 +1011,26 @@ def _spot_closes(symbols: list[str]) -> dict[str, dict[str, float]]:
         for i in range(0, len(syms), 200):
             chunk = syms[i:i + 200]
             ph = ",".join("?" * len(chunk))
+            # [1.0.0.29] THE UNIVERSE GUARDS (the 1.0.0.29 interactions
+            # audit's P1): this raw read was the ONE cotahist consumer
+            # without the family's own DIR/REC exclusion and close>0
+            # rule (query_engine's _NOT_DIRREC — "a stub-priced right row
+            # owned the 52-week MIN") — during a subscription window
+            # the DIR/REC stub (R$ 0,40–0,60 on PETR4) could win the
+            # {date: close} map's last-write and ride every derived
+            # "spot" read (after-hours fechamento · futures basis ·
+            # TERP/premium · moneyness). The ORDER BY (refdate, volume)
+            # also makes the same-day duplicate resolve deterministically
+            # to the day's MOST-traded print — the closes_on_or_before
+            # tie-break, never an arbitrary row order.
             for row in cot.execute(
                 "SELECT symbol, refdate, close FROM cotahist"
-                " WHERE market_type = 10 AND symbol IN (" + ph + ")",
+                " WHERE market_type = 10"
+                "   AND close IS NOT NULL AND close > 0"
+                "   AND (spec_code IS NULL OR"
+                "        UPPER(TRIM(spec_code)) NOT LIKE 'DIR/REC%')"
+                "   AND symbol IN (" + ph + ")"
+                " ORDER BY symbol, refdate, volume",
                 chunk).fetchall():
                 d = str(row[1] or "")[:10]
                 if d and row[2] is not None:
@@ -1046,6 +1063,14 @@ def _spot_close(spot: dict[str, dict[str, float]], sym: str,
         cands = [k for k in m if k <= d]
         if cands:
             return m[max(cands)]
+        # [1.0.0.29] NO CLOSE LOOKS AHEAD (the 1.0.0.29 interactions
+        # audit's P3): a pregão OLDER than the earliest synced close
+        # used to fall through to the LATEST close — a FUTURE EOD price
+        # presented as that session's "fechamento" (the tooltip only
+        # ever promised the fallback for pregões not yet in cotahist,
+        # the forward direction). The honest answer is None — the
+        # caller's own '—'.
+        return None
     return m[max(m)]
 
 
@@ -3418,9 +3443,21 @@ class ExtraService:
                                for s in rows_by_sym})
                 if syms:
                     for row in cot.execute(
+                        # [1.0.0.29] THE UNIVERSE GUARDS (_spot_closes'
+                        # own fix, applied to the twin read): the
+                        # DIR/REC exclusion + close>0 + the
+                        # deterministic same-day tie-break — a
+                        # subscription-window stub (R$ 0,40–0,60) must
+                        # never own the Cotação line.
                         "SELECT symbol, refdate, close FROM cotahist"
-                        " WHERE market_type = 10 AND symbol IN ("
-                        + ",".join("?" * len(syms)) + ")",
+                        " WHERE market_type = 10"
+                        "   AND close IS NOT NULL AND close > 0"
+                        "   AND (spec_code IS NULL OR"
+                        "        UPPER(TRIM(spec_code))"
+                        "        NOT LIKE 'DIR/REC%')"
+                        "   AND symbol IN ("
+                        + ",".join("?" * len(syms)) + ")"
+                        " ORDER BY symbol, refdate, volume",
                         syms).fetchall():
                         d = str(row[1] or "")[:10]
                         if d and row[2] is not None:
@@ -3803,13 +3840,28 @@ class ExtraService:
         # (the own-ticker fence above), one lookup serves them all.
         spot = _spot_closes([tk])
         if not rows:
+            # [1.0.0.29] THE EMPTY TABLE WEARS THE DB'S OWN SHAPE (the
+            # 1.0.0.29 interactions audit's A4): the zero-row early
+            # return used to ship the full 10-column legacy header
+            # unconditionally — on a BDI-rescued (avg-price-only) db
+            # that painted four OHLC columns no row could ever fill,
+            # exactly the permanent-'—' noise the shape logic exists
+            # to avoid. The empty answer reads the same column-family
+            # gate the populated table owns (best-effort: a read that
+            # failed before the sniff keeps the lean six).
+            try:
+                _empty_ohlc = bool(_cols) and "LastPric" in _cols
+            except Exception:
+                _empty_ohlc = False
+            _empty_cols = (["Ticker", "Pregão", "Último", "Osc.", "Mín",
+                            "Máx", "Preço (fechamento)", "Preço médio",
+                            "Qtd", "Vol. (R$)"] if _empty_ohlc else
+                           ["Ticker", "Pregão", "Preço (fechamento)",
+                            "Preço médio", "Qtd", "Vol. (R$)"])
             return {"ticker": tk, "status": "ok", "kpis": [],
                     "sections": [table_section(
                         "After Hours (negócios pós-pregão)",
-                        ["Ticker", "Pregão", "Último", "Osc.", "Mín",
-                         "Máx", "Preço (fechamento)", "Preço médio",
-                         "Qtd", "Vol. (R$)"],
-                        [], sortable=True,
+                        _empty_cols, [], sortable=True,
                         note="Nenhum negócio da sessão pós-pregão para "
                              + tk + " — o after-market é um leilão de "
                              "baixa liquidez; a maioria dos tickers não "

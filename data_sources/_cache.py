@@ -453,38 +453,58 @@ def _get_fre_fingerprint(cnpj: str) -> str | None:
 
 
 def _get_dividends_fingerprint(ticker: str) -> str | None:
-    """[v2.1.6] The dividends side of the webui composite — MAX(payment
-    date, approved date) over BOTH local dividend sources for the
-    ticker (the B3 cash_dividends table + the DDM agenda). Changes when
-    a new event lands (an isolated dividends sync now invalidates the
-    cached DY/DPA/sustainability payloads). None when both are
-    unreadable/empty for the ticker.
+    """Dividends fingerprint — B3 cash_dividends × DDM agenda combined.
+
+    [v1.26.1] FIX: this used to import the B3 catalog and query a
+    ``proventos`` table that only exists in the DDM schema — every call
+    raised "no such table", returned None, and the dividends engine
+    cache was NEVER valid (DPA recomputed on every request). Now it
+    reads what actually exists: MAX(event date) from B3's
+    cash_dividends + MAX(payment date) from DDM's dividends (the DDM
+    agenda is the second source the DPA engine merged in v1.26.1 —
+    both must be able to invalidate the cache).
+
+    [1.0.0.29] THE SHADOWED TWIN, MERGED (the 1.0.0.29 skills
+    audit's P1): a [v2.1.6] rewrite of this function lived ~100
+    lines above this definition and was silently SHADOWED by this one
+    for every caller — the [v2.1.6] intent (an isolated dividends
+    sync invalidates the cached DY/DPA payloads) never actually ran.
+    The merge keeps THIS version's B3 leg (COALESCE(payment_date,
+    last_date_prior, approved_on) — the richer coverage) and adopts
+    the [v2.1.6] DDM leg's COALESCE(payment_date, ex_date,
+    record_date): a DDM sync that adds ANNOUNCED, not-yet-payable
+    events (payment_date NULL, ex/record dates set) moves the
+    fingerprint again — the staleness class the shadowed fix claimed
+    to close. The dead twin is gone.
     """
     parts: list[str] = []
     try:
-        from data_sources.b3.dividends.catalog import connect as _b3c
-        conn = _b3c(read_only=True)
+        from data_sources.b3.dividends.catalog import connect as connect_b3
+        conn = connect_b3(read_only=True)
         try:
             row = conn.execute(
-                "SELECT MAX(COALESCE(payment_date, approved_on)),"
-                "       MAX(approved_on) FROM cash_dividends"
-                " WHERE ticker = ?", (ticker.upper(),)).fetchone()
-            if row and (row[0] or row[1]):
-                parts.append(str(row[0] or row[1])[:10])
+                "SELECT MAX(COALESCE(payment_date, last_date_prior, "
+                "approved_on)) as max_date FROM cash_dividends "
+                "WHERE ticker = ?",
+                (ticker,),
+            ).fetchone()
+            if row and row["max_date"]:
+                parts.append("b3:" + str(row["max_date"]))
         finally:
             conn.close()
     except Exception:
         pass
     try:
-        from data_sources.ddm.dividends.catalog import connect as _ddmc
-        conn = _ddmc(read_only=True)
+        from data_sources.ddm.dividends.catalog import connect as connect_ddm
+        conn = connect_ddm(read_only=True)
         try:
             row = conn.execute(
                 "SELECT MAX(COALESCE(payment_date, ex_date, record_date))"
-                " FROM dividends WHERE ticker = ?",
-                (ticker.upper(),)).fetchone()
-            if row and row[0]:
-                parts.append(str(row[0])[:10])
+                " as max_date FROM dividends WHERE ticker = ?",
+                (ticker,),
+            ).fetchone()
+            if row and row["max_date"]:
+                parts.append("ddm:" + str(row["max_date"]))
         finally:
             conn.close()
     except Exception:
@@ -556,51 +576,13 @@ _SGS_ENGINE_TO_SERIES: dict[str, int] = {
 }
 
 
-def _get_dividends_fingerprint(ticker: str) -> str | None:
-    """Dividends fingerprint — B3 cash_dividends × DDM agenda combined.
-
-    [v1.26.1] FIX: this used to import the B3 catalog and query a
-    ``proventos`` table that only exists in the DDM schema — every call
-    raised "no such table", returned None, and the dividends engine
-    cache was NEVER valid (DPA recomputed on every request). Now it
-    reads what actually exists: MAX(event date) from B3's
-    cash_dividends + MAX(payment_date) from DDM's dividends (the DDM
-    agenda is the second source the DPA engine merged in v1.26.1 —
-    both must be able to invalidate the cache).
-    """
-    parts: list[str] = []
-    try:
-        from data_sources.b3.dividends.catalog import connect as connect_b3
-        conn = connect_b3(read_only=True)
-        try:
-            row = conn.execute(
-                "SELECT MAX(COALESCE(payment_date, last_date_prior, "
-                "approved_on)) as max_date FROM cash_dividends "
-                "WHERE ticker = ?",
-                (ticker,),
-            ).fetchone()
-            if row and row["max_date"]:
-                parts.append("b3:" + str(row["max_date"]))
-        finally:
-            conn.close()
-    except Exception:
-        pass
-    try:
-        from data_sources.ddm.dividends.catalog import connect as connect_ddm
-        conn = connect_ddm(read_only=True)
-        try:
-            row = conn.execute(
-                "SELECT MAX(payment_date) as max_date FROM dividends "
-                "WHERE ticker = ?",
-                (ticker,),
-            ).fetchone()
-            if row and row["max_date"]:
-                parts.append("ddm:" + str(row["max_date"]))
-        finally:
-            conn.close()
-    except Exception:
-        pass
-    return "|".join(parts) if parts else None
+# [1.0.0.29] THE SHADOW'S OTHER HALF (see the merged
+# _get_dividends_fingerprint above): this file carried TWO live-text
+# definitions of the same name ~120 lines apart — the SECOND silently
+# shadowed the first for every caller. The merged shape (the richer B3
+# leg + the announced-events DDM leg) lives in the ONE definition
+# above; this duplicate is deleted, and a repo-wide grep now answers
+# exactly one definition.
 
 
 def get_current_fingerprint_uncached(engine_name: str, company: str,

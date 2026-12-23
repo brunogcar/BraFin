@@ -712,11 +712,15 @@ def tools_comparison_medians(ticker: str = Query("")):
     row metric (positive-only rows median positive values only). The
     column fills progressively — the grid renders immediately from the
     fast comparison payload, this endpoint's answer lands in the
-    Mediana cells when it's ready (the first build of a big sector
-    computes every company and can take minutes; the payload is cached
-    on the sector's composite fingerprint, so it happens ONCE — every
-    later comparison rides ⚡).
-    Validation errors return the canonical
+    Mediana cells when it's ready.
+    [1.0.0.29] THE BUILDING CONTRACT (openai's P2-1 on 1.0.0.28 — the
+    financeiro first-visit hang): a cold sector's first build now
+    answers an IMMEDIATE ``{"status": "ok", "building": true}`` and
+    walks the peers in a background thread (deduped on the sector's
+    composite fingerprint); the client polls every 3s and the landed
+    payload parks in the payload cache — the next visit rides ⚡. A
+    fresh failure answers the canonical error payload to every poller
+    for a short grace window. Validation errors return the canonical
     {"status": "error", "error": …} payload.
     """
     return JSONResponse(_screener_service.sector_medians(ticker))

@@ -4003,6 +4003,10 @@ class TestV2216UserRound:
             "status": "ok", "session_date": "2026-12-05",
             "symbols": [{"ticker": "PETR4", "close": 10.00,
                          "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        # [1.0.0.29] the walk-counting test owns the shelf's
+        # isolation: a row parked by an earlier test (same held set,
+        # same cotahist stamp) would serve and the count would read 0
+        pp._BASELINES_SHELF.clear()
         bl_calls: list = []
         real_bl = pp._resumo_baselines
 
@@ -4064,6 +4068,8 @@ class TestV2218UnionIsolation:
                  "refdate": "2026-12-05"},
                 {"ticker": "VALE3", "close": 20.00, "prev_close": 19.50,
                  "refdate": "2026-12-05"}]})
+        # [1.0.0.29] the walk-counting test owns the shelf's isolation
+        pp._BASELINES_SHELF.clear()
         bl_calls: list = []
         real_bl = pp._resumo_baselines
 
@@ -4374,7 +4380,10 @@ class TestThe10020DividendCashflowsWalk:
         snap = svc._snapshot()
         calls: list[tuple[str, str]] = []
 
-        def _counting_ladder(txs, ticker):
+        # [1.0.0.29] the ladder call sites pass account_id + the
+        # snapshot's own rev (the memo's key + guard) — the wrapper
+        # accepts them (the counting is the test's own business)
+        def _counting_ladder(txs, ticker, account_id="", rev=None):
             calls.append((str(txs[0].get("account_id") if txs else ""),
                           str(ticker)))
             return []
@@ -4387,3 +4396,179 @@ class TestThe10020DividendCashflowsWalk:
         # lives in ONE account → exactly 12 (the real pairs only)
         assert len(calls) == 12
         assert out == []
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [1.0.0.29] THE 💼 CARD'S TWO MEMOS (the slow-card round's structural
+# legs): the baselines shelf + the ladder rev-memo
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class Test10029BaselinesShelf:
+    def test_the_shelf_serves_and_hands_out_copies(self, monkeypatch):
+        """The 60s TTL door: a second read for the SAME held set never
+        re-pays the walk, and a handed-out row is a fresh copy (the
+        originals-never-shared rule _replay_for owns — mutating a
+        served dict never poisons the shelf)."""
+        import time
+        import webui.services.carteira.portfolio_perf as pp
+        walks = {"n": 0}
+        real = pp._resumo_baselines
+
+        def _counting(held):
+            walks["n"] += 1
+            return real(held)
+
+        monkeypatch.setattr(pp, "_resumo_baselines", _counting)
+        pp._BASELINES_SHELF.clear()
+        try:
+            held = {"PETR4": 100.0, "VALE3": 50.0}
+            a = pp._resumo_baselines_cached(held)
+            b = pp._resumo_baselines_cached(held)
+            assert walks["n"] == 1, "the second read rides the shelf"
+            # copies: mutating a never poisons b or the shelf
+            a["month_close"]["PETR4"] = 0.0
+            assert b["month_close"].get("PETR4") != 0.0
+            # a different book is a different key (a fresh walk)
+            pp._resumo_baselines_cached({"ITUB4": 10.0})
+            assert walks["n"] == 2
+        finally:
+            pp._BASELINES_SHELF.clear()
+
+    def test_the_shelf_expires_and_stays_bounded(self, monkeypatch):
+        """Past the 60s TTL the read re-pays the walk (the honest
+        freshness window — the calendar and closes only move on a
+        sync), and the shelf never grows past its bound (a fourth
+        held-set evicts FIFO)."""
+        import time
+        import webui.services.carteira.portfolio_perf as pp
+        walks = {"n": 0}
+        monkeypatch.setattr(
+            pp, "_resumo_baselines",
+            lambda held: (walks).__setitem__(
+                "n", walks["n"] + 1) or {
+                "month_session": "", "year_gate": "",
+                "month_close": {}, "year_close": {},
+                "month_carried": []})
+        pp._BASELINES_SHELF.clear()
+        try:
+            books = [{"A": 1.0}, {"B": 1.0}, {"C": 1.0}, {"D": 1.0},
+                     {"E": 1.0}]
+            for bk in books:
+                pp._resumo_baselines_cached(bk)
+            assert walks["n"] == 5
+            assert len(pp._BASELINES_SHELF) <= pp._BASELINES_MAX, (
+                "the shelf must stay bounded (FIFO eviction)")
+            # a stale row (older than the TTL) re-walks — the newest
+            # key (books[-1]) is guaranteed still shelved (the FIFO
+            # evicted the OLDEST book, books[0], on the fifth insert);
+            # the key carries the cotahist stamp too (the 1.0.0.29
+            # suite-caught isolation fix)
+            key = (tuple(sorted(books[-1])),
+                   pp._baselines_cotahist_stamp())
+            with pp._BASELINES_GUARD:
+                _t, _bl = pp._BASELINES_SHELF[key]
+                pp._BASELINES_SHELF[key] = (
+                    time.monotonic() - (pp._BASELINES_TTL_S + 1.0), _bl)
+            pp._resumo_baselines_cached(books[0])
+            assert walks["n"] == 6, "an expired row re-pays the walk"
+        finally:
+            pp._BASELINES_SHELF.clear()
+
+    def test_resumo_report_rides_the_shelf_and_parks_leg_clocks(
+            self, svc, monkeypatch):
+        """resumo_report reads baselines through the shelf door AND
+        parks its sub-second leg clocks in _LEG_STAMP (the inner-leg
+        telemetry the Painel card's slow line prints)."""
+        import webui.services.carteira.portfolio_perf as pp
+        from webui.services.carteira import portfolio as pfmod
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 10.00,
+                         "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        pp._BASELINES_SHELF.clear()
+        with pp._LEG_STAMP_LOCK:
+            pp._LEG_STAMP.clear()
+        try:
+            r = pp.resumo_report(f"account:{aid}")
+            assert r["ok"] is True
+            with pp._LEG_STAMP_LOCK:
+                legs = dict(pp._LEG_STAMP)
+            assert {"replay", "quotes", "baselines"} <= set(legs), (
+                "the leg clocks must park (the slow-card line names "
+                "the inner offender)")
+            assert pp._BASELINES_SHELF, (
+                "the report's read rode the shelf door"
+                " (a parked row for the held set)")
+        finally:
+            pp._BASELINES_SHELF.clear()
+
+
+class Test10029LadderMemo:
+    def test_the_ladder_memo_serves_on_the_callers_own_rev(self, svc):
+        """[1.0.0.29] the (account, ticker) rev-memo: a second call
+        with the same store generation serves the memo (never a
+        re-walk), the served rows are fresh dict copies, and a store
+        CHANGE (a new rev) re-walks — never a stale ladder under a
+        moved store."""
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        svc._ladder_cache.clear()
+        try:
+            snap = svc._snapshot()
+            acc_txs = [t for t in snap["txs"]
+                       if t["account_id"] == aid]
+            r1 = svc._ticker_ladder(acc_txs, "PETR4",
+                                    account_id=aid, rev=snap["rev"])
+            assert r1, "the walk answered rows"
+            hit = svc._ladder_cache.get((aid, "PETR4"))
+            assert hit is not None and hit[0] == snap["rev"], (
+                "the memo parked under (account, ticker) with the "
+                "caller's rev")
+            # the memo SERVES: a marker row planted in the cache must
+            # come back verbatim (never a re-walk over it)
+            marker = [{"run_qty": 999.0, "run_pm": 1.0, "note": "MARK"}]
+            svc._ladder_cache[(aid, "PETR4")] = (snap["rev"], marker)
+            r2 = svc._ticker_ladder(acc_txs, "PETR4", account_id=aid,
+                                    rev=snap["rev"])
+            assert r2[0]["run_qty"] == 999.0, (
+                "the second read served the memo row")
+            # served rows are copies — mutating never poisons the memo
+            r2[0]["run_qty"] = -1
+            r3 = svc._ticker_ladder(acc_txs, "PETR4", account_id=aid,
+                                    rev=snap["rev"])
+            assert r3[0]["run_qty"] == 999.0
+            # a store change (new rev) never serves the old memo — the
+            # walk re-pays and re-parks under the new rev
+            assert _tx(svc, aid, qty=10.0)["ok"]
+            snap2 = svc._snapshot()
+            acc2 = [t for t in snap2["txs"] if t["account_id"] == aid]
+            r4 = svc._ticker_ladder(acc2, "PETR4", account_id=aid,
+                                    rev=snap2["rev"])
+            assert r4[0]["run_qty"] != 999.0, (
+                "a new rev must re-walk, never serve the stale memo")
+            hit2 = svc._ladder_cache.get((aid, "PETR4"))
+            assert hit2 and hit2[0] == snap2["rev"]
+        finally:
+            svc._ladder_cache.clear()
+
+    def test_the_legacy_no_account_call_stays_pure(self, svc):
+        """A caller without an account at hand (legacy/tests) keeps
+        the pure compute, unmemoized — the memo is opt-in on the
+        (account, ticker) identity."""
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        svc._ladder_cache.clear()
+        try:
+            snap = svc._snapshot()
+            acc_txs = [t for t in snap["txs"]
+                       if t["account_id"] == aid]
+            r1 = svc._ticker_ladder(acc_txs, "PETR4")
+            r2 = svc._ticker_ladder(acc_txs, "PETR4")
+            assert r1 and len(r1) == len(r2)
+            assert not svc._ladder_cache, (
+                "a no-account call must never park a memo")
+        finally:
+            svc._ladder_cache.clear()

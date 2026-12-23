@@ -91,6 +91,12 @@ def test_css_and_asset_versions():
     # (the POMO4 alignment round: app.css's prov-table badge leak,
     # 20-company-charts's Tipo header, 10-flight-charts's medians
     # timeout).
+    # [1.0.0.29] the JS family v=214 → v=215 AND app.css v=203 → v=204
+    # (the tabs-wrap + fetch-budget round: app.css — the 📕 card's
+    # home-alert-tabs flex-wrap (the "scroll to reach Todos" report) +
+    # every range bar's wrap + the 58→64px ex-date track; 10-flight-
+    # charts — fetchWithBudget + the medians poller; 30-ticker-tools —
+    # the comparison pane's medians poll).
     # [1.0.0.26] the JS family v=212 → v=213 AND app.css v=201 → v=202
     # (the debugging + data_sources round: every fix is python-side —
     # the launcher pair, the class-digit map, the R$ mil re-denomination,
@@ -98,23 +104,25 @@ def test_css_and_asset_versions():
     # live-quote walk off the reader's path — so the pins move on the
     # ALWAYS rule alone: a browser holding the old family must never
     # serve one file from the new round beside a cached mate).
-    assert "00-bootstrap.js?v=214" in _BASE
-    assert "app.css?v=203" in _BASE
+    assert "00-bootstrap.js?v=215" in _BASE
+    assert "app.css?v=204" in _BASE
     # the family of modules all ride the same bump
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap"):
-        assert f"{name}.js?v=214" in _BASE
+        assert f"{name}.js?v=215" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=203" in base
-    assert "00-bootstrap.js?v=214" in base
+    assert "app.css?v=204" in base
+    assert "00-bootstrap.js?v=215" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
     assert '00-bootstrap.js?v=205"' not in base
+    assert 'app.css?v=203"' not in base
+    assert '00-bootstrap.js?v=214"' not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
@@ -135,11 +143,14 @@ def test_the_changed_module_is_explicitly_pinned():
     the classe pill row survives subtab switches). [1.0.0.26] no
     module's payload changed — the pins ride the ALWAYS rule alone
     (the debugging + data_sources round's fixes are python-side; the
-    header's own note)."""
-    assert "00-bootstrap.js?v=214" in _BASE
-    assert '00-bootstrap.js?v=212"' not in _BASE
-    assert "10-flight-charts.js?v=214" in _BASE
-    assert '10-flight-charts.js?v=212"' not in _BASE
+    header's own note). [1.0.0.29] the changed set is the financeiro
+    tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
+    poller), 20-company-charts.js (the red_flags budget) and
+    30-ticker-tools.js (the comparison column's own poll)."""
+    assert "10-flight-charts.js?v=215" in _BASE
+    assert '10-flight-charts.js?v=214"' not in _BASE
+    assert "20-company-charts.js?v=215" in _BASE
+    assert "30-ticker-tools.js?v=215" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -675,3 +686,103 @@ class TestTheTickerCardCompanyIcon:
         assert "iconHtml" in js and "home-tk-head-text" in js
         assert ".home-tk-head-text { min-width: 0; }" in _CSS
         assert ".home-tk-icon {" in _CSS
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [1.0.0.29] THE TABS-WRAP + FETCH-BUDGET + EX-TRACK ROUND's pins
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def test_the_home_alert_tabs_row_wraps():
+    """[1.0.0.29] the user's tabs report — the 📅 cards' own tab row
+    was the ONE tab family in the app without flex-wrap (every page's
+    nav wraps): at a narrow card the "Todos" pill measured past the
+    card's edge, unreachable (the horizontal scroll to reach the LAST
+    tab). The row wraps now — a pill that does not fit drops to the
+    next line, never out of reach."""
+    import re as _re
+    m = _re.search(r"\.home-alert-tabs \{[^}]*\}", _CSS)
+    assert m and "flex-wrap: wrap" in m.group(0), (
+        "the 📅 cards' tab row must wrap")
+
+
+def test_every_range_bar_wraps():
+    """[1.0.0.29] the same class of fix applied to the range bars —
+    .range-selector, .range-bar and .cmp-range-bar join .val-range-bar
+    (which already wrapped): a period pill never rides out of reach."""
+    import re as _re
+    for sel in (r"\.range-selector \{[^}]*\}",
+                r"\.range-bar \{[^}]*\}",
+                r"\.cmp-range-bar \{[^}]*\}"):
+        m = _re.search(sel, _CSS)
+        assert m and "flex-wrap: wrap" in m.group(0), sel
+
+
+def test_the_ex_date_track_fits_the_bold_hoje_date():
+    """[1.0.0.29] the user's "22/12/2…" report: the 58px track fit the
+    regular dd/mm/aaaa but .alert-today adds BOLD + padding — the
+    ellipsis ate the YEAR exactly on the highlighted cell. The ex
+    track rides 64px in every has-ex shape (base, tabbed, and the
+    narrow budget keeps its own tighter pair)."""
+    assert _CSS.count(
+        "grid-template-columns: 52px 44px 72px 64px "
+        "minmax(44px, 1fr);") >= 3, (
+        "the has-ex family (base + tabbed + the family comment) all "
+        "ride the 64px ex track")
+    # the amber chip's own padding fits INSIDE the track now
+    import re as _re
+    m = _re.search(
+        r"\.home-alert-item \.alert-ex\.alert-today,\s*\n"
+        r"\.home-alert-item \.alert-due\.alert-today \{[^}]*\}", _CSS)
+    assert m and "padding: 0 2px" in m.group(0)
+
+
+def test_the_financeiro_fetch_budget_helper():
+    """[1.0.0.29] z.ai's P3-2 — fetchWithBudget: every pane fetch owns
+    its own budget, rejects on it, and CLEARS its timer when the
+    answer lands."""
+    js10 = (REPO / "webui" / "static" / "js" / "modules" /
+            "10-flight-charts.js").read_text(encoding="utf-8")
+    assert "function fetchWithBudget(url, ms)" in js10
+    assert "clearTimeout(t)" in js10
+    # the statements fetch rides the budget
+    assert "fetchWithBudget('/api/webui/company/'" in js10
+    # the medians poller: building + the 3s poll + the ~12 min budget
+    assert "function finMediansPoll(ticker, tab, onLanded)" in js10
+    assert "data.building" in js10 and "n > 240" in js10
+
+
+def test_the_red_flags_fetch_rides_the_budget_too():
+    """[1.0.0.29] the pane-wide budget contract's third leg — the
+    red_flags fetch (20-company-charts.js) rides the same helper a
+    module earlier owns."""
+    js20 = (REPO / "webui" / "static" / "js" / "modules" /
+            "20-company-charts.js").read_text(encoding="utf-8")
+    assert ("fetchWithBudget('/api/webui/company/'" in js20 and
+            "sections/financials:red_flags" in js20)
+
+
+def test_the_comparison_column_owns_its_medians_poll():
+    """[1.0.0.29] the comparison grid's own poller — the server's
+    building:true contract (the medians column fills in when the
+    background walk lands; the grid itself already rendered)."""
+    js30 = (REPO / "webui" / "static" / "js" / "modules" /
+            "30-ticker-tools.js").read_text(encoding="utf-8")
+    assert "function cmpMedPoll(ref, seq, n)" in js30
+    assert "function cmpMedFill(data)" in js30
+    assert "cmpMedFill(null)" in js30, (
+        "a budget end degrades the column to '—', the comparison "
+        "itself stands")
+
+
+def test_the_screener_medians_building_contract_is_pinned():
+    """[1.0.0.29] openai's P2-1 — the cold-miss door: building:true +
+    the ONE background kick, deduped on the sector's fingerprint, the
+    landed payload parking in the payload cache, and the fresh-failure
+    grace window."""
+    src = (REPO / "webui" / "services" / "tools" /
+           "screener.py").read_text(encoding="utf-8")
+    assert "_MED_INFLIGHT" in src and "_MED_FAILED" in src
+    assert "def _medians_serve_or_kick" in src
+    assert "def _build_medians" in src
+    assert '"building": True' in src
+    assert "_MED_FAILED_GRACE_S = 120.0" in src

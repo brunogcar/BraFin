@@ -4183,9 +4183,13 @@ window.loadFinSubtab = function(sub) {
     if (!rfTicker) return;
     rfPanel._loading = true;
     var rfGen = (rfPanel._gen = (rfPanel._gen || 0) + 1);
-    fetch('/api/webui/company/' + encodeURIComponent(rfTicker) +
-          '/sections/financials:red_flags?_t=' + Date.now())
-      .then(function(r) { return r.json(); })
+    // [1.0.0.29] the red_flags fetch rides fetchWithBudget (10-flight-
+    // charts' own helper — z.ai's P3-2 on 1.0.0.28, the pane-wide
+    // budget contract): a server-side hang rejects into the pane's own
+    // error net below, never a "Carregando..." forever (the same
+    // reasoning the medians timeout documented).
+    fetchWithBudget('/api/webui/company/' + encodeURIComponent(rfTicker) +
+          '/sections/financials:red_flags?_t=' + Date.now(), 180000)
       .then(function(data) {
         rfPanel._loading = false;
         if (rfGen !== (rfPanel._gen || 0)) return;
