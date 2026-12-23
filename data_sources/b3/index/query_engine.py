@@ -73,6 +73,30 @@ def index(index_code: str = "") -> dict:
         conn.close()
 
 
+def bdrx_tickers() -> list[str]:
+    """[1.0.0.32] THE BDRX CONSTITUENTS, PROMOTED (z.ai's Q7 #2 ·
+    openai's second pick on the 1.0.0.31 seam audit): the WebUI's BDRs
+    agenda (mercado/dividendos) and the sync status table
+    (routes/sync) used to lazily import the dividends SYNC ENGINE's
+    private ``_bdrx_tickers`` — a read path dragging sync machinery
+    into the Mercado page. BDRX membership is THIS source's own
+    domain: the public read answers from the same index() walk,
+    sorted, empty on any miss (the caller's own honest degrade), and
+    gives the index service, the sync seed and any future skill ONE
+    consistent definition of the eligible BDR universe."""
+    try:
+        res = index("BDRX")
+        if not isinstance(res, dict) or res.get("status") != "ok":
+            return []
+        return sorted({
+            str(c.get("ticker") or "").upper()
+            for c in res.get("constituents") or []
+            if c.get("ticker")
+        })
+    except Exception:
+        return []
+
+
 def search(query: str = "") -> dict:
     """Search the index catalog by name or code.
 

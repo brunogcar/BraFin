@@ -876,3 +876,46 @@ def test_the_port_card_names_its_inner_legs():
     assert '_LEG_STAMP: dict[str, float] = {}' in perf
     for leg in ('"replay"', '"quotes"', '"baselines"', '"ledger"'):
         assert leg in perf, leg
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [1.0.0.32] THE USER'S CRASH REPORT — the 💼 card's time-alias shadow
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def test_the_port_card_builds_over_a_non_empty_book(
+        tmp_path, monkeypatch, svc):
+    """[1.0.0.32] THE USER'S CRASH REPORT, END TO END ("card error:
+    alert:port: AttributeError: 'dict' object has no attribute
+    'monotonic'" — the grid painted the honest error card over the 💼
+    Carteira resumo): the 1.0.0.31 catalog-index loop walked the book
+    as ``for _t in snap["txs"]`` — the SAME name the card's
+    ``import time as _t`` leg clock binds — so every build over a
+    NON-EMPTY book rebound the alias to a transaction dict and the
+    card's closing ``_t.monotonic()`` raised. The pin is the real
+    shape: a book with ONE buy, the card built for real — it returns
+    the six numbers AND its account catalog, never raises, whatever
+    the leg clock reads after the loop."""
+    from tests.webui.conftest import _seed, _tx
+    import webui.services.carteira.portfolio as pfmod
+    _uid, _aid = _seed(svc)
+    _tx(svc, _aid)
+    svc._test_quotes["PETR4"] = 20.0
+    monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+    from webui.services.painel.home import HomeService
+    card = HomeService._portfolio_card()
+    assert card["key"] == "port"
+    assert card.get("port_kind") is True
+    codes = [i.get("code") for i in card["items"]]
+    assert "Patrimônio" in codes and "Caixa disponível" in codes, codes
+    # the account catalog (the loop that used to eat the alias) built
+    assert card["accounts"], "the account select must list the account"
+    assert str(card["accounts"][0]["id"]) == str(_aid)
+    # the shadow itself is gone from the source — the tx walker and
+    # the clock alias can never share a name again
+    from pathlib import Path
+    REPO = Path(__file__).resolve().parents[2]
+    src = (REPO / "webui" / "services" / "painel" / "home.py"
+           ).read_text(encoding="utf-8")
+    assert "for _ctx_tx in snap[\"txs\"]:" in src
+    assert "for _t in snap[\"txs\"]:" not in src, (
+        "the tx walker must not shadow the card's 'import time as _t'")

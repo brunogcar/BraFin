@@ -138,6 +138,7 @@ from data_sources.b3.cotahist.query_engine import (  # noqa: E401
 # close answering (never "—"). Module-level so the test suite stubs it
 # the same way it stubs _quotes_for.
 from data_sources.quotes.live import b3_quotes as _live_b3
+from data_sources.quotes.live import _log as _live_log
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # [v2.1.1] the IR month key (YYYY-MM) — the DARF paid registry's own shape.
@@ -927,6 +928,13 @@ class PortfolioService:
         # on the store revision the replay memo itself uses, so every
         # mutation/reload invalidates it with the same guarantee.
         self._live_eligible_cache: tuple[int, frozenset] | None = None
+        # [1.0.0.32] THE ORIGIN ECHO STATE — the per-ticker origin map
+        # (same rev-memo discipline as _live_eligible_cache) and the
+        # last-echo clock per dead name (the 30-min rate limit: the
+        # log answers "from where is it trying?" once per window, not
+        # once per walk).
+        self._live_origin_cache: tuple[int, dict[str, list[str]]] | None = None
+        self._live_origin_echo: dict[str, float] = {}
         # Background ticker-metadata refreshes (dedup in-flight).
         # [v2.2.0.9] G14 — the dedup key is (owned root path, ticker):
         # a worker pinned to root A must not suppress a LEGITIMATE
@@ -1338,6 +1346,15 @@ class PortfolioService:
     # current book): b3_quotes walks the whole list in chunks, so
     # this bounds only the tail — the CURRENT tickers never get cut.
     _LIVE_TAIL_MAX = 40
+    # [1.0.0.32] THE ORIGIN ECHO (the user's GARE12 report: "keeps
+    # trying to get info for this ticker, dont know from where its
+    # trying since there is nothing on painel with that ticker"): a
+    # walk name NO source answers is invisible on the surfaces that
+    # feed the walk — the Painel shows numbers, not the book's own
+    # ⭐/alert rows. Once per half hour per dead name, the walk's log
+    # names the book's OWN origin (posição aberta · ⭐ observados ·
+    # alerta ativo) so "where is this coming from?" answers itself.
+    _LIVE_ORIGIN_ECHO_S = 1800.0
 
     def _live_eligible(self) -> frozenset:
         """[v2.2.0.4] THE LIVE-WALK UNIVERSE — open positions only.
@@ -1374,6 +1391,12 @@ class PortfolioService:
         if hit is not None and hit[0] == rev:
             return hit[1]
         out: set[str] = set()
+        # [1.0.0.32] THE ORIGIN MAP RIDES THE SAME PASS (the GARE12
+        # echo — see _live_origin_map): one snapshot walk answers BOTH
+        # the eligible set and the per-ticker origins (the echo must
+        # never re-pay a snapshot of its own — the resumo walk-count
+        # contract stays at two reads).
+        origins: dict[str, set[str]] = {}
         for acc in snap.get("accounts") or []:
             acc_txs = [t for t in snap.get("txs") or []
                        if t.get("account_id") == acc.get("id")]
@@ -1384,19 +1407,43 @@ class PortfolioService:
             for tk, pos in raw.items():
                 if abs(pos.get("qty") or 0.0) > 1e-9:
                     out.add((tk or "").upper())
-        out |= {(w.get("ticker") or "").upper()
-                for w in snap.get("watchlist") or []
-                if w.get("ticker")}
-        out |= {(a.get("ticker") or "").upper()
-                for a in snap.get("alerts") or []
-                if a.get("ticker")}
+                    origins.setdefault((tk or "").upper(), set()).add(
+                        "posição aberta")
+        for w in snap.get("watchlist") or []:
+            if w.get("ticker"):
+                _wt = str(w["ticker"]).upper()
+                out.add(_wt)
+                origins.setdefault(_wt, set()).add("⭐ observados")
+        for a in snap.get("alerts") or []:
+            if a.get("ticker"):
+                _at = str(a["ticker"]).upper()
+                out.add(_at)
+                origins.setdefault(_at, set()).add("alerta ativo")
         frozen = frozenset(t for t in out if _TICKER_RE.match(t))
+        _origin_map = {k: sorted(v) for k, v in origins.items()
+                       if _TICKER_RE.match(k)}
         # Publish ONLY under the generation the walk was computed from —
         # a racing mutation must never be answered by a stale walk
         # labelled current (the next caller recomputes on the new rev).
         if self._rev == rev:
             self._live_eligible_cache = (rev, frozen)
+            self._live_origin_cache = (rev, _origin_map)
         return frozen
+
+    def _live_origin_map(self) -> dict[str, list[str]]:
+        """[1.0.0.32] Per-ticker, WHY a name is in the live-walk
+        universe — the answer to the user's \"dont know from where
+        its trying\": each eligible ticker maps to the book's own
+        origins (\"posição aberta\" · \"⭐ observados\" · \"alerta
+        ativo\"). Built by _live_eligible's OWN pass (same snapshot,
+        same rev memo — the echo never re-pays a walk); computed
+        lazily only when the memo is somehow absent."""
+        hit = self._live_origin_cache
+        if hit is not None:
+            return hit[1]
+        self._live_eligible()          # populates the shared memo
+        hit = self._live_origin_cache
+        return dict(hit[1]) if hit is not None else {}
 
     def _maybe_refresh_live(self, tickers: set[str],
                             wait: bool = False) -> None:
@@ -1540,6 +1587,29 @@ class PortfolioService:
                 # walk lands rebuilds the grid cards with the overlay)
                 self._live_version += 1
                 self._live_inflight = 0.0
+            # [1.0.0.32] THE ORIGIN ECHO (runs after the publish, OUTSIDE
+            # _q_lock — the map call takes its own brief locks; see
+            # _LIVE_ORIGIN_ECHO_S): every name the walk asked for that
+            # NO source served gets ONE log line per half hour naming
+            # the book's own origin, so the next "where is this ticker
+            # coming from?" answers itself in the report (the GARE12
+            # report). Best-effort: the echo never breaks the walk.
+            try:
+                _served = set(rows)
+                _dead = [tk for tk in want if tk not in _served]
+                if _dead:
+                    _origins = self._live_origin_map()
+                    _now_echo = time.monotonic()
+                    for tk in _dead:
+                        if (_now_echo - self._live_origin_echo.get(tk, 0.0)
+                                < self._LIVE_ORIGIN_ECHO_S):
+                            continue
+                        self._live_origin_echo[tk] = _now_echo
+                        _why = " · ".join(_origins.get(tk) or ["?"])
+                        _live_log(f"{tk} sem cotação — está no book via: "
+                                  f"{_why}")
+            except Exception:
+                pass
         except Exception:
             # publish can no longer realistically raise (dict ops on
             # in-memory state), but the marker is a LOCK the whole
@@ -1592,8 +1662,17 @@ class PortfolioService:
                 live_date = str(meta.get("refdate")
                                 or live.get("refdate") or "").strip()
             base_date = str((base or {}).get("refdate") or "").strip()
-            if fresh and (not base_date or not live_date
-                          or live_date >= base_date):
+            # [1.0.0.32] openai's P2 (the 1.0.0.31 review) — FAIL
+            # CLOSED ON THE UNVERIFIED SESSION: the old guard accepted
+            # the overlay whenever the live row's refdate was blank —
+            # a base quote with a KNOWN session date could be replaced
+            # by a live price nobody can prove belongs to a session at
+            # least as recent (the publish path really does emit blank
+            # refdates). The guard now requires the live date to EXIST
+            # and be ≥ the base's whenever the base has one; the base
+            # row (and its provenance) survives otherwise.
+            if fresh and (not base_date or (live_date
+                                            and live_date >= base_date)):
                 merged = dict(base) if base else {}
                 for key, val in live.items():
                     # [v2.1.15.1] mistral F3: "" is not None — an
@@ -5589,10 +5668,19 @@ class PortfolioService:
         # ── watched accounts, grouped by user ──
         # Pre-compute each watched account's raw positions ONCE (the
         # [v1.22.3] replay memo — same store revision, same walk).
+        # [1.0.0.32] openai's P3 (the 1.0.0.31 review) — ONE PASS, NOT
+        # W×T: the loop re-filtered the WHOLE transaction book per
+        # watched account (the same quadratic shape directory() and
+        # resumo_report already lost). One index groups the book; each
+        # account reads its own slice.
         raw_by_acc: dict[str, dict[str, dict[str, float]]] = {}
         txs_by_acc: dict[str, list[dict]] = {}
+        _tx_index: dict[str, list[dict]] = {}
+        for _t in snap["txs"]:
+            _tx_index.setdefault(str(_t.get("account_id") or ""),
+                                 []).append(_t)
         for acc in watched:
-            txs = [t for t in snap["txs"] if t.get("account_id") == acc["id"]]
+            txs = _tx_index.get(str(acc["id"]), [])
             txs_by_acc[acc["id"]] = txs
             raw_by_acc[acc["id"]] = self._replay_for(
                 acc["id"], txs, rev=snap["rev"])[0]

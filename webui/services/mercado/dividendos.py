@@ -806,15 +806,16 @@ class DividendosService:
             return error_payload("", _ERR)
         _natives, bdrs = _split(agenda)
         # [v2.1.14] THE BDRX SEED STATUS (roadmap): the BDR coverage
-        # rides the BDRX constituents seed (sync_engine._bdrx_tickers —
+        # rides the BDRX constituents seed ([1.0.0.32] the index query
+        # engine's public bdrx_tickers, the promoted seam —
         # an OFFLINE index.db read, the same list sync_all seeds from);
         # the page now SAYS which state it is in instead of reading as
         # a thin agenda with no why. try/except — a broken index db
         # must never break this page ("unavailable" is the honest
         # worst case).
         try:
-            from data_sources.b3.dividends.sync_engine import _bdrx_tickers
-            bdrx_tks = _bdrx_tickers()
+            from data_sources.b3.index.query_engine import bdrx_tickers
+            bdrx_tks = bdrx_tickers()
         except Exception:
             bdrx_tks = []
         if not bdrs:

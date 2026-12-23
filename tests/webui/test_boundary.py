@@ -208,7 +208,18 @@ INVENTORY: dict[str, set[str]] = {
                                               # builder — quotes_for, the
                                               # synced close the /api/v1 +
                                               # MCP doors serve.
-                                              "webui.services.public_api"},
+                                              "webui.services.public_api",
+                                              # [1.0.0.32] z.ai's Q7
+                                              # promotion — the tools'
+                                              # money-path series family
+                                              # (price_series ·
+                                              # series_range ·
+                                              # total_volume): the three
+                                              # private _cotahist_db
+                                              # copies retired.
+                                              "webui.services.tools.comparison",
+                                              "webui.services.tools.backtest",
+                                              "webui.services.tools.screener"},
     # [v2.2.1.0] routes/pages joined — the company tab bar's own
     # capabilities probe (the honest-visibility rule: the Opções link
     # only renders when the cotahist derivatives chain answers for
@@ -250,13 +261,26 @@ INVENTORY: dict[str, set[str]] = {
     # live seed line under the b3_dividends row). Both read the OFFLINE
     # seed list only (sync_engine._bdrx_tickers — no network, guarded);
     # the SPINOFF.md table row needs the doc owner's twin update.
-    "data_sources.b3.dividends.sync_engine": {"webui.routes.sync",
-                                               "webui.services.mercado.dividendos",
-                                               "webui.services.empresa.proventos"},
+    "data_sources.b3.dividends.sync_engine": {
+        # [1.0.0.32] z.ai's Q7 promotion — routes/sync and mercado/
+        # dividendos left the sync engine for the index query engine's
+        # public bdrx_tickers; proventos' own per-ticker dividends
+        # ensure (sync) stays the sync engine's legitimate consumer.
+        "webui.services.empresa.proventos"},
     "data_sources.b3.index.catalog": {"webui.services.mercado.indexes"},
     "data_sources.b3.index.query_engine": {"webui.services.painel.home",
                                             "webui.services.mercado.indexes",
-                                            "webui.services.carteira.portfolio_views"},
+                                            "webui.services.carteira.portfolio_views",
+                                            # [1.0.0.32] z.ai's Q7
+                                            # promotion — the BDRX
+                                            # constituents read
+                                            # (bdrx_tickers): the BDRs
+                                            # agenda + the sync status
+                                            # table left the dividends
+                                            # SYNC ENGINE's private
+                                            # seed for the public read.
+                                            "webui.services.mercado.dividendos",
+                                            "webui.routes.sync"},
     "data_sources.bcb.focus.query_engine": {"webui.services.mercado.focus",
                                             "webui.services.macro.macro"},
     "data_sources.bcb.sgs.query_engine": {"webui.services.tools.correlacao",
@@ -546,10 +570,14 @@ INVENTORY: dict[str, set[str]] = {
         {"webui.services.painel.home", "webui.services.empresa.proventos",
          "webui.services.empresa.valuation"},
     "skills.cvm.calculations.engines.price":
-        {"webui.services.tools.backtest", "webui.services.empresa.company",
-         "webui.services.tools.comparison", "webui.services.empresa.financials",
-         "webui.services.carteira.portfolio_perf", "webui.services.empresa.proventos",
-         "webui.services.tools.screener"},
+        {"webui.services.empresa.company",
+         "webui.services.empresa.financials",
+         "webui.services.carteira.portfolio_perf", "webui.services.empresa.proventos"
+         # [1.0.0.32] z.ai's Q7 promotion — the tools (backtest ·
+         # comparison · screener) left the private ``_cotahist_db``
+         # for the cotahist query engine's public series family
+         # (price_series · series_range · total_volume).
+         },
     "skills.cvm.calculations.engines.shares": {"webui.services.empresa.proventos"},
     "skills.cvm.calculations.metrics.altman_z": {"webui.services.empresa.historical"},
     "skills.cvm.calculations.metrics.dupont": {"webui.services.empresa.historical"},
@@ -1023,3 +1051,53 @@ def test_no_agent_tree_imports_webui():
 # SPINOFF.md §13.1/§14 (the historical walk), and the spin-off's own
 # Phase-2 re-verification re-walks the closure then.
 
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [1.0.0.32] THE PROMOTED QUERY SEAMS (z.ai's Q7 on the 1.0.0.31 seam audit
+# — the boundary pin the audit asked for)
+# ══════════════════════════════════════════════════════════════════════════
+
+def test_the_promoted_query_seams_never_import_private_helpers():
+    """[1.0.0.32] The two Q7 promotions, pinned at the source level:
+    the WebUI tools ride the cotahist QUERY ENGINE's public series
+    family (price_series · series_range · total_volume) — never the
+    skills engine's private ``_cotahist_db`` (three private copies of
+    the same walk, none reachable by the engine's seek-shape
+    refinements, all three breaking at RUNTIME on a skills-engine
+    rename); the BDRs agenda + the sync status table ride the index
+    engine's public ``bdrx_tickers`` — never the dividends sync
+    engine's private seed. The next recorded seam
+    (data_sources.cvm._bridge's resolver, the Proventos IPE read's
+    import) stays on the ARCHITECTURE roadmap — this round promoted
+    the two the audit prioritized."""
+    from pathlib import Path
+    REPO = Path(__file__).resolve().parents[2]
+    tools = REPO / "webui" / "services" / "tools"
+    for name in ("comparison.py", "backtest.py", "screener.py"):
+        src = (tools / name).read_text(encoding="utf-8")
+        assert "import _cotahist_db" not in src, (
+            f"{name} must ride the cotahist query engine's public "
+            "price_series/series_range/total_volume — never a private "
+            "db-path helper")
+        assert "_cotahist_db(" not in src, (
+            f"{name} must not CALL a private db-path helper either")
+    for rel in ("webui/services/mercado/dividendos.py",
+                "webui/routes/sync.py"):
+        src = (REPO / rel).read_text(encoding="utf-8")
+        assert "import _bdrx_tickers" not in src, (
+            f"{rel} must ride the index query engine's public "
+            "bdrx_tickers — never the sync engine's private seed")
+        assert "_bdrx_tickers(" not in src, (
+            f"{rel} must not CALL the sync engine's private seed either")
+    # the public API exists on the OWNING engines
+    from data_sources.b3.cotahist import query_engine as _cq
+    from data_sources.b3.index import query_engine as _iq
+    for fn in ("price_series", "total_volume", "series_range"):
+        assert callable(getattr(_cq, fn)), fn
+    assert callable(_iq.bdrx_tickers)
+    # the sync seed delegates to the ONE public definition
+    src = (REPO / "data_sources" / "b3" / "dividends" /
+           "sync_engine.py").read_text(encoding="utf-8")
+    assert ("from data_sources.b3.index.query_engine import bdrx_tickers"
+            in src), "the sync seed delegates to the public read"

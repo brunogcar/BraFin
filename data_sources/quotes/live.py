@@ -728,9 +728,27 @@ def quotes(keys: list[str], ttl: float | None = None) -> dict[str, Any]:
 # stale-quote flag never fires on a live read).
 
 _B3_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
-_B3_NEG: dict[str, tuple[float, str]] = {}
+# [1.0.0.32] THE ESCALATING NEGATIVE CACHE (the user's GARE12 report:
+# "keeps trying to get info for this ticker"): the flat 120s park
+# re-fetched a dead/delisted code ~720 times a day and re-logged the
+# failure every time. The entry now carries the CONSECUTIVE-failure
+# count and the park window grows with it (2 min → 10 min → 30 min
+# → 2 h → 24 h); any success pops the entry (the existing v2.1.15.3
+# F1 rule) and the ladder restarts from scratch. Old-shape 2-tuples
+# (a same-process leftover) are handled leniently wherever read.
+_B3_NEG: dict[str, tuple[float, str, int]] = {}
 _B3_TTL = 60.0
 _B3_NEG_TTL = 120.0
+_B3_NEG_STEPS = (120.0, 600.0, 1800.0, 7200.0, 86400.0)
+
+
+def _b3_neg_window(fails: int) -> float:
+    """The park window for ``fails`` consecutive failures (1 → the
+    flat 120s the v2.1.15 contract promised; ≥5 → a day)."""
+    _f = int(fails) if fails else 1
+    return _B3_NEG_STEPS[max(1, min(_f, len(_B3_NEG_STEPS))) - 1]
+
+
 # [v2.1.15.1] the cap was a silent truncation all along (deepseek 2 +
 # mistral F1 + claude 6): a 41st held ticker never entered the walk
 # and never rode ``missing`` either — "no quote" was indistinguishable
@@ -844,7 +862,8 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                 fresh[tk] = hit[1]
                 continue
             neg = _B3_NEG.get(tk)
-            if neg and now - neg[0] < _B3_NEG_TTL:
+            if neg and now - neg[0] < _b3_neg_window(
+                    neg[2] if len(neg) > 2 else 1):
                 continue
             to_fetch.append(tk)
     if to_fetch:
@@ -873,8 +892,15 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     # the next refreshes of a name that IS answering.
                     _B3_NEG.pop(tk, None)
                 else:
+                    # [1.0.0.32] the failure entry counts its own
+                    # consecutive strikes — the park window escalates
+                    # (see _B3_NEG_STEPS): a name every source keeps
+                    # missing ends up asked once a DAY, not every 2
+                    # minutes, and one success resets the ladder.
+                    _old = _B3_NEG.get(tk)
+                    _fails = (_old[2] + 1) if _old and len(_old) > 2 else 1
                     _B3_NEG[tk] = (time.monotonic(),
-                                   "; ".join(diag) or "sem fonte")
+                                   "; ".join(diag) or "sem fonte", _fails)
 
         def _b3_yahoo(tk: str) -> tuple[dict[str, Any] | None, list[str]]:
             row, err = _yahoo_b3(tk)
@@ -930,6 +956,13 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
         budget = _DEADLINE if deadline is None else max(float(deadline),
                                                        2 * _TIMEOUT)
         tv_reserve = min(_TIMEOUT + 1.0, budget / 2.0)
+        # [1.0.0.32] the CONSUMED set — every future the as_completed
+        # loop already published (a future add_done_callback receives
+        # AFTER completion fires the callback IMMEDIATELY, so the
+        # straggler installer below used to re-publish every already-
+        # processed result — invisible while _B3_NEG was a plain
+        # overwrite, a double-strike now that the entry counts).
+        _b3_consumed: set[str] = set()
         try:
             # [v2.1.15.2] F2 (openai P2) — BOUNDED CHUNK EXECUTION: each
             # Yahoo chunk submits, waits its slice of the SHARED deadline,
@@ -970,6 +1003,7 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                         if res[0]:
                             fresh[tk] = res[0]
                         _b3_done(tk, res)
+                        _b3_consumed.add(tk)
                 except TimeoutError:
                     break          # the chunk's slow tail → stragglers below
             # [v2.1.15.2] EVERY unserved future gets the straggler
@@ -980,7 +1014,7 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
             # now: a straggler that lands publishes itself into the cache
             # in the background regardless of which branch ended the walk.
             for fut, tk in futs.items():
-                if tk not in fresh:
+                if tk not in fresh and tk not in _b3_consumed:
                     fut.add_done_callback(
                         lambda f, _tk=tk: _straggler(f, _tk))
         finally:
@@ -1033,9 +1067,19 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     _b3_done(tk, (row, []))
         for tk in to_fetch:
             if tk not in fresh:
-                why = (_B3_NEG.get(tk, (0, "nenhuma fonte respondeu"))[1]
-                       if tk in _B3_NEG else "nenhuma fonte respondeu")
-                _log(f"{tk} (B3) — todas as fontes falharam (failed): {why}")
+                _neg = _B3_NEG.get(tk)
+                why = (_neg[1] if _neg and len(_neg) > 1
+                       else "nenhuma fonte respondeu")
+                # [1.0.0.32] THE WAIT HINT rides the line (the user's
+                # "keeps trying" report): the report now says WHEN the
+                # next attempt happens, so a backed-off dead code reads
+                # as intentional quiet, not a stuck loop.
+                _w = _b3_neg_window(
+                    _neg[2] if _neg and len(_neg) > 2 else 1)
+                _wait = (f"{_w / 60.0:.0f} min" if _w < 3600.0
+                         else f"{_w / 3600.0:.0f} h")
+                _log(f"{tk} (B3) — todas as fontes falharam (failed): "
+                     f"{why} · tenta de novo em {_wait}")
 
     def _var(row: dict[str, Any]) -> dict[str, Any]:
         v, p = row.get("close"), row.get("prev_close")

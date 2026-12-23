@@ -114,9 +114,14 @@ def test_css_and_asset_versions():
     assert "00-bootstrap.js?v=216" in _BASE
     assert "app.css?v=205" in _BASE
     # the family of modules all ride the same bump
+    # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
+    # base.html's ?v=216 tag but NO pin asserted it (10-flight has its
+    # own) — a future family bump that forgot it passed green, exactly
+    # the stale-mate hazard the family pin exists to catch.
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot",
-                 "20-company-charts", "00-bootstrap"):
+                 "20-company-charts", "00-bootstrap",
+                 "60-alerts-global"):
         assert f"{name}.js?v=216" in _BASE
 
 

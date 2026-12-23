@@ -995,6 +995,77 @@ def test_dividends_fingerprint_detects_older_inserts_and_rate_fixes(
     assert fp3 != fp2, "a retracted event must move the fingerprint (COUNT)"
 
 
+def test_dividends_fingerprint_counts_every_date_column_independently(
+        tmp_path, monkeypatch):
+    """[1.0.0.32] openai's P2 · z.ai's P3-3 (the 1.0.0.31 reviews) —
+    the 1.0.0.31 date aggregate ran julianday over a COALESCE CHAIN:
+    only each row's FIRST non-null date counted. A B3 last_date_prior
+    / approved_on revision on a row whose payment_date sits at the
+    chain's head, and a DDM record_date-only revision (the chain's
+    second member), moved NOTHING — and record dates drive
+    entitlements. Every column now sums its OWN julianday: each
+    single-column revision (and a corrupted date) moves the stamp."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    b3 = tmp_path / "b3"
+    ddm = tmp_path / "ddm"
+    b3.mkdir(parents=True, exist_ok=True)
+    ddm.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(b3 / "dividends.db"))
+    c.executescript(B3DIV_SCHEMA)
+    c.execute("INSERT INTO cash_dividends (ticker, label, isin_code, "
+              "approved_on, last_date_prior, payment_date, rate) VALUES "
+              "('PETR4', 'DIVIDENDO', 'BRPETRACNPR6', '2026-05-10', "
+              "'2026-05-25', '2026-06-01', 1.0)")
+    c.commit()
+    c.close()
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.executescript(DDM_SCHEMA)
+    d.execute("INSERT INTO dividends (ticker, tipo, value, record_date, "
+              "ex_date, payment_date) VALUES "
+              "('PETR4', 'Dividendo', 2.0, '2026-05-10', '2026-05-15', "
+              "'2026-06-01')")
+    d.commit()
+    d.close()
+
+    from data_sources import _cache as _dc
+    fp0 = _dc._get_dividends_fingerprint("PETR4")
+    assert fp0 and "b3:" in fp0 and "ddm:" in fp0
+
+    # (1) B3: last_date_prior revised on a row whose payment_date heads
+    # the COALESCE chain — invisible to the 1.0.0.31 aggregate
+    c = sqlite3.connect(str(b3 / "dividends.db"))
+    c.execute("UPDATE cash_dividends SET last_date_prior = '2026-05-26' "
+              "WHERE ticker = 'PETR4'")
+    c.commit()
+    c.close()
+    fp1 = _dc._get_dividends_fingerprint("PETR4")
+    assert fp1 != fp0, (
+        "a last_date_prior revision must move the stamp (the chain's "
+        "head used to shadow it)")
+
+    # (2) DDM: record_date-only revised on a row with all three dates
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.execute("UPDATE dividends SET record_date = '2026-05-11' "
+              "WHERE ticker = 'PETR4'")
+    d.commit()
+    d.close()
+    fp2 = _dc._get_dividends_fingerprint("PETR4")
+    assert fp2 != fp1, (
+        "a record_date-only revision must move the stamp (z.ai's "
+        "P3-3 — record dates drive entitlements)")
+
+    # (3) a CORRUPTED date reads as a big move (-999), never silence
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.execute("UPDATE dividends SET ex_date = 'not-a-date' "
+              "WHERE ticker = 'PETR4'")
+    d.commit()
+    d.close()
+    fp3 = _dc._get_dividends_fingerprint("PETR4")
+    assert fp3 != fp2, (
+        "a corrupted date must move the stamp — never read as silence")
+
+
 # ── 3. [v1.28.6 fix 1 + v1.28.7] the generation stamps ───────────────────────
 
 def test_payload_cache_generation_stamp():
@@ -4980,3 +5051,203 @@ class TestThe100031PayloadAttemptRound:
         assert not _dc._transient_payload_error(ValueError("bug"))
         assert _dc._transient_payload_error(
             PermissionError("sharing violation"))
+
+
+def test_a_poll_inside_the_rekick_gap_answers_building_not_the_shelf(
+        tmp_path, monkeypatch):
+    """[1.0.0.32] z.ai's P2-2 (RAN on 1.0.0.31 — "the poll fired from
+    inside the print hook"): the worker's finally consumed the pending
+    force under lock #1, PRINTED, and only then raised the force
+    shadow under lock #2 — a poll in that gap saw no inflight, no
+    pending force, no shadow and the just-parked UNFORCED shelf row,
+    served it as a cache hit, and the retry client stopped polling
+    before the follow-up ever started. The shadow now rides the
+    CONSUME'S OWN lock section: the poll this test fires from INSIDE
+    the print window must answer building, never the stale row."""
+    import sys as _sys
+    import threading as _threading
+    import time as _time
+    from webui.services.empresa.financials import FinancialsService as F
+    from webui.services.empresa.financials import _fpless_root_key
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+
+    gate = _threading.Event()
+    started = _threading.Event()
+    calls = {"n": 0}
+    lock = _threading.Lock()
+
+    def fake_build(self, tk, view="full", stage_writer=None):
+        with lock:
+            calls["n"] += 1
+            n = calls["n"]
+        if n == 1:
+            started.set()
+            assert gate.wait(timeout=10)
+        return {"ticker": tk, "view": view, "status": "ok",
+                "payload_gen": n}
+
+    monkeypatch.setattr(F, "_build_overview", fake_build)
+    monkeypatch.setattr(F, "_resolve_fp",
+                        classmethod(lambda cls, tk, view: None))
+    F._FPLESS_CACHE.clear()
+    F._SWR_INFLIGHT.clear()
+    F._SWR_FAILED.clear()
+    F._FPLESS_PENDING_FORCE.clear()
+    F._FPLESS_FORCE_INFLIGHT.clear()
+    fired = {"done": False, "poll": None}
+    _real_stderr = _sys.stderr
+
+    class _HookStderr:
+        def write(self, s):
+            if not fired["done"] and "pending FORCE" in str(s):
+                fired["done"] = True
+                fired["poll"] = svc.overview("PETR4", view="main")
+            return _real_stderr.write(s)
+
+        def flush(self):
+            _real_stderr.flush()
+
+        def isatty(self):
+            return False
+
+    _shelf_key = (_fpless_root_key(), "financials_overview_main_v1|PETR4")
+    try:
+        svc = F()
+        monkeypatch.setattr(_sys, "stderr", _HookStderr())
+        t1 = _threading.Thread(
+            target=lambda: svc.overview("PETR4", view="main"))
+        t1.start()
+        assert started.wait(timeout=10)
+        svc.overview("PETR4", view="main", force=True)   # pending force
+        gate.set()
+        # the worker (swr-fpless-*) is NOT t1 (the request thread) —
+        # wait for the print-window hook to fire, bounded
+        _t0 = _time.monotonic()
+        while _time.monotonic() - _t0 < 10 and not fired["done"]:
+            _time.sleep(0.02)
+        assert fired["done"], "the print hook must have fired (the gap)"
+        gap_poll = fired["poll"]
+        assert gap_poll is not None and gap_poll.get("building") is True, (
+            "a poll inside the re-kick gap must answer building — "
+            f"got {gap_poll}")
+        assert gap_poll.get("payload_gen") != 1, (
+            "the stale unforced row must never serve in the gap")
+        # the forced follow-up still landed (gen 2 owns the shelf)
+        _t0 = _time.monotonic()
+        while _time.monotonic() - _t0 < 10:
+            with F._FPLESS_GUARD:
+                hit = F._FPLESS_CACHE.get(_shelf_key)
+            if hit is not None and hit[1].get("payload_gen") == 2:
+                break
+            _time.sleep(0.05)
+        with F._FPLESS_GUARD:
+            hit = F._FPLESS_CACHE.get(_shelf_key)
+        assert hit is not None and hit[1].get("payload_gen") == 2
+        assert calls["n"] == 2
+    finally:
+        gate.set()
+        F._FPLESS_CACHE.clear()
+        F._SWR_INFLIGHT.clear()
+        F._SWR_FAILED.clear()
+        F._FPLESS_PENDING_FORCE.clear()
+        F._FPLESS_FORCE_INFLIGHT.clear()
+
+
+def test_a_failed_forced_followup_surfaces_instead_of_the_stale_row(
+        tmp_path, monkeypatch):
+    """[1.0.0.32] z.ai's P2-3 (RAN on 1.0.0.31 — "the retry failed and
+    the client saw a cache hit"): the follow-up re-kick whose
+    Thread.start() raised cleared inflight + shadow and parked the
+    FAILURE — but the ordinary poll reads the shelf BEFORE the
+    failure grace, so the just-parked UNFORCED row kept serving as a
+    clean cache hit while the retry's failure never surfaced. The
+    start-failure tail pops the superseded row now: the next poll
+    answers the honest error, never the stale row."""
+    import threading as _threading
+    import time as _time
+    from webui.services.empresa.financials import FinancialsService as F
+    from webui.services.empresa.financials import _fpless_root_key
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+
+    gate = _threading.Event()
+    started = _threading.Event()
+    calls = {"n": 0}
+    lock = _threading.Lock()
+
+    def fake_build(self, tk, view="full", stage_writer=None):
+        with lock:
+            calls["n"] += 1
+            n = calls["n"]
+        if n == 1:
+            started.set()
+            assert gate.wait(timeout=10)
+        return {"ticker": tk, "view": view, "status": "ok",
+                "payload_gen": n}
+
+    monkeypatch.setattr(F, "_build_overview", fake_build)
+    monkeypatch.setattr(F, "_resolve_fp",
+                        classmethod(lambda cls, tk, view: None))
+    F._FPLESS_CACHE.clear()
+    F._SWR_INFLIGHT.clear()
+    F._SWR_FAILED.clear()
+    F._FPLESS_PENDING_FORCE.clear()
+    F._FPLESS_FORCE_INFLIGHT.clear()
+    # the SECOND swr-fpless thread start fails (the follow-up's own
+    # start — the exact thread-exhaustion shape z.ai simulated)
+    _real_start = _threading.Thread.start
+    _swr_starts = {"n": 0}
+
+    def _flaky_start(self):
+        if self.name and self.name.startswith("swr-fpless-"):
+            _swr_starts["n"] += 1
+            if _swr_starts["n"] == 2:
+                raise RuntimeError("thread resources exhausted")
+        return _real_start(self)
+
+    monkeypatch.setattr(_threading.Thread, "start", _flaky_start)
+    _shelf_key = (_fpless_root_key(), "financials_overview_main_v1|PETR4")
+    try:
+        svc = F()
+        t1 = _threading.Thread(
+            target=lambda: svc.overview("PETR4", view="main"))
+        t1.start()
+        assert started.wait(timeout=10)
+        svc.overview("PETR4", view="main", force=True)   # pending force
+        gate.set()                        # build 1 lands, re-kick starts
+        # the worker is NOT t1 — wait (bounded) for the follow-up's
+        # thread start to have fired and raised
+        _t0 = _time.monotonic()
+        while _time.monotonic() - _t0 < 10 and _swr_starts["n"] < 2:
+            _time.sleep(0.02)
+        assert _swr_starts["n"] >= 2, "the follow-up start must have fired"
+        # the superseded row is GONE (the failure owns the answer now)
+        with F._FPLESS_GUARD:
+            hit = F._FPLESS_CACHE.get(_shelf_key)
+        assert hit is None, (
+            "the failed follow-up must not leave the stale row serving")
+        # the next ordinary poll surfaces the FAILURE, not a cache hit
+        _t0 = _time.monotonic()
+        r = None
+        while _time.monotonic() - _t0 < 10:
+            r = svc.overview("PETR4", view="main")
+            if r and (r.get("_error") or r.get("building")):
+                break
+            _time.sleep(0.05)
+        assert r is not None, "the poll must answer"
+        assert "pré-calculado" not in (r.get("cache_note") or ""), r
+        assert r.get("payload_gen") != 1, (
+            "the stale unforced row must never serve over the failure")
+        assert r.get("_error") or r.get("building"), (
+            "the retry's failure surfaces honestly (error or a fresh "
+            f"re-kick) — got {r}")
+    finally:
+        gate.set()
+        F._FPLESS_CACHE.clear()
+        F._SWR_INFLIGHT.clear()
+        F._SWR_FAILED.clear()
+        F._FPLESS_PENDING_FORCE.clear()
+        F._FPLESS_FORCE_INFLIGHT.clear()

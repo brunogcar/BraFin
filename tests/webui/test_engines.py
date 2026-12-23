@@ -38,18 +38,27 @@ def _clean(monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
 
-def test_the_data_root_resolution_is_pinned():
+def test_the_data_root_resolution_is_pinned(tmp_path):
     """The env/config/cwd-fallback chain (external review's
     silent-fork finding) — pinned both ways: the env var BEATS the
     config, and the fallback only fires when core.config is
-    unimportable (the loud stderr warning rides along)."""
+    unimportable (the loud stderr warning rides along).
+    [1.0.0.32] PORTABLE ROOT (the Windows CI run's failure — the
+    openai 1.0.0.31 review + the user's own ``D:\\tmp\\zzz-root\\ddm``
+    output): the pin hard-coded ``Path("/tmp/zzz-root")``, a
+    drive-RELATIVE path on Windows that data_dir's own resolution
+    re-anchored to ``D:\\tmp`` — the assertion compared the unresolved
+    form and failed. The root rides pytest's tmp_path now (absolute
+    on every platform), and both sides compare RESOLVED so no runner
+    path shape can break the pin again."""
     import data_sources._base.catalog as catalog
 
+    _root = tmp_path / "zzz-root"
     with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("WEBUI_DATA_ROOT", str(Path("/tmp/zzz-root")))
+        mp.setenv("WEBUI_DATA_ROOT", str(_root))
         assert catalog.data_root_source() == "env"
         d = catalog.data_dir("ddm")
-        assert str(d) == str(Path("/tmp/zzz-root/ddm"))
+        assert d.resolve() == (_root / "ddm").resolve()
         assert d.exists()  # created (idempotent mkdir stays)
     # without the env, the config wins — and the source label is the
     # product's own ("config", the agent heritage name is gone)

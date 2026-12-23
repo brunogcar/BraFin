@@ -339,8 +339,7 @@ def company_sections(ticker: Ticker, key: str,
     /sections/financials:overview endpoint ignored the param — any
     other consumer got the full build whatever it asked for). The
     financials:overview adapter forwards it to
-    FinancialsService.overview (main/trajetoria/risco/full; anything
-    else reads full).
+    FinancialsService.overview (main/trajetoria/risco/full).
 
     [1.0.0.31] openai's P2-10 — THE DEFAULT IS ``main`` NOW: this
     route's ``view=full`` default made a bare
@@ -353,6 +352,12 @@ def company_sections(ticker: Ticker, key: str,
     the DEFAULT itself had to move. ``?view=full`` stays explicit
     opt-in for any consumer that really wants the legacy synchronous
     contract.
+    [1.0.0.32] z.ai's P3-5 — DOCSTRING DRIFT ON THE ONE KNOB THIS
+    ROUND MOVED: "anything else reads full" above was false since the
+    1.0.0.31 default landed — FinancialsService.overview normalizes an
+    unknown view to ``main`` (v2.2.1.9), and this route's own default
+    is ``main`` now; a maintainer tuning the hang guard from the
+    docstring must read the truth.
 
     Unknown/malformed keys → 404 PT-BR plain text (never reflected into
     HTML). Registered keys: webui.adapters.registry.adapter_keys().

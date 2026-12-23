@@ -514,16 +514,32 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
             # [1.0.0.31] z.ai's P2-1 / openai's P2-14 — THE DATE AGGREGATE:
             # a DATE revision with unchanged rate (an event's payment
             # date moved BELOW the current maximum) moved none of the
-            # three aggregates — and dates drive entitlements. The
-            # julianday TOTAL over the same COALESCE chain rides the
-            # SAME scan; a revision below the MAX is visible now. (Two
-            # same-magnitude opposite date moves still cancel — the
-            # documented residual; a sync-side generation counter is
-            # the robust fix when a source wants one.)
+            # three aggregates — and dates drive entitlements.
+            # [1.0.0.32] openai's P2 · z.ai's P3-3 — EVERY DATE COLUMN,
+            # INDEPENDENTLY: the 1.0.0.31 aggregate ran julianday over a
+            # COALESCE chain — only the FIRST non-null date of each row
+            # counted, so a payment_date revision on a row whose
+            # ex/record date sat earlier in the chain was invisible,
+            # and a DDM record_date-only revision moved nothing at all
+            # (record dates drive entitlements). Each column now sums
+            # its OWN julianday (missing → 0, garbage → -999 — a
+            # corrupted date reads as a big move, never as silence);
+            # same scan, same residual (two same-magnitude opposite
+            # moves still cancel — the documented limit; a sync-side
+            # generation counter is the robust fix when a source wants
+            # one).
             row = conn.execute(
                 "SELECT COUNT(*) AS n, COALESCE(SUM(rate), 0) AS s, "
-                "COALESCE(TOTAL(CAST(julianday(COALESCE(payment_date, "
-                "last_date_prior, approved_on)) AS INTEGER)), 0) AS d, "
+                "COALESCE(SUM("
+                " CASE WHEN payment_date IS NULL THEN 0 "
+                " ELSE COALESCE(CAST(julianday(payment_date) "
+                "                AS INTEGER), -999) END"
+                " + CASE WHEN last_date_prior IS NULL THEN 0 "
+                "   ELSE COALESCE(CAST(julianday(last_date_prior) "
+                "                AS INTEGER), -999) END"
+                " + CASE WHEN approved_on IS NULL THEN 0 "
+                "   ELSE COALESCE(CAST(julianday(approved_on) "
+                "                AS INTEGER), -999) END), 0) AS d, "
                 "MAX(COALESCE(payment_date, last_date_prior, "
                 "approved_on)) as max_date FROM cash_dividends "
                 "WHERE ticker = ?",
@@ -543,8 +559,16 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
         try:
             row = conn.execute(
                 "SELECT COUNT(*) AS n, COALESCE(SUM(value), 0) AS s, "
-                "COALESCE(TOTAL(CAST(julianday(COALESCE(ex_date, "
-                "record_date, payment_date)) AS INTEGER)), 0) AS d, "
+                "COALESCE(SUM("
+                " CASE WHEN ex_date IS NULL THEN 0 "
+                "  ELSE COALESCE(CAST(julianday(ex_date) "
+                "                AS INTEGER), -999) END"
+                " + CASE WHEN record_date IS NULL THEN 0 "
+                "  ELSE COALESCE(CAST(julianday(record_date) "
+                "                AS INTEGER), -999) END"
+                " + CASE WHEN payment_date IS NULL THEN 0 "
+                "  ELSE COALESCE(CAST(julianday(payment_date) "
+                "                AS INTEGER), -999) END), 0) AS d, "
                 "MAX(COALESCE(payment_date, ex_date, record_date))"
                 " as max_date FROM dividends WHERE ticker = ?",
                 (ticker,),
@@ -556,6 +580,10 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
             # the same scan (z.ai's P2-1: ex-date revisions drive the
             # entitlement ladders — a revision below the MAX must move
             # the stamp).
+            # [1.0.0.32] z.ai's P3-3 — every column INDEPENDENTLY (see
+            # the B3 leg's note): a row with both ex and payment set
+            # whose RECORD date is revised now moves the stamp — the
+            # COALESCE chain used to hide it entirely.
             if row and row["n"]:
                 parts.append(f"ddm:{row['n']}:{row['s']:.4f}:"
                              f"{row['d']:.0f}:"

@@ -5328,9 +5328,19 @@ class HomeService:
                 # whole funds list PER account (the same quadratic
                 # shape resumo_report just lost). One pass groups both;
                 # the membership test reads the index.
+                # [1.0.0.32] THE USER'S CRASH REPORT (card error:
+                # AttributeError: 'dict' object has no attribute
+                # 'monotonic'): this loop's variable was ``_t`` — the
+                # SAME name the card's ``import time as _t`` (its leg
+                # clock, line ~5296) binds, so the first build with a
+                # non-empty book rebound the alias to a transaction
+                # dict and the card's closing ``_t.monotonic()`` blew
+                # up (the 1.0.0.31 catalog-index fix shipped this). The
+                # tx walker is ``_ctx_tx`` now — a name nothing else in
+                # the card owns; the time alias keeps its clock.
                 _cat_tx: dict[str, int] = {}
-                for _t in snap["txs"]:
-                    _aid = str(_t.get("account_id") or "")
+                for _ctx_tx in snap["txs"]:
+                    _aid = str(_ctx_tx.get("account_id") or "")
                     _cat_tx[_aid] = _cat_tx.get(_aid, 0) + 1
                 _cat_funds: set[str] = set()
                 for _f in (snap.get("funds") or []):

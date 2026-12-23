@@ -817,17 +817,14 @@ def _bdrx_tickers() -> list[str]:
     seeding them into sync_all's targets makes ONE dividends sync
     carry EVERY BDR's proventos — the "tons of BDRs" back without a
     per-company walk.
+    [1.0.0.32] z.ai's Q7 promotion — DELEGATES to the index query
+    engine's public ``bdrx_tickers()`` now: the WebUI read paths
+    (the BDRs agenda, the sync status table) import the PUBLIC read,
+    and this seed + they share ONE definition of the universe.
     """
     try:
-        from data_sources.b3.index.query_engine import index as _b3_index
-        res = _b3_index("BDRX")
-        if not isinstance(res, dict) or res.get("status") != "ok":
-            return []
-        return sorted({
-            str(c.get("ticker") or "").upper()
-            for c in res.get("constituents") or []
-            if c.get("ticker")
-        })
+        from data_sources.b3.index.query_engine import bdrx_tickers
+        return bdrx_tickers()
     except Exception:
         return []
 

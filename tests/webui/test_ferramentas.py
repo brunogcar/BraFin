@@ -1591,27 +1591,48 @@ def test_no_prices_error(svc):
 
 # ── 5. the clean price fetch ────────────────────────────────────────────────
 
+def _patch_engine_cotahist(monkeypatch, db):
+    """[1.0.0.32] Point the cotahist QUERY ENGINE at a synthetic db
+    (the backtest's price family rides the engine now — the old
+    ``_cotahist_path`` private-helper patch retired with the
+    promotion)."""
+    import sqlite3
+
+    def _mock_connect(read_only=True):
+        c = sqlite3.connect(
+            f"file:{db}?mode=ro" if read_only else str(db),
+            uri=read_only)
+        c.row_factory = sqlite3.Row
+        return c
+
+    monkeypatch.setattr(
+        "data_sources.b3.cotahist.query_engine.db_path", lambda: db)
+    monkeypatch.setattr(
+        "data_sources.b3.cotahist.query_engine.connect", _mock_connect)
+
+
 def test_clean_prices_bdi_and_dedupe(tmp_path, monkeypatch):
     import sqlite3
     db = tmp_path / "cotahist.db"
     conn = sqlite3.connect(db)
     conn.execute("CREATE TABLE cotahist (refdate TEXT, symbol TEXT, "
-                 "bdi_code INT, market_type INT, close REAL, volume REAL)")
+                 "bdi_code INT, market_type INT, close REAL, volume REAL, "
+                 "spec_code TEXT)")
     rows = [
         # day 1: the real share + a DIR/REC right + a low-volume dupe
-        ("2026-01-01", "T", 2, 10, 10.0, 1_000_000),
-        ("2026-01-01", "T", 14, 10, 0.5, 25_000),
-        ("2026-01-01", "T", 2, 10, 10.5, 500),     # dupe — loses on volume
+        ("2026-01-01", "TEST4", 2, 10, 10.0, 1_000_000, None),
+        ("2026-01-01", "TEST4", 14, 10, 0.5, 25_000, None),
+        ("2026-01-01", "TEST4", 2, 10, 10.5, 500, None),   # dupe — loses on volume
         # day 2: only a rights row (the 0.5 trap)
-        ("2026-01-02", "T", 2, 10, 11.0, 800_000),
-        ("2026-01-02", "T", 96, 10, 0.5, 25_000),
+        ("2026-01-02", "TEST4", 2, 10, 11.0, 800_000, None),
+        ("2026-01-02", "TEST4", 96, 10, 0.5, 25_000, None),
     ]
-    conn.executemany("INSERT INTO cotahist VALUES (?,?,?,?,?,?)", rows)
+    conn.executemany("INSERT INTO cotahist VALUES (?,?,?,?,?,?,?)", rows)
     conn.commit()
     conn.close()
     s = BacktestService()
-    monkeypatch.setattr(s, "_cotahist_path", lambda: db)
-    series = s._clean_prices("T", "2026-01-01", "2026-01-31")
+    _patch_engine_cotahist(monkeypatch, db)
+    series = s._clean_prices("TEST4", "2026-01-01", "2026-01-31")
     # one row per date, the rights rows dropped, the max-volume dupe won
     assert series == [("2026-01-01", 10.0), ("2026-01-02", 11.0)]
 
@@ -1621,14 +1642,16 @@ def test_clean_prices_fallback_without_bdi2(tmp_path, monkeypatch):
     db = tmp_path / "cotahist.db"
     conn = sqlite3.connect(db)
     conn.execute("CREATE TABLE cotahist (refdate TEXT, symbol TEXT, "
-                 "bdi_code INT, market_type INT, close REAL, volume REAL)")
+                 "bdi_code INT, market_type INT, close REAL, volume REAL, "
+                 "spec_code TEXT)")
     # a paper with ONLY odd bdi codes (BDR-ish) — the fallback keeps it
-    conn.execute("INSERT INTO cotahist VALUES ('2026-01-01','T',82,10,3.0,10)")
+    conn.execute("INSERT INTO cotahist VALUES "
+                 "('2026-01-01','TEST4',82,10,3.0,10,NULL)")
     conn.commit()
     conn.close()
     s = BacktestService()
-    monkeypatch.setattr(s, "_cotahist_path", lambda: db)
-    assert s._clean_prices("T", "2026-01-01", "2026-01-31") == [("2026-01-01", 3.0)]
+    _patch_engine_cotahist(monkeypatch, db)
+    assert s._clean_prices("TEST4", "2026-01-01", "2026-01-31") == [("2026-01-01", 3.0)]
 
 
 # ── 6. pure helpers ─────────────────────────────────────────────────────────
@@ -1668,13 +1691,16 @@ def backtest_client(tmp_path, monkeypatch):
     db = tmp_path / "cotahist.db"
     conn = sqlite3.connect(str(db))
     conn.execute("CREATE TABLE cotahist (refdate TEXT, symbol TEXT, "
-                 "bdi_code INT, market_type INT, close REAL, volume REAL)")
+                 "bdi_code INT, market_type INT, close REAL, volume REAL, "
+                 "spec_code TEXT)")
     conn.executemany(
-        "INSERT INTO cotahist VALUES (?, 'PETR4', 2, 10, ?, 1000)",
+        "INSERT INTO cotahist VALUES (?, 'PETR4', 2, 10, ?, 1000, NULL)",
         [(d, p) for d, p in BH_PRICES])
     conn.commit()
     conn.close()
-    monkeypatch.setattr(BacktestService, "_cotahist_path", lambda self: db)
+    # [1.0.0.32] the price family rides the ENGINE (the promotion) —
+    # the engine's own connect/db_path point at the synthetic db
+    _patch_engine_cotahist(monkeypatch, db)
     monkeypatch.setattr(BacktestService, "_clean_prices",
                         lambda self, t, f, e: list(BH_PRICES))
     monkeypatch.setattr(BacktestService, "_price_range",
@@ -1851,13 +1877,15 @@ def test_company_page_lost_the_backtest_tab(page_client):
 class _InlineMedThread:
     """A threading.Thread stand-in that runs the target INLINE on
     .start() — the bg build lands deterministically before the call
-    returns, no poll-wait flake."""
+    returns, no poll-wait flake. [1.0.0.32] carries ``args`` too (the
+    medians kick passes the worker's ownership generation)."""
 
-    def __init__(self, target=None, name=None, daemon=None):
+    def __init__(self, target=None, name=None, daemon=None, args=()):
         self._t = target
+        self._a = tuple(args or ())
 
     def start(self):
-        self._t()
+        self._t(*self._a)
 
 
 def _medians_screener(sector_root, monkeypatch, entries=None):
@@ -2090,6 +2118,7 @@ def test_medians_fpless_shelf_is_root_scoped(monkeypatch):
     S._MED_FAILED.clear()
     S._MED_FPLESS_CACHE.clear()
     S._MED_INFLIGHT_AT.clear()
+    S._MED_INFLIGHT_GEN.clear()
     try:
         r = S().sector_medians("PETR4")
         assert r.get("building") is True
@@ -2112,6 +2141,7 @@ def test_medians_fpless_shelf_is_root_scoped(monkeypatch):
         S._MED_FAILED.clear()
         S._MED_FPLESS_CACHE.clear()
         S._MED_INFLIGHT_AT.clear()
+        S._MED_INFLIGHT_GEN.clear()
 
 
 def test_medians_thread_start_failure_parks_the_fpless_key(monkeypatch):
@@ -2141,6 +2171,7 @@ def test_medians_thread_start_failure_parks_the_fpless_key(monkeypatch):
     S._MED_FAILED.clear()
     S._MED_FPLESS_CACHE.clear()
     S._MED_INFLIGHT_AT.clear()
+    S._MED_INFLIGHT_GEN.clear()
     try:
         r = S().sector_medians("PETR4")
         assert r.get("status") == "error", (
@@ -2158,6 +2189,7 @@ def test_medians_thread_start_failure_parks_the_fpless_key(monkeypatch):
         S._MED_FAILED.clear()
         S._MED_FPLESS_CACHE.clear()
         S._MED_INFLIGHT_AT.clear()
+        S._MED_INFLIGHT_GEN.clear()
 
 
 def test_medians_fence_lease_reclaims_a_stale_fence(monkeypatch):
@@ -2166,7 +2198,13 @@ def test_medians_fence_lease_reclaims_a_stale_fence(monkeypatch):
     timestamp, no takeover — the 12-minute client budget met a server
     that never recovered). A fence whose kick-clock is older than
     _MED_LEASE_S is RECLAIMED by the next poll and re-kicked; a fence
-    that cannot be DATED holds (the safe default)."""
+    that cannot be DATED holds (the safe default).
+    [1.0.0.32] DETERMINISTIC REWRITE (the CI flake both 1.0.0.31
+    reviews flagged — the old test let the inline worker run the REAL
+    _build_medians, whose import/executor machinery is exactly what a
+    patched threading.Thread must never meet): the build is stubbed
+    to a fixed payload now, so the inline worker only parks the shelf
+    and drains the fence — the lease semantics are the whole test."""
     import time as _time
     import threading as _threading
     from webui.services.tools.screener import ScreenerService as S
@@ -2174,16 +2212,21 @@ def test_medians_fence_lease_reclaims_a_stale_fence(monkeypatch):
              for e in SCR_SECTOR_ENTRIES]
     monkeypatch.setattr(S, "_sector_companies",
                         lambda self, tk: (SECTOR, peers), raising=False)
-    monkeypatch.setattr(S, "_fetch_all",
-                        lambda self, p: list(SCR_SECTOR_ENTRIES))
     monkeypatch.setattr(S, "_fingerprint",
                         staticmethod(lambda tks: None))
+    monkeypatch.setattr(
+        S, "_build_medians",
+        lambda self, tk, sector, p: {
+            "status": "ok", "ticker": tk, "sector": sector,
+            "company_count": len(p),
+            "medians": {"P/L": {"raw": 12.0, "fmt": "12,0"}}})
     _norm = S._norm_sector(SECTOR)
     S._MED_INFLIGHT.clear()
     S._MED_INFLIGHT_SECTOR.clear()
     S._MED_FAILED.clear()
     S._MED_FPLESS_CACHE.clear()
     S._MED_INFLIGHT_AT.clear()
+    S._MED_INFLIGHT_GEN.clear()
     try:
         svc = S()
         # a STALE fence: the worker never came back
@@ -2200,6 +2243,9 @@ def test_medians_fence_lease_reclaims_a_stale_fence(monkeypatch):
             "the reclaimed fence re-kicks the build")
         # the inline build drained the reclaimed fence
         assert not S._MED_INFLIGHT and not S._MED_INFLIGHT_SECTOR
+        # ...and its payload landed on the shelf
+        assert ((S._norm_sector(SECTOR), svc._med_root_id())
+                in S._MED_FPLESS_CACHE)
         # an UNDATED fence holds (the safe default — never reclaim
         # what the lease cannot date). The shelf goes first so the
         # poll reaches the fence itself.
@@ -2216,3 +2262,108 @@ def test_medians_fence_lease_reclaims_a_stale_fence(monkeypatch):
         S._MED_FAILED.clear()
         S._MED_FPLESS_CACHE.clear()
         S._MED_INFLIGHT_AT.clear()
+        S._MED_INFLIGHT_GEN.clear()
+
+
+def test_a_late_worker_neither_publishes_over_nor_clears_the_reclaimed_fence(
+        monkeypatch):
+    """[1.0.0.32] THE TWO-GENERATION PIN (openai's P2 · z.ai's P3-1 on
+    the 1.0.0.31 reviews — the late-worker kill): worker A hangs, the
+    fence lease expires, a poll reclaims and re-kicks worker B. When A
+    finally returns it must (1) NOT publish its STALE payload over the
+    shelf B is about to fill, and (2) NOT run the unconditional
+    finally that used to discard B's fence — the 1.0.0.31 comment
+    called that cleanup harmless; it killed the live fence and let a
+    THIRD walk start while B still built. The kick stamps an ownership
+    generation now: A's publish and cleanup are both no-ops, and the
+    next poll still sees B building until B itself lands."""
+    import time as _time
+    import threading as _threading
+    from webui.services.tools.screener import ScreenerService as S
+    peers = [{"ticker": e["ticker"], "is_subject": e["ticker"] == "PETR4"}
+             for e in SCR_SECTOR_ENTRIES]
+    monkeypatch.setattr(S, "_sector_companies",
+                        lambda self, tk: (SECTOR, peers), raising=False)
+    monkeypatch.setattr(S, "_fingerprint",
+                        staticmethod(lambda tks: None))
+    # the build BLOCKS per worker: A (call 1) and B (call 2) each wait
+    # on their own gate; the payload tags its worker so the shelf's
+    # final content proves WHO published
+    gates = {1: _threading.Event(), 2: _threading.Event()}
+    calls = {"n": 0}
+    workers: list = []
+
+    def _gated_build(self, tk, sector, p):
+        calls["n"] += 1
+        n = calls["n"]
+        gates[n].wait(timeout=10.0)
+        return {"status": "ok", "ticker": tk, "sector": sector,
+                "company_count": len(p),
+                "medians": {"P/L": {"raw": float(n), "fmt": f"{n}"}},
+                "worker": n}
+
+    monkeypatch.setattr(S, "_build_medians", _gated_build)
+    _real_thread = _threading.Thread
+
+    def _spied_thread(*a, **k):
+        t = _real_thread(*a, **k)
+        workers.append(t)
+        return t
+
+    monkeypatch.setattr(_threading, "Thread", _spied_thread)
+    _norm = S._norm_sector(SECTOR)
+    S._MED_INFLIGHT.clear()
+    S._MED_INFLIGHT_SECTOR.clear()
+    S._MED_FAILED.clear()
+    S._MED_FPLESS_CACHE.clear()
+    S._MED_INFLIGHT_AT.clear()
+    S._MED_INFLIGHT_GEN.clear()
+    try:
+        svc = S()
+        _fp_key = f"fpless|{_norm}|{svc._med_root_id()}"
+        # 1. poll 1 kicks worker A (blocked inside the build)
+        r1 = svc.sector_medians("PETR4")
+        assert r1.get("building") is True and len(workers) == 1
+        # 2. the fence's lease expires (the clock ages past the lease
+        #    — BOTH stamped keys, the lease reads the max of them)
+        _aged = _time.monotonic() - (S._MED_LEASE_S + 60.0)
+        with S._MED_INFLIGHT_GUARD:
+            S._MED_INFLIGHT_AT[_fp_key] = _aged
+            S._MED_INFLIGHT_AT[
+                f"sector:{_norm}|{svc._med_root_id()}"] = _aged
+        # 3. poll 2 reclaims + re-kicks worker B (blocked too)
+        r2 = svc.sector_medians("PETR4")
+        assert r2.get("building") is True and len(workers) == 2
+        # 4. worker A finally returns: it must publish NOTHING and
+        #    clear NOTHING — B's fence stays alive
+        gates[1].set()
+        workers[0].join(timeout=10.0)
+        _shelf_key = (S._norm_sector(SECTOR), svc._med_root_id())
+        assert _shelf_key not in S._MED_FPLESS_CACHE, (
+            "the late worker must not publish its stale payload")
+        assert _fp_key in S._MED_INFLIGHT, (
+            "the late worker's finally must not clear B's fence")
+        # 5. a third poll while B still builds: STILL building (the
+        #    fence B owns is alive — no third walk starts)
+        r3 = svc.sector_medians("PETR4")
+        assert r3.get("building") is True and len(workers) == 2
+        # 6. B lands: the shelf carries B's payload and the fence
+        #    drains on B's own clock
+        gates[2].set()
+        workers[1].join(timeout=10.0)
+        assert _fp_key not in S._MED_INFLIGHT
+        assert S._MED_FPLESS_CACHE[_shelf_key][1].get("worker") == 2
+        # 7. the next poll serves B's row from the shelf
+        r4 = svc.sector_medians("PETR4")
+        assert r4.get("worker") == 2 and not r4.get("building")
+    finally:
+        for _g in gates.values():
+            _g.set()
+        for _t in workers:
+            _t.join(timeout=10.0)
+        S._MED_INFLIGHT.clear()
+        S._MED_INFLIGHT_SECTOR.clear()
+        S._MED_FAILED.clear()
+        S._MED_FPLESS_CACHE.clear()
+        S._MED_INFLIGHT_AT.clear()
+        S._MED_INFLIGHT_GEN.clear()

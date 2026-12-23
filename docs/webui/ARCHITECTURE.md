@@ -4,7 +4,7 @@
 
 > File map, design decisions, and data flow for the Brazilian Financial Data WebUI.
 
-Last updated: 2026-11-30 (v1.28.12 — the review round: ports.py the seam, _fmt.py, the boundary guard v2, the security fixes; see [SPINOFF.md](SPINOFF.md))
+Last updated: 2026-12-23 (1.0.0.32 — the review round: ports.py the seam, _fmt.py, the boundary guard v2, the security fixes; see [SPINOFF.md](SPINOFF.md))
 
 ---
 
@@ -151,6 +151,26 @@ engine_cache.db` — created by `data_sources/_cache.py`, holding
 (the payload cache the Financeiro/Screener/Comparação panes ride).
 Two basename collisions across domains (`dividends.db` b3 vs ddm,
 `focus.db` ddm vs bcb) — always print the full path in errors.
+
+[1.0.0.32] THE TWO PROMOTIONS THE AUDIT PRIORITIZED, EXECUTED (z.ai's
+Q7 verdicts): (1) the cotahist **money-path series** is a public
+query-engine read now — `price_series()` (bdi=2 ladder, one row per
+session, highest-volume dedup, DIR/REC out, inclusive bounds),
+`series_range()` and `total_volume()` — retiring the three private
+`_cotahist_db` copies in tools/comparison, tools/backtest and
+tools/screener (copies the engine's seek-shape refinements could
+never reach, all three breaking at runtime on a skills-engine
+rename); (2) the index engine owns **`bdrx_tickers()`** — the BDRs
+agenda (mercado/dividendos) and the sync status table (routes/sync)
+left the dividends SYNC ENGINE's private seed for the public read
+(the sync seed delegates to the same function: one definition of the
+BDR universe). The boundary pin
+(`test_boundary.py::test_the_promoted_query_seams_never_import_private_helpers`)
+keeps both retired. The RECORDED NEXT SEAM: `data_sources/cvm/
+_bridge.py`'s `_resolve_via_bridge` (the Proventos IPE read imports
+the private resolver — it embeds an auto-sync network fallback and
+needs its own promotion decision), plus the 1.0.0.31 roadmap items
+above (sync registry + freshness DOWN into data_sources/_base).
 
 
 ## Source Code Reference

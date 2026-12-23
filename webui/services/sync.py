@@ -148,10 +148,35 @@ class SyncService:
         # to the correct loop thread-safely.
         self._subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = []
         self._lock = threading.Lock()
+        # [1.0.0.32] THE PER-FILE EXECUTION LOCKS (z.ai's P2-1 + openai's
+        # P2 on the 1.0.0.31 reviews): the 1.0.0.31 chain serialized
+        # same-file sources ONLY inside trigger_sync_all's own groups —
+        # a manual per-source click (its own thread) or a second
+        # "Sincronizar tudo" (the scheduler's stale pass during a long
+        # chain) still ran same-file writers CONCURRENTLY (z.ai RAN'd
+        # it: both chains started b3-api-instruments-derivatives).
+        # Every dispatch — manual button, chain worker, scheduler —
+        # now acquires the FILE's lock; a blocked job flips its
+        # message to "Na fila" and runs when the file frees. One lock
+        # per file, one lock held per thread (no nesting → no
+        # deadlock: a source's engine never re-enters this service's
+        # dispatch while holding one).
+        self._file_locks: dict[str, threading.Lock] = {}
+        self._file_locks_guard = threading.Lock()
         # [v1.20] periodic auto-sync scheduler state
         self._sched_stop = threading.Event()
         self._sched_thread: threading.Thread | None = None
         self._sched_last_fire = 0.0
+
+    def _file_lock(self, key: str) -> threading.Lock:
+        """[1.0.0.32] The per-file execution lock (one per shared db
+        key; created lazily under its own guard)."""
+        with self._file_locks_guard:
+            lk = self._file_locks.get(key)
+            if lk is None:
+                lk = threading.Lock()
+                self._file_locks[key] = lk
+            return lk
 
     # ── freshness ────────────────────────────────────────────────────────────
 
@@ -273,38 +298,77 @@ class SyncService:
         Returns the EXISTING running job when one is already in flight
         (dedupe — two clicks can't run two concurrent syncs of the same
         source writing to the same SQLite DB).
+        [1.0.0.32] THE FILE LOCK rides EVERY dispatch now (z.ai's
+        P2-1): a manual click on a same-file source while another
+        writer holds the file WAITS (the job's message says "Na
+        fila") instead of racing it — the serialization is no
+        longer a trigger_sync_all-only property.
         """
         job = self._register_job(source)
         if job.get("already_running"):
             return job
         threading.Thread(
-            target=self._run_sync, args=(job["job_id"], source), daemon=True
+            target=self._run_sync_locked, args=(job["job_id"], source),
+            daemon=True,
         ).start()
         return job
 
-    def _run_file_chain(self, sources: list[str]) -> None:
-        """[1.0.0.31] THE PER-FILE CHAIN WORKER — the sources that write
-        the SAME SQLite file (see _shared_db_key) run strictly one
-        after another in THIS thread: registered as queued up front
-        (so the Sincronização page shows the queue), flipped to
-        running as each turn comes, and each one's _run_sync/
-        _finish_job verdict is the plain per-source contract. A source
-        that was picked up by another thread meanwhile
-        (already_running) is skipped — the dedupe stays intact."""
-        for src in sources:
-            try:
-                job = self._register_job(src, queued=True)
-            except ValueError:
-                continue
-            if job.get("already_running"):
-                continue
-            job_id = job["job_id"]
+    def _run_sync_locked(self, job_id: str, source: str) -> None:
+        """[1.0.0.32] _run_sync behind the FILE lock — the one
+        serialization point every entry point shares (manual button,
+        chain worker, scheduler). A job that finds the file busy
+        flips its message to the honest "Na fila" line and runs when
+        the previous writer releases."""
+        lk = self._file_lock(_shared_db_key(source))
+        if not lk.acquire(blocking=False):
             with self._lock:
                 if job_id in self._jobs:
-                    self._jobs[job_id]["status"] = "running"
-                    self._jobs[job_id]["message"] = \
-                        f"Sincronizando {src}…"
-            self._run_sync(job_id, src)
+                    self._jobs[job_id]["message"] = (
+                        "Na fila — aguardando a sync anterior liberar o "
+                        "arquivo db (serializado)")
+            lk.acquire()
+        try:
+            self._run_sync(job_id, source)
+        finally:
+            lk.release()
+
+    def _run_file_chain(self, sources: list[str],
+                        owned: dict[str, str] | None = None) -> None:
+        """[1.0.0.31] THE PER-FILE CHAIN WORKER — the sources that write
+        the SAME SQLite file (see _shared_db_key) run strictly one
+        after another in THIS thread.
+        [1.0.0.32] z.ai's P2-1 — UP-FRONT REGISTRATION + THE FILE
+        LOCK: trigger_sync_all registers the whole group as QUEUED
+        before this thread starts (``owned``: source → job_id), so
+        (a) the Sincronização page shows the REAL queue from the
+        first second, (b) a per-source click on any member dedupes
+        against the queued job (no second writer), and (c) a SECOND
+        "Sincronizar tudo" finds every member owned and starts
+        nothing. Each turn acquires the file lock — a source the
+        chain doesn't own (an outside runner on the same file) is
+        WAITED OUT, never raced."""
+        owned = owned if owned is not None else {}
+        for src in sources:
+            job_id = owned.get(src)
+            if job_id is None:
+                # direct call (no up-front registration): register now
+                try:
+                    job = self._register_job(src, queued=True)
+                except ValueError:
+                    continue
+                if job.get("already_running"):
+                    continue
+                job_id = job["job_id"]
+            lk = self._file_lock(_shared_db_key(src))
+            with lk:
+                with self._lock:
+                    j = self._jobs.get(job_id)
+                    if j is None or j.get("status") != "queued":
+                        # claimed/finished elsewhere — not ours to run
+                        continue
+                    j["status"] = "running"
+                    j["message"] = f"Sincronizando {src}…"
+                self._run_sync(job_id, src)
 
     def _prune_finished_locked(self) -> None:
         """Cap the finished-job history (caller holds the lock). A
@@ -507,17 +571,40 @@ class SyncService:
         started: list[dict] = []
         for sources in groups.values():
             if len(sources) > 1:
-                threading.Thread(
-                    target=self._run_file_chain, args=(sources,),
-                    name="sync-chain", daemon=True,
-                ).start()
-                started.append({
-                    "job_id": "chain",
-                    "source": "+".join(sources),
-                    "status": "queued",
-                    "message": ("serializado por arquivo db "
-                                f"({'+'.join(sources)})"),
-                })
+                # [1.0.0.32] z.ai's P2-1 — UP-FRONT REGISTRATION: the
+                # whole group is queued as real jobs BEFORE the chain
+                # thread starts. The Sincronização page shows the full
+                # queue from the first second; a per-source click on
+                # any member dedupes against the queued job; a SECOND
+                # "Sincronizar tudo" (double-click, or the scheduler's
+                # stale pass landing mid-chain) finds every member
+                # owned and starts NOTHING (the 1.0.0.31 lazy
+                # registration let a second chain double-run every
+                # file group concurrently — z.ai RAN'd it).
+                owned: dict[str, str] = {}
+                for src in sources:
+                    try:
+                        job = self._register_job(src, queued=True)
+                    except ValueError:
+                        continue
+                    if job.get("already_running"):
+                        already_running += 1
+                        continue
+                    owned[src] = job["job_id"]
+                    started.append(dict(job))
+                if owned:
+                    threading.Thread(
+                        target=self._run_file_chain,
+                        args=(sources, owned),
+                        name="sync-chain", daemon=True,
+                    ).start()
+                    started.append({
+                        "job_id": "chain",
+                        "source": "+".join(sources),
+                        "status": "queued",
+                        "message": ("serializado por arquivo db "
+                                    f"({'+'.join(sources)})"),
+                    })
             else:
                 job = self.trigger_sync(sources[0])
                 if job.get("already_running"):

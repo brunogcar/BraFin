@@ -360,57 +360,41 @@ class ComparisonService:
         bdi_code=2 (lote padrão) and keeps ONE row per session (highest
         volume), falling back to the plain market filter for tickers
         with no lote-padrão rows.
+        [1.0.0.32] z.ai's Q7 promotion — the query/dedup itself now
+        lives in the cotahist QUERY ENGINE (price_series): this tool
+        (and backtest, and the screener's ladder) used to carry three
+        private copies of the walk against a skills-engine's private
+        db-path helper — copies the engine's seek-shape learnings
+        could never reach. The consumer keeps only the downsampling.
         """
         tk = entry["ticker"]
-        rows: list[tuple] = []
         try:
-            import sqlite3
-            from skills.cvm.calculations.engines.price import _cotahist_db
-            path = _cotahist_db()
-            if path and path.exists():
-                import contextlib
-                with contextlib.closing(sqlite3.connect(
-                        f"file:{path}?mode=ro", uri=True)) as conn:
-                    for bdi_filter in ("AND bdi_code = 2", ""):
-                        rows = conn.execute(
-                            "SELECT refdate, close, volume FROM cotahist "
-                            "WHERE symbol = ? AND market_type = 10 "
-                            "AND close IS NOT NULL AND close > 0 "
-                            f"{bdi_filter} ORDER BY refdate ASC",
-                            (tk,),
-                        ).fetchall()
-                        if rows:
-                            break
+            from data_sources.b3.cotahist.query_engine import price_series
+            rows = price_series(tk)
         except Exception:
             rows = []
         if not rows:
             return
-        # one row per date — highest volume wins
-        best: dict[str, tuple[float, float]] = {}
-        for refdate, close, volume in rows:
-            vol = float(volume or 0.0)
-            prev = best.get(refdate)
-            if prev is None or vol > prev[0]:
-                best[refdate] = (vol, float(close))
-        # ISO dates sort lexicographically = chronologically
-        daily_all = sorted(best.items())  # [(date, (vol, close)), …]
+        # ascending (date, close) — the engine already deduped
+        # one row per session (highest volume)
+        daily_all = [(r["refdate"], float(r["close"])) for r in rows]
         # month-end downsample over the whole range (last close of each
         # month — daily_all is ascending)
         by_month: dict[str, float] = {}
-        for d, (_vol, close) in daily_all:
+        for d, close in daily_all:
             by_month[str(d)[:7]] = close
         entry["hist_monthly"] = [{"date": m, "close": c}
                                  for m, c in sorted(by_month.items())]
         cutoff = (date.today() -
                   timedelta(days=_HIST_DAILY_DAYS)).isoformat()
-        entry["hist_daily"] = [{"date": d, "close": v[1]}
-                               for d, v in daily_all if str(d) >= cutoff]
-        last_date, (_, last_close) = daily_all[-1]
+        entry["hist_daily"] = [{"date": d, "close": c}
+                               for d, c in daily_all if str(d) >= cutoff]
+        last_date, last_close = daily_all[-1]
         entry["mkt"] = {
             "price": last_close,
             "price_date": last_date,
-            "var_day": ((last_close - daily_all[-2][1][1]) / daily_all[-2][1][1])
-            if len(daily_all) > 1 and daily_all[-2][1][1] else None,
+            "var_day": ((last_close - daily_all[-2][1]) / daily_all[-2][1])
+            if len(daily_all) > 1 and daily_all[-2][1] else None,
         }
 
     # ── assembly ─────────────────────────────────────────────────────────────

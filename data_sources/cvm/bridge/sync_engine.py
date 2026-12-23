@@ -59,6 +59,7 @@ def sync(
     force: bool = False,
     trace_id: str = "",
     light: bool = False,
+    ttl_hours: float | None = None,
 ) -> dict:
     """Sync one or more tickers into the bridge.
 
@@ -72,6 +73,9 @@ def sync(
             or stale cached index still answers, no cache reads as a
             miss. The explicit Sincronização routes (the default,
             light=False) keep the full 120s ZIP path.
+        ttl_hours: [1.0.0.32] z.ai's P3-4 — the PER-TICKER door's
+            freshness window (default 24h; the WebUI bulk passes the
+            user's sync.stale_hours). Validated by _ttl_seconds.
 
     Returns:
         For a single ticker: the per-ticker result dict.
@@ -92,13 +96,14 @@ def sync(
     # Single ticker -- return the per-ticker result directly
     if len(targets) == 1:
         return _sync_one(targets[0], force=force, trace_id=trace_id,
-                         light=light)
+                         light=light, ttl_hours=ttl_hours)
 
     # Multiple tickers -- aggregate
     results: dict[str, dict] = {}
     linked = skipped = errors = 0
     for tkr in targets:
-        r = _sync_one(tkr, force=force, trace_id=trace_id, light=light)
+        r = _sync_one(tkr, force=force, trace_id=trace_id, light=light,
+                      ttl_hours=ttl_hours)
         results[tkr] = r
         st = r.get("status")
         if st == "ok":
@@ -413,7 +418,8 @@ def _write_bulk_marker(now: str, ok: bool = True,
 
 def _sync_one(ticker: str, force: bool, trace_id: str,
               light: bool = False,
-              ensure_force: bool | None = None) -> dict:
+              ensure_force: bool | None = None,
+              ttl_hours: float | None = None) -> dict:
     """Sync a single ticker: check bridge -> ensure dividends -> CAD join -> upsert.
 
     [1.0.0.30] ``ensure_force`` decouples the dividends ensure's own
@@ -422,8 +428,16 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
     dividends INCREMENTALLY (b3.dividends' per-root cache decides —
     the old force=True ride re-fetched every root on every pass, the
     14-minute [b3_div] Fetching storm). Default None = follow
-    ``force`` (the single-ticker door's contract, unchanged)."""
+    ``force`` (the single-ticker door's contract, unchanged).
+    [1.0.0.32] z.ai's P3-4 — ``ttl_hours`` rides the PER-TICKER door
+    too: the door used the fixed 24h default, so the skills path
+    (force=False) answered "skipped" for an 8h-old link while the
+    user's sync.stale_hours said 6h — the two doors disagreed on
+    cadence. An explicit ttl follows the caller's setting (validated
+    by _ttl_seconds); the default stays the 24h contract."""
     _ensure_force = force if ensure_force is None else ensure_force
+    _door_ttl_s = (_ttl_seconds(ttl_hours) if ttl_hours is not None
+                   else _TICKER_TTL_S)
     now = _now()
 
     # 1. Check bridge.db -- skip if already mapped (unless force)
@@ -446,11 +460,15 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
             # was answered "skipped". The bulk filter's own rule
             # (``_stamp_fresh``) decides here too — a fresh row skips,
             # an old/malformed/unstamped row RE-WALKS.
-            if existing and _stamp_fresh(existing["synced_at"]):
+            # [1.0.0.32] the door's TTL follows the caller's setting
+            # (ttl_hours) — see the docstring's P3-4 note.
+            if existing and _stamp_fresh(existing["synced_at"],
+                                         ttl_s=_door_ttl_s):
                 return {
                     "status": "skipped",
                     "ticker": ticker,
-                    "reason": "link fresh (<24h) — already in bridge",
+                    "reason": (f"link fresh (<{_door_ttl_s / 3600.0:.0f}h) "
+                               f"— already in bridge"),
                     "cd_cvm": existing["cd_cvm"],
                     "cnpj": existing["cnpj"],
                 }
@@ -461,7 +479,38 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
             cnpj = fca_result["cnpj"]
             cd_cvm = fca_result.get("cd_cvm", "")
             # Try CAD for names + sector (using FCA-resolved CNPJ)
-            cad_row = _cad_lookup_by_cnpj(cnpj)
+            # [1.0.0.32] z.ai's P1-1 — the CAD lookup RAISES on a
+            # transient failure now (a concurrent CAD sync's write
+            # window): the FCA link is real, but the walk answers the
+            # honest ERROR (never stamps, never wipes — the row only
+            # materializes when absent, stale by definition) so the
+            # majority gate keeps the source retryable.
+            try:
+                cad_row = _cad_lookup_by_cnpj(cnpj)
+            except Exception as _cad_err:
+                _row_exists = conn.execute(
+                    "SELECT 1 FROM ticker_map WHERE ticker=?", (ticker,),
+                ).fetchone()
+                if not _row_exists:
+                    _upsert(conn, ticker, issuing=ticker[:4],
+                            cd_cvm=cd_cvm, trading_name="", cnpj=cnpj,
+                            denom_social=fca_result.get(
+                                "nome_empresarial", ""),
+                            denom_comerc="", sit="",
+                            setor_ativ=fca_result.get(
+                                "setor_atividade", ""),
+                            tp_merc="", now="")
+                _log(conn, now, ticker, "no_cad_error", cd_cvm, cnpj,
+                     f"cad lookup (fca path) raised: {_cad_err}")
+                conn.commit()
+                _progress(f"[bridge] {ticker}: FCA resolved but CAD read "
+                          f"FAILED ({_cad_err}) — row preserved, retried")
+                return {
+                    "status": "error", "ticker": ticker,
+                    "cd_cvm": cd_cvm, "cnpj": cnpj, "source": "fca",
+                    "error": f"cad lookup failed: {_cad_err}",
+                    "step": "cad",
+                }
             if cad_row:
                 _upsert(conn, ticker, issuing=ticker[:4], cd_cvm=cd_cvm or cad_row.get("CD_CVM",""),
                         trading_name="", cnpj=cnpj,
@@ -471,13 +520,22 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
                         setor_ativ=cad_row.get("SETOR_ATIV", ""),
                         tp_merc=cad_row.get("TP_MERC", ""), now=now)
             else:
-                # FCA has CNPJ but CAD miss — store what we have
-                _upsert(conn, ticker, issuing=ticker[:4], cd_cvm=cd_cvm,
-                        trading_name="", cnpj=cnpj,
-                        denom_social=fca_result.get("nome_empresarial", ""),
-                        denom_comerc="", sit="",
-                        setor_ativ=fca_result.get("setor_atividade", ""),
-                        tp_merc="", now=now)
+                # FCA has CNPJ but a GENUINE CAD miss — store what FCA
+                # resolved, but never DOWNGRADE: a row that already
+                # carries CAD's richer names keeps them untouched (the
+                # old upsert overwrote a linked row's DENOM fields with
+                # FCA's sparser ones on every re-walk).
+                _existing = conn.execute(
+                    "SELECT denom_social FROM ticker_map WHERE ticker=?",
+                    (ticker,),
+                ).fetchone()
+                if not (_existing and (_existing["denom_social"] or "")):
+                    _upsert(conn, ticker, issuing=ticker[:4], cd_cvm=cd_cvm,
+                            trading_name="", cnpj=cnpj,
+                            denom_social=fca_result.get("nome_empresarial", ""),
+                            denom_comerc="", sit="",
+                            setor_ativ=fca_result.get("setor_atividade", ""),
+                            tp_merc="", now=now)
             _log(conn, now, ticker, "linked_fca", cd_cvm, cnpj,
                  f"via FCA (local, no network)")
             conn.commit()
@@ -515,9 +573,33 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
             fallback = _try_isin_fallback(ticker, trace_id=trace_id,
                                           light=light)
             if fallback.get("cnpj"):
-                # ISIN fallback got a CNPJ -> CAD lookup by cnpj
+                # ISIN got CNPJ -> CAD lookup by cnpj
                 cnpj = fallback["cnpj"]
-                cad_row = _cad_lookup_by_cnpj(cnpj)
+                # [1.0.0.32] z.ai's P1-1 — the lookup RAISES on a
+                # transient failure (locked cad.db): never stamps,
+                # never wipes (partial only when no row exists,
+                # synced_at=""), and the walk reports the honest
+                # ERROR so the pass stays retryable.
+                try:
+                    cad_row = _cad_lookup_by_cnpj(cnpj)
+                except Exception as _cad_err:
+                    _row_exists = conn.execute(
+                        "SELECT 1 FROM ticker_map WHERE ticker=?", (ticker,),
+                    ).fetchone()
+                    if not _row_exists:
+                        _upsert(conn, ticker, issuing=ticker[:4], cd_cvm="",
+                                trading_name=trading_name, cnpj=cnpj,
+                                denom_social="", denom_comerc="",
+                                sit="", setor_ativ="", tp_merc="", now="")
+                    _log(conn, now, ticker, "no_cad_error", "", cnpj,
+                         f"cad lookup (isin path) raised: {_cad_err}")
+                    conn.commit()
+                    return {
+                        "status": "error", "ticker": ticker,
+                        "cnpj": cnpj, "source": "isin_fallback",
+                        "error": f"cad lookup failed: {_cad_err}",
+                        "step": "cad",
+                    }
                 if cad_row:
                     cd_cvm = cad_row.get("CD_CVM", "")
                     _upsert(conn, ticker, issuing=ticker[:4], cd_cvm=cd_cvm,
@@ -538,11 +620,23 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
                         "trading_name": trading_name,
                         "sit": cad_row.get("SIT", ""),
                     }
-                # ISIN got CNPJ but CAD miss -- store ticker + cnpj, log 'no_cad'
-                _upsert(conn, ticker, issuing=ticker[:4], cd_cvm="",
-                        trading_name=trading_name, cnpj=cnpj,
-                        denom_social="", denom_comerc="",
-                        sit="", setor_ativ="", tp_merc="", now=now)
+                # ISIN got CNPJ but a GENUINE CAD miss — the
+                # [1.0.0.32] never-stamp/never-wipe rule (z.ai's P1-1
+                # fix (b), the no_cvm contract ported): the partial
+                # (cnpj preserved) is written only when NO row exists
+                # and carries synced_at="" — stale by definition, the
+                # next pass that chooses the ticker retries. An
+                # existing row keeps its data: the old upsert wiped a
+                # linked row's names/sector to cnpj-only on every
+                # re-walk and stamped the degradation fresh.
+                _row_exists = conn.execute(
+                    "SELECT 1 FROM ticker_map WHERE ticker=?", (ticker,),
+                ).fetchone()
+                if not _row_exists:
+                    _upsert(conn, ticker, issuing=ticker[:4], cd_cvm="",
+                            trading_name=trading_name, cnpj=cnpj,
+                            denom_social="", denom_comerc="",
+                            sit="", setor_ativ="", tp_merc="", now="")
                 _log(conn, now, ticker, "no_cad", "", cnpj,
                      f"via ISIN fallback, cnpj={cnpj} not in cad.db")
                 conn.commit()
@@ -584,18 +678,62 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
             }
 
         # 4. CAD lookup by cd_cvm
-        cad_row = _cad_lookup(cd_cvm)
+        # [1.0.0.32] z.ai's P1-1 — MISS vs ERROR at the main tail: the
+        # lookup RAISES on a transient failure (a concurrent CAD sync's
+        # DELETE+INSERT window — "Sincronizar tudo" runs cad and bridge
+        # in parallel threads; the old swallow made the error a miss,
+        # and this tail then WIPED the linked row's cnpj/names/sector,
+        # stamped it fresh for the TTL and reported ok — the
+        # degradation locked itself in for 24h).
+        try:
+            cad_row = _cad_lookup(cd_cvm)
+        except Exception as _cad_err:
+            # THE ERROR TAIL (the no_cvm contract, ported): never
+            # stamps, never wipes — a partial only when no row exists
+            # (synced_at="" → the next pass retries), an existing row
+            # untouched, and the walk reports the honest ERROR so the
+            # majority gate keeps the source stale (a retry is the
+            # right answer, not a 24h no-op).
+            _row_exists = conn.execute(
+                "SELECT 1 FROM ticker_map WHERE ticker=?", (ticker,),
+            ).fetchone()
+            if not _row_exists:
+                _upsert(conn, ticker, issuing=ticker[:4], cd_cvm=cd_cvm,
+                        trading_name=trading_name, cnpj="",
+                        denom_social="", denom_comerc="",
+                        sit="", setor_ativ="", tp_merc="", now="")
+            _log(conn, now, ticker, "no_cad_error", cd_cvm, "",
+                 f"cad lookup raised: {_cad_err}")
+            conn.commit()
+            _progress(f"[bridge] {ticker}: cd_cvm={cd_cvm} CAD read FAILED "
+                      f"({_cad_err}) — row preserved, retried next pass")
+            return {
+                "status": "error", "ticker": ticker, "cd_cvm": cd_cvm,
+                "error": f"cad lookup failed: {_cad_err}",
+                "step": "cad",
+            }
 
         if cad_row is None:
-            # CAD miss -- store ticker + cd_cvm, log 'no_cad'
-            _upsert(conn, ticker, issuing=ticker[:4], cd_cvm=cd_cvm,
-                    trading_name=trading_name, cnpj="",
-                    denom_social="", denom_comerc="",
-                    sit="", setor_ativ="", tp_merc="", now=now)
+            # CAD miss -- [1.0.0.32] the row-exists + never-stamp rule
+            # (z.ai's fix (b)): the diagnostic partial is written only
+            # when NO row exists and carries synced_at="" (stale by
+            # definition — the next pass that chooses the ticker
+            # retries); an existing row keeps its data (the old
+            # upsert wiped a linked row to cd_cvm-only on every
+            # re-walk).
+            _row_exists = conn.execute(
+                "SELECT 1 FROM ticker_map WHERE ticker=?", (ticker,),
+            ).fetchone()
+            if not _row_exists:
+                _upsert(conn, ticker, issuing=ticker[:4], cd_cvm=cd_cvm,
+                        trading_name=trading_name, cnpj="",
+                        denom_social="", denom_comerc="",
+                        sit="", setor_ativ="", tp_merc="", now="")
             _log(conn, now, ticker, "no_cad", cd_cvm, "",
                  f"cd_cvm={cd_cvm} not found in cad.db (stale or unregistered)")
             conn.commit()
-            _progress(f"[bridge] {ticker}: cd_cvm={cd_cvm} but not in CAD (stored partial)")
+            _progress(f"[bridge] {ticker}: cd_cvm={cd_cvm} but not in CAD "
+                      f"(partial only when new — existing rows preserved)")
             return {
                 "status": "ok", "ticker": ticker, "cd_cvm": cd_cvm,
                 "cnpj": "", "warning": "cd_cvm not in cad.db (partial bridge entry)",
@@ -675,15 +813,25 @@ def _ensure_dividends(ticker: str, force: bool, trace_id: str):
 # ── CAD integration ──────────────────────────────────────────────────────────
 
 def _cad_lookup(cd_cvm: str) -> dict | None:
-    """Look up a company in cad.db by cd_cvm. Returns the row dict or None."""
+    """Look up a company in cad.db by cd_cvm. Returns the row dict or
+    None on a GENUINE miss.
+
+    [1.0.0.32] z.ai's P1-1 — MISS vs ERROR: this used to swallow
+    EVERY exception into None, so a locked/busy cad.db (a concurrent
+    CAD sync's DELETE+INSERT window — "Sincronizar tudo" runs the
+    two sources in parallel) was indistinguishable from "company not
+    registered" and the caller's no_cad tail WIPED the linked row's
+    cnpj/names/sector + stamped it fresh for the TTL. A missing file
+    or a not-found row is still a MISS (None); every OTHER error
+    RAISES — the callers take the never-stamp/never-wipe error tail."""
     from data_sources.cvm.cad.query_engine import lookup as cad_lookup
 
     try:
         result = cad_lookup(cd_cvm=cd_cvm, full=False)
     except FileNotFoundError:
         return None
-    except Exception:
-        return None
+    # NOT swallowed anymore: OperationalError("database is locked")
+    # and every other real failure propagate to the caller's tail.
 
     if result.get("status") != "ok":
         return None
@@ -695,10 +843,15 @@ def _cad_lookup(cd_cvm: str) -> dict | None:
 
 
 def _cad_lookup_by_cnpj(cnpj: str) -> dict | None:
-    """Look up a company in cad.db by CNPJ. Returns the row dict or None.
+    """Look up a company in cad.db by CNPJ. Returns the row dict or
+    None on a GENUINE miss.
 
-    Used by the ISIN fallback path (which resolves CNPJ first, then needs
-    cd_cvm + names from CAD).
+    Used by the ISIN fallback path (which resolves CNPJ first, then
+    needs cd_cvm + names from CAD) and the FCA fast path.
+    [1.0.0.32] z.ai's P1-1 — the same miss-vs-error split as
+    _cad_lookup: FileNotFoundError/not-found is a MISS (None); every
+    other error RAISES so the caller never mistakes a transient
+    failure (locked cad.db) for "not registered".
     """
     if not cnpj:
         return None
@@ -708,8 +861,7 @@ def _cad_lookup_by_cnpj(cnpj: str) -> dict | None:
         result = cad_lookup(cnpj=cnpj, full=False)
     except FileNotFoundError:
         return None
-    except Exception:
-        return None
+    # NOT swallowed anymore — see _cad_lookup's note.
 
     if result.get("status") != "ok":
         return None

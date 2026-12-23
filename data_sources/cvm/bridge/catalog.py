@@ -128,6 +128,13 @@ def connect(read_only: bool = True):
             uri=read_only,
         )
     conn.row_factory = sqlite3.Row
+    # [1.0.0.32] BUSY_TIMEOUT — see data_sources/_base/catalog.connect
+    # (the walk opens read-write per ticker while other surfaces read
+    # the map; a short wait beats a locked-raised read).
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
+    except sqlite3.Error:
+        pass
     return conn
 
 

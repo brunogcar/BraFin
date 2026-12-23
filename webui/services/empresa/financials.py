@@ -1015,6 +1015,21 @@ class FinancialsService:
             hit = self._FPLESS_CACHE.get(shelf_key)
         if (not force and hit is not None
                 and (_time.monotonic() - hit[0]) <= self._FPLESS_TTL_S):
+            # [1.0.0.32] openai's transition race (the 1.0.0.31 review):
+            # the shadow check and the shelf read were SEPARATE sections
+            # — a poll that checked the shadow BEFORE a force registered
+            # could serve the shelf row AFTER it (the forced generation
+            # was about to replace that row). One re-check under the
+            # shadow's own guard closes the interleaving the reviews
+            # actually constructed.
+            with self._SWR_INFLIGHT_GUARD:
+                _shadow_now = (guard_key in self._FPLESS_FORCE_INFLIGHT
+                               or guard_key in self._FPLESS_PENDING_FORCE)
+            if _shadow_now:
+                return {"ticker": tk, "view": view, "building": True,
+                        "cache_note": ("reconstrução forçada em andamento — "
+                                       "a resposta anterior está prestes a "
+                                       "ser substituída")}
             out = dict(hit[1])
             out["cache_note"] = ("pré-calculado (em memória — o ticker "
                                  "está sem impressão digital de fontes)")
@@ -1102,16 +1117,40 @@ class FinancialsService:
                     force_next = guard_key in self._FPLESS_PENDING_FORCE
                     if force_next:
                         self._FPLESS_PENDING_FORCE.discard(guard_key)
+                        # [1.0.0.32] z.ai's P2-2 — THE SHADOW RIDES THE
+                        # CONSUME'S OWN SECTION: the 1.0.0.31 code added
+                        # it in a SECOND lock after a print — a poll in
+                        # that gap saw no inflight, no pending force, no
+                        # shadow and the just-parked UNFORCED shelf row,
+                        # served it as a cache hit, and the retry client
+                        # stopped polling before the follow-up ever
+                        # started (z.ai RAN'd the exact window). Same
+                        # section as the consume: no window.
+                        self._FPLESS_FORCE_INFLIGHT.add(guard_key)
                 if force_next:
                     print(f"[webui] financials.overview({tk},{view}) "
                           f"pending FORCE — re-kicking the fresh build "
                           f"the retry asked for", file=sys.stderr)
-                    # the follow-up IS a forced build: the shadow goes
-                    # up BEFORE the kick so ordinary polls during it
-                    # keep building (the re-kick's own bg clears it)
-                    with self._SWR_INFLIGHT_GUARD:
-                        self._FPLESS_FORCE_INFLIGHT.add(guard_key)
-                    self._fpless_serve_or_kick(ns, tk, view, force=True)
+                    # [1.0.0.32] z.ai's P2-3 + the leak belt: the
+                    # follow-up re-kick is wrapped — a raise between
+                    # the shadow add and its own thread start would
+                    # leak the shadow forever ("building" eterno). On
+                    # any raise the shadow/inflight clear AND the
+                    # superseded shelf row goes with the honest
+                    # failure (the row was about to be replaced —
+                    # keeping it serving masks the failure: the poll
+                    # reads the shelf BEFORE the failure grace).
+                    try:
+                        self._fpless_serve_or_kick(ns, tk, view, force=True)
+                    except Exception as _rekcick_err:
+                        with self._SWR_INFLIGHT_GUARD:
+                            self._SWR_INFLIGHT.discard(guard_key)
+                            self._FPLESS_FORCE_INFLIGHT.discard(guard_key)
+                            self._FPLESS_PENDING_FORCE.discard(guard_key)
+                        with self._FPLESS_GUARD:
+                            self._FPLESS_CACHE.pop(shelf_key, None)
+                        _fail(f"a retomada forçada falhou ao iniciar: "
+                              f"{_rekcick_err}")
 
         print(f"[webui] financials.overview({tk},{view}) fingerprint "
               f"UNRESOLVED — answering building:true + parking the build "
@@ -1150,6 +1189,17 @@ class FinancialsService:
             with self._SWR_INFLIGHT_GUARD:
                 self._SWR_INFLIGHT.discard(guard_key)
                 self._FPLESS_FORCE_INFLIGHT.discard(guard_key)
+            # [1.0.0.32] z.ai's P2-3 — THE SUPERSEDED ROW GOES TOO: this
+            # start-failure also serves the follow-up re-kick (the
+            # re-kick calls back into here), and the shelf row the
+            # follow-up was about to replace would keep serving as a
+            # cache hit while the failure grace — read AFTER the shelf
+            # in the poll — never surfaces (z.ai RAN'd the retry client
+            # seeing a clean cache hit over a failed follow-up). Pop
+            # the row: the failure surfaces honestly, the next poll
+            # re-kicks.
+            with self._FPLESS_GUARD:
+                self._FPLESS_CACHE.pop(shelf_key, None)
             _fail(f"não foi possível iniciar a reconstrução em segundo "
                   f"plano ({e}) — tente novamente")
             return {"ticker": tk, "_error":

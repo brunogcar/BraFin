@@ -209,6 +209,15 @@ def get_freshness() -> dict[str, str]:
                     if row is not None:
                         result["bridge"] = str(row["synced_at"] or "")
                     else:
+                        # [1.0.0.32] z.ai's P3-7 — the marker-less tail,
+                        # documented: until the FIRST bulk pass writes
+                        # a __bulk_run__ marker row, this legacy
+                        # last-row read lets a per-ticker "linked" log
+                        # row keep the source "fresh" while most of the
+                        # universe never linked. A fresh install should
+                        # run one "Sincronizar tudo" (the first pass
+                        # writes the marker and the honest universe
+                        # state from then on).
                         row2 = conn.execute(
                             "SELECT synced_at FROM sync_log"
                             " ORDER BY rowid DESC LIMIT 1"

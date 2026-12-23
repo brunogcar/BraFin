@@ -1700,7 +1700,7 @@ class TestDividendosV2114:
         monkeypatch.setattr(dmod, "_agenda", lambda: agenda)
         # the seed answers: the count rides the agenda table's note
         monkeypatch.setattr(
-            "data_sources.b3.dividends.sync_engine._bdrx_tickers",
+            "data_sources.b3.index.query_engine.bdrx_tickers",
             lambda: ["AAPL34", "MSFT34"])
         out = dmod.DividendosService().bdrs()
         tbl = [s for s in out["sections"] if s["type"] == "table"][0]
@@ -1708,7 +1708,7 @@ class TestDividendosV2114:
         assert "Soma de DPA (BDR)" in [k["label"] for k in out["kpis"]]
         # the seed read is down but the agenda HAS BDRs → the softer note
         monkeypatch.setattr(
-            "data_sources.b3.dividends.sync_engine._bdrx_tickers",
+            "data_sources.b3.index.query_engine.bdrx_tickers",
             lambda: [])
         out2 = dmod.DividendosService().bdrs()
         tbl2 = [s for s in out2["sections"] if s["type"] == "table"][0]
@@ -1721,7 +1721,7 @@ class TestDividendosV2114:
         import webui.services.mercado.dividendos as dmod
         monkeypatch.setattr(dmod, "_agenda", lambda: list(_DIV_NATIVES))
         monkeypatch.setattr(
-            "data_sources.b3.dividends.sync_engine._bdrx_tickers",
+            "data_sources.b3.index.query_engine.bdrx_tickers",
             lambda: [])
         out = dmod.DividendosService().bdrs()
         assert "Sem BDRs na agenda atual" in out["_error"]
@@ -1730,7 +1730,7 @@ class TestDividendosV2114:
         # the seed answering keeps the original message (the window is
         # the why, not the coverage)
         monkeypatch.setattr(
-            "data_sources.b3.dividends.sync_engine._bdrx_tickers",
+            "data_sources.b3.index.query_engine.bdrx_tickers",
             lambda: ["AAPL34"])
         out2 = dmod.DividendosService().bdrs()
         assert "Sem BDRs na agenda atual" in out2["_error"]

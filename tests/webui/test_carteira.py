@@ -2840,6 +2840,131 @@ class TestV2115LiveOverlay:
         # ...and the marker dropped — atomically behind the publish
         assert svc._live_inflight == 0.0
 
+    def test_an_unverified_live_session_never_beats_a_dated_base(
+            self, svc, monkeypatch):
+        """[1.0.0.32] openai's P2 (the 1.0.0.31 review) — FAIL CLOSED
+        on the unverified session: the overlay's stale guard used to
+        accept a live row whenever its refdate was blank, so a base
+        quote with a KNOWN session date could be replaced by a live
+        price nobody can prove belongs to a session at least as
+        recent (the publish path really emits blank refdates —
+        TradingView rows). With a dated base and a blank live date
+        the BASE row answers; the moment the live row carries a
+        session date ≥ the base's, the overlay applies again."""
+        import time as _time
+        import webui.services.carteira.portfolio as pfmod
+        from types import MappingProxyType as _MP
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-01-05")
+        svc._test_quotes.update({"PETR4": 43.55})
+        svc._test_refdates["PETR4"] = "2026-12-08"
+        svc._quotes = None
+        svc._quotes_seen = set()
+        monkeypatch.setattr(pfmod, "_live_b3",
+                            lambda t: {"status": "ok", "symbols": [],
+                                       "missing": list(t)})
+        svc._refresh_quotes({"PETR4"})          # warm the BASE map
+        assert (svc._quotes or {}).get("PETR4", {}).get("close") == 43.55
+        # a FRESH live row with a BLANK refdate: unverifiable — the
+        # base (and its provenance) survives
+        _row = {"ticker": "PETR4", "close": 42.10, "prev_close": 41.0,
+                "refdate": "", "live": True, "source": "tradingview"}
+        svc._live_map = _MP({"PETR4": dict(_row)})
+        svc._live_meta["PETR4"] = {"last_success_at": _time.monotonic(),
+                                   "refdate": ""}
+        q = svc._quote("PETR4")
+        assert q["close"] == 43.55
+        assert not q.get("live"), "an unverifiable session must not win"
+        # the same row, now carrying a session date ≥ the base's: the
+        # overlay applies (the guard never over-closes)
+        _row2 = dict(_row)
+        _row2["refdate"] = "2026-12-08"
+        svc._live_map = _MP({"PETR4": _row2})
+        svc._live_meta["PETR4"] = {"last_success_at": _time.monotonic(),
+                                   "refdate": "2026-12-08"}
+        q2 = svc._quote("PETR4")
+        assert q2["close"] == 42.10 and q2.get("live") is True
+
+    def test_the_live_walk_names_the_books_origin_for_a_dead_name(
+            self, svc, monkeypatch, capsys):
+        """[1.0.0.32] THE ORIGIN ECHO (the user's GARE12 report: "keeps
+        trying to get info for this ticker, dont know from where its
+        trying since there is nothing on painel with that ticker"): a
+        walk name NO source serves gets ONE log line per half hour
+        naming the book's own origin — the answer to "where is this
+        coming from?" lands in the report itself. A second walk inside
+        the window stays SILENT (the rate limit), and the origin names
+        every family that feeds the walk (here: an alert)."""
+        import webui.services.carteira.portfolio as pfmod
+        _, aid = _seed(svc)
+        res = svc.add_alert({"ticker": "GARE12", "op": "above",
+                             "price": 100.0})
+        assert res.get("ok"), res
+        monkeypatch.setattr(
+            pfmod, "_live_b3",
+            lambda t: {"status": "ok", "symbols": [], "missing": list(t)})
+        svc._maybe_refresh_live({"GARE12"}, wait=True)
+        out = capsys.readouterr().out
+        assert ("GARE12 sem cotação — está no book via: alerta ativo"
+                in out), out
+        # inside the 30-min window: a forced second walk stays quiet
+        svc._live_at = 0.0
+        svc._live_inflight = 0.0
+        svc._maybe_refresh_live({"GARE12"}, wait=True)
+        out2 = capsys.readouterr().out
+        assert "GARE12 sem cotação" not in out2, out2
+
+    def test_the_b3_negative_cache_escalates_its_backoff(
+            self, monkeypatch, capsys):
+        """[1.0.0.32] THE ESCALATING NEGATIVE CACHE (the "keeps trying"
+        half of the GARE12 report): the flat 120s park re-asked a dead
+        code every 2 minutes, ~720 times a day. The window now grows
+        with the consecutive strikes (2 min → 10 min → 30 min → 2 h →
+        24 h), the failure line says WHEN the next attempt happens,
+        and one SUCCESS resets the ladder."""
+        import time as _time
+        import data_sources.quotes.live as livemod
+        assert livemod._b3_neg_window(1) == 120.0
+        assert livemod._b3_neg_window(2) == 600.0
+        assert livemod._b3_neg_window(3) == 1800.0
+        assert livemod._b3_neg_window(4) == 7200.0
+        assert livemod._b3_neg_window(5) == 86400.0
+        assert livemod._b3_neg_window(99) == 86400.0
+        now = _time.monotonic()
+        asked: list[str] = []
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {
+            # 5 strikes, parked 1h ago → inside the 24h window: NEVER
+            # re-asked (the user's "keeps trying" ends here)
+            "DEAD5": (now - 3600.0, "yahoo failed", 5),
+            # 1 strike, parked 200s ago → past the flat 120s: asked
+            # again, fails again, escalates to strike 2
+            "NEW04": (now - 200.0, "yahoo failed", 1),
+        })
+
+        def _no_yahoo(tk):
+            asked.append(tk)
+            return None, "offline"
+
+        monkeypatch.setattr(livemod, "_yahoo_b3", _no_yahoo)
+        monkeypatch.setattr(livemod, "_tradingview_batch",
+                            lambda syms: ({}, None))
+        livemod.b3_quotes(["DEAD5", "NEW04"], ttl=0.0)
+        assert asked == ["NEW04"], "the 24h-parked name must not be re-asked"
+        assert livemod._B3_NEG["NEW04"][2] == 2
+        assert livemod._B3_NEG["DEAD5"][2] == 5          # untouched
+        out = capsys.readouterr().out
+        assert "NEW04 (B3)" in out and "tenta de novo em 10 min" in out, out
+        assert "DEAD5" not in out
+        # a SUCCESS pops the ladder: the next miss starts from strike 1
+        livemod._B3_NEG["NEW04"] = (now - 700.0, "yahoo failed", 2)
+        monkeypatch.setattr(
+            livemod, "_yahoo_b3",
+            lambda tk: ({"ticker": tk, "close": 12.0}, None))
+        livemod.b3_quotes(["NEW04"], ttl=0.0)
+        assert "NEW04" not in livemod._B3_NEG
+
     def test_px_two_decimals_for_centavo_landing_quotes(self):
         """[v2.1.15] the user's report: "valor hj column displays
         0,9500 if value is under 1 real, but there is no quotes with

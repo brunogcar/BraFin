@@ -172,6 +172,19 @@ class ScreenerService:
     _MED_INFLIGHT_SECTOR: set = set()
     _MED_INFLIGHT_AT: dict[str, float] = {}
     _MED_LEASE_S = 15 * 60.0
+    # [1.0.0.32] THE KICK GENERATION (openai's P2 · z.ai's P3-1 on
+    # the 1.0.0.31 reviews — the late-worker kill): a lease reclaim
+    # hands the fence to a NEW worker, but the old worker's finally
+    # used to discard the SAME key names unconditionally — a hung
+    # worker waking after a reclaim killed the replacement's fence
+    # (a third walk started while B still built) and its stale
+    # payload could overwrite B's fresher one. Every kick now stamps
+    # an OWNERSHIP generation on the fence keys; the worker publishes
+    # only while it still owns the fence, and the finally is a
+    # compare-and-delete (it releases exactly the generation it
+    # acquired).
+    _MED_INFLIGHT_GEN: dict[str, int] = {}
+    _MED_KICK_SEQ: int = 0
     _MED_FAILED: dict[str, tuple[float, str]] = {}
     _MED_FAILED_GUARD = threading.Lock()
     _MED_FAILED_GRACE_S = 120.0
@@ -381,8 +394,14 @@ class ScreenerService:
         # openai's P2-11 — the fp-less keys are ROOT-SCOPED (an
         # old-root worker can no longer fence or feed the new root).
         _root_id = self._med_root_id()
-        _sector_key = (f"sector:{self._norm_sector(sector)}"
-                       + (f"|{_root_id}" if not fp else ""))
+        # [1.0.0.32] z.ai's P3-2 — THE SECTOR FENCE IS ROOT-SCOPED ON
+        # BOTH LEGS: the fp leg used to fence the bare ``sector:{norm}``
+        # string, so (a) an fp build and an fp-less build of the SAME
+        # sector no longer mutually excluded (two concurrent 40-peer
+        # walks for one sector), and (b) an old-root fp build fenced
+        # the new root's pollers until the lease reclaimed. Every leg
+        # carries the root now.
+        _sector_key = f"sector:{self._norm_sector(sector)}|{_root_id}"
         # [1.0.0.30] the fp-less leg keys the failure/inflight
         # registries on the fp-INDEPENDENT sector identity (the
         # fingerprint is None by premise — the old code keyed these
@@ -403,13 +422,22 @@ class ScreenerService:
             with self._MED_FAILED_GUARD:
                 self._MED_FAILED.pop(_fp_key, None)
 
-        def _bg() -> None:
+        def _bg(_my_gen: int = 0) -> None:
+            def _mine() -> bool:
+                """[1.0.0.32] the ownership probe — this worker's
+                generation still owns the fence (a lease reclaim
+                re-kicks under a newer one)."""
+                with self._MED_INFLIGHT_GUARD:
+                    return self._MED_INFLIGHT_GEN.get(_fp_key) == _my_gen
+
             try:
                 payload = self._build_medians(tk, sector, peers)
                 if payload.get("status") != "ok":
                     # the honest empty (a sector with no medians at
                     # all) is a FAILURE to the poller — never parked in
                     # the payload cache, where it would answer forever
+                    if not _mine():
+                        return
                     with self._MED_FAILED_GUARD:
                         self._MED_FAILED[_fp_key] = (
                             _time.monotonic(),
@@ -428,6 +456,16 @@ class ScreenerService:
                 # landed. The fp-less leg parks on the IN-MEMORY shelf
                 # (the payload cache is down by premise).
                 # [1.0.0.31] the shelf key is ROOT-SCOPED (P2-11).
+                # [1.0.0.32] THE OWNERSHIP GATE: a worker that came
+                # back after a lease reclaim (a newer generation owns
+                # the fence) publishes NOTHING — its payload is the
+                # STALE one and the replacement is walking the fresh
+                # universe right now.
+                if not _mine():
+                    print(f"[webui] sector_medians({tk}) late worker "
+                          f"skipped (fence reclaimed) — the replacement "
+                          f"build owns the answer", file=sys.stderr)
+                    return
                 if not fp:
                     with self._MED_FPLESS_GUARD:
                         self._MED_FPLESS_CACHE[
@@ -464,17 +502,28 @@ class ScreenerService:
                         self._MED_FAILED[_fp_key] = (_time.monotonic(),
                                                      f"{e}")
             except Exception as e:
-                with self._MED_FAILED_GUARD:
-                    self._MED_FAILED[_fp_key] = (_time.monotonic(),
-                                                 str(e) or "build errored")
+                if _mine():
+                    with self._MED_FAILED_GUARD:
+                        self._MED_FAILED[_fp_key] = (_time.monotonic(),
+                                                     str(e) or "build errored")
                 print(f"[webui] sector_medians({tk}) bg build FAILED: {e}",
                       file=sys.stderr)
             finally:
                 with self._MED_INFLIGHT_GUARD:
-                    self._MED_INFLIGHT.discard(_fp_key)
-                    self._MED_INFLIGHT_SECTOR.discard(_sector_key)
-                    self._MED_INFLIGHT_AT.pop(_fp_key, None)
-                    self._MED_INFLIGHT_AT.pop(_sector_key, None)
+                    # [1.0.0.32] COMPARE-AND-DELETE (the late-worker
+                    # kill): the finally releases exactly the
+                    # generation this worker acquired — after a lease
+                    # reclaim re-kicked under a newer generation, the
+                    # keys belong to the REPLACEMENT worker, and a
+                    # late worker's cleanup leaves them alone.
+                    if self._MED_INFLIGHT_GEN.get(_fp_key) == _my_gen:
+                        self._MED_INFLIGHT.discard(_fp_key)
+                        self._MED_INFLIGHT_AT.pop(_fp_key, None)
+                        self._MED_INFLIGHT_GEN.pop(_fp_key, None)
+                    if self._MED_INFLIGHT_GEN.get(_sector_key) == _my_gen:
+                        self._MED_INFLIGHT_SECTOR.discard(_sector_key)
+                        self._MED_INFLIGHT_AT.pop(_sector_key, None)
+                        self._MED_INFLIGHT_GEN.pop(_sector_key, None)
 
         print(f"[webui] sector_medians({tk}) cache miss ({sector}, "
               f"{len(peers)} empresas) — answering building:true + "
@@ -488,9 +537,12 @@ class ScreenerService:
                 # sector fenced FOREVER (the 12-minute client budget
                 # met a server that never recovered). The fence's own
                 # kick-clock decides: past _MED_LEASE_S the next poll
-                # RECLAIMS the fence and re-kicks (the hung worker's
-                # finally, if it ever runs, discards harmlessly — the
-                # keys are already gone).
+                # RECLAIMS the fence and re-kicks. [1.0.0.32] the
+                # reclaim also retires the fence's GENERATION — the
+                # re-kick below stamps a fresh one, so the hung
+                # worker's late finally (if it ever runs) recognizes
+                # the fence as no longer its own and touches nothing
+                # (the compare-and-delete in _bg's finally).
                 _kick_at = max(
                     self._MED_INFLIGHT_AT.get(_fp_key, 0.0),
                     self._MED_INFLIGHT_AT.get(_sector_key, 0.0))
@@ -502,6 +554,8 @@ class ScreenerService:
                     self._MED_INFLIGHT_SECTOR.discard(_sector_key)
                     self._MED_INFLIGHT_AT.pop(_fp_key, None)
                     self._MED_INFLIGHT_AT.pop(_sector_key, None)
+                    self._MED_INFLIGHT_GEN.pop(_fp_key, None)
+                    self._MED_INFLIGHT_GEN.pop(_sector_key, None)
                     _blocked = False
                     print(f"[webui] sector_medians({tk}) fence lease "
                           f"EXPIRADO ({_time.monotonic() - _kick_at:.0f}s) "
@@ -511,12 +565,20 @@ class ScreenerService:
                 return {"status": "ok", "ticker": tk, "sector": sector,
                         "company_count": len(peers), "building": True}
             _now_kick = _time.monotonic()
+            # [1.0.0.32] THE OWNERSHIP GENERATION — one sequence per
+            # kick, stamped on both fence keys; the worker carries it
+            # (thread args) and every publish/cleanup it performs is
+            # conditional on still owning this generation.
+            type(self)._MED_KICK_SEQ += 1
+            _kick_seq = type(self)._MED_KICK_SEQ
             self._MED_INFLIGHT.add(_fp_key)
             self._MED_INFLIGHT_SECTOR.add(_sector_key)
             self._MED_INFLIGHT_AT[_fp_key] = _now_kick
             self._MED_INFLIGHT_AT[_sector_key] = _now_kick
+            self._MED_INFLIGHT_GEN[_fp_key] = _kick_seq
+            self._MED_INFLIGHT_GEN[_sector_key] = _kick_seq
         try:
-            threading.Thread(target=_bg,
+            threading.Thread(target=_bg, args=(_kick_seq,),
                              name=f"sector-medians-{tk}",
                              daemon=True).start()
         except Exception as e:
@@ -525,6 +587,8 @@ class ScreenerService:
                 self._MED_INFLIGHT_SECTOR.discard(_sector_key)
                 self._MED_INFLIGHT_AT.pop(_fp_key, None)
                 self._MED_INFLIGHT_AT.pop(_sector_key, None)
+                self._MED_INFLIGHT_GEN.pop(_fp_key, None)
+                self._MED_INFLIGHT_GEN.pop(_sector_key, None)
             with self._MED_FAILED_GUARD:
                 # [1.0.0.31] z.ai's P3-3 — the key is ``_fp_key``, not
                 # ``fp``: on the fp-less leg fp is None, so the 1.0.0.30
@@ -777,27 +841,18 @@ class ScreenerService:
     @staticmethod
     def _liquidity(tickers: list[str]) -> dict[str, float]:
         """Total cotahist volume per ticker over the last 365 days
-        (one batch query, index-backed). Missing series → 0.0."""
+        (one batch query, index-backed). Missing series → 0.0.
+        [1.0.0.32] z.ai's Q7 promotion — the aggregate rides the
+        cotahist QUERY ENGINE (total_volume) now: this used to be a
+        private ``_cotahist_db`` + raw SQL copy beside the comparison
+        and backtest walks (three copies of the same seam, none of
+        them the engine's seek-shape learnings)."""
         out = {tk: 0.0 for tk in tickers}
         if not tickers:
             return out
         try:
-            import contextlib
-            import sqlite3
-            from skills.cvm.calculations.engines.price import _cotahist_db
-            path = _cotahist_db()
-            if not path or not path.exists():
-                return out
-            ph = ",".join("?" * len(tickers))
-            with contextlib.closing(sqlite3.connect(
-                    f"file:{path}?mode=ro", uri=True)) as conn:
-                sql = (f"SELECT symbol, SUM(volume) AS v FROM cotahist "
-                       f"WHERE symbol IN ({ph}) AND market_type = 10 "
-                       f"AND refdate >= ? GROUP BY symbol")
-                from datetime import date, timedelta
-                cutoff = (date.today() - timedelta(days=365)).isoformat()
-                for sym, v in conn.execute(sql, (*tickers, cutoff)).fetchall():
-                    out[str(sym)] = float(v or 0.0)
+            from data_sources.b3.cotahist.query_engine import total_volume
+            out.update(total_volume(tickers, days=365))
         except Exception:
             pass
         return out

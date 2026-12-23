@@ -707,6 +707,131 @@ def daily_closes(symbols: list[str], date_from: str) -> dict:
     return {"status": "ok", "symbols": out, "date_from": date_from}
 
 
+def price_series(symbol: str, date_from: str = "",
+                 date_to: str = "") -> list[dict]:
+    """[1.0.0.32] THE MONEY-PATH SERIES READ, PROMOTED (z.ai's Q7 #1 on
+    the 1.0.0.31 seam audit): the exact per-symbol walk three WebUI
+    tools each reimplemented against a private ``_cotahist_db`` import
+    (comparison's hist series · backtest's clean prices · the
+    screener's old ladder) — copies that silently bypassed every
+    seek-shape/universe refinement the engine owns. ONE row per
+    session: the ``bdi_code = 2`` (lote padrão) rows preferred, the
+    plain ``market_type = 10`` filter as fallback, DIR/REC rows out
+    (see _NOT_DIRREC), and a session that still yields several rows
+    (ISIN-variant duplicates) resolves to the HIGHEST-VOLUME row.
+
+    Returns ``[{"refdate": "YYYY-MM-DD", "close": float,
+    "volume": float}, …]`` ascending by date — empty list on any miss
+    (the caller degrades per-ticker, never raises). ``date_from`` /
+    ``date_to`` are inclusive ISO bounds (empty = open).
+    """
+    tk = (symbol or "").strip().upper()
+    if not _symbol_ok(tk):
+        return []
+    try:
+        conn = connect(read_only=True)
+    except Exception:
+        return []
+    rows: list = []
+    try:
+        _bounds = ""
+        _params: list = [tk]
+        if date_from:
+            _bounds += "AND refdate >= ? "
+            _params.append(date_from)
+        if date_to:
+            _bounds += "AND refdate <= ? "
+            _params.append(date_to)
+        for bdi_filter in ("AND bdi_code = 2", ""):
+            rows = conn.execute(
+                "SELECT refdate, close, volume FROM cotahist "
+                "WHERE symbol = ? AND market_type = 10 "
+                "AND close IS NOT NULL AND close > 0 "
+                f"{bdi_filter} {_NOT_DIRREC} {_bounds}"
+                "ORDER BY refdate ASC",
+                _params,
+            ).fetchall()
+            if rows:
+                break
+    except Exception:
+        rows = []
+    finally:
+        conn.close()
+    if not rows:
+        return []
+    # one row per date — the highest volume wins (the tools' own
+    # dedup, now owned here so the three consumers cannot drift)
+    best: dict[str, tuple[float, float]] = {}
+    for r in rows:
+        refdate, close, volume = (r["refdate"], r["close"], r["volume"])
+        vol = float(volume or 0.0)
+        prev = best.get(refdate)
+        if prev is None or vol > prev[0]:
+            best[refdate] = (vol, float(close))
+    return [{"refdate": d, "close": c[1], "volume": c[0]}
+            for d, c in sorted(best.items())]
+
+
+def series_range(symbol: str) -> dict:
+    """[1.0.0.32] The symbol's FIRST/LAST clean session dates — the
+    backtest form's own range read, promoted with the series family
+    (the third private ``_cotahist_db`` import retires with it).
+    ``{"first": "YYYY-MM-DD", "last": "YYYY-MM-DD"}``; empty strings
+    when the symbol carries no clean rows (the caller answers its own
+    honest error)."""
+    tk = (symbol or "").strip().upper()
+    if not _symbol_ok(tk):
+        return {"first": "", "last": ""}
+    try:
+        conn = connect(read_only=True)
+    except Exception:
+        return {"first": "", "last": ""}
+    try:
+        row = conn.execute(
+            "SELECT MIN(refdate), MAX(refdate) FROM cotahist "
+            "WHERE symbol = ? AND market_type = 10 "
+            "AND close IS NOT NULL AND close > 0",
+            (tk,),
+        ).fetchone()
+        return {"first": str(row[0] or ""), "last": str(row[1] or "")}
+    except Exception:
+        return {"first": "", "last": ""}
+    finally:
+        conn.close()
+
+
+def total_volume(symbols: list[str], days: int = 365) -> dict[str, float]:
+    """[1.0.0.32] THE LIQUIDITY AGGREGATE (the screener's own read,
+    promoted beside the series): Σ cotahist volume per symbol over the
+    last ``days`` days — one batch query, index-backed. Symbols with
+    no rows in the window read 0.0 (never an error, never absent)."""
+    wanted = [(s or "").strip().upper() for s in symbols]
+    out = {tk: 0.0 for tk in wanted}
+    wanted = [tk for tk in wanted if _symbol_ok(tk)]
+    if not wanted:
+        return out
+    try:
+        conn = connect(read_only=True)
+    except Exception:
+        return out
+    try:
+        cutoff = (date.today() - timedelta(days=days)).isoformat()
+        for i in range(0, len(wanted), 500):
+            chunk = wanted[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            sql = (f"SELECT symbol, SUM(volume) AS v FROM cotahist "
+                   f"WHERE symbol IN ({marks}) AND market_type = 10 "
+                   f"AND refdate >= ? {_NOT_DIRREC} GROUP BY symbol")
+            for r in conn.execute(sql, [*chunk, cutoff]).fetchall():
+                out[(r["symbol"] or "").strip().upper()] = float(
+                    r["v"] or 0.0)
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    return out
+
+
 def recent_sessions(n: int = 22) -> dict:
     """The last ``n`` MARKET sessions — the session calendar, ASC.
 

@@ -1,5 +1,53 @@
 """core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
 
+[1.0.0.32] THE USER-REPORTS + REVIEWS-EXECUTED ROUND — the user's
+three 1.0.0.31 reports, both 1.0.0.31 reviews (openai · z.ai)
+executed, and the two Q7 seam promotions: (1) **THE 💼 CARD'S OWN
+CRASH** (the user's report: "card error: alert:port: AttributeError:
+'dict' object has no attribute 'monotonic'"): the 1.0.0.31
+catalog-index loop walked the book as ``for _t in snap["txs"]`` —
+shadowing the card's own ``import time as _t`` leg clock — so every
+build over a non-empty book rebound the alias to a tx dict and the
+closing ``_t.monotonic()`` raised; the error card painted over the
+Carteira resumo on EVERY render (recovered only by the client's own
+/resumo fetch). The walker is ``_ctx_tx`` now, and an end-to-end pin
+builds the card over a real book. (2) **THE GARE12 REPORT, BOTH
+HALVES** ("keeps trying to get info for this ticker, dont know from
+where its trying"): the live walk now ECHOES a dead name's ORIGIN
+once per half hour (posição aberta · ⭐ observados · alerta ativo —
+the log answers "where is this coming from?" by itself), and the B3
+negative cache ESCALATES its backoff (2 min → 10 min → 30 min → 2 h
+→ 24 h per consecutive strike — a delisted code was re-asked ~720×/
+day; one success resets the ladder; the failure line says when the
+next attempt lands). The straggler double-publish (as_completed +
+the immediate callback) is gone too. (3) **z.ai's P1-1 — THE CAD
+MISS-vs-ERROR SPLIT**: a locked cad.db read as a MISS, and the
+no_cad tail then WIPED the linked row's cnpj/names/sector + stamped
+it fresh for the TTL (z.ai RAN'd it end-to-end). The lookups RAISE
+now; all three no_cad tails never stamp and never wipe; the base
+catalog + bridge connect carry busy_timeout=5000 (readers WAIT
+instead of raising). (4) **THE CONCURRENCY SET, ALL THREE**:
+medians fence generations (a reclaimed fence's late worker neither
+publishes over nor clears the replacement — the 1.0.0.31 "harmless"
+comment was wrong, openai's P2/z.ai's P3-1, RAN-pinned two
+generations); the financials force shadow rides the consume's own
+lock section (the print-gap shelf serve is closed, z.ai's P2-2) and
+a failed follow-up pops the superseded row (P2-3); the sync chain
+registers its whole file group UP FRONT behind per-FILE locks every
+entry point shares (a second "Sincronizar tudo" starts nothing —
+z.ai's RAN'd double-run; a manual click WAITS, never races). (5)
+**THE STAMPS**: every dividend DATE column fingerprints
+independently (the COALESCE chain hid record_date revisions and
+payment moves under an earlier chain head — openai's P2/z.ai's
+P3-3), the live overlay fails CLOSED on an unverifiable session
+(openai's P2), overview()'s account filter is one-pass, and the
+data-root pin is portable (the Windows CI failure, tmp_path). (6)
+**THE Q7 PROMOTIONS**: the cotahist money-path series
+(price_series · series_range · total_volume) and the index engine's
+bdrx_tickers() are public query-engine reads — the three tools'
+private ``_cotahist_db`` copies and the BDRs agenda's sync-engine
+import retired, with the boundary pin keeping them retired.
+
 [1.0.0.31] THE REVIEWS-ADJUDICATED + SEAM-AUDIT ROUND — the two
 1.0.0.30 reviews (openai · z.ai), both read end-to-end and
 adjudicated against the code, plus the webui↔skills↔data_sources
@@ -1006,4 +1054,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.31"
+__version__ = "1.0.0.32"

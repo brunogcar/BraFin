@@ -539,3 +539,81 @@ def test_the_baseline_reads_are_seek_bound(cotahist_db):
         assert "USING INDEX idx_cotahist" in plan3, plan3
     finally:
         conn.close()
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [1.0.0.32] THE PROMOTED SERIES FAMILY (z.ai's Q7 #1 on the 1.0.0.31 seam
+# audit — the money-path read the three WebUI tools used to duplicate
+# privately against skills' _cotahist_db)
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestPromotedSeriesFamily:
+
+    def test_price_series_dedup_rights_and_bounds(self, cotahist_db):
+        """The engine's price_series owns the walk the tools shared:
+        ONE row per session (the highest-volume duplicate wins), the
+        DIR/REC rights rows out, and inclusive date bounds."""
+        from data_sources.b3.cotahist.query_engine import price_series
+        conn = sqlite3.connect(str(cotahist_db))
+        # an ISIN-variant duplicate on 2025-01-03 with a HIGHER volume
+        conn.execute(
+            "INSERT INTO cotahist (refdate, symbol, corp_name, close, "
+            "volume, isin, market_type, _ingested_at) VALUES "
+            "('2025-01-03', 'PETR4', 'PETROBRAS', 41.0, 90000000, "
+            "'BRPETRACNPR6', 10, 'x')")
+        # a rights row on the same session, the LOUDEST volume of all
+        # (DIR/REC spec — must never win the session)
+        conn.execute(
+            "INSERT INTO cotahist (refdate, symbol, corp_name, close, "
+            "volume, isin, market_type, spec_code, _ingested_at) VALUES "
+            "('2025-01-03', 'PETR4', 'PETROBRAS', 0.50, 99999999, "
+            "'BRPETRACNPR6', 10, 'DIR/REC 100', 'x')")
+        conn.commit()
+        conn.close()
+        rows = price_series("PETR4")
+        assert [r["refdate"] for r in rows] == ["2025-01-02", "2025-01-03"]
+        by_date = {r["refdate"]: r for r in rows}
+        assert by_date["2025-01-02"]["close"] == 38.95
+        assert by_date["2025-01-03"]["close"] == 41.0, (
+            "the higher-volume duplicate wins the session")
+        # inclusive bounds
+        assert [r["refdate"] for r in
+                price_series("PETR4", date_from="2025-01-03")] == \
+            ["2025-01-03"]
+        assert [r["refdate"] for r in
+                price_series("PETR4", date_to="2025-01-02")] == \
+            ["2025-01-02"]
+        # an unknown symbol / a broken db degrade to EMPTY, never raise
+        assert price_series("NOPE5") == []
+        assert price_series("") == []
+
+    def test_total_volume_windows_and_misses(self, cotahist_db):
+        """The liquidity aggregate the screener used to own privately:
+        Σ volume per symbol inside the window, 0.0 outside it and for
+        symbols with no rows."""
+        from data_sources.b3.cotahist.query_engine import total_volume
+        conn = sqlite3.connect(str(cotahist_db))
+        # an ISIN-variant duplicate on 2025-01-03 with a HIGHER volume
+        conn.execute(
+            "INSERT INTO cotahist (refdate, symbol, corp_name, close, "
+            "volume, isin, market_type, _ingested_at) VALUES "
+            "('2025-01-03', 'PETR4', 'PETROBRAS', 41.0, 90000000, "
+            "'BRPETRACNPR6', 10, 'x')")
+        conn.commit()
+        conn.close()
+        wide = total_volume(["PETR4", "VALE3", "NOPE5"], days=800)
+        assert wide["PETR4"] == 195000000.0     # 50M + 55M + the 90M duplicate
+        # (an aggregate SUMs every row — the original screener SQL's own
+        # semantics, no session dedup)
+        assert wide["VALE3"] == 40000000.0
+        assert wide["NOPE5"] == 0.0
+        # the window is honest: 30 days back from today excludes 2025-01
+        narrow = total_volume(["PETR4", "VALE3"], days=30)
+        assert narrow["PETR4"] == 0.0 and narrow["VALE3"] == 0.0
+
+    def test_series_range_first_last(self, cotahist_db):
+        """The backtest form's range read, promoted beside the family."""
+        from data_sources.b3.cotahist.query_engine import series_range
+        rng = series_range("PETR4")
+        assert rng == {"first": "2025-01-02", "last": "2025-01-03"}
+        assert series_range("NOPE5") == {"first": "", "last": ""}

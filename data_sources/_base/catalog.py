@@ -294,4 +294,17 @@ def connect(path: Path, source_name: str, read_only: bool = True) -> sqlite3.Con
     else:
         conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
+    # [1.0.0.32] BUSY_TIMEOUT (z.ai's P1-1 long-term note on the
+    # 1.0.0.31 review): a reader used to RAISE "database is locked"
+    # the instant another source's write txn held the file —
+    # "Sincronizar tudo" runs several sources in parallel over shared
+    # SQLite files, and the bridge's per-ticker CAD reads hitting the
+    # CAD sync's DELETE+INSERT window came back as swallowed errors
+    # that wiped linked rows (the no_cad tails this round close). A
+    # reader WAITS now (up to 5s; every honest wait here is
+    # sub-second — the ceiling only bounds pathological cases).
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
+    except sqlite3.Error:
+        pass
     return conn

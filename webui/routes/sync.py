@@ -65,7 +65,8 @@ def _fmt_ts(ts: str) -> str:
 def _bdrx_seed_note() -> str:
     """[v2.1.14] The live BDRX seed disclosure (roadmap): how many
     constituents the dividends bulk sync seeds from — an OFFLINE
-    index.db read (sync_engine._bdrx_tickers, the same list sync_all
+    index.db read (the index query engine's public bdrx_tickers —
+    [1.0.0.32] the promoted seam; the same list sync_all
     unions its targets with). try/except guards: a broken index db
     must never break the status table ("BDRX indisponível" is the
     honest worst case, the same wording the BDRs subtab wears).
@@ -76,8 +77,8 @@ def _bdrx_seed_note() -> str:
     coverage every source owns is the column beside it).
     """
     try:
-        from data_sources.b3.dividends.sync_engine import _bdrx_tickers
-        tks = _bdrx_tickers()
+        from data_sources.b3.index.query_engine import bdrx_tickers
+        tks = bdrx_tickers()
     except Exception:
         tks = []
     if tks:

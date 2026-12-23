@@ -198,10 +198,6 @@ class BacktestService:
 
     # ── clean price fetch ───────────────────────────────────────────────────
 
-    def _cotahist_path(self):
-        from skills.cvm.calculations.engines.price import _cotahist_db
-        return _cotahist_db()
-
     def _clean_prices(self, ticker: str, date_from: str, date_to: str
                       ) -> list[tuple[str, float]]:
         """COTAHIST closes, ONE row per session, rights/fractional rows out.
@@ -210,40 +206,24 @@ class BacktestService:
         a session still yields several (defensive — the sync pipeline can
         emit ISIN-variant duplicates). Tickers with no bdi=2 rows fall
         back to the plain market_type=10 filter, then deduped.
+        [1.0.0.32] z.ai's Q7 promotion — the walk lives in the cotahist
+        QUERY ENGINE now (price_series, with the engine's own
+        DIR/REC + seek-shape refinements); this side keeps only the
+        request-scoped TTL memo.
         """
         key = (ticker.upper(), date_from, date_to)
         hit = self._price_cache.get(key)
         if hit and (time.monotonic() - hit[0]) < _PRICE_TTL:
             return hit[1]
-        rows: list[tuple[str, float]] = []
+        rows: list[dict] = []
         try:
-            path = self._cotahist_path()
-            if path.exists():
-                conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-                try:
-                    for bdi_filter in ("AND bdi_code = 2", ""):
-                        rows = conn.execute(
-                            "SELECT refdate, close, volume FROM cotahist "
-                            "WHERE symbol = ? AND refdate >= ? AND refdate <= ? "
-                            "AND market_type = 10 AND close IS NOT NULL AND close > 0 "
-                            f"{bdi_filter} ORDER BY refdate ASC",
-                            (ticker.upper(), date_from, date_to),
-                        ).fetchall()
-                        if rows:
-                            break
-                finally:
-                    conn.close()
+            from data_sources.b3.cotahist.query_engine import price_series
+            rows = price_series(ticker, date_from=date_from,
+                                date_to=date_to)
         except Exception as e:  # noqa: BLE001 — degrade to empty, meta reports it
             _log_err("price fetch", e)
             rows = []
-        # one row per date — highest volume wins
-        best: dict[str, tuple[float, float]] = {}
-        for refdate, close, volume in rows:
-            vol = float(volume or 0.0)
-            prev = best.get(refdate)
-            if prev is None or vol > prev[0]:
-                best[refdate] = (vol, float(close))
-        series = [(d, v[1]) for d, v in sorted(best.items())]
+        series = [(r["refdate"], float(r["close"])) for r in rows]
         self._price_cache[key] = (time.monotonic(), series)
         return series
 
@@ -256,20 +236,12 @@ class BacktestService:
                                "strategies": [], "defaults": dict(DEFAULTS),
                                "range": None, "presets": []}
         try:
-            path = self._cotahist_path()
-            first = last = None
-            if path.exists():
-                conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-                try:
-                    row = conn.execute(
-                        "SELECT MIN(refdate), MAX(refdate) FROM cotahist "
-                        "WHERE symbol = ? AND market_type = 10 "
-                        "AND close IS NOT NULL AND close > 0",
-                        (t,),
-                    ).fetchone()
-                    first, last = row[0], row[1]
-                finally:
-                    conn.close()
+            # [1.0.0.32] the range read rides the engine too
+            # (series_range) — the backtest no longer imports a skills
+            # engine's private db-path helper anywhere.
+            from data_sources.b3.cotahist.query_engine import series_range
+            rng = series_range(t)
+            first, last = rng["first"], rng["last"]
             if not first or not last:
                 return {"ticker": t, "_error":
                         f"Sem histórico de preços para {t} — sincronize a fonte "

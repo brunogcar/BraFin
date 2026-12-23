@@ -813,6 +813,13 @@ def test_the_bridge_single_ticker_skip_is_age_aware(monkeypatch, tmp_path):
     walked: list[str] = []
     monkeypatch.setattr(se, "_try_fca_resolution",
                         lambda ticker: (walked.append(ticker) or {}))
+    # [1.0.0.32] HERMETIC (the suite-size round): the walk used to run
+    # the REAL _ensure_dividends — a network call the door test never
+    # meant to make (15s of connection timeouts on a blocked sandbox,
+    # flake-shaped durations on CI). The stub answers the honest
+    # offline error; the door semantics are the whole test.
+    monkeypatch.setattr(se, "_ensure_dividends",
+                        lambda *a, **k: ("", "", "error", "offline"))
     try:
         r = se._sync_one("FRSH1", force=False, trace_id="")
         assert r["status"] == "skipped" and not walked, (
@@ -825,6 +832,178 @@ def test_the_bridge_single_ticker_skip_is_age_aware(monkeypatch, tmp_path):
         assert walked == ["OLD01", "FUTU1"], (
             "a future stamp reads STALE (a clock-skewed write is "
             "never 'fresh for longer than the skew')")
+    finally:
+        _cat.db_path = old_path
+
+
+def test_the_bridge_no_cad_error_tail_never_stamps_nor_wipes(
+        monkeypatch, tmp_path):
+    """[1.0.0.32] z.ai's P1-1 — THE CAD TAIL'S MISS-vs-ERROR SPLIT: the
+    _cad_lookup swallow turned a locked cad.db (the concurrent CAD
+    sync's DELETE+INSERT window — "Sincronizar tudo" runs the two
+    sources in parallel) into a MISS, and the no_cad tail then WIPED
+    the linked row's cnpj/names/sector, stamped it fresh for the TTL
+    and reported ok — the degradation locked itself in for 24h. The
+    lookup RAISES now; the error tail never stamps, never wipes, and
+    reports the honest ERROR (the majority gate keeps the source
+    retryable). A GENUINE miss takes the row-exists rule too: the
+    partial is written only when no row exists, and an existing row
+    keeps its data (the old upsert wiped a linked row to
+    cd_cvm-only)."""
+    import sqlite3
+    from pathlib import Path
+    import data_sources.cvm.bridge.sync_engine as se
+    import data_sources.cvm.bridge.catalog as _cat
+
+    p = Path(tmp_path) / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS ticker_map (
+        ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+        trading_name TEXT, cnpj TEXT, denom_social TEXT,
+        denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+        tp_merc TEXT, synced_at TEXT);
+    CREATE TABLE IF NOT EXISTS sync_log (
+        synced_at TEXT, ticker TEXT, action TEXT,
+        cd_cvm TEXT, cnpj TEXT, detail TEXT);
+    """)
+    # an EXISTING linked row — a transient CAD failure must not
+    # destroy it (the z.ai RAN repro: cnpj/denom/setor wiped to '')
+    conn.execute(
+        "INSERT INTO ticker_map (ticker, cd_cvm, cnpj, denom_social, "
+        "setor_ativ, synced_at) VALUES ('LINK1', '1023', "
+        "'33000167000101', 'PETRO TESTE', 'Petróleo e Gás', "
+        "'2020-01-01T00:00:00')")
+    conn.commit()
+    conn.close()
+
+    old_path = _cat.db_path
+    _cat.db_path = lambda: p
+    monkeypatch.setattr(
+        se, "connect",
+        lambda read_only=True: _cat.connect(read_only=read_only),
+        raising=False)
+    # reach step 4: FCA miss, dividends answers a cd_cvm
+    monkeypatch.setattr(se, "_try_fca_resolution",
+                        lambda ticker: {})
+    monkeypatch.setattr(se, "_ensure_dividends",
+                        lambda *a, **k: ("1023", "PETR4", "ok", ""))
+
+    def _row():
+        c = sqlite3.connect(str(p))
+        r = c.execute(
+            "SELECT cd_cvm, cnpj, denom_social, setor_ativ, synced_at "
+            "FROM ticker_map WHERE ticker=?", ("LINK1",)).fetchone()
+        c.close()
+        return r
+
+    try:
+        # (1) the TRANSIENT failure: the lookup RAISES — error answer,
+        # row preserved, never stamped
+        def _boom(cd_cvm):
+            raise RuntimeError("database is locked")
+        monkeypatch.setattr(se, "_cad_lookup", _boom)
+        r = se._sync_one("LINK1", force=True, trace_id="")
+        assert r["status"] == "error" and r.get("step") == "cad", r
+        assert _row() == ("1023", "33000167000101", "PETRO TESTE",
+                          "Petróleo e Gás", "2020-01-01T00:00:00"), (
+            "a locked cad.db must not wipe the linked row")
+
+        # (2) the same failure on an unknown ticker: a partial only
+        # when NO row exists — synced_at='' (stale, retried)
+        r = se._sync_one("NEW01", force=True, trace_id="")
+        assert r["status"] == "error"
+        c = sqlite3.connect(str(p))
+        row = c.execute("SELECT synced_at FROM ticker_map WHERE "
+                        "ticker='NEW01'").fetchone()
+        c.close()
+        assert row is not None and row[0] == ""
+        assert "NEW01" not in se._fresh_tickers(["NEW01"])
+
+        # (3) the GENUINE miss over the linked row: ok + warning, but
+        # the row keeps its data (the 1.0.0.31 upsert wiped it to
+        # cd_cvm-only on every re-walk)
+        monkeypatch.setattr(se, "_cad_lookup", lambda cd_cvm: None)
+        r = se._sync_one("LINK1", force=True, trace_id="")
+        assert r["status"] == "ok" and "warning" in r, r
+        assert _row() == ("1023", "33000167000101", "PETRO TESTE",
+                          "Petróleo e Gás", "2020-01-01T00:00:00"), (
+            "a genuine CAD miss never wipes a linked row either")
+
+        # (4) the genuine miss on an unknown ticker: the partial,
+        # UNSTAMPED (the next pass retries — z.ai's fix (b))
+        r = se._sync_one("NEW02", force=True, trace_id="")
+        assert r["status"] == "ok"
+        c = sqlite3.connect(str(p))
+        row = c.execute("SELECT synced_at FROM ticker_map WHERE "
+                        "ticker='NEW02'").fetchone()
+        c.close()
+        assert row is not None and row[0] == ""
+        assert "NEW02" not in se._fresh_tickers(["NEW02"])
+    finally:
+        _cat.db_path = old_path
+
+
+def test_the_bridge_single_ticker_door_follows_the_caller_ttl(
+        monkeypatch, tmp_path):
+    """[1.0.0.32] z.ai's P3-4 — THE DOOR'S TTL: the per-ticker skip
+    used the fixed 24h default, so the skills path (force=False)
+    answered "skipped" for an 8h-old link while the user's
+    sync.stale_hours said 6h — the bulk filter and the door disagreed
+    on cadence. ``ttl_hours`` rides the door now: the SAME 8h link
+    skips under a 48h window and re-walks under a 6h one."""
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    import data_sources.cvm.bridge.sync_engine as se
+    import data_sources.cvm.bridge.catalog as _cat
+
+    p = Path(tmp_path) / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS ticker_map (
+        ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+        trading_name TEXT, cnpj TEXT, denom_social TEXT,
+        denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+        tp_merc TEXT, synced_at TEXT);
+    CREATE TABLE IF NOT EXISTS sync_log (
+        synced_at TEXT, ticker TEXT, action TEXT,
+        cd_cvm TEXT, cnpj TEXT, detail TEXT);
+    """)
+    now = datetime.now(timezone.utc)
+    conn.execute("INSERT INTO ticker_map (ticker, cd_cvm, synced_at) "
+                 "VALUES ('AGE08', '1', ?)",
+                 ((now - timedelta(hours=8)).isoformat(),))
+    conn.commit()
+    conn.close()
+
+    old_path = _cat.db_path
+    _cat.db_path = lambda: p
+    monkeypatch.setattr(
+        se, "connect",
+        lambda read_only=True: _cat.connect(read_only=read_only),
+        raising=False)
+    walked: list[str] = []
+    monkeypatch.setattr(se, "_try_fca_resolution",
+                        lambda ticker: (walked.append(ticker) or {}))
+    monkeypatch.setattr(se, "_ensure_dividends",
+                        lambda *a, **k: ("1023", "TK", "ok", ""))
+    monkeypatch.setattr(se, "_cad_lookup", lambda cd_cvm: None)
+    try:
+        # the default door: 8h < 24h → skipped (the age-aware contract)
+        r = se._sync_one("AGE08", force=False, trace_id="")
+        assert r["status"] == "skipped" and not walked
+        # a WIDER caller window: still skipped
+        r = se._sync_one("AGE08", force=False, trace_id="",
+                         ttl_hours=48.0)
+        assert r["status"] == "skipped" and not walked
+        # a TIGHTER caller window (the user's 6h setting): the door
+        # OPENS and the walk runs
+        r = se._sync_one("AGE08", force=False, trace_id="",
+                         ttl_hours=6.0)
+        assert walked == ["AGE08"], (
+            "the door's TTL follows the caller's setting — an 8h link "
+            "re-walks under a 6h window")
     finally:
         _cat.db_path = old_path
 
@@ -951,3 +1130,118 @@ def test_the_bridge_ttl_follows_the_callers_setting(monkeypatch, tmp_path):
             "nonsense values fall back to the 24h contract")
     finally:
         _cat.db_path = old_path
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [1.0.0.32] THE PER-FILE SERIALIZATION, GLOBAL (z.ai's P2-1 + openai's P2 on
+# the 1.0.0.31 reviews — the RAN-confirmed double-run and the manual-click hole)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _wait_until(cond, timeout=8.0):
+    import time as _time
+    _t0 = _time.monotonic()
+    while _time.monotonic() - _t0 < timeout:
+        if cond():
+            return True
+        _time.sleep(0.02)
+    return False
+
+
+def test_a_second_sync_all_never_double_runs_a_file_group(monkeypatch):
+    """[1.0.0.32] z.ai's P2-1, RAN-CONFIRMED SHAPE: a second
+    "Sincronizar tudo" (double-click, or the scheduler's stale pass
+    landing mid-chain) started a SECOND chain thread per file group —
+    the 1.0.0.31 lazy registration left the not-yet-reached sources
+    unregistered, so chain 2 registered and ran them WHILE chain 1
+    was writing the same file. The group is now queued UP FRONT (real
+    jobs, visible queue): fire 2 finds every member owned and starts
+    NOTHING, and the same-file writers never overlap."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    pair = ["b3-api-lending", "b3-api-lending-balance"]
+    monkeypatch.setattr(syncmod, "syncable_sources", lambda: list(pair))
+    svc = SyncService()
+    gate = threading.Event()
+    state = {"active": 0, "max": 0, "order": []}
+    st_lock = threading.Lock()
+
+    def _fake_run(self, job_id, source):
+        with st_lock:
+            state["active"] += 1
+            state["max"] = max(state["max"], state["active"])
+            state["order"].append(source)
+        gate.wait(timeout=8.0)
+        with st_lock:
+            state["active"] -= 1
+        self._finish_job(job_id, source, "completed", "ok")
+
+    monkeypatch.setattr(SyncService, "_run_sync", _fake_run)
+    try:
+        r1 = svc.trigger_sync_all(stale_only=False)
+        # the chain registered BOTH members before its thread started
+        queued = [j for j in svc.all_jobs()
+                  if j["source"] in pair and j["status"] == "queued"]
+        running = [j for j in svc.all_jobs()
+                   if j["source"] in pair and j["status"] == "running"]
+        assert len(queued) + len(running) == 2, (
+            "the whole group is a visible queue from the first second")
+        assert _wait_until(lambda: state["order"]), "chain 1 started"
+        # fire 2 while chain 1 holds the file
+        r2 = svc.trigger_sync_all(stale_only=False)
+        assert r2.get("already_running", 0) == 2, r2
+        assert r2.get("started") == [], (
+            "a second Sincronizar tudo starts NOTHING when the group "
+            "is owned — no second chain, no concurrent same-file writers")
+        gate.set()
+        assert _wait_until(lambda: sorted(state["order"]) == sorted(pair)), (
+            "the one chain walks every member, in order")
+        assert state["max"] == 1, (
+            "same-file sources never run concurrently")
+    finally:
+        gate.set()
+
+
+def test_a_manual_click_waits_for_the_file_instead_of_racing_it(
+        monkeypatch):
+    """[1.0.0.32] openai's P2 (the manual hole): trigger_sync during a
+    chain used to start its own thread that raced the same db file —
+    the chain's per-source dedupe never saw it (the chain hadn't
+    reached that source), and the 1.0.0.31 "skip if already_running"
+    let the chain's NEXT same-file source start beside an outside
+    runner. Every dispatch now goes through the FILE lock: the manual
+    click's job flips to the honest "Na fila" message and runs when
+    the file frees — and the chain's next member waits for IT, never
+    races it."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    a, b = "b3-api-lending", "b3-api-lending-balance"
+    svc = SyncService()
+    gate = threading.Event()
+    order: list[str] = []
+    st_lock = threading.Lock()
+
+    def _fake_run(self, job_id, source):
+        with st_lock:
+            order.append(source)
+        gate.wait(timeout=8.0)
+        self._finish_job(job_id, source, "completed", "ok")
+
+    monkeypatch.setattr(SyncService, "_run_sync", _fake_run)
+    try:
+        job_a = svc.trigger_sync(a)          # holds the file
+        assert _wait_until(lambda: order == [a])
+        job_b = svc.trigger_sync(b)          # same file — must WAIT
+        assert not job_b.get("already_running")
+        assert _wait_until(lambda: any(
+            j["job_id"] == job_b["job_id"] and "Na fila" in j["message"]
+            for j in svc.all_jobs())), "the blocked job says so honestly"
+        assert order == [a], "the second same-file writer never starts"
+        gate.set()
+        assert _wait_until(lambda: order == [a, b]), (
+            "the waiting writer runs when the file frees")
+    finally:
+        gate.set()
