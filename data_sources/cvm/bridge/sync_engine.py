@@ -41,6 +41,7 @@ from typing import Any
 
 from data_sources.cvm._db import cnpj_digits
 from data_sources.cvm.bridge.catalog import connect, ensure_schema
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 
 def _progress(msg: str) -> None:
@@ -137,7 +138,7 @@ def _acoes_tickers() -> list[str]:
         p = acoes_db_path()
         if not p.exists():
             return []
-        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        conn = sqlite3.connect(ro_uri(p), uri=True)
         rows = conn.execute("SELECT ticker FROM stocks ORDER BY ticker").fetchall()
         conn.close()
         return [r[0] for r in rows if r[0]]
@@ -892,7 +893,7 @@ def _try_fca_resolution(ticker: str) -> dict:
 
     try:
         import sqlite3
-        conn = sqlite3.connect(f"file:{fca}?mode=ro", uri=True)
+        conn = sqlite3.connect(ro_uri(fca), uri=True)
         conn.row_factory = sqlite3.Row
 
         # Get CNPJ from fca_valor_mobiliario (latest filing)

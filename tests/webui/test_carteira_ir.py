@@ -517,6 +517,82 @@ def test_exemption_is_acao_only_fii_stays_taxed(svc, monkeypatch):
         ps._quotes_seen = set()
 
 
+def test_the_bdr_split_classification_widens_tax_does_not(
+        svc, monkeypatch):
+    """[1.0.0.35] THE TWO-PREDICATE SPLIT (both 1.0.0.34 reviews'
+    design — deepseek's phrasing: "pin is_acao_for_tax against
+    is_bdr so the split cannot re-merge"): is_bdr is the
+    CLASSIFICATION predicate and covers the full 31-39 range the
+    vocabulary already paints (XPBR31 · AURA33 stop classifying as
+    natives — the Painel BDR cards, the Proventos split and the IR
+    asset-class bucket agree with the vocab pill at last).
+    is_acao_for_tax is the Lei 11.033 gate and stays AÇÃO-ONLY: a
+    BDR bucket NEVER passes it, so the widening under-claims the
+    exemption (the honest direction) instead of leaking foreign
+    paper into the exempt slice."""
+    import webui.services.carteira.ir_helper as irh
+    from skills.ddm.dividends.helpers import is_bdr
+    # the classification widened — the vocab range, one source
+    assert is_bdr("XPBR31") and is_bdr("AURA33") and is_bdr("AAPL34")
+    assert is_bdr("GDBR39")                 # the range closes at 39
+    assert not is_bdr("PETR4") and not is_bdr("BOVA11")
+    assert not is_bdr("HGLG11") and not is_bdr("PETR3")
+    # the tax gate did NOT widen with it (the split's own pin)
+    assert irh.is_acao_for_tax("Ação") is True
+    for cls in ("BDR", "FII", "ETF", "Ação ", "AÇÃO"):
+        # only the exact equity class passes — trimmed, case-folded
+        assert irh.is_acao_for_tax(cls) == (cls.strip().lower() == "ação")
+    # and the asset-class ladder buckets the 31-39 names as BDR
+    # (they were the "Ação" fallback before — the exemption leak)
+    irh._class_memo.clear()
+    ps = pfmod._portfolio_service
+    ps._quotes, ps._quotes_seen, ps._quotes_at = {}, set(), 0
+    try:
+        assert irh._asset_class("XPBR31") == "BDR"
+        assert irh._asset_class("AURA33") == "BDR"
+        assert irh._asset_class("AAPL34") == "BDR"
+        assert irh._asset_class("PETR4") == "Ação"   # the fallback
+    finally:
+        irh._class_memo.clear()
+        ps._quotes = {}
+        ps._quotes_seen = set()
+
+
+def test_a_bdr_31_39_sale_never_rides_the_exemption(svc, monkeypatch):
+    """[1.0.0.35] The behavioral half of the split: a small
+    XPBR31 swing sale (volume ≤ 20k, a gain) classifies BDR and
+    PAYS its 15% — before the widening it fell to the "Ação"
+    fallback and rode the R$ 20k exemption it is not entitled to
+    (Lei 11.033 is AÇÃO-only; BDRs are foreign paper)."""
+    import webui.services.carteira.ir_helper as irh
+    irh._class_memo.clear()
+    ps = pfmod._portfolio_service
+    ps._quotes = {"XPBR31": {"close": 90.0}}
+    ps._quotes_seen = {"XPBR31"}
+    ps._quotes_at = __import__("time").monotonic()
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    # buy 100@80 + sell 100@90 → volume 9.000 (≤ 20k), gain 1.000
+    _ir_tx(svc, aid, ticker="XPBR31", quantity=100, price=80.0,
+           date="2026-01-05")
+    _ir_tx(svc, aid, ticker="XPBR31", type="sell", quantity=100,
+           price=90.0, date="2026-02-10")
+    try:
+        rows = _rows(svc, uid)
+        m = rows["2026-02"]
+        assert m["by_class"]["BDR"]["swing_res_br"] == "+1.000,00"
+        assert m["acao_vol"] == 0.0, (
+            "a BDR sale never feeds the exemption's AÇÃO volume")
+        assert m["exempt"] is False, (
+            "a BDR-only month is NOT an exempt month")
+        # the gain pays the 15% (ações/ETF/BDR slice rate)
+        assert m["due_s_br"] == "150,00"
+    finally:
+        irh._class_memo.clear()
+        ps._quotes = {}
+        ps._quotes_seen = set()
+
+
 def test_available_years_survive_the_year_filter(svc):
     """openai 7 — the year selector's years come from the payload's
     available_years (computed BEFORE the filter): picking one year keeps

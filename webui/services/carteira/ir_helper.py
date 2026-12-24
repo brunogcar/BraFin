@@ -78,6 +78,23 @@ _CLASS_BY_BDI = {2: "Ação", 12: "FII", 14: "ETF", 34: "BDR", 35: "BDR",
                 36: "BDR"}
 
 
+def is_acao_for_tax(cls: str) -> bool:
+    """[1.0.0.35] THE TAX GATE, ITS OWN PREDICATE (the two-predicate
+    split both 1.0.0.34 reviews designed — deepseek's phrasing: "pin
+    is_acao_for_tax against is_bdr so the split cannot re-merge"):
+    the Lei 11.033/2004 R$ 20.000/month swing-sale exemption is
+    AÇÃO-ONLY by statute — BDRs, FIIs and ETFs never ride it. This
+    function is the ONE place the exemption asks, so a future
+    widening of the classification predicate (is_bdr now covers the
+    full 31-39 range) can never silently leak foreign paper into
+    the exempt bucket: the gate reads the ASSET CLASS, not the
+    suffix. XPBR31/AURA33 classify "BDR" now — and stop being
+    exemption-eligible (they were the "Ação" FALLBACK before, the
+    wrong direction: over-claiming the exemption).
+    """
+    return str(cls or "").strip().lower() == "ação"
+
+
 def _data_root_key() -> str:
     """[v2.2.0.10] The resolved data root as a memo-signature component
     — the canonical v2.2.0.9 root-isolation helper (same shape as
@@ -487,11 +504,23 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
         # market. The exempt slice reads the AÇÃO sub-bucket's own
         # volume; the other classes keep their own rules (their swing
         # results are taxed at 15% — the notes disclose the estimate).
+        # [1.0.0.35] the slice now goes through ``is_acao_for_tax`` —
+        # the exemption's OWN predicate (the two-predicate split: the
+        # gate reads the ASSET CLASS, never the ticker suffix, so the
+        # 31-39 classification widening cannot leak into the exempt
+        # bucket even if a future class name or predicate changes).
         by_cls = b.get("by_class") or {}
-        acao = by_cls.get("Ação") or {}
+        acao = next((by_cls[c] for c in by_cls
+                     if is_acao_for_tax(c)), None) or {}
         acao_vol = acao.get("swing_vol", 0.0)
         acao_res = acao.get("swing_res", 0.0)
-        exempt = acao_vol <= EXEMPT_LIMIT + 1e-9
+        # [1.0.0.35] an exempt month is a month whose AÇÃO slice rode
+        # the exemption — a month with NO ação swing (BDR/FII/ETF
+        # only) has nothing to exempt and must not count as an
+        # "exempt month" in the year summary (the flag used to read
+        # True on a zero volume, inflating exempt_months and showing
+        # "Isento" over a month that PAID).
+        exempt = bool(acao) and acao_vol <= EXEMPT_LIMIT + 1e-9
         # [v2.1.5] deepseek P1 — the per-SLICE swing walk: each class
         # reads its own rate (Ação 15% · FII 20% · ETF/BDR 15%), a
         # slice's loss feeds the shared swing pool, a slice's gain is

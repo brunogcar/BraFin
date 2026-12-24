@@ -30,6 +30,7 @@ import sqlite3
 import threading
 from typing import Any
 
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 from data_sources.cvm._db import cnpj_digits, dfp_db_path, itr_db_path, bridge_db_path, cad_db_path
 
 
@@ -76,7 +77,7 @@ def looks_like_ticker(s: str) -> bool:
     return bool(_TICKER_RE.match(s))
 
 
-def _db_readable(path) -> bool:
+def _db_readable(path, required_table: str | None = None) -> bool:
     """[1.0.0.33] A db file that exists AND opens read-only (the
     ``unavailable`` verdict's own probe): a locked or malformed
     SQLite must never read as a miss.
@@ -93,13 +94,36 @@ def _db_readable(path) -> bool:
     reds taught). The probe reads ``sqlite_master`` now — a schema
     query every SQLite build must route through the file — with a
     short busy timeout (a locked db answers ``unavailable`` in half
-    a second, never after the legs' own 5s wait)."""
+    a second, never after the legs' own 5s wait).
+    [1.0.0.35] THE PROBE PROVES THE TABLE, NOT JUST THE FILE
+    (openai's P2-1 + deepseek's P2-2 + claude 2's P3 — all three
+    converged, openai RAN the repro): a VALID SQLite file whose
+    schema never built (a foreign db dropped in the path, a
+    sync interrupted before the CREATE) passed the 1.0.0.34
+    probe — the leg's ``SELECT … FROM ticker_map`` raised ``no
+    such table``, the swallowing ``except`` turned it into a
+    MISS, and the verdict loop's own probe then agreed the file
+    was readable → ``not_found`` → auto-sync fired over a layer
+    that can never answer. ``required_table`` makes the probe
+    ask for THE TABLE THE LEG NEEDS: present (0 rows included —
+    an empty-but-synced bridge is the honest miss, the self-heal
+    contract's own premise) → readable; absent → NOT readable →
+    ``unavailable`` (schema failure, never a miss — the network
+    leg cannot CREATE the table it never wrote)."""
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+        conn = sqlite3.connect(ro_uri(path), uri=True,
                                timeout=0.5)
         try:
-            conn.execute(
-                "SELECT count(*) FROM sqlite_master").fetchone()
+            if required_table is None:
+                conn.execute(
+                    "SELECT count(*) FROM sqlite_master").fetchone()
+            else:
+                hit = conn.execute(
+                    "SELECT count(*) FROM sqlite_master "
+                    "WHERE type = 'table' AND name = ?",
+                    (required_table,)).fetchone()
+                if not hit or not hit[0]:
+                    return False
         finally:
             conn.close()
         return True
@@ -135,15 +159,19 @@ def resolve_ticker(ticker: str) -> dict:
 
     Returns ``{"status": "found" | "not_found" | "unavailable",
     "cnpj": str | None, "cd_cvm": str | None, "source":
-    "fca" | "bridge" | None}``:
+    "fca" | "bridge" | None, "reason": str | None}``:
 
     - ``found`` — a local source answered (cnpj preferred join key).
     - ``not_found`` — the local layer was consulted and missed (a
       never-synced db counts: the actionable next step is a sync,
       which is exactly what resolve_company's auto-sync leg owns).
     - ``unavailable`` — a db EXISTS but could not be read (locked,
-      malformed): NOT a miss — the caller must not translate this
-      into "unknown company" nor pointlessly re-sync over the lock.
+      malformed, or — [1.0.0.35] — a valid SQLite file whose
+      expected table never built): NOT a miss — the caller must
+      not translate this into "unknown company" nor pointlessly
+      re-sync over the layer. ``reason`` names which ("locked" |
+      "schema") for the report; None on every other verdict
+      (additive — consumers that ignore it are unchanged).
 
     LOCAL ONLY, no network, no auto-sync (the resolution contract
     Proventos' ``_ipe_announcements()`` deliberately imports
@@ -152,7 +180,7 @@ def resolve_ticker(ticker: str) -> dict:
     decide whether its auto-sync leg should fire at all."""
     tk = (ticker or "").strip().upper()
     out: dict = {"status": "not_found", "cnpj": None,
-                 "cd_cvm": None, "source": None}
+                 "cd_cvm": None, "source": None, "reason": None}
     if not looks_like_ticker(tk):
         return out
     from data_sources.cvm._db import fca_db_path
@@ -164,10 +192,19 @@ def resolve_ticker(ticker: str) -> dict:
         out.update(status="found", cnpj=cnpj, cd_cvm=cd_cvm,
                    source="fca")
         return out
-    # the bridge leg (cached from a prior dividends/CAD sync)
+    # the bridge leg (cached from a prior dividends/CAD sync).
+    # [1.0.0.35] the LOOKUP legs carry the 0.5s budget too (openai's
+    # P2-2 + deepseek's P2-1, both RAN the 5s default): the
+    # "unavailable in half a second" contract the probe owns is
+    # worthless if the leg above it already burned SQLite's default
+    # 5s busy timeout on the same lock — a locked fca + locked
+    # bridge could stall the resolver for TWO five-second waits
+    # before the probe ever ran. The legs are probes too: a locked
+    # db must fail FAST, not eventually.
     if bridge.exists():
         try:
-            conn = sqlite3.connect(f"file:{bridge}?mode=ro", uri=True)
+            conn = sqlite3.connect(ro_uri(bridge), uri=True,
+                                   timeout=0.5)
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 "SELECT cnpj, cd_cvm FROM ticker_map WHERE ticker = ?",
@@ -188,9 +225,18 @@ def resolve_ticker(ticker: str) -> dict:
     # or readable-and-missing is the honest miss (sync is actionable).
     # [1.0.0.34] the existence half reads _path_present (deepseek's
     # P3-3: an unstatable path is PRESENT, never "absent").
-    for path in (fca, bridge):
-        if _path_present(path) and not _db_readable(path):
+    # [1.0.0.35] the probe asks for THE TABLE THE LEG NEEDS (openai's
+    # P2-1: readability of the FILE was never the resolver's question
+    # — usability for the lookup it is about to perform is): fca
+    # without ``fca_valor_mobiliario`` or a bridge without
+    # ``ticker_map`` is a SCHEMA failure, never a miss, and the
+    # reason names it for the report.
+    for path, table in ((fca, "fca_valor_mobiliario"),
+                        (bridge, "ticker_map")):
+        if _path_present(path) and not _db_readable(path, table):
             out["status"] = "unavailable"
+            out["reason"] = ("schema" if _db_readable(path)
+                             else "locked")
             return out
     return out
 
@@ -224,7 +270,11 @@ def _resolve_via_bridge(ticker: str) -> tuple[str | None, str | None]:
         return None, None
 
     try:
-        conn = sqlite3.connect(f"file:{bridge}?mode=ro", uri=True)
+        # [1.0.0.35] the 0.5s budget (openai's P2-2 / deepseek's P2-1):
+        # this leg feeds Proventos' ``_ipe_announcements`` too — a
+        # locked bridge must not stall a page read for the default 5s.
+        conn = sqlite3.connect(ro_uri(bridge), uri=True,
+                               timeout=0.5)
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT cnpj, cd_cvm FROM ticker_map WHERE ticker = ?",
@@ -254,7 +304,10 @@ def _resolve_via_fca(ticker: str) -> tuple[str | None, str | None]:
         return None, None
 
     try:
-        conn = sqlite3.connect(f"file:{fca}?mode=ro", uri=True)
+        # [1.0.0.35] the 0.5s budget (the resolver's legs are probes
+        # too — see resolve_ticker's own note).
+        conn = sqlite3.connect(ro_uri(fca), uri=True,
+                               timeout=0.5)
         conn.row_factory = sqlite3.Row
 
         # Get CNPJ from fca_valor_mobiliario (latest filing)
@@ -301,7 +354,10 @@ def _resolve_via_fca_segmento(ticker: str) -> str | None:
         return None
 
     try:
-        conn = sqlite3.connect(f"file:{fca}?mode=ro", uri=True)
+        # [1.0.0.35] the 0.5s budget (the resolver's legs are probes
+        # too — see resolve_ticker's own note).
+        conn = sqlite3.connect(ro_uri(fca), uri=True,
+                               timeout=0.5)
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT Segmento FROM fca_valor_mobiliario "
@@ -330,7 +386,10 @@ def _resolve_via_cad(name: str) -> tuple[str | None, str | None]:
         return None, None
 
     try:
-        conn = sqlite3.connect(f"file:{cad}?mode=ro", uri=True)
+        # [1.0.0.35] the 0.5s budget (the resolver's legs are probes
+        # too — see resolve_ticker's own note).
+        conn = sqlite3.connect(ro_uri(cad), uri=True,
+                               timeout=0.5)
         conn.row_factory = sqlite3.Row
 
         # Try exact commercial name first

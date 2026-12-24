@@ -37,6 +37,7 @@ All fields are best-effort — missing DBs or lookups return None/"".
 from __future__ import annotations
 
 from typing import Any
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 
 def _format_compact_brl(value: float) -> str:
@@ -115,7 +116,7 @@ def build_company_header(company: str) -> dict:
         import sqlite3
         fca = fca_db_path()
         if fca.exists():
-            conn = sqlite3.connect(f"file:{fca}?mode=ro", uri=True)
+            conn = sqlite3.connect(ro_uri(fca), uri=True)
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 """SELECT g.Nome_Empresarial, g.CNPJ_Companhia, g.Codigo_CVM,
@@ -170,7 +171,7 @@ def build_company_header(company: str) -> dict:
             if not cad.exists() or not cnpj_raw:
                 return None
             digits = cnpj_raw.replace(".", "").replace("/", "").replace("-", "")
-            conn = sqlite3.connect(f"file:{cad}?mode=ro", uri=True)
+            conn = sqlite3.connect(ro_uri(cad), uri=True)
             conn.row_factory = sqlite3.Row
             sql = ("SELECT DENOM_SOCIAL, DENOM_COMERC, SETOR_ATIV, UF, "
                    "AUDITOR, SIT FROM cia_aberta "
@@ -191,7 +192,7 @@ def build_company_header(company: str) -> dict:
             cad = cad_db_path()
             if not cad.exists() or not cd_cvm_raw:
                 return None
-            conn = sqlite3.connect(f"file:{cad}?mode=ro", uri=True)
+            conn = sqlite3.connect(ro_uri(cad), uri=True)
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 "SELECT DENOM_SOCIAL, DENOM_COMERC, SETOR_ATIV, UF, "
@@ -212,7 +213,7 @@ def build_company_header(company: str) -> dict:
         import sqlite3 as _sq
         bp = bridge_db_path()
         if bp.exists():
-            bconn = _sq.connect(f"file:{bp}?mode=ro", uri=True)
+            bconn = _sq.connect(ro_uri(bp), uri=True)
             bconn.row_factory = _sq.Row
             brow = bconn.execute(
                 "SELECT ticker, cd_cvm, cnpj, trading_name, denom_social, "
@@ -286,7 +287,7 @@ def build_company_header(company: str) -> dict:
         import sqlite3
         cot = cotahist_path()
         if cot.exists():
-            conn = sqlite3.connect(f"file:{cot}?mode=ro", uri=True)
+            conn = sqlite3.connect(ro_uri(cot), uri=True)
             conn.row_factory = sqlite3.Row
             isin_row = conn.execute(
                 "SELECT DISTINCT isin FROM cotahist WHERE symbol=? AND isin IS NOT NULL LIMIT 1",

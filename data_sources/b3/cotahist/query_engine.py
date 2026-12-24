@@ -45,6 +45,12 @@ def _symbol_ok(t: str) -> bool:
 # which silently hid ETFs — BDI 14 — from the landing page's BOVA11/SMAL11/
 # IVVB11 KPI row, and would have hidden the BDR rows too).
 _BDI_IN = "(" + ",".join(str(c) for c in sorted(BDI_SHARE_LIKE)) + ")"
+# [1.0.0.35] THE ONE LADDER (deepseek's honest-notes #1 on the
+# 1.0.0.34 reviews — "import it, don't copy it"): the bdi-2-first
+# rung order was a literal TUPLE repeated in price_series · price_at
+# · series_range. Three copies could drift; the functions now share
+# THIS one (a source pin asserts the literal appears exactly once).
+_BDI_LADDER = ("AND bdi_code = 2", "")
 
 # [v2.0.20] DIR/REC (direitos e recibos de subscrição) ride the SAME
 # symbol as the share in COTAHIST but are NOT the instrument — a
@@ -742,7 +748,7 @@ def price_series(symbol: str, date_from: str = "",
         if date_to:
             _bounds += "AND refdate <= ? "
             _params.append(date_to)
-        for bdi_filter in ("AND bdi_code = 2", ""):
+        for bdi_filter in _BDI_LADDER:
             rows = conn.execute(
                 "SELECT refdate, close, volume FROM cotahist "
                 "WHERE symbol = ? AND market_type = 10 "
@@ -766,8 +772,13 @@ def price_series(symbol: str, date_from: str = "",
         refdate, close, volume = (r["refdate"], r["close"], r["volume"])
         vol = float(volume or 0.0)
         prev = best.get(refdate)
-        if prev is None or vol > prev[0]:
-            best[refdate] = (vol, float(close))
+        # [1.0.0.35] the deterministic tiebreak (openai's P3 on Q5):
+        # two rows on the date with IDENTICAL volume used to win by
+        # SQLite row order — the (volume, close) tuple makes the
+        # higher close win deterministically instead.
+        cand = (vol, float(close))
+        if prev is None or cand > prev:
+            best[refdate] = cand
     return [{"refdate": d, "close": c[1], "volume": c[0]}
             for d, c in sorted(best.items())]
 
@@ -797,7 +808,7 @@ def price_at(symbol: str, date: str) -> dict | None:
     except Exception:
         return None
     try:
-        for bdi_filter in ("AND bdi_code = 2", ""):
+        for bdi_filter in _BDI_LADDER:
             # step 1: the latest eligible session at-or-before the
             # bound (indexed: symbol + refdate)
             row = conn.execute(
@@ -821,7 +832,11 @@ def price_at(symbol: str, date: str) -> dict | None:
                 (tk, _d),
             ).fetchall()
             if rows:
-                _best = max(rows, key=lambda r: float(r["volume"] or 0.0))
+                # [1.0.0.35] the deterministic tiebreak (openai's P3
+                # on Q5): identical volume, different close — the
+                # higher close wins, never the row order.
+                _best = max(rows, key=lambda r: (float(r["volume"] or 0.0),
+                                                 float(r["close"] or 0.0)))
                 return {"refdate": _d, "close": float(_best["close"]),
                         "volume": float(_best["volume"] or 0.0)}
         return None
@@ -855,7 +870,7 @@ def series_range(symbol: str) -> dict:
     except Exception:
         return {"first": "", "last": ""}
     try:
-        for bdi_filter in ("AND bdi_code = 2", ""):
+        for bdi_filter in _BDI_LADDER:
             row = conn.execute(
                 "SELECT MIN(refdate), MAX(refdate) FROM cotahist "
                 "WHERE symbol = ? AND market_type = 10 "

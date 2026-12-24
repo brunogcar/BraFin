@@ -46,6 +46,7 @@ import os
 import sqlite3
 import sys
 from pathlib import Path
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 
 # [1.0.0.31] the repo root for the env-root normalization (see
@@ -290,7 +291,7 @@ def connect(path: Path, source_name: str, read_only: bool = True) -> sqlite3.Con
         path.parent.mkdir(parents=True, exist_ok=True)
 
     if read_only:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn = sqlite3.connect(ro_uri(path), uri=True)
     else:
         conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row

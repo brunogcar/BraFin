@@ -65,6 +65,7 @@ import sqlite3
 import time
 from datetime import datetime, timedelta
 from typing import Any
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 # ── strategy catalog ────────────────────────────────────────────────────────
 # Every condition: {key, metric, op, default, label, min, max, step, scale}.
@@ -375,7 +376,7 @@ class BacktestService:
             path = self._cotahist_path()
             if not path.exists():
                 return None
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            conn = sqlite3.connect(ro_uri(path), uri=True)
             try:
                 row = conn.execute(
                     "SELECT MIN(refdate), MAX(refdate) FROM cotahist "

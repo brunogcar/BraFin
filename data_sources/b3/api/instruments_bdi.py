@@ -85,6 +85,7 @@ from typing import Any, Callable
 import httpx
 
 from data_sources.b3.api.catalog import API_BASE
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 # The BDI paging API (POST, JSON body) — the portal's own Data layer
 # (the route + shapes extracted from the SPA's main bundle:
@@ -447,7 +448,7 @@ def compose_from_cotahist(conn: sqlite3.Connection,
         cp = cotahist_path()
         if not cp.exists():
             return 0
-        src = sqlite3.connect(f"file:{cp}?mode=ro", uri=True)
+        src = sqlite3.connect(ro_uri(cp), uri=True)
         src.row_factory = sqlite3.Row
     except Exception as e:
         on_progress(f"[b3_sync] cotahist ilegível para o fallback ({e})")

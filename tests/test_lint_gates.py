@@ -79,5 +79,12 @@ def test_ci_runs_both_gates():
         "owns python -m pytest -q")
     import yaml
     jobs = yaml.safe_load(wf)["jobs"]
-    assert set(jobs) == {"ruff", "pytest"}
+    # [1.0.0.35] the TZ=UTC smoke leg joined (deepseek's P2-4): a
+    # ~9-test SUBSET under TZ=UTC on ubuntu — NOT a second suite
+    # (the full `python -m pytest -q` still runs exactly once, on
+    # the Windows job).
+    assert set(jobs) == {"ruff", "pytest", "pytest-tz-utc"}
     assert jobs["pytest"]["runs-on"] == "windows-latest"
+    assert jobs["pytest-tz-utc"]["runs-on"] == "ubuntu-latest"
+    assert jobs["pytest-tz-utc"]["env"]["TZ"] == "UTC"
+    assert "-k " in wf and "clock or tz" in wf

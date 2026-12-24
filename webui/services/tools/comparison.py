@@ -79,6 +79,7 @@ from skills._colors.divyield import divyield_range_color
 from skills._colors.profitability import profitability_range_color
 from skills._colors.margins import margins_range_color
 from skills._colors.dpa import dpa_range_color
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 from skills._colors.multiples import (
     pl_psr_range_color,
     pvp_range_color,
@@ -462,7 +463,7 @@ class ComparisonService:
             if not db.exists():
                 return out
             ph = ",".join("?" * len(tks))
-            with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+            with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True)) as conn:
                 conn.row_factory = sqlite3.Row
                 rows = conn.execute(
                     f"SELECT ticker, trading_name FROM ticker_map "

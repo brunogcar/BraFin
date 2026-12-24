@@ -41,6 +41,7 @@ from pathlib import Path
 import httpx
 
 from core.tracer import tracer
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
@@ -95,8 +96,7 @@ def _connect(read_only: bool = True) -> sqlite3.Connection:
             )
         conn = sqlite3.connect(str(path))
     else:
-        conn = sqlite3.connect(
-            f"file:{path}?mode=ro" if read_only else str(path),
+        conn = sqlite3.connect(ro_uri(path) if read_only else str(path),
             uri=read_only,
         )
     conn.row_factory = sqlite3.Row

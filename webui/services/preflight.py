@@ -47,6 +47,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 _OK, _WARN, _FAIL = "ok", "warn", "fail"
 _WORST = {_OK: 0, _WARN: 1, _FAIL: 2}
@@ -336,7 +337,7 @@ class PreflightService:
         data_age_days: int | None = None
         state_rows: int | None = None
         try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=3)
+            conn = sqlite3.connect(ro_uri(path), uri=True, timeout=3)
             try:
                 names = {r[0] for r in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'")}

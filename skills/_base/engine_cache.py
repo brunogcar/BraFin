@@ -82,6 +82,14 @@ def engine_cached(fn: Callable) -> Callable:
     None values ARE cached in-memory (prevents re-querying within one run)
     but are NOT stored in the DB cache (prevents stale Nones across runs).
     See data_sources/_cache.py:get_cached + set_cached for the DB-layer fix.
+    [1.0.0.35] deepseek's P3 on the 1.0.0.34 reviews, adjudicated: a
+    DEGRADED None (price_at's except-branch) is memoized for the
+    SCOPE's duration only — one compute_all_ratios call, seconds —
+    and never persisted; making the decorator distinguish degraded
+    Nones from honest Nones would need a sentinel contract every
+    engine must adopt. The scope-bounded window is the accepted
+    cost (a locked cotahist mid-scope costs that scope's price
+    reads, and the next scope retries).
 
     Usage in engines/earnings.py:
         from skills._base import engine_cached

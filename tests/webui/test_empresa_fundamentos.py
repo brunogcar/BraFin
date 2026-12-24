@@ -5253,6 +5253,76 @@ def test_a_failed_forced_followup_surfaces_instead_of_the_stale_row(
         F._FPLESS_FORCE_INFLIGHT.clear()
 
 
+def _engine_writer_seams(monkeypatch):
+    """Deterministic resolve_cnpj/fingerprint for the engine-cache
+    write entry points (no DFP/ITR db in the temp root)."""
+    import data_sources._cache as _dc
+    monkeypatch.setattr(_dc, "resolve_cnpj",
+                        lambda company: "33000123000156")
+    monkeypatch.setattr(_dc, "get_current_fingerprint",
+                        lambda engine, company: "fp-1")
+    return _dc
+
+
+def test_every_engine_cache_write_entry_point_recovers_mid_run(
+        tmp_path, monkeypatch):
+    """[1.0.0.35] THE PARAMETERIZED RECOVERY (openai's P2-3 on the
+    1.0.0.34 reviews): the 1.0.0.34 fix wrapped set_cached and
+    set_webui_payload only — the BATCH writers (the engine_cache_scope
+    flush path, the main batch engine leg) and set_cached_periods
+    opened their own write connections, swallowed the post-deletion
+    ``no such table``, and stayed dead until some other write path
+    happened to invoke the recovery. Every write entry point now
+    rides _schema_retry: delete the file mid-run, write again, and
+    the schema rebuilds (the read answers) for EACH entry point."""
+    import sqlite3 as _sq
+    from core.config import cfg
+    from data_sources import _cache as _dc
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    _dc._SCHEMA_ONCE.clear()
+    _dc = _engine_writer_seams(monkeypatch)
+    _db = _dc.db_path()
+
+    cases = {
+        "set_cached": lambda i: _dc.set_cached(
+            "e", "PETR4", f"2026-01-0{i}", 1.5 * i),
+        "set_cached_batch": lambda i: _dc.set_cached_batch(
+            [("e", "PETR4", f"2026-01-0{i}", 1.5 * i)]),
+        "set_cached_periods": lambda i: _dc.set_cached_periods(
+            "e", "PETR4", [{"d": i}]),
+        "set_cached_periods_batch": lambda i: _dc.set_cached_periods_batch(
+            [("e", "PETR4", "", [{"d": i}])]),
+    }
+    for name, write in cases.items():
+        # 1. a first write latches the schema and lands
+        write(1)
+        assert _db.exists(), f"{name}: the first write must land"
+        # 2. the documented recovery: delete the file mid-run
+        _db.unlink()
+        # 3. the next write recreates file + schema (the retry), and
+        #    the rebuilt file answers a DIRECT SQL read
+        write(2)
+        _c = _sq.connect(str(_db))
+        try:
+            tables = {r[0] for r in _c.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            assert {"engine_cache", "engine_cache_meta",
+                    "engine_periods"} <= tables, (
+                f"{name}: the schema must rebuild after deletion")
+        finally:
+            _c.close()
+        # read the value back through the cache's own door
+        if "periods" in name:
+            got = _dc.get_cached_periods("e", "PETR4", "")
+            assert got and got[0].get("d") == 2, (
+                f"{name}: the read must answer the recovered row")
+        else:
+            got = _dc.get_cached("e", "PETR4", "2026-01-02")
+            assert got and got.get("value") == 3.0, (
+                f"{name}: the read must answer the recovered row")
+
+
 def test_the_deleted_cache_file_recovers_mid_run(
         tmp_path, monkeypatch):
     """[1.0.0.34] THE DOCUMENTED RECOVERY, KEPT HONEST (the 1.0.0.34

@@ -3157,6 +3157,85 @@ class TestV2115LiveOverlay:
         finally:
             gate.set()
 
+    def test_the_cache_fills_while_newer_requests_are_in_flight(
+            self, monkeypatch):
+        """[1.0.0.35] THE STARVATION FIX (claude 1's P2 + claude 2's
+        P2, both RAN the repro): the 1.0.0.34 rule — "the newest
+        REQUEST owns the publication" — starved under polling: when
+        callers re-ask faster than the upstream answers, EVERY
+        completion lands already superseded (its request's generation
+        is no longer the newest), nothing ever publishes, and the
+        cache stays empty for the whole poll storm — each caller got
+        its own row, but every refresh re-paid the fetch, and the
+        cache filled only after the calls STOPPED. The
+        last-PUBLISHED rule fills it DURING the storm: an older
+        request's result publishes the moment nothing newer has
+        PUBLISHED yet (a newer REQUEST in flight is not a newer
+        verdict), and the newer request's own result supersedes it
+        when it lands. Pinned at the exact shape: request A's straggler
+        (gen 1) lands while request B (gen 2) is still in flight — the
+        row PUBLISHES (the 1.0.0.34 rule dropped it on the floor)."""
+        import threading as _threading
+        import time as _time
+        import data_sources.quotes.live as livemod
+        monkeypatch.setattr(livemod, "_TIMEOUT", 1.0)
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(livemod, "_B3_REQ", {})
+        monkeypatch.setattr(livemod, "_B3_PUB", {})
+        release = _threading.Event()
+        landed: list[str] = []
+
+        def _gated_yahoo(tk):
+            # A's fetch: blocks until released, then answers a REAL row
+            release.wait(timeout=15.0)
+            landed.append(tk)
+            return {"ticker": tk, "close": 21.0}, None
+
+        monkeypatch.setattr(livemod, "_yahoo_b3", _gated_yahoo)
+        monkeypatch.setattr(livemod, "_tradingview_batch",
+                            lambda syms: ({}, None))
+        try:
+            # 1. request A: its Yahoo future blocks; A's budget lapses,
+            #    A returns missing with the straggler callback installed
+            #    (deadline=2 — the SHORT whole-call budget, so each
+            #    call returns in ~1s instead of the 15s default while
+            #    the gated fetch stays pending)
+            r1 = livemod.b3_quotes(["PETR4"], ttl=0.0, deadline=2.0)
+            assert r1.get("missing") == ["PETR4"]
+            # 2. request B (NEWER — its generation now owns _B3_REQ):
+            #    its Yahoo future ALSO blocks on the same gate (the
+            #    poll-storm shape: a newer request in flight while the
+            #    older one's result is still pending)
+            r2 = livemod.b3_quotes(["PETR4"], ttl=0.0, deadline=2.0)
+            assert r2.get("missing") == ["PETR4"]
+            assert livemod._B3_REQ.get("PETR4", 0) >= 2, (
+                "request B must have bumped the generation")
+            assert "PETR4" not in livemod._B3_CACHE, (
+                "precondition: nothing published yet")
+            # 3. A's straggler lands (B is STILL in flight): under the
+            #    1.0.0.34 newest-request rule this result was dropped
+            #    whole — under the last-published rule it PUBLISHES
+            release.set()
+            _deadline = _time.monotonic() + 5.0
+            while _time.monotonic() < _deadline:
+                if "PETR4" in livemod._B3_CACHE:
+                    break
+                _time.sleep(0.05)
+            assert "PETR4" in livemod._B3_CACHE, (
+                "an older request's result must publish while newer "
+                "requests are in flight — the cache fills DURING the "
+                "poll storm, not only after the calls stop")
+            assert livemod._B3_CACHE["PETR4"][1]["close"] == 21.0
+        finally:
+            release.set()
+            _deadline = _time.monotonic() + 10.0
+            while _time.monotonic() < _deadline:
+                if len(landed) >= 2:
+                    break
+                _time.sleep(0.05)   # let B's fetch drain (the stub's
+                #                     gate is open — it answers fast)
+
     def test_px_two_decimals_for_centavo_landing_quotes(self):
         """[v2.1.15] the user's report: "valor hj column displays
         0,9500 if value is under 1 real, but there is no quotes with
@@ -4791,7 +4870,8 @@ class TestThe10020DividendCashflowsWalk:
                             lambda ticker, offline=False:
                             events if ticker == tk else [], raising=True)
         out, meta = _dividend_cashflows(
-            accounts, snap["txs"], "2024-12-31", offline=True)
+            accounts, snap["txs"], "2024-12-31", offline=True,
+            txs_rev=snap.get("rev") or 0)
         # 150 shares of T0003 across the buys (15 × 10) → R$ 150
         assert len(out) == 1
         assert out[0][0] == "2024-06-10"
@@ -4836,7 +4916,8 @@ class TestThe10020DividendCashflowsWalk:
         monkeypatch.setattr(type(svc), "_ticker_ladder",
                             staticmethod(_counting_ladder), raising=True)
         out, _ = _dividend_cashflows(
-            snap["accounts"], snap["txs"], "2024-12-31", offline=True)
+            snap["accounts"], snap["txs"], "2024-12-31", offline=True,
+            txs_rev=snap.get("rev") or 0)
         # 12 tickers × 4 accounts would be 48 calls; every ticker
         # lives in ONE account → exactly 12 (the real pairs only)
         assert len(calls) == 12
@@ -4874,7 +4955,11 @@ class Test10029BaselinesShelf:
                     "year_gate": "2026-01-01",
                     "month_close": {tk: 10.0 for tk in held},
                     "year_close": {tk: 8.0 for tk in held},
-                    "month_carried": []}
+                    "month_carried": [],
+                    # [1.0.0.35] the COMPLETE shape carries the year
+                    # leg's own health flag (the shelf parks a
+                    # complete walk only — both legs).
+                    "year_ok": True}
 
         monkeypatch.setattr(pp, "_resumo_baselines", _stub)
         # the frozen data-side key (path·mtime·BRT-date in production)
@@ -4922,6 +5007,40 @@ class Test10029BaselinesShelf:
         finally:
             pp._BASELINES_SHELF.clear()
 
+    def test_a_failed_year_leg_is_never_parked(self, monkeypatch):
+        """[1.0.0.35] claude 2's P3 on the 1.0.0.34 reviews: a walk
+        whose month leg answered but whose YEAR leg failed (a
+        transient lock on the year-end read) used to park for the
+        full 60s with empty year_close — the shelf's "complete walk"
+        gate now requires BOTH legs (year_ok)."""
+        import webui.services.carteira.portfolio_perf as pp
+        walks = {"n": 0}
+
+        def _half(held):
+            walks["n"] += 1
+            return {"month_session": "2026-10-09",
+                    "year_gate": "2026-01-01",
+                    "month_close": {tk: 10.0 for tk in held},
+                    "year_close": {},          # the year leg FAILED
+                    "month_carried": [],
+                    "year_ok": False}
+
+        monkeypatch.setattr(pp, "_resumo_baselines", _half)
+        monkeypatch.setattr(pp, "_baselines_cotahist_key",
+                            lambda: ("/frozen/cotahist.db", 1,
+                                     "2026-12-23"))
+        pp._BASELINES_SHELF.clear()
+        try:
+            held = {"PETR4": 100.0}
+            a = pp._resumo_baselines_cached(held)
+            b = pp._resumo_baselines_cached(held)
+            assert walks["n"] == 2, (
+                "a half-read walk (month ok, year failed) must never "
+                "park — the second read re-pays the cheap walk")
+            assert a["year_close"] == {} and b["year_close"] == {}
+        finally:
+            pp._BASELINES_SHELF.clear()
+
     def test_the_shelf_expires_and_stays_bounded(self, monkeypatch):
         """Past the 60s TTL the read re-pays the walk (the honest
         freshness window — the calendar and closes only move on a
@@ -4936,7 +5055,7 @@ class Test10029BaselinesShelf:
                 "n", walks["n"] + 1) or {
                 "month_session": "2026-10-09", "year_gate": "",
                 "month_close": {}, "year_close": {},
-                "month_carried": []})
+                "month_carried": [], "year_ok": True})
         monkeypatch.setattr(pp, "_baselines_cotahist_key",
                             lambda: ("/frozen/cotahist.db", 1,
                                      "2026-12-23"))
@@ -4989,7 +5108,8 @@ class Test10029BaselinesShelf:
                                 "year_gate": "2026-01-01",
                                 "month_close": {t: 9.0 for t in held},
                                 "year_close": {t: 8.0 for t in held},
-                                "month_carried": []})
+                                "month_carried": [],
+                                    "year_ok": True})
         monkeypatch.setattr(pp, "_baselines_cotahist_key",
                             lambda: ("/frozen/cotahist.db", 1,
                                      "2026-12-23"))

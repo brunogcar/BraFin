@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS webui_payloads (
 # are milliseconds — not a bottleneck vs the seconds of engine computation.
 
 import threading as _threading
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 _lock = _threading.Lock()
 _aux_lock = _threading.Lock()
@@ -196,7 +197,7 @@ def connect(read_only: bool = False) -> sqlite3.Connection:
     if read_only:
         if not path.exists():
             raise FileNotFoundError(f"Cache DB not found at {path}")
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+        conn = sqlite3.connect(ro_uri(path), uri=True,
                                check_same_thread=False, timeout=10)
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -457,7 +458,7 @@ def _get_fre_fingerprint(cnpj: str) -> str | None:
         path = fre_db_path()
         if not path.exists():
             return None
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn = sqlite3.connect(ro_uri(path), uri=True)
         conn.row_factory = sqlite3.Row
         try:
             # FRE documentos table has cnpj + data_referencia
@@ -914,6 +915,79 @@ def _locked_engine_write(engine_name: str, cnpj: str, date: str,
             conn.close()
 
 
+def _locked_engine_write_batch(value_rows, meta_rows) -> None:
+    """[1.0.0.35] The batch twin of _locked_engine_write — ONE lock,
+    ONE connect, the two executemany, ONE commit (the body
+    set_cached_batch owned inline until the _schema_retry wrap
+    needed it addressable)."""
+    with _lock:
+        conn = connect(read_only=False)
+        try:
+            if value_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO engine_cache "
+                    "(engine_name, cnpj, date, value, computed_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    value_rows)
+            if meta_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO engine_cache_meta "
+                    "(engine_name, cnpj, source_version, cached_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    meta_rows)
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _locked_periods_write_batch(value_rows, meta_rows) -> None:
+    """[1.0.0.35] The periods-batch twin (see
+    _locked_engine_write_batch)."""
+    with _lock:
+        conn = connect(read_only=False)
+        try:
+            if value_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO engine_periods "
+                    "(engine_name, cnpj, args_suffix, periods_json, "
+                    "computed_at) VALUES (?, ?, ?, ?, ?)",
+                    value_rows)
+            if meta_rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO engine_cache_meta "
+                    "(engine_name, cnpj, source_version, cached_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    meta_rows)
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _locked_periods_write(engine_name: str, cnpj: str,
+                          args_suffix: str, periods_json: str,
+                          current_fp: str, now: str) -> None:
+    """[1.0.0.35] The single-periods twin (see
+    _locked_engine_write_batch)."""
+    with _lock:
+        conn = connect(read_only=False)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO engine_periods "
+                "(engine_name, cnpj, args_suffix, periods_json, "
+                "computed_at) VALUES (?, ?, ?, ?, ?)",
+                (engine_name, cnpj, args_suffix, periods_json, now),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO engine_cache_meta "
+                "(engine_name, cnpj, source_version, cached_at) "
+                "VALUES (?, ?, ?, ?)",
+                (engine_name, cnpj, current_fp, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
 def set_cached_batch(rows) -> None:
     """[v2.2.1.16] ITEM 1 (dados) — write N engine rows in ONE transaction.
 
@@ -963,24 +1037,18 @@ def set_cached_batch(rows) -> None:
     if not value_rows and not meta_rows:
         return
     try:
-        with _lock:
-            conn = connect(read_only=False)
-            try:
-                if value_rows:
-                    conn.executemany(
-                        "INSERT OR REPLACE INTO engine_cache "
-                        "(engine_name, cnpj, date, value, computed_at) "
-                        "VALUES (?, ?, ?, ?, ?)",
-                        value_rows)
-                if meta_rows:
-                    conn.executemany(
-                        "INSERT OR REPLACE INTO engine_cache_meta "
-                        "(engine_name, cnpj, source_version, cached_at) "
-                        "VALUES (?, ?, ?, ?)",
-                        meta_rows)
-                conn.commit()
-            finally:
-                conn.close()
+        # [1.0.0.35] the deleted-file recovery rides the BATCH writer
+        # too (openai's P2-3 on the 1.0.0.34 reviews): the 1.0.0.34
+        # fix wrapped set_cached/set_webui_payload only — the
+        # engine_cache_scope flush path (THIS function, the main
+        # batch engine leg) opened its own write connection, hit
+        # "no such table" on a file recreated after _SCHEMA_ONCE
+        # latched, swallowed it, and the cache layer stayed dead
+        # until some other write path happened to invoke the
+        # recovery. The locked write lives in its own helper now so
+        # _schema_retry can clear the latch and retry ONCE.
+        _schema_retry(lambda: _locked_engine_write_batch(
+            value_rows, meta_rows))
     except Exception:
         pass  # never break the engine call on cache write failure
     finally:
@@ -1043,24 +1111,11 @@ def set_cached_periods_batch(rows) -> None:
     if not value_rows and not meta_rows:
         return
     try:
-        with _lock:
-            conn = connect(read_only=False)
-            try:
-                if value_rows:
-                    conn.executemany(
-                        "INSERT OR REPLACE INTO engine_periods "
-                        "(engine_name, cnpj, args_suffix, periods_json, "
-                        "computed_at) VALUES (?, ?, ?, ?, ?)",
-                        value_rows)
-                if meta_rows:
-                    conn.executemany(
-                        "INSERT OR REPLACE INTO engine_cache_meta "
-                        "(engine_name, cnpj, source_version, cached_at) "
-                        "VALUES (?, ?, ?, ?)",
-                        meta_rows)
-                conn.commit()
-            finally:
-                conn.close()
+        # [1.0.0.35] the recovery rides the periods-batch twin too
+        # (openai's P2-3 — the same mid-run-deletion window the
+        # values writer owns).
+        _schema_retry(lambda: _locked_periods_write_batch(
+            value_rows, meta_rows))
     except Exception:
         pass
     finally:
@@ -1130,22 +1185,11 @@ def set_cached_periods(engine_name: str, company: str, periods: list | dict,
     now = datetime.now().isoformat()
     try:
         periods_json = json.dumps(periods, cls=_StrictJSONEncoder)
-        with _lock:
-            conn = connect(read_only=False)
-            try:
-                conn.execute(
-                    "INSERT OR REPLACE INTO engine_periods "
-                    "(engine_name, cnpj, args_suffix, periods_json, computed_at) VALUES (?, ?, ?, ?, ?)",
-                    (engine_name, cnpj, args_suffix, periods_json, now),
-                )
-                conn.execute(
-                    "INSERT OR REPLACE INTO engine_cache_meta "
-                    "(engine_name, cnpj, source_version, cached_at) VALUES (?, ?, ?, ?)",
-                    (engine_name, cnpj, current_fp, now),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+        # [1.0.0.35] the recovery rides the single-periods write too
+        # (openai's P2-3 — it had its own direct-write path).
+        _schema_retry(lambda: _locked_periods_write(
+            engine_name, cnpj, args_suffix, periods_json,
+            current_fp, now))
     except Exception:
         pass  # never break on cache write failure
     finally:
@@ -1339,8 +1383,13 @@ def _schema_retry(fn):
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e).lower():
             raise
+        # [1.0.0.35] SCOPED, not global (openai's P2-3 secondary
+        # note): clearing the WHOLE _SCHEMA_ONCE dict made every
+        # other root's next write re-run the schema script for a
+        # failure this path owns. The latch is keyed by path — pop
+        # THIS path's key only.
         with _aux_lock:
-            _SCHEMA_ONCE.clear()
+            _SCHEMA_ONCE.pop(str(db_path()), None)
         return fn()
 
 

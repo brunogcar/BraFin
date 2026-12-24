@@ -20,6 +20,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 from typing import Any
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 
 def _cotahist_db() -> Path:
@@ -42,7 +43,7 @@ def _connect() -> sqlite3.Connection:
     path = _cotahist_db()
     if not path.exists():
         raise FileNotFoundError(f"cotahist.db not found at {path}")
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = sqlite3.connect(ro_uri(path), uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 

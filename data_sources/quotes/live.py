@@ -82,6 +82,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from http.cookiejar import CookieJar
 from typing import Any
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 # ── the symbol catalog — one row per Painel key ─────────────────────────────
 # [v2.0.19] decimals/unit ride the catalog (mistral J-S1: the old
@@ -269,7 +270,7 @@ def _br_session_date() -> str:
         p = db_path()
         if not p.exists():
             return today
-        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True,
+        conn = sqlite3.connect(ro_uri(p), uri=True,
                                timeout=0.5)
         try:
             row = conn.execute(
@@ -799,6 +800,27 @@ _B3_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 # publication. Older stragglers drop — the newer request's own
 # futures (or its re-ask after the TTL) own the answer.
 _B3_REQ: dict[str, int] = {}
+# [1.0.0.35] THE LAST-PUBLISHED GENERATION (claude 1's P2 + claude 2's
+# P2, BOTH RAN the starvation repro — openai's Q2 adjudication agrees
+# on the fix, with the conservative ordering kept): the 1.0.0.34 rule
+# dropped every result whose generation was not the NEWEST REQUEST —
+# so when callers poll faster than the upstream answers (0.6s
+# fetches arriving every 0.3s), EVERY completion arrived already
+# superseded, NOTHING ever published, and the cache stayed empty for
+# the whole poll storm (it filled only after the calls stopped —
+# each caller still got its own row, but every 60s refresh re-paid
+# the fetch). The rule that preserves BOTH 1.0.0.33/34 straggler
+# guards AND fills the cache: publish iff this generation is strictly
+# NEWER THAN THE LAST PUBLISHED ONE. An older success still cannot
+# land over a newer PUBLISHED failure (the 1.0.0.34 reverse guard,
+# openai's endorsed trade-off), and an older failure still cannot
+# poison a newer published success (the 1.0.0.33 guard) — but an
+# in-flight older result is no longer dropped on the FLOOR merely
+# because a newer REQUEST exists: it publishes, and the newer
+# request's own result supersedes it when it lands. The SAME gen may
+# publish twice BY DESIGN (Yahoo failure then TV success — the chain);
+# cross-request stragglers are the strictly-older class, dropped.
+_B3_PUB: dict[str, int] = {}
 # [1.0.0.32] THE ESCALATING NEGATIVE CACHE (the user's GARE12 report:
 # "keeps trying to get info for this ticker"): the flat 120s park
 # re-fetched a dead/delisted code ~720 times a day and re-logged the
@@ -848,9 +870,21 @@ def _b3_neg_publish_locked(tk: str, diag: list[str],
     request owns the ticker (the reverse direction: a late failure
     must not park over a newer attempt's verdict either).
     ``gen=None`` (the public twin / the test seam) publishes
-    unconditionally."""
-    if gen is not None and _B3_REQ.get(tk, 0) != gen:
-        return False    # a newer request owns this ticker's publication
+    unconditionally.
+    [1.0.0.35] THE LAST-PUBLISHED RULE (see _B3_PUB's own note): the
+    check is ``gen < last published`` now — a failure whose
+    generation is NEWER than the last published verdict still parks
+    (a dead name's ladder keeps escalating), a strictly-older one
+    drops (the newer request's verdict owns the key). EQUAL is
+    allowed: the same request's own chain continues — its Yahoo
+    failure publishes first, its TradingView SUCCESS must still be
+    able to land on top (the fallback the chain exists for; the
+    positive row pops the negative entry, and the live-positive
+    guard below blocks the same-gen late straggler failure while
+    the row is fresh)."""
+    if gen is not None and gen < _B3_PUB.get(tk, 0):
+        return False    # a strictly-older generation already
+        # published this ticker's verdict
     hit = _B3_CACHE.get(tk)
     if hit and time.monotonic() - hit[0] < _B3_TTL:
         return False    # a fresh row already won this key's chain
@@ -858,6 +892,8 @@ def _b3_neg_publish_locked(tk: str, diag: list[str],
     _fails = (_old[2] + 1) if _old and len(_old) > 2 else 1
     _B3_NEG[tk] = (time.monotonic(),
                    "; ".join(diag) or "sem fonte", _fails)
+    if gen is not None:
+        _B3_PUB[tk] = gen          # [1.0.0.35] the published stamp
     return True
 
 
@@ -1003,10 +1039,19 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                      gen: int | None = None) -> None:
             row, diag = res
             with _lock:
-                if gen is not None and _B3_REQ.get(tk, 0) != gen:
-                    # [1.0.0.34] a NEWER request owns this ticker —
-                    # drop the older result (success or failure): the
-                    # reverse half of the 1.0.0.33 two-sided guard.
+                if gen is not None and gen < _B3_PUB.get(tk, 0):
+                    # [1.0.0.34] the two-sided straggler guard,
+                    # [1.0.0.35] re-anchored on the LAST PUBLISHED
+                    # generation: a result STRICTLY older than the
+                    # last published verdict drops (the newer
+                    # request's verdict owns the key — BOTH
+                    # directions of the 1.0.0.33/34 guards). EQUAL
+                    # still publishes — the request's own chain
+                    # (Yahoo failure → TradingView success) is the
+                    # fallback design itself. An IN-FLIGHT older
+                    # result whose newer requests have not published
+                    # yet DOES land (the starvation fix): the newer
+                    # request's own result supersedes it on landing.
                     return
                 if row:
                     # [v2.1.15.1] deepseek 7: variation_pct rides the
@@ -1020,6 +1065,8 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                         (v / p - 1.0) * 100.0
                         if v is not None and p not in (None, 0) else None)
                     _B3_CACHE[tk] = (t0, row)
+                    if gen is not None:
+                        _B3_PUB[tk] = gen  # [1.0.0.35] published
                     # [v2.1.15.3] F1 (openai F1/mistral F1) — a SUCCESS
                     # also clears the ticker's negative-cache entry: the
                     # old flow left a stale _B3_NEG alive under the
@@ -1231,6 +1278,29 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     # it — the guard's stale-safety now holds on both
                     # ends. (The stamp itself was computed once per
                     # CHUNK above — see the [1.0.0.34] note there.)
+                    # [1.0.0.35] THE PROVENANCE LIMIT, WRITTEN WHERE
+                    # IT LIVES (openai's P2-4 on the 1.0.0.34 reviews
+                    # — "the most important remaining live-quote
+                    # correctness issue", adjudicated as DOCUMENTED,
+                    # deferred as a DESIGN): the session date is
+                    # EXCHANGE-WIDE, the quote is per ticker. Two
+                    # directions, both bounded and both disclosed:
+                    # (a) an illiquid ticker whose last trade was
+                    # sessions ago is stamped with the LATEST session
+                    # (overstated — the scanner serves its own last
+                    # close, and the portfolio guard accepts it as
+                    # newer than an older base row; the guard's `>=`
+                    # gate makes this safe but the DATE is not the
+                    # ticker's own trade date); (b) a cotahist sync
+                    # 3 days behind stamps a genuinely current quote
+                    # with the older session (understated —
+                    # conservative). The scanner answer carries NO
+                    # per-symbol timestamp to do better with; a real
+                    # fix needs a per-symbol provider provenance
+                    # state (openai's date_unverified) — deferred
+                    # with the evidence in the release notes. The
+                    # Yahoo leg above carries its OWN per-quote
+                    # regularMarketTime and is not affected.
                     row = {"ticker": tk,
                            "close": hit.get("value"),
                            "prev_close": hit.get("prev_close"),

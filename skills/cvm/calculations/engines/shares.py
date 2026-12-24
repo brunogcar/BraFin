@@ -213,7 +213,7 @@ def _b3_company_info_row(ticker_or_company: str, cnpj: str):
             bridge = bridge_db_path()
             if bridge.exists():
                 digits = "".join(ch for ch in str(cnpj) if ch.isdigit())
-                bconn = sqlite3.connect(f"file:{bridge}?mode=ro", uri=True)
+                bconn = sqlite3.connect(ro_uri(bridge), uri=True)
                 bconn.row_factory = sqlite3.Row
                 try:
                     trow = None
@@ -520,6 +520,7 @@ def shares_periods(company: str, share_class: str | None = None) -> list[dict]:
 # ── Register with the engine registry ────────────────────────────────────────
 
 from skills.cvm.calculations._registry import EngineSpec, register_engine  # noqa: E402
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 register_engine(EngineSpec(
     name="shares",

@@ -90,3 +90,19 @@ def _isolate_database_root_env(monkeypatch):
     this delenv)."""
     monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
     monkeypatch.delenv("DATABASE_ROOT", raising=False)
+
+
+# [1.0.0.35] THE EXPLICIT PRE-IMPORT (deepseek's P2-3, second half):
+# tests/webui's own cotahist_db fixture patches the catalog, and the
+# by-value consumers (query_engine · sync_engine · status_reporter ·
+# derivatives_query) must be imported BEFORE any patch window opens —
+# the full suite only passed because collection order (tests/webui
+# first) happened to import them first. The accident is now a
+# contract: the session root imports the cotahist family BEFORE the
+# first test runs, so no fixture in ANY tree can bake a mock into a
+# consumer's module-level name.
+from data_sources.b3.cotahist import catalog as _catalog  # noqa: F401
+from data_sources.b3.cotahist import query_engine as _query_engine  # noqa: F401
+from data_sources.b3.cotahist import sync_engine as _sync_engine  # noqa: F401
+from data_sources.b3.cotahist import status_reporter as _status_reporter  # noqa: F401
+from data_sources.b3.cotahist import derivatives_query as _derivatives_query  # noqa: F401

@@ -399,7 +399,7 @@ def _qty_at(rows: list[dict], dates: list[str], when: str) -> float:
 
 def _dividend_cashflows(accounts: list[dict], txs: list[dict],
                         today: str, offline: bool = False,
-                        txs_rev: int | None = None
+                        txs_rev: int = 0
                         ) -> tuple[list[tuple[str, float, str]], dict]:
     """[(payment_date, net_cash, account_id)] — every provento this
     scope was ENTITLED to (ex-date join) and has been PAID
@@ -414,7 +414,14 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
     it as pending, so the total-return curve could include cash the
     investor never received. The meta counts the skipped events so the
     payload's note can disclose them (they sit in "A receber" until
-    the source publishes the date)."""
+    the source publishes the date).
+    [1.0.0.35] ``txs_rev`` is REQUIRED (claude 2's note on the
+    1.0.0.34 reviews — "a direct call with no rev still poisons, so
+    I'd make it required"): the ladder memo's openai-F8 rule is "a
+    walk over rev-N txs never publishes under rev-N+1" — a None rev
+    keyless memo could outlive its snapshot. Every caller passes the
+    snapshot's own ``rev``; the default 0 is the honest floor for
+    the direct-call test seams (an explicit rev, never None)."""
     from webui.services.carteira.portfolio_provents import _events as _prov_events
     out: list[tuple[str, float, str]] = []
     meta = {"events": 0, "no_pay_date": 0, "net_total": 0.0}
@@ -807,6 +814,13 @@ def _resumo_baselines(held) -> dict[str, Any]:
     month_session = ""          # the ONE baseline session (21 back)
     year_gate = ""               # the ANO gate (Jan 1, Brasília's year)
     month_carried: list[str] = []   # papers reading an older close
+    # [1.0.0.35] the year leg's own health flag (claude 2's P3 on
+    # the 1.0.0.34 reviews): a walk whose MONTH leg answered but
+    # whose YEAR leg failed (a transient lock on the year-end read)
+    # still parked on the 60s shelf with empty year_close — the
+    # shelf gate below needs to know the walk was COMPLETE, not
+    # half-read.
+    year_ok = False
     try:
         from data_sources.b3.cotahist.query_engine import (
             closes_on_or_before as _closes_ob,
@@ -841,6 +855,7 @@ def _resumo_baselines(held) -> dict[str, Any]:
         # same no-cutoff way.
         yres = _closes_ob(sorted(held), f"{today.year - 1}-12-31")
         if (yres or {}).get("status") == "ok":
+            year_ok = True
             for tk, row in (yres.get("symbols") or {}).items():
                 year_close[str(tk)] = float(row.get("close"))
     except Exception:
@@ -849,9 +864,11 @@ def _resumo_baselines(held) -> dict[str, Any]:
         month_session = ""
         year_gate = ""
         month_carried = []
+        year_ok = False
     return {"month_session": month_session, "year_gate": year_gate,
             "month_close": month_close, "year_close": year_close,
-            "month_carried": month_carried}
+            "month_carried": month_carried,
+            "year_ok": year_ok}
 
 
 # [1.0.0.29] THE BASELINES SHELF (the slow 💼 Carteira (resumo) card's
@@ -936,7 +953,9 @@ def _resumo_baselines_cached(held: dict[str, float]) -> dict[str, Any]:
         # calendar (missing db, locked db, <22 sessions) is answered
         # but never cached: the next render re-pays a CHEAP failing
         # walk instead of serving 60s of parked empties.
-        if bl.get("month_session"):
+        # [1.0.0.35] COMPLETE means BOTH legs (claude 2's P3): the
+        # month leg alone parked a failed year read for 60s.
+        if bl.get("month_session") and bl.get("year_ok"):
             _BASELINES_SHELF[key] = (time.monotonic(), bl)
             while len(_BASELINES_SHELF) > _BASELINES_MAX:
                 _BASELINES_SHELF.pop(next(iter(_BASELINES_SHELF)))

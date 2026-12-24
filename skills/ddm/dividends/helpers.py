@@ -121,7 +121,8 @@ def format_date(d) -> str:
 # ── [v2] shared numerics (skill static + WebUI DividendosService) ───────────
 
 def is_bdr(ticker: str) -> bool:
-    """True for B3 BDR tickers — suffix 34/35/36 (AAPL34, GDBR34, MSFT34...).
+    """True for B3 BDR tickers — suffix 31-39 (AAPL34, GDBR34, XPBR31,
+    AURA33, MSFT34...).
 
     BDRs (Brazilian Depositary Receipts) are FOREIGN companies' shares
     traded on B3; their per-share payouts dwarf B3 natives (the agenda's
@@ -134,16 +135,29 @@ def is_bdr(ticker: str) -> bool:
     the three-way match cannot misclassify. The Painel's Maiores Altas
     BDR card uses the same predicate.
     [1.0.0.34] THE KNOWN EDGE, WRITTEN DOWN (the deferred audit's F3):
-    the repo documents real BDR endings OUTSIDE this set (XPBR31 —
-    vocab.py's own range-opener; AURA33 — tickers.py's own example):
-    those paint the 31-39 "BDR" vocab pill but bucket as natives here.
-    Widening to 31-39 is a tax-relevant decision (ir_helper's asset
-    class rides this predicate) — the evidence lives in the 1.0.0.34
-    release notes until the user calls it.
+    the repo documents real BDR endings OUTSIDE the 34/35/36 set
+    (XPBR31 — vocab.py's own range-opener; AURA33 — tickers.py's own
+    example): those painted the 31-39 "BDR" vocab pill but bucketed
+    as natives here — the fork the 1.0.0.34 audit deferred.
+    [1.0.0.35] THE FORK IS RESOLVED — THE TWO-PREDICATE SPLIT (both
+    1.0.0.34 reviews' own design, deepseek's phrasing): ``is_bdr``
+    is the CLASSIFICATION predicate (the vocab pill · the Painel
+    cards · the Proventos split · the IR asset-class bucket) and
+    widens to the full 31-39 range the vocabulary already paints —
+    XPBR31/AURA33 stop classifying as natives. THE TAX EXEMPTION
+    DOES NOT WIDEN WITH IT: ir_helper's ``is_acao_for_tax`` is the
+    Lei 11.033 gate (R$ 20k/month, AÇÃO-only) and pins the split so
+    a future widening of the classification can never silently leak
+    into the exempt bucket — BDRs leave the "Ação" fallback (the
+    direction that UNDER-claims the exemption, the honest error).
     """
     if not ticker:
         return False
-    return str(ticker).strip().upper().endswith(("34", "35", "36"))
+    s = str(ticker).strip().upper()
+    if len(s) < 2 or not s[-2:].isdigit():
+        return False
+    from skills._colors.vocab import BDR_ENDING_MIN, BDR_ENDING_MAX
+    return BDR_ENDING_MIN <= int(s[-2:]) <= BDR_ENDING_MAX
 
 
 def _val(d: dict) -> float | None:

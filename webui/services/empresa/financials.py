@@ -56,6 +56,7 @@ import traceback
 from typing import Any
 
 from webui.services.empresa.company import CompanyService
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 # Module-level singleton (overview() used to build a fresh CompanyService
 # on every call — every other service here is a module singleton too).
@@ -2072,7 +2073,7 @@ class FinancialsService:
             if not db.exists():
                 return []
             tk = (ticker or "").strip().upper()
-            conn = _sq.connect(f"file:{db}?mode=ro", uri=True)
+            conn = _sq.connect(ro_uri(db), uri=True)
             try:
                 row = conn.execute(
                     "SELECT cd_cvm, cnpj FROM ticker_map WHERE ticker = ?",

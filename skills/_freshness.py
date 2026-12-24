@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 
 def _check_db_freshness(db_path: Path, table: str = "sync_state",
@@ -66,7 +67,7 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state",
     if not db_path.exists():
         return ""
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn = sqlite3.connect(ro_uri(db_path), uri=True)
         conn.row_factory = sqlite3.Row
         # Try common column names for the timestamp (mirrors cvm heuristic).
         for col in ("synced_at", "last_sync", "sync_at", "dt_sync"):
@@ -115,7 +116,7 @@ def _check_b3_dividends_freshness() -> str:
     if not p.exists():
         return ""
     try:
-        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        conn = sqlite3.connect(ro_uri(p), uri=True)
         conn.row_factory = sqlite3.Row
         try:
             # the NEWEST marker row decides, whenever one exists at
@@ -198,7 +199,7 @@ def get_freshness() -> dict[str, str]:
         try:
             bp = bridge_path()
             if bp.exists():
-                conn = sqlite3.connect(f"file:{bp}?mode=ro", uri=True)
+                conn = sqlite3.connect(ro_uri(bp), uri=True)
                 conn.row_factory = sqlite3.Row
                 try:
                     row = conn.execute(
@@ -248,7 +249,7 @@ def get_freshness() -> dict[str, str]:
         from data_sources.b3.cotahist.catalog import db_path as cotahist_path
         cp = cotahist_path()
         if cp.exists():
-            conn = sqlite3.connect(f"file:{cp}?mode=ro", uri=True)
+            conn = sqlite3.connect(ro_uri(cp), uri=True)
             conn.row_factory = sqlite3.Row
             try:
                 row = conn.execute(
@@ -476,7 +477,7 @@ def get_last_synced_period() -> dict[str, str]:
             if not p.exists():
                 result[name] = ""
                 continue
-            conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+            conn = sqlite3.connect(ro_uri(p), uri=True)
             conn.row_factory = sqlite3.Row
             try:
                 row = conn.execute(

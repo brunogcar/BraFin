@@ -1,5 +1,52 @@
 """core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
 
+[1.0.0.35] THE FIVE-FRONTIER-REVIEWS ROUND — five LLMs reviewed
+1.0.0.34 (openai · deepseek · claude 1 · claude 2 · z.ai, three of
+them RAN the repros), and their converged P2s are all executed: (1)
+**THE `#`-IN-PATH URI SWEEP** (claude 1's top P2, RAN): 42 read-only
+connects glued ``?mode=ro`` onto a plain string — a path containing
+``#`` (legal in Windows and POSIX folder names) was CUT at the
+fragment byte, ``mode=ro`` was dropped, and SQLite CREATED an empty
+db at the truncated path while the read answered "no such table"
+over a database that was never the target. Every ro connect in the
+tree routes through ``ro_uri()`` (``Path.as_uri`` percent-encodes
+the fragment/query bytes) — pinned with an a#b bridge test. (2)
+**THE B3 STARVATION FIX** (claude 1 + claude 2, both RAN): the
+1.0.0.34 newest-REQUEST rule dropped every completion that arrived
+after a newer poll started, so a caller polling faster than the
+upstream answers NEVER filled the cache (every 60s refresh re-paid
+the fetch). The LAST-PUBLISHED generation rule fills it during the
+storm while preserving both 1.0.0.33/34 straggler guards — pinned
+with the poll-storm behavioral test. (3) **THE SCHEMA-AWARE PROBE**
+(openai P2-1 + deepseek P2-2 + claude 2 P3, openai RAN the repro):
+a valid SQLite file without ticker_map passed the 1.0.0.34 probe and
+read not_found, firing auto-sync over a layer that can never answer.
+The probe now asks for THE TABLE THE LEG NEEDS, the verdict carries
+a reason ("locked" | "schema"), and the resolver's LOOKUP legs carry
+the 0.5s budget too (the 5s-default legs openai/deepseek both timed
+— the "unavailable in half a second" contract was only ever true of
+the probe). (4) **THE _SCHEMA_ONCE RECOVERY ON EVERY WRITE PATH**
+(openai P2-3): the batch writers (the engine_cache_scope flush, the
+main batch engine leg) and set_cached_periods opened their own
+connections and swallowed the post-deletion no-such-table — the
+recovery now rides every write entry point, with a parameterized
+recovery test, and the latch clear is SCOPED to the failing path.
+(5) **THE TWO-PREDICATE BDR SPLIT** (the deferred list's #4, both
+reviews' design): is_bdr is the CLASSIFICATION predicate and widens
+to the vocab's own 31-39 range (XPBR31 · AURA33 stop classifying as
+natives); is_acao_for_tax is the Lei 11.033 R$ 20k gate and stays
+AÇÃO-ONLY, pinned so the widening can never leak into the exempt
+bucket (BDRs leave the "Ação" fallback — the under-claim direction,
+the honest error). Plus: the conftest bake-guard moved up one level
+with a DERIVED rebind list (deepseek P2-3), the TZ=UTC ubuntu smoke
+leg joined CI (deepseek P2-4), the bdi-2 ladder became ONE constant
+with deterministic tiebreaks (openai Q5 P3 + deepseek's
+honest-notes), the baselines shelf requires BOTH legs (claude 2
+P3), txs_rev is required (claude 2), the price.py degrades go to
+stderr (deepseek P3), and the TV session-date provenance limit is
+documented where it lives (openai P2-4, adjudicated as a deferred
+design item — the scanner carries no per-symbol timestamp).
+
 [1.0.0.34] THE PROBE-AND-BUDGET ROUND — the user's two reports (the
 CI reds the 1.0.0.33 probe shipped with · the duplicated CI suite),
 both 1.0.0.33 reviews (openai · deepseek) executed, the deferred list
@@ -1165,4 +1212,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.34"
+__version__ = "1.0.0.35"

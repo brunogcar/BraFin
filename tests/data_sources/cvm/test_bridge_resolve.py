@@ -152,6 +152,105 @@ def test_resolve_ticker_answers_unavailable_for_an_unreadable_db(
     assert out["cnpj"] is None
 
 
+def test_a_valid_sqlite_file_without_the_legs_table_answers_unavailable(
+        tmp_path, monkeypatch):
+    """[1.0.0.35] THE SCHEMA VERDICT (openai's P2-1 + deepseek's P2-2,
+    openai RAN the repro; claude 2 re-ran it at HEAD): a VALID SQLite
+    file whose ``ticker_map`` never built (a foreign db dropped in
+    the path, a sync interrupted before the CREATE) passed the
+    1.0.0.34 probe — the leg raised ``no such table``, the swallowing
+    except turned it into a MISS, and the verdict said not_found, so
+    resolve_company's auto-sync fired over a layer that can never
+    answer. The verdict loop's probe now asks for THE TABLE THE LEG
+    NEEDS: a readable file without it is ``unavailable`` (schema),
+    never a miss."""
+    _no_fca(monkeypatch)
+    wrong = tmp_path / "bridge.db"
+    conn = sqlite3.connect(str(wrong))
+    conn.execute("CREATE TABLE some_other_table (x)")   # valid SQLite,
+    conn.commit()                                        # wrong schema
+    conn.close()
+    monkeypatch.setattr(
+        "data_sources.cvm._bridge.bridge_db_path",
+        lambda: wrong)
+    from data_sources.cvm._bridge import resolve_ticker
+    out = resolve_ticker("PETR4")
+    assert out["status"] == "unavailable", (
+        "a valid SQLite file without ticker_map is a schema failure, "
+        "not a lookup miss")
+    assert out["reason"] == "schema"
+
+
+def test_resolve_company_skips_the_network_over_a_wrong_schema_db(
+        tmp_path, monkeypatch):
+    """[1.0.0.35] The auto-sync must not fire over a schema-broken
+    bridge either — the network leg would re-walk and try to write
+    through the same file whose table never built (the same rule the
+    1.0.0.33 locked/garbage verdict owns, extended to the class
+    openai RAN this round)."""
+    _no_fca(monkeypatch)
+    wrong = tmp_path / "bridge.db"
+    conn = sqlite3.connect(str(wrong))
+    conn.execute("CREATE TABLE irrelevant (x)")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(
+        "data_sources.cvm._bridge.bridge_db_path",
+        lambda: wrong)
+    import data_sources.cvm._bridge as bridge_mod
+    sync_calls: list[str] = []
+    monkeypatch.setattr(bridge_mod, "_auto_sync_bridge",
+                        lambda tk: sync_calls.append(tk) or False)
+    monkeypatch.setattr(bridge_mod, "_resolve_via_cad",
+                        lambda q: (None, None))
+    conn = _mk_dfp(tmp_path)
+    try:
+        ids, name = bridge_mod.resolve_company(conn, "PETR4",
+                                               auto_sync=True)
+        assert ids == [] and name == ""
+        assert sync_calls == [], (
+            "the auto-sync must not fire over a schema-broken db")
+    finally:
+        conn.close()
+
+
+def test_a_hash_in_the_data_path_never_cuts_the_uri(
+        tmp_path, monkeypatch):
+    """[1.0.0.35] claude 1's P2 (RAN by the reviewer, reproduced in
+    the round's own sandbox before the fix): ``f"file:{path}?mode=ro"``
+    treats ``#`` as a URI fragment start — the path was CUT at the
+    hash, ``mode=ro`` was dropped, and SQLite CREATED an empty db at
+    the truncated path while the read answered ``no such table`` over
+    a database that was never the target. ``#`` is legal in Windows
+    and POSIX folder names. The whole tree routes through
+    ``ro_uri()`` now; pinned here at the resolver's own seam (the
+    row IS found, and NO stray file appears)."""
+    _no_fca(monkeypatch)
+    hashed = tmp_path / "a#b"                 # the folder name that
+    hashed.mkdir()                            # cut the URI open
+    p = hashed / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.execute("CREATE TABLE ticker_map ("
+                 "ticker TEXT PRIMARY KEY, cnpj TEXT, cd_cvm TEXT)")
+    conn.execute("INSERT INTO ticker_map VALUES "
+                 "('PETR4', '33000123000156', '9512')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr("data_sources.cvm._bridge.bridge_db_path",
+                        lambda: p)
+    from data_sources.cvm._bridge import resolve_ticker
+    out = resolve_ticker("PETR4")
+    assert out["status"] == "found", (
+        "a # in the data path must not cut the read-only URI")
+    assert out["cnpj"] == "33000123000156"
+    # and no stray db was created at the truncated path
+    strays = [f for f in tmp_path.iterdir()
+              if f.is_file() and f.name != "bridge.db"]
+    assert strays == [], (
+        f"SQLite must never create an empty db at the truncated "
+        f"path (found: {strays})")
+
+
 def test_a_non_ticker_shape_answers_not_found(tmp_path, monkeypatch):
     _no_fca(monkeypatch)
     monkeypatch.setattr(

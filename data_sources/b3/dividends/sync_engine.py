@@ -198,6 +198,7 @@ from typing import Any
 import httpx
 
 from core.tracer import tracer
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 from data_sources.b3.dividends.catalog import (
     API_BASE, connect, ensure_schema,
 )
@@ -365,7 +366,7 @@ def _isin_tickers() -> dict[str, str]:
                 db_path as _cot_path
             cp = _cot_path()
             if cp.exists():
-                conn = sqlite3.connect(f"file:{cp}?mode=ro", uri=True)
+                conn = sqlite3.connect(ro_uri(cp), uri=True)
                 try:
                     for sym, isin in conn.execute(
                         "SELECT symbol, MAX(isin) FROM cotahist "
@@ -796,7 +797,7 @@ def _acoes_tickers() -> list[str]:
         p = acoes_db_path()
         if not p.exists():
             return []
-        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        conn = sqlite3.connect(ro_uri(p), uri=True)
         rows = conn.execute("SELECT ticker FROM stocks ORDER BY ticker").fetchall()
         conn.close()
         return [r[0] for r in rows if r[0]]
@@ -872,7 +873,7 @@ def _bridge_tickers() -> list[str]:
         p = _bridge_path()
         if not p.exists():
             return []
-        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        conn = sqlite3.connect(ro_uri(p), uri=True)
         try:
             rows = conn.execute(
                 "SELECT ticker FROM ticker_map ORDER BY ticker").fetchall()

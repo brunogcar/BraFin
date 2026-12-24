@@ -14,6 +14,8 @@ Usage:
 
 from __future__ import annotations
 
+import sys
+
 from skills._base import engine_cached  # [v1.8 F7]
 
 # [1.0.0.33] THE PRIVATE SQL IS GONE: both reads delegate to the
@@ -60,9 +62,13 @@ def price_at(ticker: str, date: str) -> float | None:
         # a broken read (import, shape, db) prints ONE line so the
         # empty answer reads as the degrade it is, never as "no
         # prices exist". The caller's contract (None → no data) is
-        # unchanged.
+        # unchanged. [1.0.0.35] deepseek's P3 on the 1.0.0.34
+        # reviews — the line goes to STDERR now (the repo's own
+        # stdout-discipline convention: skills may ride the MCP
+        # stdio door, where a stdout print corrupts the protocol;
+        # every other skills degrade already prints to stderr).
         print(f"[skills] price_at({ticker}, {date}) degraded: "
-              f"{type(e).__name__}: {e}", flush=True)
+              f"{type(e).__name__}: {e}", file=sys.stderr, flush=True)
         return None
 
 
@@ -99,9 +105,11 @@ def price_series(ticker: str, date_from: str, date_to: str) -> list[dict]:
         # [1.0.0.34] deepseek's P2-2 — the degrade is silent no more
         # (a broken read printed nothing: every consumer read "no
         # prices" over a broken db). The [] contract is unchanged.
+        # [1.0.0.35] stderr (the stdout-discipline convention — see
+        # price_at's own note).
         print(f"[skills] price_series({ticker}, {date_from}.."
               f"{date_to}) degraded: {type(e).__name__}: {e}",
-              flush=True)
+              file=sys.stderr, flush=True)
         return []
 
 

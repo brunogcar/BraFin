@@ -67,6 +67,7 @@ from webui.services.tools.comparison import (
 # table's Cotação column wears the Ações price-band palette (the
 # "price color scheme everywhere" rule; the multiples stay plain).
 from webui.adapters.contract import price_pill as _pill
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 # B3 ticker shape (same rule as comparison.py / api.py).
 _TICKER_RE = re.compile(r"^[A-Z0-9]{4,6}$")
@@ -819,8 +820,7 @@ class ScreenerService:
             from data_sources.cvm._db import bridge_db_path
             db = bridge_db_path()
             if db.exists():
-                with contextlib.closing(sqlite3.connect(
-                        f"file:{db}?mode=ro", uri=True)) as conn:
+                with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True)) as conn:
                     row = conn.execute(
                         "SELECT setor_ativ FROM ticker_map WHERE ticker = ?",
                         (ticker,),
@@ -879,8 +879,7 @@ class ScreenerService:
             db = bridge_db_path()
             if not db.exists():
                 return sector, []
-            with contextlib.closing(sqlite3.connect(
-                    f"file:{db}?mode=ro", uri=True)) as conn:
+            with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True)) as conn:
                 conn.row_factory = sqlite3.Row
                 for r in conn.execute(
                         "SELECT ticker, issuing, cnpj, trading_name, "
@@ -1392,8 +1391,7 @@ class ScreenerService:
             if not db.exists():
                 return out
             ph = ",".join("?" * len(tks))
-            with contextlib.closing(sqlite3.connect(
-                    f"file:{db}?mode=ro", uri=True)) as conn:
+            with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True)) as conn:
                 rows = conn.execute(
                     f"SELECT ticker, trading_name FROM ticker_map "
                     f"WHERE ticker IN ({ph})", tks).fetchall()
@@ -1436,8 +1434,7 @@ class ScreenerService:
             if not db.exists():
                 return out
             ph = ",".join("?" * len(missing))
-            with contextlib.closing(sqlite3.connect(
-                    f"file:{db}?mode=ro", uri=True)) as conn:
+            with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True)) as conn:
                 conn.row_factory = sqlite3.Row
                 rows = conn.execute(
                     f"SELECT Codigo_Negociacao AS tk, Segmento AS seg "

@@ -28,6 +28,7 @@ Functions:
 from __future__ import annotations
 
 from datetime import datetime
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 
 # ── Internal: get price (b3 trades -> cotahist) ─────────────────────────────
@@ -64,7 +65,7 @@ def _get_latest_price(ticker: str) -> dict:
         trades_db = b3_db_path("trades")
         if not trades_db.exists():
             return {"status": "not_synced", "error": "trades.db not found"}
-        conn = sqlite3.connect(f"file:{trades_db}?mode=ro", uri=True)
+        conn = sqlite3.connect(ro_uri(trades_db), uri=True)
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT RptDt, LastPric FROM trades WHERE TckrSymb=? AND LastPric IS NOT NULL AND LastPric > 0 ORDER BY RptDt DESC LIMIT 1",
@@ -94,7 +95,7 @@ def _get_price_cotahist(ticker: str) -> dict:
         db = cotahist_db_path()
         if not db.exists():
             return {"status": "not_synced", "error": "cotahist.db not found"}
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        conn = sqlite3.connect(ro_uri(db), uri=True)
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT refdate, close FROM cotahist "

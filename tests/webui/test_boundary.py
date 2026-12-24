@@ -133,6 +133,20 @@ INVENTORY: dict[str, set[str]] = {
     # resolution, in-process cached). SPINOFF.md's table row needs the
     # docs owner's twin update; the inventory here is the gate.
     "data_sources._cache": {"webui.services.painel.home"},
+    # [1.0.0.35] THE ONE READ-ONLY URI BUILDER (claude 1's P2 on the
+    # 1.0.0.34 reviews, RAN by the reviewer): ``f"file:{p}?mode=ro"``
+    # cuts the path at a ``#`` (URI fragment) and silently CREATES an
+    # empty db at the truncated path — every read-only connect in the
+    # tree routes through ro_uri() now (Path.as_uri percent-encodes
+    # the fragment/query bytes). A leaf module, no state, no cycle —
+    # the 1.0.0.35 sweep's own gate row.
+    "data_sources._sqlite_uri": {
+        "webui.services.empresa.company",
+        "webui.services.empresa.financials",
+        "webui.services.preflight",
+        "webui.services.tools.backtest",
+        "webui.services.tools.comparison",
+        "webui.services.tools.screener"},
     # [1.0.0.19] webui.services.mercado.investidores joins (the Mercado page's
     # Investidores family — the SharesInvesVolum surface reads the BDI
     # reader investor_volume, the same engine the options service rides).

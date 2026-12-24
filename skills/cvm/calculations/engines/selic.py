@@ -54,7 +54,7 @@ def _connect() -> sqlite3.Connection:
     path = _sgs_db()
     if not path.exists():
         raise FileNotFoundError(f"BCB SGS database not found at {path}. Run sync first.")
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = sqlite3.connect(ro_uri(path), uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -141,6 +141,7 @@ def selic_periods(company: str) -> list[dict]:
 # -- Register with the engine registry ---------------------------------------
 
 from skills.cvm.calculations._registry import EngineSpec, register_engine  # noqa: E402
+from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 register_engine(EngineSpec(
     name="selic",
     quantity="selic",
