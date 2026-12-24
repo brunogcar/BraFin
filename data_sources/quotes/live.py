@@ -242,6 +242,47 @@ def _br_today() -> str:
         return date.today().isoformat()
 
 
+def _br_session_date() -> str:
+    """[1.0.0.34] The last B3 SESSION OF RECORD at-or-before today
+    (Brasília) — the honest stamp for the TradingView B3 fallback
+    rows. The 1.0.0.33 observation date was the CALENDAR day
+    (``_br_today``): on a Saturday, a holiday or pre-open, the scanner
+    serves the LAST session's close while the row claimed today — a
+    stale price labeled current, the exact evidence the portfolio's
+    fail-closed session guard exists to weigh (openai's P2 + deepseek's
+    P2-5 on the 1.0.0.33 reviews). cotahist IS the session calendar:
+    its MAX(refdate ≤ today) is the last session the local layer knows
+    — a closed market's scanner answer belongs to exactly that
+    session, and a base quote (which reads the same cotahist) can
+    never post-date it, so the guard's stale-safety holds on BOTH
+    ends. During a LIVE session the stamp understates by one session
+    (cotahist's last synced close) — accepted by design: the guard
+    never over-closes, and Yahoo (the primary) carries the live
+    session's own timestamp. Falls back to the calendar day when
+    cotahist is absent (the guard only matters when the base row — a
+    cotahist read — exists, so the premise is the common case). One
+    indexed seek (idx_cotahist_refdate), never raises."""
+    today = _br_today()
+    try:
+        import sqlite3
+        from data_sources.b3.cotahist.catalog import db_path
+        p = db_path()
+        if not p.exists():
+            return today
+        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True,
+                               timeout=0.5)
+        try:
+            row = conn.execute(
+                "SELECT MAX(refdate) FROM cotahist WHERE refdate <= ?",
+                (today,)).fetchone()
+        finally:
+            conn.close()
+        _max = str(row[0] or "").strip() if row else ""
+        return _max or today
+    except Exception:
+        return today
+
+
 # ── the caches (one lock; the network runs OUTSIDE it) ──────────────────────
 
 _cache: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -745,6 +786,19 @@ def quotes(keys: list[str], ttl: float | None = None) -> dict[str, Any]:
 # stale-quote flag never fires on a live read).
 
 _B3_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+# [1.0.0.34] THE PER-TICKER REQUEST GENERATION (openai's P2-3 +
+# deepseek's P2-4 on the 1.0.0.33 reviews): every b3_quotes call that
+# fetches a ticker bumps its generation; a result (SUCCESS or
+# failure) publishes only while its generation is still the newest —
+# the 1.0.0.33 two-sided guard fenced the late-FAILURE half (a
+# straggler failure poisoning a newer success), but the reverse
+# stayed open: an older request's late SUCCESS could erase a newer
+# request's failure ladder AND re-stamp a fresh TTL clock on data
+# fetched before the newer attempt started. The generation closes
+# both directions with ONE rule: the newest request owns the
+# publication. Older stragglers drop — the newer request's own
+# futures (or its re-ask after the TTL) own the answer.
+_B3_REQ: dict[str, int] = {}
 # [1.0.0.32] THE ESCALATING NEGATIVE CACHE (the user's GARE12 report:
 # "keeps trying to get info for this ticker"): the flat 120s park
 # re-fetched a dead/delisted code ~720 times a day and re-logged the
@@ -766,7 +820,8 @@ def _b3_neg_window(fails: int) -> float:
     return _B3_NEG_STEPS[max(1, min(_f, len(_B3_NEG_STEPS))) - 1]
 
 
-def _b3_neg_publish_locked(tk: str, diag: list[str]) -> bool:
+def _b3_neg_publish_locked(tk: str, diag: list[str],
+                             gen: int | None = None) -> bool:
     """[1.0.0.33] The B3 failure-publication decision — the LOCKED
     inner half (the caller already owns ``_lock``; b3_quotes' own
     ``_b3_done`` closure rides this seam). Behaviorally pinned
@@ -775,17 +830,27 @@ def _b3_neg_publish_locked(tk: str, diag: list[str]) -> bool:
     where source-text assertions were the only pin). Returns True
     when the failure entry actually landed.
 
-    THE STRAGGLER'S LATE FAILURE CAN'T POISON A NEWER SUCCESS (openai's
-    P2-1 on the 1.0.0.32 reviews): request A's Yahoo straggler can
-    land AFTER request B already fetched the ticker through
-    TradingView — B's ``_b3_done`` populated the positive cache and
-    popped the negative entry, and A's late failure then wrote a
-    ``_B3_NEG`` row UNDER the fresh positive one. The positive cache
-    won for its 60s TTL, but the moment it lapsed the negative
-    ladder (up to 24h by ``_B3_NEG_STEPS``) silently suppressed
-    every refresh of a name that IS answering. The same two-sided
-    publication guard the generic ``_publish()`` owns: a failure
-    never publishes over a live positive row."""
+    [1.0.0.33] THE STRAGGLER'S LATE FAILURE CAN'T POISON A NEWER
+    SUCCESS (openai's P2-1 on the 1.0.0.32 reviews): request A's
+    Yahoo straggler can land AFTER request B already fetched the
+    ticker through TradingView — B's ``_b3_done`` populated the
+    positive cache and popped the negative entry, and A's late
+    failure then wrote a ``_B3_NEG`` row UNDER the fresh positive
+    one. The positive cache won for its 60s TTL, but the moment it
+    lapsed the negative ladder (up to 24h by ``_B3_NEG_STEPS``)
+    silently suppressed every refresh of a name that IS answering.
+    The same two-sided publication guard the generic ``_publish()``
+    owns: a failure never publishes over a live positive row.
+
+    [1.0.0.34] THE GENERATION HALF (``gen`` — openai's P2-3 /
+    deepseek's P2-4): when the caller carries its request's
+    generation, the entry also refuses to publish once a NEWER
+    request owns the ticker (the reverse direction: a late failure
+    must not park over a newer attempt's verdict either).
+    ``gen=None`` (the public twin / the test seam) publishes
+    unconditionally."""
+    if gen is not None and _B3_REQ.get(tk, 0) != gen:
+        return False    # a newer request owns this ticker's publication
     hit = _B3_CACHE.get(tk)
     if hit and time.monotonic() - hit[0] < _B3_TTL:
         return False    # a fresh row already won this key's chain
@@ -922,10 +987,27 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
             to_fetch.append(tk)
     if to_fetch:
         t0 = time.monotonic()
+        # [1.0.0.34] THE REQUEST GENERATION (openai's P2-3 + deepseek's
+        # P2-4): this call bumps every fetched ticker's generation —
+        # its own results (success or failure, straggler or not)
+        # carry it, and publication is refused once a NEWER request
+        # owns the ticker. The fetch-start ``t0`` also becomes the
+        # positive row's own stamp (deepseek's note: a 15s straggler
+        # used to extend a 60s TTL by its own lag — the row now
+        # expires 60s after the OBSERVATION, not the landing).
+        with _lock:
+            _b3_gen = {tk: _B3_REQ.get(tk, 0) + 1 for tk in to_fetch}
+            _B3_REQ.update(_b3_gen)
 
-        def _b3_done(tk: str, res: tuple) -> None:
+        def _b3_done(tk: str, res: tuple,
+                     gen: int | None = None) -> None:
             row, diag = res
             with _lock:
+                if gen is not None and _B3_REQ.get(tk, 0) != gen:
+                    # [1.0.0.34] a NEWER request owns this ticker —
+                    # drop the older result (success or failure): the
+                    # reverse half of the 1.0.0.33 two-sided guard.
+                    return
                 if row:
                     # [v2.1.15.1] deepseek 7: variation_pct rides the
                     # CACHED row too (the returned copy used to carry
@@ -937,7 +1019,7 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     row["variation_pct"] = (
                         (v / p - 1.0) * 100.0
                         if v is not None and p not in (None, 0) else None)
-                    _B3_CACHE[tk] = (time.monotonic(), row)
+                    _B3_CACHE[tk] = (t0, row)
                     # [v2.1.15.3] F1 (openai F1/mistral F1) — a SUCCESS
                     # also clears the ticker's negative-cache entry: the
                     # old flow left a stale _B3_NEG alive under the
@@ -952,8 +1034,10 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     # behaviorally testable seam). The LOCKED twin —
                     # this closure already owns _lock (threading.Lock
                     # is not reentrant; the public wrapper would
-                    # deadlock right here).
-                    _b3_neg_publish_locked(tk, diag)
+                    # deadlock right here). [1.0.0.34] the request's
+                    # generation rides along (a late failure must not
+                    # park over a NEWER attempt either).
+                    _b3_neg_publish_locked(tk, diag, gen=gen)
 
         def _b3_yahoo(tk: str) -> tuple[dict[str, Any] | None, list[str]]:
             row, err = _yahoo_b3(tk)
@@ -975,11 +1059,11 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
         # entry for a ticker Yahoo was never asked about, plus a false
         # failure line in the log). Only a real result publishes — the
         # exact semantics the intraday twin already had.
-        def _straggler(fut, _tk: str) -> None:
+        def _straggler(fut, _tk: str, _gen: int | None = None) -> None:
             try:
                 if fut.cancelled() or fut.exception() is not None:
                     return
-                _b3_done(_tk, fut.result())
+                _b3_done(_tk, fut.result(), gen=_gen)
             except Exception:                     # noqa: BLE001
                 pass
 
@@ -1055,7 +1139,7 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                             res = (None, [f"worker error: {type(e).__name__}"])
                         if res[0]:
                             fresh[tk] = res[0]
-                        _b3_done(tk, res)
+                        _b3_done(tk, res, gen=_b3_gen.get(tk))
                         _b3_consumed.add(tk)
                 except TimeoutError:
                     break          # the chunk's slow tail → stragglers below
@@ -1068,8 +1152,13 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
             # in the background regardless of which branch ended the walk.
             for fut, tk in futs.items():
                 if tk not in fresh and tk not in _b3_consumed:
+                    # [1.0.0.34] the straggler carries its request's
+                    # generation (a default parameter cannot reference
+                    # another parameter — the gen is bound here, per
+                    # future, exactly like the ticker).
+                    _g = _b3_gen.get(tk)
                     fut.add_done_callback(
-                        lambda f, _tk=tk: _straggler(f, _tk))
+                        lambda f, _tk=tk, _g=_g: _straggler(f, _tk, _g))
         finally:
             # [v2.1.15.2] mistral F5 — cancel the QUEUED tail (futures
             # that never started) instead of letting them fire network
@@ -1099,6 +1188,14 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
             if tv_err:
                 _log(f"tradingview B3 failed ({len(tv_syms)} tickers): "
                      f"{tv_err}")
+            # [1.0.0.34] THE SESSION STAMP RIDES THE CHUNK, NOT THE
+            # ROW (the 1.0.0.34 fresh-seam sweep's P3): the stamp is
+            # identical for every ticker of the walk — one SQLite
+            # open + one indexed MAX(refdate) per CHUNK, not one per
+            # ticker (a 40-ticker book paid 40 identical opens per
+            # TTL expiry; the connect-open is the exact Windows/AV
+            # hold class this repo treats as first-class).
+            _obs = _br_session_date() if not tv_err else None
             for tk in chunk:
                 hit = (tv_rows.get(f"BMFBOVESPA:{tk}")
                        if not tv_err else None)
@@ -1121,13 +1218,19 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     # price answered THIS request, seconds ago, and a
                     # price observed now can never belong to a session
                     # OLDER than any synced base (base dates are ≤
-                    # today). The row carries the Brasília fetch DATE
-                    # (the fixed −3 offset — data_sources never imports
-                    # webui's clock seam) + the fetch TIMESTAMP as
-                    # as_of; the guard's stale-safety is preserved and
-                    # genuinely unverifiable rows (the other undated
-                    # providers) keep the strict rejection.
-                    _obs = _br_today()
+                    # today).
+                    # [1.0.0.34] THE SESSION OF RECORD, NOT THE
+                    # CALENDAR DAY (openai's P2 + deepseek's P2-5 on
+                    # the 1.0.0.33 reviews): the calendar stamp labeled
+                    # a Saturday fetch with Saturday while the scanner
+                    # was serving Friday's close — a stale price
+                    # reading as current. cotahist's own last session
+                    # (≤ today) is the honest stamp: the closed
+                    # market's answer belongs to that session, and no
+                    # base row (a cotahist read itself) can post-date
+                    # it — the guard's stale-safety now holds on both
+                    # ends. (The stamp itself was computed once per
+                    # CHUNK above — see the [1.0.0.34] note there.)
                     row = {"ticker": tk,
                            "close": hit.get("value"),
                            "prev_close": hit.get("prev_close"),
@@ -1136,7 +1239,7 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                            "source": "tradingview",
                            "as_of": hit.get("as_of") or _obs}
                     fresh[tk] = row
-                    _b3_done(tk, (row, []))
+                    _b3_done(tk, (row, []), gen=_b3_gen.get(tk))
         for tk in to_fetch:
             if tk not in fresh:
                 _neg = _B3_NEG.get(tk)

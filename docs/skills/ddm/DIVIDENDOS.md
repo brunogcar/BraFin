@@ -99,7 +99,7 @@ dashboard and the WebUI Mercado page's Proventos family
 
 | Function                | Purpose                                            |
 | ----------------------- | -------------------------------------------------- |
-| `is_bdr(ticker)`        | True for `*34` tickers (the BDR predicate).        |
+| `is_bdr(ticker)`        | True for `*34/*35/*36` tickers (the BDR predicate). |
 | `summarize(divs, today)`| Scoped KPIs: totals, by_tipo, biggest, next pay,   |
 |                         | tickers, median/mean.                              |
 | `bucketize(divs)`       | The 8 value-range buckets × tipo counts.           |

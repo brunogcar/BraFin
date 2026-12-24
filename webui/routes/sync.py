@@ -133,8 +133,17 @@ def _coverage_of(source: str) -> str:
                     table = kwargs_fn(2026, 2025, None, "")["table"]
                 except Exception:
                     table = ""
-                from data_sources.b3.api.catalog import B3_TABLES
-                spec = B3_TABLES.get(table) or {}
+                try:
+                    # [1.0.0.34] the import rides the guard (the
+                    # 1.0.0.34 seam sweep's P4): a broken B3 catalog
+                    # module turned the whole STATUS surface — /status,
+                    # /box, /status.json — into raw 500s with no PT-BR
+                    # envelope; the coverage line degrades to "" like
+                    # every sibling source now.
+                    from data_sources.b3.api.catalog import B3_TABLES
+                    spec = B3_TABLES.get(table) or {}
+                except Exception:
+                    spec = {}
                 bdi = spec.get("bdi_table")
                 if bdi:
                     return f"BDI — {bdi}"
@@ -221,8 +230,13 @@ def _status_rows() -> list[dict]:
 
 
 @router.get("/status", response_class=HTMLResponse)
-async def sync_status(request: Request):
-    """Freshness table — HTML partial for HTMX swap (Sync page + Dashboard)."""
+def sync_status(request: Request):
+    """Freshness table — HTML partial for HTMX swap (Sync page + Dashboard).
+    [1.0.0.34] plain def (the seam sweep's P4): the freshness walk
+    opens ~30 SQLite files synchronously — on the Windows/AV disk
+    class that stalls the event loop and every concurrent request
+    with it; the threadpool (FastAPI's default for sync handlers)
+    owns the walk now, and /box's 30s polling stops taxing the loop."""
     return templates.TemplateResponse(
         request,
         "partials/sync_status.html",
@@ -231,7 +245,7 @@ async def sync_status(request: Request):
 
 
 @router.get("/box", response_class=HTMLResponse)
-async def sync_box(request: Request):
+def sync_box(request: Request):
     """[v1.19] Compact sync status box — the Painel's bottom slot.
 
     Collapsed <details>: the summary line carries the overall freshness
@@ -259,8 +273,9 @@ async def sync_box(request: Request):
 
 
 @router.get("/status.json")
-async def sync_status_json():
-    """Freshness snapshot — JSON (programmatic use)."""
+def sync_status_json():
+    """Freshness snapshot — JSON (programmatic use). [1.0.0.34] plain
+    def — the same threadpool contract as /status and /box."""
     return JSONResponse(_sync_service.freshness())
 
 

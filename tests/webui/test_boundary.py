@@ -651,7 +651,12 @@ INVENTORY: dict[str, set[str]] = {
                                      # issuer_policy rides the same
                                      # shared BDR suffix predicate
                                      # (the bdr classification lane).
-                                     "webui.services.empresa.issuer_policy"},
+                                     "webui.services.empresa.issuer_policy",
+                                     # [1.0.0.34] ir_helper joins — the
+                                     # BDR fork's literal copy is dead,
+                                     # the IR asset-class ladder rides
+                                     # the shared predicate now.
+                                     "webui.services.carteira.ir_helper"},
     "skills.ddm.fluxo.helpers": {"webui.services.mercado.fluxo"},
     "skills.ddm.focus.helpers": {"webui.services.mercado.focus"},
     "skills.ddm.inflation.helpers": {"webui.services.mercado.inflation",

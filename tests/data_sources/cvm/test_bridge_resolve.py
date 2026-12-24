@@ -65,6 +65,32 @@ def _no_fca(monkeypatch):
 
 # ── the verdicts ─────────────────────────────────────────────────────────────
 
+def test_the_readability_probe_reads_the_schema_not_a_constant(
+        tmp_path):
+    """[1.0.0.34] THE PROBE'S OWN CONTRACT (the CI red both reviews
+    RAN down): the 1.0.0.33 probe ran ``SELECT 1`` — a constant
+    expression SQLite answers without reading the file. On the
+    sandbox's SQLite the prepare happened to validate the header (the
+    round LOOKED green); on the user's Windows build and both CI
+    runners the garbage file PASSED and the verdict said
+    not_found. The probe must route through the schema — pinned here
+    so no SQLite build can pass a garbage file again."""
+    from data_sources.cvm._bridge import _db_readable
+    bad = tmp_path / "bad.db"
+    bad.write_bytes(b"this is not a sqlite file at all")
+    assert _db_readable(bad) is False, (
+        "a garbage file must never pass the readability probe")
+    good = _mk_bridge(tmp_path, [])          # a valid ticker_map schema
+    assert _db_readable(good) is True
+    empty = tmp_path / "empty.db"
+    conn = sqlite3.connect(str(empty))
+    conn.execute("CREATE TABLE t (x)")   # valid schema, one table
+    conn.commit()
+    conn.close()
+    assert _db_readable(empty) is True, (
+        "a valid SQLite file is readable even with an unrelated schema")
+
+
 def test_resolve_ticker_answers_found_via_bridge(tmp_path, monkeypatch):
     _no_fca(monkeypatch)
     p = _mk_bridge(tmp_path, [("PETR4", "33000123000156", "9512")])
@@ -202,5 +228,36 @@ def test_resolve_company_still_self_heals_on_an_honest_miss(
                                                auto_sync=True)
         assert sync_calls == ["BBAS3"]
         assert ids == [1] and name == "Banco do Brasil"
+    finally:
+        conn.close()
+
+
+def test_a_name_query_never_touches_the_ticker_legs(
+        tmp_path, monkeypatch):
+    """[1.0.0.34] deepseek's P2-6, adjudicated + pinned: the auto-sync
+    block reads ``res`` — assigned inside ``if looks_like_ticker()``.
+    The block is INDENTED inside the same branch (verified), so a
+    name query never reaches it — but the reviews asked for the pin
+    so a future re-indentation cannot reintroduce the UnboundLocalError
+    class silently."""
+    _no_fca(monkeypatch)
+    monkeypatch.setattr(
+        "data_sources.cvm._bridge.bridge_db_path",
+        lambda: Path("/nonexistent/bridge.db"))
+    import data_sources.cvm._bridge as bridge_mod
+    sync_calls: list[str] = []
+    monkeypatch.setattr(bridge_mod, "_auto_sync_bridge",
+                        lambda tk: sync_calls.append(tk) or False)
+    conn = _mk_dfp(tmp_path)
+    conn.execute("INSERT INTO empresas VALUES "
+                 "(1, 'Petrobras PN', '33000123000156', '9512', 2026)")
+    conn.commit()
+    try:
+        # a NAME query with auto_sync=True: no ticker legs, no
+        # UnboundLocalError, no network — the name search answers
+        ids, name = bridge_mod.resolve_company(conn, "Petrobras PN",
+                                               auto_sync=True)
+        assert sync_calls == []
+        assert ids == [1] and name == "Petrobras PN"
     finally:
         conn.close()

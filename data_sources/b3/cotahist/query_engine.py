@@ -772,6 +772,65 @@ def price_series(symbol: str, date_from: str = "",
             for d, c in sorted(best.items())]
 
 
+def price_at(symbol: str, date: str) -> dict | None:
+    """[1.0.0.34] THE CLEAN-SESSION POINT READ (openai's P2-5 +
+    deepseek's P2-1 on the 1.0.0.33 reviews): the close on the latest
+    clean session at-or-before ``date`` — the SAME predicate
+    price_series() owns (the ``bdi_code = 2``-preferred ladder · the
+    DIR/REC exclusion · the per-session highest-volume dedup), as an
+    INDEXED POINT LOOKUP instead of a bounded-history materialization
+    (the 1.0.0.33 skills delegation made price_at the series' last
+    row: every distinct date paid a full-history read + dedup — a
+    Trajetória Anual of year-ends walked the whole history ten
+    times).
+
+    Returns ``{"refdate": "YYYY-MM-DD", "close": float, "volume":
+    float}`` or None on any miss (the caller degrades per-ticker,
+    never raises). ``date`` is an inclusive ISO bound (empty = open —
+    the last clean session on record)."""
+    tk = (symbol or "").strip().upper()
+    if not _symbol_ok(tk):
+        return None
+    _bound = "AND refdate <= ? " if date else ""
+    try:
+        conn = connect(read_only=True)
+    except Exception:
+        return None
+    try:
+        for bdi_filter in ("AND bdi_code = 2", ""):
+            # step 1: the latest eligible session at-or-before the
+            # bound (indexed: symbol + refdate)
+            row = conn.execute(
+                "SELECT MAX(refdate) FROM cotahist "
+                "WHERE symbol = ? AND market_type = 10 "
+                "AND close IS NOT NULL AND close > 0 "
+                f"{bdi_filter} {_NOT_DIRREC} {_bound}",
+                (tk, date) if date else (tk,),
+            ).fetchone()
+            _d = str(row[0] or "").strip() if row else ""
+            if not _d:
+                continue          # try the broader rung
+            # step 2: that session's rows — the highest volume wins
+            # (the series' own dedup, applied to the point)
+            rows = conn.execute(
+                "SELECT refdate, close, volume FROM cotahist "
+                "WHERE symbol = ? AND refdate = ? "
+                "AND market_type = 10 "
+                "AND close IS NOT NULL AND close > 0 "
+                f"{bdi_filter} {_NOT_DIRREC}",
+                (tk, _d),
+            ).fetchall()
+            if rows:
+                _best = max(rows, key=lambda r: float(r["volume"] or 0.0))
+                return {"refdate": _d, "close": float(_best["close"]),
+                        "volume": float(_best["volume"] or 0.0)}
+        return None
+    except Exception:
+        return None
+    finally:
+        conn.close()
+
+
 def series_range(symbol: str) -> dict:
     """[1.0.0.32] The symbol's FIRST/LAST clean session dates — the
     backtest form's own range read, promoted with the series family

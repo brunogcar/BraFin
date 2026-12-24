@@ -881,28 +881,37 @@ def set_cached(engine_name: str, company: str, date: str, value: float | None) -
     now = datetime.now().isoformat()
 
     try:
-        with _lock:
-            conn = connect(read_only=False)
-            try:
-                conn.execute(
-                    "INSERT OR REPLACE INTO engine_cache "
-                    "(engine_name, cnpj, date, value, computed_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (engine_name, cnpj, str(date), value, now),
-                )
-                conn.execute(
-                    "INSERT OR REPLACE INTO engine_cache_meta "
-                    "(engine_name, cnpj, source_version, cached_at) "
-                    "VALUES (?, ?, ?, ?)",
-                    (engine_name, cnpj, current_fp, now),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+        # [1.0.0.34] the deleted-file recovery rides the engine-cache
+        # write too (see _schema_retry) — a mid-run file deletion left
+        # every engine write failing "no such table" until restart.
+        _schema_retry(lambda: _locked_engine_write(
+            engine_name, cnpj, str(date), value, current_fp, now))
     except Exception:
         pass  # never break the engine call on cache write failure
     finally:
         _isvalid_memo_invalidate(engine_name, cnpj)
+
+
+def _locked_engine_write(engine_name: str, cnpj: str, date: str,
+                         value, current_fp: str, now: str) -> None:
+    with _lock:
+        conn = connect(read_only=False)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO engine_cache "
+                "(engine_name, cnpj, date, value, computed_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (engine_name, cnpj, str(date), value, now),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO engine_cache_meta "
+                "(engine_name, cnpj, source_version, cached_at) "
+                "VALUES (?, ?, ?, ?)",
+                (engine_name, cnpj, current_fp, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def set_cached_batch(rows) -> None:
@@ -1310,6 +1319,31 @@ def webui_fingerprint_statements(ticker: str) -> str | None:
     return composite
 
 
+def _schema_retry(fn):
+    """[1.0.0.34] THE DELETED-FILE RECOVERY, KEPT HONEST (the 1.0.0.34
+    fresh-seam sweep's P3): the documented recovery for a corrupt
+    engine_cache.db is DELETING THE FILE — but ``_SCHEMA_ONCE``
+    already latched for this process, so the next write-mode connect
+    recreates an EMPTY file, skips the schema script, and every
+    INSERT answers ``no such table`` — swallowed into None by the
+    write wrappers, and the cache layer goes permanently dead until
+    restart while callers log "park failed" forever (the exact
+    re-kick loop the 1.0.0.30 medians fix exists to stop). A
+    ``no such table`` OperationalError on a WRITE now clears the
+    latch and retries once — the next connect re-runs the schema
+    script (IF NOT EXISTS, idempotent) over the fresh file. Every
+    other error re-raises untouched."""
+    import sqlite3
+    try:
+        return fn()
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e).lower():
+            raise
+        with _aux_lock:
+            _SCHEMA_ONCE.clear()
+        return fn()
+
+
 def _transient_payload_error(e: BaseException) -> bool:
     """[1.0.0.31] openai's Q4 P3 — THE RETRY IS FOR TRANSIENT OPENS:
     the 1.0.0.30 blanket ``except Exception`` billed schema, corruption
@@ -1487,7 +1521,7 @@ def set_webui_payload(namespace: str, key: str, fingerprint: str | None,
             finally:
                 conn.close()
     try:
-        _payload_attempt(_write)
+        _schema_retry(lambda: _payload_attempt(_write))
         return now
     except Exception:
         return None

@@ -79,15 +79,49 @@ def looks_like_ticker(s: str) -> bool:
 def _db_readable(path) -> bool:
     """[1.0.0.33] A db file that exists AND opens read-only (the
     ``unavailable`` verdict's own probe): a locked or malformed
-    SQLite must never read as a miss. Trivial by design — SELECT 1
-    only, never a schema walk."""
+    SQLite must never read as a miss.
+    [1.0.0.34] THE SCHEMA READ, NOT A CONSTANT (the CI red both
+    1.0.0.33 reviews RAN down — the release blocker): the 1.0.0.33
+    probe ran ``SELECT 1``, a constant expression SQLite answers
+    WITHOUT reading or validating the database file — on the user's
+    Windows SQLite and BOTH CI runners a garbage file PASSED the
+    probe, the verdict said not_found, and resolve_company's
+    auto-sync fired over the unreadable layer (the exact case the
+    verdict exists to stop; the sandbox's own SQLite happened to
+    validate the header at prepare, which is why the round looked
+    green here — the same environment-sensitivity class the clock-0
+    reds taught). The probe reads ``sqlite_master`` now — a schema
+    query every SQLite build must route through the file — with a
+    short busy timeout (a locked db answers ``unavailable`` in half
+    a second, never after the legs' own 5s wait)."""
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        conn.execute("SELECT 1")
-        conn.close()
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                               timeout=0.5)
+        try:
+            conn.execute(
+                "SELECT count(*) FROM sqlite_master").fetchone()
+        finally:
+            conn.close()
         return True
     except Exception:
         return False
+
+
+def _path_present(path) -> bool:
+    """[1.0.0.34] deepseek's P3-3 — the existence half of the
+    verdict: ``Path.exists()`` answers False for an OSError (a db
+    under a permission-denied directory reads as ABSENT → the honest
+    miss → the auto-sync fires over the unreadable layer). ``stat()``
+    distinguishes "not there" from "there, but we cannot even look" —
+    an unstatable path counts as PRESENT (the verdict loop then
+    probes readability, which answers honestly)."""
+    try:
+        path.stat()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True     # present but unstatable — let the probe decide
 
 
 def resolve_ticker(ticker: str) -> dict:
@@ -152,8 +186,10 @@ def resolve_ticker(ticker: str) -> dict:
     # but cannot open read-only was never actually consulted (the
     # OperationalError the swallowing legs hid); a db that is absent
     # or readable-and-missing is the honest miss (sync is actionable).
+    # [1.0.0.34] the existence half reads _path_present (deepseek's
+    # P3-3: an unstatable path is PRESENT, never "absent").
     for path in (fca, bridge):
-        if path.exists() and not _db_readable(path):
+        if _path_present(path) and not _db_readable(path):
             out["status"] = "unavailable"
             return out
     return out

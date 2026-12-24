@@ -62,6 +62,16 @@ def cotahist_db(tmp_path, monkeypatch):
     monkeypatch.setattr("data_sources.b3.cotahist.query_engine.connect", mock_connect)
     monkeypatch.setattr("data_sources.b3.cotahist.query_engine.db_path", mock_db_path)
     monkeypatch.setattr("data_sources.b3.cotahist.sync_engine.connect", mock_connect)
+    # [1.0.0.34] THE BAKE'S HONEST TWIN: status_reporter (and the
+    # derivatives reader) import catalog's names BY VALUE — this test
+    # tree's conftest pre-imports them now (the bake-order wart), so
+    # they hold the REAL functions and the fixture must patch them
+    # like every other consumer (the route/status tests used to pass
+    # only through the accidental bake: status_reporter imported
+    # mid-test, AFTER the catalog patch, baked the mock in).
+    monkeypatch.setattr("data_sources.b3.cotahist.status_reporter.connect", mock_connect)
+    monkeypatch.setattr("data_sources.b3.cotahist.status_reporter.db_path", mock_db_path)
+    monkeypatch.setattr("data_sources.b3.cotahist.derivatives_query.connect", mock_connect)
     return db_path
 
 
@@ -586,6 +596,55 @@ class TestPromotedSeriesFamily:
         # an unknown symbol / a broken db degrade to EMPTY, never raise
         assert price_series("NOPE5") == []
         assert price_series("") == []
+
+    def test_price_at_is_the_indexed_point_read_of_the_same_predicate(
+            self, cotahist_db):
+        """[1.0.0.34] THE POINT LOOKUP (openai's P2-5 + deepseek's
+        P2-1 on the 1.0.0.33 reviews): the skills delegation made
+        price_at the clean SERIES' last row — every distinct date paid
+        a full-history read. The engine's own price_at is the same
+        predicate (bdi ladder · DIR/REC out · highest-volume dedup on
+        the target session) as TWO indexed queries — pinned against
+        the series' own answers."""
+        from data_sources.b3.cotahist.query_engine import (
+            price_at, price_series)
+        conn = sqlite3.connect(str(cotahist_db))
+        # an ISIN-variant duplicate on 2025-01-03 with a HIGHER volume
+        conn.execute(
+            "INSERT INTO cotahist (refdate, symbol, corp_name, close, "
+            "volume, isin, market_type, _ingested_at) VALUES "
+            "('2025-01-03', 'PETR4', 'PETROBRAS', 41.0, 90000000, "
+            "'BRPETRACNPR6', 10, 'x')")
+        # a DIR/REC stub on the same session, the LOUDEST volume of all
+        conn.execute(
+            "INSERT INTO cotahist (refdate, symbol, corp_name, close, "
+            "volume, isin, market_type, spec_code, _ingested_at) VALUES "
+            "('2025-01-03', 'PETR4', 'PETROBRAS', 0.50, 99999999, "
+            "'BRPETRACNPR6', 10, 'DIR/REC 100', 'x')")
+        conn.commit()
+        conn.close()
+        # the latest session at-or-before a mid-window date
+        r = price_at("PETR4", "2025-01-03")
+        assert r == {"refdate": "2025-01-03", "close": 41.0,
+                     "volume": 90000000.0}, (
+            "the highest-volume duplicate wins the point's session, "
+            "never the DIR/REC stub")
+        # a date BETWEEN sessions answers the EARLIER session
+        r2 = price_at("PETR4", "2025-06-01")
+        assert r2["refdate"] == "2025-01-03" and r2["close"] == 41.0
+        # the series' own last row IS the point read (the adapter's
+        # contract): same predicate, same answer, one point query
+        rows = price_series("PETR4")
+        last = rows[-1]
+        assert (r2["refdate"], r2["close"]) == (last["refdate"],
+                                                last["close"])
+        # an empty bound = the last clean session on record
+        r3 = price_at("PETR4", "")
+        assert r3["refdate"] == "2025-01-03"
+        # a bound before the first session / unknown symbol degrade
+        # to None, never raise
+        assert price_at("PETR4", "2024-01-01") is None
+        assert price_at("NOPE5", "2025-01-03") is None
 
     def test_total_volume_windows_and_misses(self, cotahist_db):
         """The liquidity aggregate the screener used to own privately:

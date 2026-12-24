@@ -5251,3 +5251,44 @@ def test_a_failed_forced_followup_surfaces_instead_of_the_stale_row(
         F._SWR_FAILED.clear()
         F._FPLESS_PENDING_FORCE.clear()
         F._FPLESS_FORCE_INFLIGHT.clear()
+
+
+def test_the_deleted_cache_file_recovers_mid_run(
+        tmp_path, monkeypatch):
+    """[1.0.0.34] THE DOCUMENTED RECOVERY, KEPT HONEST (the 1.0.0.34
+    fresh-seam sweep's P3): deleting engine_cache.db is the documented
+    recovery for a corrupt cache — but ``_SCHEMA_ONCE`` already
+    latched for the process, so the next write recreated an EMPTY
+    file, skipped the schema script and every INSERT answered ``no
+    such table`` (swallowed into None; the callers logged "park
+    failed" forever — the re-kick loop class). The write now clears
+    the latch and retries once: the schema script rebuilds over the
+    fresh file and the roundtrip continues."""
+    import sqlite3 as _sq
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    import data_sources._cache as _dc
+    _db = _dc.db_path()
+    # 1. a normal write latches the schema and lands
+    ts1 = _dc.set_webui_payload("t", "k", "fp-1", {"a": 1})
+    assert ts1 and _db.exists()
+    _got1 = _dc.get_webui_payload("t", "k", "fp-1")
+    assert _got1 is not None and _got1.get("a") == 1, (
+        "the hit carries _cached_at (the provenance key) — compare the "
+        "payload's own field")
+    # 2. the documented recovery: delete the file mid-run
+    _db.unlink()
+    # 3. the next write re-creates the file AND the schema (the
+    #    latch's skip is undone by the no-such-table retry)
+    ts2 = _dc.set_webui_payload("t", "k", "fp-2", {"b": 2})
+    assert ts2, "the write after a mid-run deletion must recover"
+    # the rebuilt file answers reads again
+    got = _dc.get_webui_payload("t", "k", "fp-2")
+    assert got is not None and got.get("b") == 2
+    # and the schema really exists in the rebuilt file (not just a
+    # swallowed error): the payload table answers SQL directly
+    _c = _sq.connect(str(_db))
+    n = _c.execute("SELECT COUNT(*) FROM webui_payloads").fetchone()[0]
+    _c.close()
+    assert n >= 1

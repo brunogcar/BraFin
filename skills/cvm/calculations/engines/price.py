@@ -30,7 +30,7 @@ def price_at(ticker: str, date: str) -> float | None:
 
     Args:
         ticker: B3 ticker (PETR4).
-        date: YYYY-MM-DD.
+        date: YYYY-MM-DD ("" = the last clean session on record).
 
     Returns:
         Close price as float, or None if no data.
@@ -41,19 +41,28 @@ def price_at(ticker: str, date: str) -> float | None:
     DIR/REC exclusion, no highest-volume-per-session dedup — so the
     DIR/REC stub rows that share the share's own symbol could answer
     a year-end close (the Trajetória Anual) or a yield-at-ex read.
-    The at-point read is now the LAST row of the promoted clean
-    series (data_sources.b3.cotahist.query_engine.price_series), the
-    exact predicate the WebUI's own price reads own.
+    [1.0.0.34] THE INDEXED POINT READ (openai's P2-5 + deepseek's
+    P2-1 on the 1.0.0.33 reviews): the 1.0.0.33 delegation made this
+    the clean SERIES' last row — every distinct date paid a
+    full-history read + dedup. ``query_engine.price_at()`` is the
+    same predicate as an indexed MAX(refdate)+session-dedup lookup;
+    this stays the thin (ticker, date) → float adapter the skills
+    consumers import.
     """
     try:
         from data_sources.b3.cotahist.query_engine import (
-            price_series as _promoted,
+            price_at as _point,
         )
-        rows = _promoted(ticker.strip().upper(), "", date)
-        if rows:
-            return float(rows[-1]["close"])
-        return None
-    except Exception:
+        row = _point(ticker.strip().upper(), (date or "").strip())
+        return float(row["close"]) if row else None
+    except Exception as e:      # noqa: BLE001
+        # [1.0.0.34] deepseek's P2-2 — the degrade is silent no more:
+        # a broken read (import, shape, db) prints ONE line so the
+        # empty answer reads as the degrade it is, never as "no
+        # prices exist". The caller's contract (None → no data) is
+        # unchanged.
+        print(f"[skills] price_at({ticker}, {date}) degraded: "
+              f"{type(e).__name__}: {e}", flush=True)
         return None
 
 
@@ -86,7 +95,13 @@ def price_series(ticker: str, date_from: str, date_to: str) -> list[dict]:
         rows = _promoted(ticker.strip().upper(), date_from, date_to)
         return [{"date": r["refdate"], "close": float(r["close"])}
                 for r in rows]
-    except Exception:
+    except Exception as e:      # noqa: BLE001
+        # [1.0.0.34] deepseek's P2-2 — the degrade is silent no more
+        # (a broken read printed nothing: every consumer read "no
+        # prices" over a broken db). The [] contract is unchanged.
+        print(f"[skills] price_series({ticker}, {date_from}.."
+              f"{date_to}) degraded: {type(e).__name__}: {e}",
+              flush=True)
         return []
 
 

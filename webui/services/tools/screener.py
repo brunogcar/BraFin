@@ -188,6 +188,34 @@ class ScreenerService:
     _MED_FAILED: dict[str, tuple[float, str]] = {}
     _MED_FAILED_GUARD = threading.Lock()
     _MED_FAILED_GRACE_S = 120.0
+    # [1.0.0.34] THE PER-SECTOR PUBLICATION LOCKS (openai's P2-4 on
+    # the 1.0.0.33 reviews — the contention half of the atomic
+    # publication): the 1.0.0.33 fix made ownership+publication ONE
+    # _MED_INFLIGHT_GUARD section, but that guard is GLOBAL — holding
+    # it across set_webui_payload (whose cache writer carries a 10s
+    # SQLite timeout + one retry) made UNRELATED sectors' pollers and
+    # kick attempts wait on I/O they never asked for. Each
+    # root-scoped sector now owns a publication lock: the ownership
+    # probe stays a fast INFLIGHT-guard section, and the SQLite write
+    # rides the SECTOR lock alone. The stale-worker guarantee holds
+    # because the ordering is total within a sector: an older worker
+    # that passed the probe BEFORE a lease reclaim either wrote
+    # first (the replacement's own write, queued behind it on the
+    # same lock, overwrites) or checks after (the probe refuses it);
+    # a replacement's ACTIVE fence masks whatever the older worker
+    # wrote in between — no poller reads it.
+    _MED_PUB_LOCKS: dict[str, "threading.Lock"] = {}
+    _MED_PUB_GUARD = threading.Lock()
+
+    def _med_pub_lock(self, sector_key: str) -> "threading.Lock":
+        """The SECTOR's own publication lock (root-scoped key — the
+        same ``sector:{norm}|{root}`` identity the fence rides)."""
+        with self._MED_PUB_GUARD:
+            lk = self._MED_PUB_LOCKS.get(sector_key)
+            if lk is None:
+                lk = threading.Lock()
+                self._MED_PUB_LOCKS[sector_key] = lk
+            return lk
 
     def __init__(self) -> None:
         self._cmp = ComparisonService()
@@ -517,14 +545,24 @@ class ScreenerService:
                 from data_sources import _cache as _dc
                 _skip = False
                 _stored: str | None = None
-                with self._MED_INFLIGHT_GUARD:
-                    if not _mine_locked():
-                        _skip = True
-                    else:
-                        # the park itself rides INSIDE the section (a
-                        # small WAL upsert, ms-scale — the pollers that
-                        # briefly wait on the guard buy exactly the
-                        # atomicity this fix exists for).
+                # [1.0.0.34] THE SECTOR'S OWN PUBLICATION LOCK (openai's
+                # P2-4 on the 1.0.0.33 reviews): the ownership probe
+                # stays a FAST _MED_INFLIGHT_GUARD section, and the
+                # SQLite write rides the per-sector lock alone — a busy
+                # payload cache (the writer's 10s timeout + retry) can
+                # no longer hold the GLOBAL fence guard and stall
+                # unrelated sectors' pollers. The stale-worker
+                # guarantee holds: same-sector publications are totally
+                # ordered on this lock, and an older worker that passed
+                # the probe before a reclaim is either overwritten by
+                # the replacement's own queued write or masked by its
+                # ACTIVE fence until it lands.
+                _pub = self._med_pub_lock(_sector_key)
+                with _pub:
+                    with self._MED_INFLIGHT_GUARD:
+                        if not _mine_locked():
+                            _skip = True
+                    if not _skip:
                         _stored = _dc.set_webui_payload(
                             self._MED_NS, _cache_key, fp, payload)
                         if _stored is None:

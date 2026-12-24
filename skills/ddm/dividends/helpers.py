@@ -15,8 +15,8 @@ Functions:
 + the skill's static dashboard — the "no forked numerics" pattern the
 acoes skill set in v1.17: ONE bucketing/aggregation module used by BOTH
 sides):
-  - is_bdr(ticker)              - B3 BDR tickers end in "34" (AAPL34,
-                                  GDBR34...). The DDM agenda mixes BDR
+  - is_bdr(ticker)              - B3 BDR tickers end in 34/35/36
+                                  (AAPL34, GDBR34...). The DDM agenda mixes BDR
                                   events (~40%) with B3 natives — and BDR
                                   payouts (R$ 1,70-6,32) live in a
                                   different value universe than native
@@ -133,6 +133,13 @@ def is_bdr(ticker: str) -> bool:
     native instrument uses them (natives are 3/4/5/6/7/8/9/11/12), so
     the three-way match cannot misclassify. The Painel's Maiores Altas
     BDR card uses the same predicate.
+    [1.0.0.34] THE KNOWN EDGE, WRITTEN DOWN (the deferred audit's F3):
+    the repo documents real BDR endings OUTSIDE this set (XPBR31 —
+    vocab.py's own range-opener; AURA33 — tickers.py's own example):
+    those paint the 31-39 "BDR" vocab pill but bucket as natives here.
+    Widening to 31-39 is a tax-relevant decision (ir_helper's asset
+    class rides this predicate) — the evidence lives in the 1.0.0.34
+    release notes until the user calls it.
     """
     if not ticker:
         return False

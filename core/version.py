@@ -1,5 +1,67 @@
 """core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
 
+[1.0.0.34] THE PROBE-AND-BUDGET ROUND — the user's two reports (the
+CI reds the 1.0.0.33 probe shipped with · the duplicated CI suite),
+both 1.0.0.33 reviews (openai · deepseek) executed, the deferred list
+asked about and dug, and the seam audit's second sweep: (1) **THE
+READABILITY PROBE READ THE SCHEMA** (both CI jobs, both the user's
+Windows run — the 1.0.0.33 ``SELECT 1`` probe is a constant expression
+SQLite answers without reading the file: on the user's and the CI
+runners' SQLite builds a garbage file PASSED, the verdict said
+not_found, and resolve_company auto-synced over the unreadable layer
+— the exact case the three-way verdict exists to stop; the sandbox's
+own SQLite happened to validate at prepare, which is why the round
+looked green here — the same environment-sensitivity class as the
+clock-0 reds). ``sqlite_master`` + a 0.5s busy timeout + the
+stat-based existence half now; the probe's own contract is pinned so
+no SQLite build can pass a garbage file again. (2) **THE ONE-SUITE
+CI** (the user's ask: "2 of 3 lint tests run the same command"): the
+ubuntu pytest job is retired — the Windows job owns
+``python -m pytest -q`` plus the launcher pins, and the lint-gates
+pin asserts the one-suite contract. (3) **openai's P2s, executed**:
+the B3 publication is generation-owned BOTH directions (a late
+SUCCESS can no longer erase a newer request's failure ladder nor
+re-stamp a fresh TTL on older data — the row now expires from the
+OBSERVATION, not the landing); the medians' SQLite write rides a
+PER-SECTOR publication lock (a busy payload cache can no longer hold
+the GLOBAL fence guard for its 10s timeout — cross-sector pollers
+never wait on I/O they never asked for); the TradingView rows stamp
+the SESSION OF RECORD (cotahist's last session ≤ today — a Saturday
+fetch's Friday close no longer reads as a Saturday quote, and no
+base row can post-date the stamp, so the guard's stale-safety holds
+on both ends); price_at is an INDEXED point lookup (the 1.0.0.33
+delegation paid a full-history read per distinct date). (4)
+**deepseek's set**: the adapter degrades print one honest line; the
+name-query res-scope is pinned (not a bug — the block is inside the
+ticker branch); the series_range rung claim is a misread (the series
+family's own ladder IS ("AND bdi_code = 2", "") — verified at the
+source). (5) **THE BATCH-ORDER WART, ROOT-CAUSED AND KILLED**: the
+b3 cotahist fixtures patch catalog + query_engine with the same
+monkeypatch, but query_engine imports catalog's names BY VALUE — a
+module FIRST-imported inside a test whose fixture already patched
+catalog BAKES the mock in forever (the undo restores catalog's
+attribute, never the baked copy; the full suite passed only because
+tests/webui imports query_engine first — collection order as an
+accident). The b3 tree pre-imports every by-value consumer and
+rebinds them after each test. (6) **THE SEAM AUDIT, SECOND SWEEP**:
+the TV session stamp now rides the CHUNK (was one SQLite open per
+ticker); the engine-cache's documented delete-the-file recovery
+actually recovers (the _SCHEMA_ONCE latch no longer eats the
+rebuild — a "no such table" write clears it and retries, pinned
+end-to-end); routes/sync's B3 import rides the guard (no more raw
+500s over a broken catalog); the three freshness handlers are sync
+(the ~30-DB walk leaves the event loop); the CORS regex accepts
+[::1]; ARCHITECTURE/SPINOFF drift fixed (the /api/v1 prefix, the
+ghost backtest entry, the content-type gate's real home, the mcp
+path, the 4-vs-6 consumer row). (7) **THE DEFERRED, DUG AND PARTLY
+EXECUTED** (the user asked the LLMs — both answered): ir_helper's
+BDR fork is DEAD (imports is_bdr — identical semantics; the 31-39
+unification is a tax-relevant DECISION with the XPBR31/AURA33
+evidence in the release notes); selic's cwd fallback is gone; the
+BDR generation-counter migration sketch, the 7-function façade
+surface with the exact INVENTORY/doc rows to move, and the four
+dead skills' per-subtree decision material are all written down.
+
 [1.0.0.33] THE CLOCK-0 + SEAM-AUDIT ROUND — the user's three reports
 (CI reds · the proventos cards' UI), both 1.0.0.32 reviews (openai ·
 z.ai) executed, and the webui↔skills↔data_sources seam audit: (1)
@@ -1103,4 +1165,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.33"
+__version__ = "1.0.0.34"

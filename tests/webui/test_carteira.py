@@ -2919,18 +2919,28 @@ class TestV2115LiveOverlay:
         assert q2["close"] == 42.10 and q2.get("live") is True
 
     def test_the_tradingview_fallback_carries_its_observation_date(
-            self, monkeypatch):
+            self, monkeypatch, tmp_path):
         """[1.0.0.33] openai's P2-3 (the 1.0.0.32 reviews) — the
         provider-specific trust policy: the TV B3 fallback rows were
         built with refdate None, and the 1.0.0.32 fail-closed session
         guard structurally REJECTED every one of them for portfolio
         rows with a known base date (one of the two live providers,
-        silently off). The row now stamps its own observation date —
-        the fetch's Brasília day — so the guard can verify it while
-        the genuinely undated providers keep the strict rejection."""
+        silently off). The row now stamps its own observation date.
+        [1.0.0.34] THE SESSION OF RECORD, not the calendar day
+        (openai's P2 + deepseek's P2-5 on the 1.0.0.33 reviews): a
+        closed-market scanner answer is the LAST SESSION's close —
+        cotahist's MAX(refdate ≤ today) is the honest stamp (the
+        calendar day labeled a Saturday fetch with Saturday while the
+        price was Friday's). Pinned: a seeded calendar with yesterday
+        + a future session stamps YESTERDAY (the ≤ today clamp
+        excludes the future row); no cotahist → the calendar-day
+        fallback."""
+        import sqlite3 as _sq
+        from datetime import date as _d, timedelta as _td
         import data_sources.quotes.live as livemod
         monkeypatch.setattr(livemod, "_B3_CACHE", {})
         monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(livemod, "_B3_REQ", {})
         monkeypatch.setattr(livemod, "_yahoo_b3",
                             lambda tk: (None, "offline"))
 
@@ -2940,13 +2950,35 @@ class TestV2115LiveOverlay:
                      for s in syms}, None)
 
         monkeypatch.setattr(livemod, "_tradingview_batch", _tv)
+        # 1. the calendar exists: yesterday's session + a FUTURE
+        #    session (the clamp must exclude it) — the stamp is the
+        #    session of record, never the future row, never blank
+        _p = tmp_path / "cotahist.db"
+        _c = _sq.connect(str(_p))
+        _c.execute("CREATE TABLE cotahist (refdate TEXT)")
+        _c.execute("INSERT INTO cotahist VALUES (?)",
+                   ((_d.today() - _td(days=1)).isoformat(),))
+        _c.execute("INSERT INTO cotahist VALUES ('2099-01-01')")
+        _c.commit()
+        _c.close()
+        monkeypatch.setattr("data_sources.b3.cotahist.catalog.db_path",
+                            lambda: _p)
         res = livemod.b3_quotes(["PETR4"], ttl=0.0)
         row = res["symbols"][0]
         assert row["source"] == "tradingview" and row["live"] is True
-        # the observation date: TODAY's Brasília iso day (never blank,
-        # never None — the guard can date the session)
-        assert row["refdate"] == livemod._br_today()
-        assert row["refdate"]  # the honest non-empty read
+        assert row["refdate"] == (_d.today() - _td(days=1)).isoformat(), (
+            "the closed-market stamp is the last session of record, "
+            "clamped at today — never the calendar day, never the "
+            "future session")
+        # 2. no calendar at all: the honest fallback is the Brasília
+        #    day (the guard's premise — a base row — implies the
+        #    calendar exists; this is the degraded read)
+        monkeypatch.setattr("data_sources.b3.cotahist.catalog.db_path",
+                            lambda: tmp_path / "nonexistent.db")
+        res2 = livemod.b3_quotes(["PETR4"], ttl=0.0)
+        row2 = res2["symbols"][0]
+        assert row2["refdate"] == livemod._br_today()
+        assert row2["refdate"]
 
     def test_the_live_walk_names_the_books_origin_for_a_dead_name(
             self, svc, monkeypatch, capsys):
@@ -3062,6 +3094,68 @@ class TestV2115LiveOverlay:
             "PETR4", ["yahoo failed: offline"])
         assert landed is True
         assert livemod._B3_NEG["PETR4"][2] == 1
+
+    def test_an_older_requests_late_success_cannot_erase_a_newer_failure(
+            self, monkeypatch):
+        """[1.0.0.34] THE REVERSE HALF OF THE TWO-SIDED GUARD (openai's
+        P2-3 + deepseek's P2-4 on the 1.0.0.33 reviews): request A's
+        Yahoo straggler lands a SUCCESS after request B (newer) already
+        published its failure verdict — the 1.0.0.33 guard fenced the
+        late-FAILURE direction only, so A's success could erase B's
+        negative ladder and re-stamp a fresh TTL clock on data fetched
+        before B even started. The per-ticker request generation drops
+        the older result whole: the newest request owns the
+        publication, both directions."""
+        import threading as _threading
+        import time as _time
+        import data_sources.quotes.live as livemod
+        # a short timeout so the chunk wait lapses fast (the deadline's
+        # 2*_TIMEOUT floor — 2s budget, ~1s yahoo window)
+        monkeypatch.setattr(livemod, "_TIMEOUT", 1.0)
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(livemod, "_B3_REQ", {})
+        gate = _threading.Event()
+        calls = {"n": 0}
+
+        def _gated_yahoo(tk):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                # A's future: blocks until the gate opens, then answers
+                # a REAL row (the late success)
+                gate.wait(timeout=15.0)
+                return {"ticker": tk, "close": 11.0}, None
+            return None, "offline"          # B and later: fail fast
+
+        monkeypatch.setattr(livemod, "_yahoo_b3", _gated_yahoo)
+        monkeypatch.setattr(livemod, "_tradingview_batch",
+                            lambda syms: ({}, None))
+        try:
+            # 1. request A: its Yahoo future blocks, the chunk wait
+            #    lapses, A returns with the straggler callback installed
+            r1 = livemod.b3_quotes(["PETR4"], ttl=0.0)
+            assert r1.get("missing") == ["PETR4"]
+            # 2. request B (NEWER): fails fast, publishes the verdict
+            #    under its own generation
+            r2 = livemod.b3_quotes(["PETR4"], ttl=0.0)
+            assert r2.get("missing") == ["PETR4"]
+            assert "PETR4" in livemod._B3_NEG, (
+                "the newer request's failure must have published")
+            # 3. A's straggler lands its SUCCESS — generation 1 against
+            #    B's 2: dropped whole (no cache row, no ladder erase)
+            gate.set()
+            _deadline = _time.monotonic() + 5.0
+            while _time.monotonic() < _deadline:
+                if calls["n"] >= 2:
+                    break
+                _time.sleep(0.05)
+            _time.sleep(0.3)      # let the straggler callback run
+            assert "PETR4" not in livemod._B3_CACHE, (
+                "an older request's late success must not publish")
+            assert livemod._B3_NEG.get("PETR4", (0, "", 0))[2] == 1, (
+                "the newer failure's ladder must survive the late success")
+        finally:
+            gate.set()
 
     def test_px_two_decimals_for_centavo_landing_quotes(self):
         """[v2.1.15] the user's report: "valor hj column displays

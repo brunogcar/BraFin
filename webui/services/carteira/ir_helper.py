@@ -63,11 +63,17 @@ DARF_MIN = 10.0
 
 # [v2.0.19] The asset-class ladder (the roadmap's "realized gains by
 # month and asset class"): B3's own bdi_code from the cotahist quote
-# map (2=ação, 12=FII, 14=ETF) + the BDR suffix rule (34/35/36 — the
-# shared is_bdr predicate). Unknown → "Ação" (the overwhelming case:
-# the estimate is for the à-vista equity market; FII/ETF/BDR rules are
-# the notes' own caveat).
-_BDR_SUFFIXES = ("34", "35", "36")
+# map (2=ação, 12=FII, 14=ETF) + the BDR suffix rule. Unknown →
+# "Ação" (the overwhelming case: the estimate is for the à-vista
+# equity market; FII/ETF/BDR rules are the notes' own caveat).
+# [1.0.0.34] THE FORK IS DEAD (the 1.0.0.34 deferred-audit's F1 —
+# both 1.0.0.33 reviews' #1): this module carried a LITERAL COPY of
+# is_bdr's set under a comment claiming it was "the shared is_bdr
+# predicate" — a fork of a fork that could drift alone. The import
+# is real now (identical 34/35/36 semantics — the 31-39 unification
+# is a separate, tax-relevant DECISION with its evidence in the
+# 1.0.0.34 release notes, not a silent rename).
+from skills.ddm.dividends.helpers import is_bdr as _is_bdr
 _CLASS_BY_BDI = {2: "Ação", 12: "FII", 14: "ETF", 34: "BDR", 35: "BDR",
                 36: "BDR"}
 
@@ -102,7 +108,7 @@ def _asset_class(ticker: str) -> str:
     if key in _class_memo:
         return _class_memo[key]
     cls = ""
-    if tk[-2:] in _BDR_SUFFIXES:
+    if _is_bdr(tk):
         cls = "BDR"
     else:
         try:

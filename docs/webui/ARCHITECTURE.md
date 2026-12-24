@@ -32,7 +32,7 @@ brafin/                             # [1.0.0.0] the standalone repo (the cut)
 │   │   ├── pages.py                  # HTML page routes (/webui/*)
 │   │   ├── api.py                    # JSON + HTMX partial routes (/api/webui/*)
 │   │   ├── portfolio.py              # Carteira store routes (/api/webui/portfolio/*)
-│   │   ├── public.py                 # Public API routes (/api/public/*)
+│   │   ├── public.py                 # Public API routes (/api/v1/* — [1.0.0.34] the map said /api/public)
 │   │   ├── sync.py                   # SSE sync progress (/api/webui/sync/*)
 │   │   ├── preflight.py              # [v1.7] Pre-flight checks (/api/webui/preflight/*)
 │   │   └── system.py                 # [v1.20] System log + settings (/api/webui/logs|settings*)
@@ -44,7 +44,6 @@ brafin/                             # [1.0.0.0] the standalone repo (the cut)
 │   │   │   ├── financials.py         # Financeiro tab (TTM overview + 5-statement fetch; the SWR payload cache + the fp-less building contract)
 │   │   │   ├── valuation.py          # Valuation tab (ratios mode + report-builder sections)
 │   │   │   ├── historical.py         # [v1.24] Histórico tab (17 metrics × 5A — heatmap/bands/trend)
-│   │   │   ├── backtest.py           # (the old company-side backtest — see tools/backtest.py)
 │   │   │   ├── governance.py         # [v1.26] Governança tab (CGVN score/práticas — the self-assessment)
 │   │   │   ├── ipe.py                # [v1.26] Informações Periódicas tab (the IPE events explorer)
 │   │   │   ├── proventos.py          # Proventos tab (B3 ∪ DDM events + yield at ex-date; the self-heal read)
@@ -181,7 +180,7 @@ above (sync registry + freshness DOWN into data_sources/_base).
 | `webui/ports.py` | [v1.28.11 → 1.0.0.3] THE seam — the ONLY `core.*` import site (atomic_write, cfg) + the Brasília clock (`brazil_now()`, every consumer's own read); [1.0.0.1] the report formatters moved to the moving-tree side (`skills/_base/formats.py`) and the agent's `tools/` tree is deleted — the seam's rule shrank to `core.*` alone (ports.py's own header + [SPINOFF.md](SPINOFF.md) §4.7 carry the history) |
 | `webui/services/_fmt.py` | [v1.28.11] The ONE home of the shared PT-BR cell formatters (fmt_date/br_month/pct/brl2/brl4) + the documented variant list (the domain display helpers stay with their domains — SPINOFF.md §4.5) |
 | `core/db_wal.py` | Sets `PRAGMA journal_mode=WAL` on every SQLite DB at startup |
-| `webui/app.py` | FastAPI app factory — mounts routes, static files (the gateway is gone with the cut); [v1.22] `CrossSiteGuardMiddleware` (pure ASGI, every router): cross-site mutations rejected (`Sec-Fetch-Site: cross-site` always; non-loopback `Origin` unless `WEBUI_ALLOW_LAN=1`) + JSON bodies must be `application/json` |
+| `webui/app.py` | FastAPI app factory — mounts routes, static files (the gateway is gone with the cut); [v1.22] `CrossSiteGuardMiddleware` (pure ASGI, every router): cross-site mutations rejected (`Sec-Fetch-Site: cross-site` always; non-loopback `Origin` unless `WEBUI_ALLOW_LAN=1`) + JSON bodies must be `application/json` (per-mutating-route — [1.0.0.34] the map implied a global gate; the content-type check lives in each mutating route) |
 | `webui/adapters/contract.py` | [v1.7] Section payload contract — shapes, builders, validation |
 | `webui/adapters/registry.py` | [v1.7] Subtab adapter registry + `dispatch()` + memoized service singletons |
 | `webui/i18n.py` | JSON i18n — `t()` function, locale negotiation, `available_locales()` |

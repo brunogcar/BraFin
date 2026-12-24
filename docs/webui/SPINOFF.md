@@ -224,7 +224,7 @@ below are the exact import surface (their internal deps come along).
 | `bcb` | `focus.query_engine`, `sgs.query_engine` | focus, macro, portfolio_perf |
 | `cvm` | `_bridge`, `_db`, `cgvn`, `fre.query_engine`, `ipe`, `vlmo.query_engine` (the [v2.1.3] 📅 demonstrações alert card read the ITR/DFP DBs through `_db` + `_bridge` — last-filed-period lookup, read-only; the card left in [v2.1.9], the restored proventos pair reads through ProventosService) (+ the itr/dfp engines behind `_db`/sync, which the WebUI's sync page drives) | proventos, company, comparison, screener, governance, shareholders, ipe, insiders, home (the [v2.1.13] insider cluster-buy Painel card reads vlmo.query_engine directly) |
 | `ddm` | `acoes.catalog/query_engine`, `dividends.catalog/query_engine`, `fluxo.query_engine`, `focus.query_engine`, `inflation.query_engine`, `juros.query_engine`, `poupanca.query_engine` (+ `home`'s inflation/juros/poupanca reads) | app, acoes, dividendos, fluxo, focus, home, inflation, juros, poupanca, proventos |
-| root | `data_sources._cache` (the webui payload cache facade) | comparison, financials, screener, valuation |
+| root | `data_sources._cache` (the webui payload cache facade) | comparison, correlacao, financials, historical, screener, valuation ([1.0.0.34] the doc was 2 consumers short of the enforced INVENTORY) |
 | root | `data_sources._base.catalog` — the ONE data-root + DB-source contract (`resolve_data_root()` / `data_file()` / `db_source()`, [v1.28.14]) | preflight, settings, portfolio, portfolio_provents, proventos, home, company, ir_helper, portfolio_perf, tools/screener ([1.0.0.31] the medians fp-less shelf's root id) (the JSON stores + the module TTL caches' root keys ride it; [v2.2.0.9] the root-isolation sweep extended the root keys to proventos' events cache/self-heal flags and home's Painel payload memo signature; [v2.2.0.10] the sweep's continuation — company's header memo/inflight, ir_helper's asset-class memo, portfolio_perf's px/CDI/DARF caches and the Ticker page's section/snapshot memos all carry the resolved root); [1.0.0.19] the issuer-policy ladder's own memo and the empty-tab hides' batched probes joined the chain) |
 | root | `data_sources.quotes.live` ([v2.1.15] — the LIVE chain: `quotes()` for the FX pairs + index/crypto reads, `b3_quotes()` for the carteira's .SA overlay, `intraday_series()` for the 📅 Diário walk; NO local DB — Yahoo/TradingView HTTP with the TTL/memo state living in the webui services) | home, macro, portfolio, portfolio_perf |
 
@@ -569,7 +569,7 @@ the sanctioned numeric exception). `/api/webui/adapters` (v1.28.12)
 
 **b) The MCP server (Phase 4's first standalone feature — the design).**
 A MINIMAL, READ-ONLY MCP server over the same services, one module
-(`webui/mcp_server.py`), stdlib-only JSON-RPC over stdio (the MCP
+(`mcp_server.py`, repo root — [1.0.0.34] the map said webui/), stdlib-only JSON-RPC over stdio (the MCP
 framing is three message shapes — no SDK needed at this size):
 
 | tool | over | notes |

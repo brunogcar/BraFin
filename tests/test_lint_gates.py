@@ -59,10 +59,25 @@ def test_the_push_trigger_matches_main_again():
 
 def test_ci_runs_both_gates():
     """[1.0.0.20] the suite joined CI: the workflow owns BOTH jobs —
-    the ruff truth gate and the pytest fresh-clone suite."""
+    the ruff truth gate and the pytest fresh-clone suite.
+    [1.0.0.34] THE ONE-SUITE CONTRACT (the user's ask: "2 of 3 lint
+    tests run the same command"): `python -m pytest -q` runs exactly
+    ONCE per push — the Windows job owns the suite (the app's own
+    platform, where every local-only red of the record lived) plus
+    the launcher pins; the retired ubuntu twin must not quietly come
+    back as a second suite job."""
     wf = (REPO / ".github" / "workflows" / "lint.yml"
           ).read_text(encoding="utf-8")
     assert "  ruff:" in wf
     assert "  pytest:" in wf
     assert "python -m pytest -q" in wf
     assert "pip install -r requirements.txt" in wf
+    # the one-suite contract: no second suite job, and the surviving
+    # one runs on the app's platform
+    assert "pytest-windows:" not in wf, (
+        "the ubuntu/Windows suite duplication is retired — one job "
+        "owns python -m pytest -q")
+    import yaml
+    jobs = yaml.safe_load(wf)["jobs"]
+    assert set(jobs) == {"ruff", "pytest"}
+    assert jobs["pytest"]["runs-on"] == "windows-latest"

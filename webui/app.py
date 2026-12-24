@@ -215,7 +215,20 @@ async def lifespan(app: FastAPI):
                 print(f"[webui] Freshness check failed: {e}", file=sys.stderr)
                 _syslog().log("error", "startup", f"Falha na verificação de fontes: {e}")
 
-        threading.Thread(target=_check, daemon=True).start()
+        # [1.0.0.34] THE START-UP WRAPS (openai's P3 on the 1.0.0.33
+        # reviews): a RuntimeError from Thread.start() (thread/memory
+        # exhaustion — the same class the request-path unwinds own)
+        # escaped the lifespan BEFORE yield and the WebUI never
+        # finished booting. These workers are OPTIONAL — a failed
+        # start logs and the app still serves (the freshness check
+        # reruns on the next boot; the recurrence page ticks cover
+        # the loop).
+        try:
+            threading.Thread(target=_check, daemon=True).start()
+        except Exception as e:  # pragma: no cover — resource exhaustion
+            print(f"[webui] Startup: freshness-check thread failed to "
+                  f"start ({e}) — the panel's own freshness lines still "
+                  f"answer", file=sys.stderr)
 
         # [v1.20] Periodic auto-sync scheduler (sync.schedule_hours; 0 =
         # off). Daemon thread with an Event-based stop; the interval is
@@ -250,9 +263,20 @@ async def lifespan(app: FastAPI):
             except Exception:
                 pass                          # the boot/page ticks retry
 
-    threading.Thread(target=_recurrence_boot, daemon=True).start()
-    threading.Thread(target=_recurrence_loop, daemon=True,
-                     name="portfolio-recurrences").start()
+    # [1.0.0.34] THE START-UP WRAPS (see the freshness-check note): a
+    # failed Thread.start() must never abort the lifespan — the
+    # recurrence rules materialize on the next boot/page tick.
+    try:
+        threading.Thread(target=_recurrence_boot, daemon=True).start()
+    except Exception as e:  # pragma: no cover — resource exhaustion
+        print(f"[webui] Startup: recurrence boot thread failed to "
+              f"start ({e})", file=sys.stderr)
+    try:
+        threading.Thread(target=_recurrence_loop, daemon=True,
+                         name="portfolio-recurrences").start()
+    except Exception as e:  # pragma: no cover — resource exhaustion
+        print(f"[webui] Startup: recurrence loop failed to start ({e})",
+              file=sys.stderr)
 
     yield
 
@@ -289,9 +313,14 @@ def create_app() -> FastAPI:
 
     # ── CORS (any localhost port — the old hardcoded :8000/:3000 list broke
     #    silently on custom --port) ─────────────────────────────────────────
+    # [1.0.0.34] the IPv6 loopback joins the regex (the seam sweep's
+    # P4): TrustedHost and the cross-site guard both already accept
+    # ::1 — a browser on http://[::1]:8000 was the one loopback form
+    # the CORS layer rejected.
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
+        allow_origin_regex=(
+            r"https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?"),
         allow_credentials=True,
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],

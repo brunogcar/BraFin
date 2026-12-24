@@ -36,12 +36,18 @@ def _sgs_db() -> Path:
     """Return path to BCB SGS database.
 
     Uses the BCB SGS catalog's db_path() directly — single source of truth.
+    [1.0.0.34] THE CWD FALLBACK IS GONE (both 1.0.0.33 reviews ranked it
+    P2 among the deferred): the except-branch answered
+    ``Path.cwd()/database/bcb/sgs.db`` — the exact "silent DB fork" the
+    catalog chain exists to prevent (a wrong cwd shadowed the resolved
+    root; an empty sgs.db read as "synced" and selic_at silently
+    answered None over a CAPM that believed its source). The skills
+    price engine's twin fallback was removed in 1.0.0.27 for the same
+    reason. An import failure now RAISES — the callers already
+    degrade on None (the engine never crashes a page).
     """
-    try:
-        from data_sources.bcb.sgs.catalog import db_path as _sgs_db_path
-        return _sgs_db_path()
-    except Exception:
-        return Path.cwd() / "database" / "bcb" / "sgs.db"
+    from data_sources.bcb.sgs.catalog import db_path as _sgs_db_path
+    return _sgs_db_path()
 
 
 def _connect() -> sqlite3.Connection:

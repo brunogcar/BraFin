@@ -332,6 +332,11 @@ class SyncService:
                 f"tente novamente")
             self._publish({"event": "sync.failed", "job_id": job["job_id"],
                            "source": source, "status": "failed"})
+            # [1.0.0.34] openai's P3 — the ANSWER rides the failure too
+            # (the old return handed the caller the pre-crash snapshot:
+            # status "running", a message that lies; the UI's first
+            # paint read a job the registry already failed).
+            return self.job_status(job["job_id"]) or job
         return job
 
     def _run_sync_locked(self, job_id: str, source: str) -> None:
@@ -681,6 +686,17 @@ class SyncService:
                             self._publish(
                                 {"event": "sync.failed", "job_id": _jid,
                                  "source": _src, "status": "failed"})
+                        # [1.0.0.34] openai's P3 — the STARTED list rides
+                        # the failure too: the entries handed to the
+                        # response were the pre-crash "queued"
+                        # snapshots; refresh each owned member from the
+                        # registry so the sync page's first paint reads
+                        # the honest failure, not a queue that died.
+                        for _i, _entry in enumerate(started):
+                            _jid = _entry.get("job_id")
+                            if _jid in owned.values():
+                                started[_i] = (
+                                    self.job_status(_jid) or _entry)
             else:
                 job = self.trigger_sync(sources[0])
                 if job.get("already_running"):
@@ -719,7 +735,18 @@ class SyncService:
         self._sched_thread = threading.Thread(
             target=self._sched_loop, name="webui-sync-scheduler", daemon=True,
         )
-        self._sched_thread.start()
+        try:
+            self._sched_thread.start()
+        except Exception as e:
+            # [1.0.0.34] openai's P3 on the 1.0.0.33 reviews: a start
+            # failure left an UNSTARTED thread object parked in
+            # _sched_thread (the is_alive() guard above then kept
+            # answering "running" to every future start attempt — the
+            # scheduler was dead until process restart, silently).
+            # Clear the handle: the next start_scheduler call retries.
+            self._sched_thread = None
+            print(f"[webui-sync] scheduler thread failed to start: {e}",
+                  file=sys.stderr)
 
     def stop_scheduler(self) -> None:
         """Signal the scheduler to stop (app shutdown)."""
