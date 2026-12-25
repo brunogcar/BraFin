@@ -23,12 +23,44 @@ Relative paths resolve against the CWD exactly as the raw string
 did (SQLite resolved them the same way); symlinks resolve to their
 targets (equivalent for a read).
 
-Every read-only connect in the tree routes here now (the
-``a#b`` regression lives beside the bridge tests).
+[1.0.0.36] THE TWO RESIDUALS the five 1.0.0.35 reviews converged on
+(claude 1's P2 — UNC, deepseek's P3-3 — the fallback's ``%``):
+    · UNC: ``PureWindowsPath(r"\\\\nas\\share\\x.db").as_uri()`` yields
+      ``file://nas/share/x.db`` — an AUTHORITY-bearing URI SQLite
+      rejects on contact (``invalid uri authority``); on Windows a
+      mapped drive (``Z:``) can resolve to its UNC form too, so the
+      helper widens every authority-bearing result to the four-slash
+      form SQLite accepts (``file:////nas/share/x.db`` — an EMPTY
+      authority, the share path itself).
+    · the as_uri-failure fallback encoded ``#`` and ``?`` but not
+      ``%``: a literal ``%23`` in a path still DECODED to ``#`` at
+      the open. ``%`` is encoded FIRST now (the escape-order rule:
+      %25 before %23/%3f, never after).
 """
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+
+
+def _unc_widened(uri: str) -> str:
+    """``file://nas/share/…`` → ``file:////nas/share/…`` — SQLite
+    rejects a non-empty URI authority (``invalid uri authority: nas``);
+    the four-slash form is an EMPTY authority with the share path as
+    the path. Drive-letter (``file:///C:/…``) and POSIX
+    (``file:///home/…``) URIs carry three slashes already and pass
+    through untouched."""
+    if uri.startswith("file://") and not uri.startswith("file:///"):
+        return "file:////" + uri[len("file://"):]
+    return uri
+
+
+def _fallback_uri(resolved) -> str:
+    """The exotic-path fallback (as_uri refused): percent-encode the
+    URI-significant bytes by hand — ``%`` FIRST (a later ``%25`` would
+    otherwise re-decode), then ``#`` and ``?``."""
+    s = str(resolved)
+    s = s.replace("%", "%25").replace("#", "%23").replace("?", "%3f")
+    return _unc_widened("file:" + s) + "?mode=ro"
 
 
 def ro_uri(path) -> str:
@@ -38,14 +70,28 @@ def ro_uri(path) -> str:
     owns that verdict (FileNotFoundError / locked / garbage-file are
     the caller's contract, unchanged by this helper).
     """
+    # a Windows UNC string survives even on a POSIX host: Path() there
+    # is PurePosixPath and treats "\\\\nas\\share\\x.db" as a relative
+    # name — the UNC shape is detected BEFORE the flavor-local resolve
+    # flattens it
+    s = str(path)
+    if s.startswith("\\\\") or s.startswith("//"):
+        wp = PureWindowsPath(s)
+        parts = [p for p in wp.parts if p not in ("\\",)]
+        # parts[0] == '\\\\nas\\share' (the UNC root), rest = the path
+        if parts:
+            host_share = parts[0].replace("\\", "/").strip("/")
+            rest = "/".join(parts[1:])
+            joined = host_share + ("/" + rest if rest else "")
+            from urllib.parse import quote
+            return _unc_widened(
+                "file://" + quote(joined)) + "?mode=ro"
     p = Path(path)
     try:
         resolved = p.resolve()
     except OSError:                      # pragma: no cover — exotic fs
         resolved = p.absolute()
     try:
-        return resolved.as_uri() + "?mode=ro"
+        return _unc_widened(resolved.as_uri()) + "?mode=ro"
     except ValueError:                   # pragma: no cover — non-path
-        return "file:" + str(resolved).replace("#", "%23"
-                                                ).replace("?", "%3f"
-                                                ) + "?mode=ro"
+        return _fallback_uri(resolved)

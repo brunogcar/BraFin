@@ -452,7 +452,7 @@ class FinancialsService:
     def _fingerprint(tk: str) -> str | None:
         """Composite DFP+ITR × COTAHIST fingerprint (None → skip cache)."""
         try:
-            from data_sources import _cache as _dc
+            from data_sources import cache as _dc
             return _dc.webui_fingerprint(tk)
         except Exception:
             return None
@@ -468,7 +468,7 @@ class FinancialsService:
     @staticmethod
     def _fingerprint_statements(tk: str) -> str | None:
         try:
-            from data_sources import _cache as _dc
+            from data_sources import cache as _dc
             fp = _dc.webui_fingerprint_statements(tk)
             return fp or _dc.webui_fingerprint(tk)
         except Exception:
@@ -531,7 +531,7 @@ class FinancialsService:
         """
         key = tk if key is None else key
         try:
-            from data_sources import _cache as _dc
+            from data_sources import cache as _dc
             row = _dc.get_webui_payload_stale(ns, key)
         except Exception:
             row = None
@@ -698,7 +698,7 @@ class FinancialsService:
         def _write(body: dict, done: list) -> None:
             try:
                 import time as _t
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 _dc.set_webui_payload(
                     ns, tk, fp,
                     {"ticker": tk, "view": view, "building": True,
@@ -744,7 +744,7 @@ class FinancialsService:
         keeps the default (ANY staged row — its own build's row is the
         only one that can be there)."""
         try:
-            from data_sources import _cache as _dc
+            from data_sources import cache as _dc
             row = _dc.get_webui_payload_stale(ns, key)
         except Exception:
             row = None
@@ -758,7 +758,7 @@ class FinancialsService:
             return    # [1.0.0.21] a different (fresher) staged row owns the key now
         payload.pop("_cached_at", None)   # the stale read's own rider
         try:
-            from data_sources import _cache as _dc
+            from data_sources import cache as _dc
             _dc.set_webui_payload(ns, key, cls._STAGED_DEAD_FP, payload)
         except Exception:
             pass
@@ -843,7 +843,7 @@ class FinancialsService:
                     fp_now = fp_fn()
                     if fp_now:
                         try:
-                            from data_sources import _cache as _dc
+                            from data_sources import cache as _dc
                             fresh = _dc.get_webui_payload(ns, key, fp_now)
                         except Exception:
                             fresh = None
@@ -881,7 +881,7 @@ class FinancialsService:
                               f"clean)", file=sys.stderr)
                         return
                     try:
-                        from data_sources import _cache as _dc
+                        from data_sources import cache as _dc
                         _dc.set_webui_payload(ns, key, fp_now, result)
                     except Exception:
                         pass
@@ -1342,7 +1342,7 @@ class FinancialsService:
         # ── [v1.26.1] payload cache ──
         if fp:
             try:
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 cached = _dc.get_webui_payload(ns, tk, fp)
             except Exception:
                 cached = None
@@ -1451,7 +1451,7 @@ class FinancialsService:
         with self._build_lock(tk + ":" + view):
             if fp:
                 try:
-                    from data_sources import _cache as _dc
+                    from data_sources import cache as _dc
                     cached = _dc.get_webui_payload(ns, tk, fp)
                 except Exception:
                     cached = None
@@ -1484,7 +1484,7 @@ class FinancialsService:
                 fp_after = self._resolve_fp(tk, view)
                 if fp_after == fp:
                     try:
-                        from data_sources import _cache as _dc
+                        from data_sources import cache as _dc
                         _dc.set_webui_payload(ns, tk, fp, result)
                     except Exception:
                         pass
@@ -2450,7 +2450,7 @@ class FinancialsService:
         fp = self._fingerprint_statements(tk)
         if fp:
             try:
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 cached = _dc.get_webui_payload(self._NS_RED_FLAGS, tk, fp)
             except Exception:
                 cached = None
@@ -2476,7 +2476,7 @@ class FinancialsService:
         with self._build_lock(tk + ":redflags"):
             if fp:
                 try:
-                    from data_sources import _cache as _dc
+                    from data_sources import cache as _dc
                     cached = _dc.get_webui_payload(self._NS_RED_FLAGS, tk, fp)
                 except Exception:
                     cached = None
@@ -2494,7 +2494,7 @@ class FinancialsService:
                 fp_after = self._fingerprint_statements(tk)
                 if fp_after == fp:
                     try:
-                        from data_sources import _cache as _dc
+                        from data_sources import cache as _dc
                         _dc.set_webui_payload(self._NS_RED_FLAGS, tk, fp,
                                               result)
                     except Exception:
@@ -3045,7 +3045,7 @@ class FinancialsService:
         cache_key = f"{tk}|{period}|{n}"
         if fp:
             try:
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 cached = _dc.get_webui_payload(self._NS_STATEMENTS, cache_key, fp)
             except Exception:
                 cached = None
@@ -3072,7 +3072,7 @@ class FinancialsService:
         with self._build_lock(f"{tk}:stmt:{cache_key}"):
             if fp:
                 try:
-                    from data_sources import _cache as _dc
+                    from data_sources import cache as _dc
                     cached = _dc.get_webui_payload(self._NS_STATEMENTS,
                                                    cache_key, fp)
                 except Exception:
@@ -3089,7 +3089,7 @@ class FinancialsService:
                 fp_after = self._fingerprint_statements(tk)
                 if fp_after == fp:
                     try:
-                        from data_sources import _cache as _dc
+                        from data_sources import cache as _dc
                         _dc.set_webui_payload(self._NS_STATEMENTS, cache_key,
                                               fp, result)
                     except Exception:

@@ -78,38 +78,16 @@ def looks_like_ticker(s: str) -> bool:
 
 
 def _db_readable(path, required_table: str | None = None) -> bool:
-    """[1.0.0.33] A db file that exists AND opens read-only (the
-    ``unavailable`` verdict's own probe): a locked or malformed
-    SQLite must never read as a miss.
-    [1.0.0.34] THE SCHEMA READ, NOT A CONSTANT (the CI red both
-    1.0.0.33 reviews RAN down — the release blocker): the 1.0.0.33
-    probe ran ``SELECT 1``, a constant expression SQLite answers
-    WITHOUT reading or validating the database file — on the user's
-    Windows SQLite and BOTH CI runners a garbage file PASSED the
-    probe, the verdict said not_found, and resolve_company's
-    auto-sync fired over the unreadable layer (the exact case the
-    verdict exists to stop; the sandbox's own SQLite happened to
-    validate the header at prepare, which is why the round looked
-    green here — the same environment-sensitivity class the clock-0
-    reds taught). The probe reads ``sqlite_master`` now — a schema
-    query every SQLite build must route through the file — with a
-    short busy timeout (a locked db answers ``unavailable`` in half
-    a second, never after the legs' own 5s wait).
-    [1.0.0.35] THE PROBE PROVES THE TABLE, NOT JUST THE FILE
-    (openai's P2-1 + deepseek's P2-2 + claude 2's P3 — all three
-    converged, openai RAN the repro): a VALID SQLite file whose
-    schema never built (a foreign db dropped in the path, a
-    sync interrupted before the CREATE) passed the 1.0.0.34
-    probe — the leg's ``SELECT … FROM ticker_map`` raised ``no
-    such table``, the swallowing ``except`` turned it into a
-    MISS, and the verdict loop's own probe then agreed the file
-    was readable → ``not_found`` → auto-sync fired over a layer
-    that can never answer. ``required_table`` makes the probe
-    ask for THE TABLE THE LEG NEEDS: present (0 rows included —
-    an empty-but-synced bridge is the honest miss, the self-heal
-    contract's own premise) → readable; absent → NOT readable →
-    ``unavailable`` (schema failure, never a miss — the network
-    leg cannot CREATE the table it never wrote)."""
+    """[1.0.0.36] THE READABILITY HALF, KEPT FOR ITS 1.0.0.34 PIN (the
+    probe's own contract test still rides it): a db file that exists
+    AND opens read-only with the schema read routed through the file —
+    never ``SELECT 1``, the constant expression that let a garbage
+    file pass on Windows SQLite (the CI red both 1.0.0.33 reviews ran
+    down). The VERDICT loop below no longer calls this — openai's
+    P2-2 on 1.0.0.35 (RAN the repro) proved a table-NAME probe still
+    accepts wrong columns, so the loop rides ``_db_probe`` (the
+    per-leg schema validator) instead; this stays as the readability
+    primitive with its own pinned test."""
     try:
         conn = sqlite3.connect(ro_uri(path), uri=True,
                                timeout=0.5)
@@ -129,6 +107,74 @@ def _db_readable(path, required_table: str | None = None) -> bool:
         return True
     except Exception:
         return False
+
+
+# [1.0.0.36] THE PER-LEG REQUIRED SCHEMA (openai's P2-2 on the 1.0.0.35
+# reviews, RAN the repro): the 1.0.0.35 probe asked only whether the
+# leg's table NAME existed — a ``ticker_map`` with wrong columns, or an
+# fca db carrying ``fca_valor_mobiliario`` but not ``fca_geral``
+# (which the fca lookup's SECOND query needs), passed the probe and
+# failed the leg inside the swallowing except → ``not_found`` →
+# auto-sync over a layer that can never answer. The probe validates
+# the COLUMNS each leg's SQL actually names, via PRAGMA table_info (a
+# schema-only read — the empty-but-valid-table contract is untouched:
+# 0 rows is still the honest miss, only a missing table/column is a
+# schema failure).
+_FCA_REQUIRED = (
+    ("fca_valor_mobiliario",
+     ("Codigo_Negociacao", "CNPJ_Companhia", "Data_Referencia")),
+    ("fca_geral",
+     ("CNPJ_Companhia", "Codigo_CVM", "Data_Referencia")),
+)
+_BRIDGE_REQUIRED = (("ticker_map", ("ticker", "cnpj", "cd_cvm")),)
+
+
+def _sqlite_error_class(e: Exception) -> str:
+    """[1.0.0.36] The honest reason for a failed probe — from the
+    exception's OWN text (claude 1's P3 + deepseek's P3-1 on 1.0.0.35:
+    the reason needed a SECOND probe that doubled the open, and a
+    corrupt file still answered "locked" because both probes fail).
+    "locked" for a busy/locked db, "corrupt" for a file that is not a
+    database, "locked" for anything else unreadable (the safe class —
+    never a miss)."""
+    msg = str(e).lower()
+    if "not a database" in msg or "malformed" in msg \
+            or "encrypted" in msg:
+        return "corrupt"
+    return "locked"
+
+
+def _db_probe(path, legs: tuple = ()) -> str | None:
+    """[1.0.0.36] ONE probe, the honest reason: ``None`` = the db
+    serves the legs (opens read-only, and every leg's table carries
+    the columns its SQL names); otherwise the reason token "locked" |
+    "corrupt" | "schema". The old verdict loop probed TWICE (once for
+    the table, again for the reason — deepseek's P3-1 cost note) and
+    the table half only asked the NAME (openai's P2-2); this probe
+    opens the file once and classifies from that open's own
+    exception."""
+    try:
+        conn = sqlite3.connect(ro_uri(path), uri=True,
+                               timeout=0.5)
+    except Exception as e:                      # the OPEN itself failed
+        return _sqlite_error_class(e)
+    try:
+        for table, cols in legs:
+            rows = conn.execute(
+                f"PRAGMA table_info({table})").fetchall()
+            have = {str(r[1] or "").strip() for r in rows}
+            if not have:
+                return "schema"
+            if any(c not in have for c in cols):
+                return "schema"
+        return None
+    except Exception as e:                     # the read failed
+        return _sqlite_error_class(e)
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
 
 
 def _path_present(path) -> bool:
@@ -170,8 +216,10 @@ def resolve_ticker(ticker: str) -> dict:
       expected table never built): NOT a miss — the caller must
       not translate this into "unknown company" nor pointlessly
       re-sync over the layer. ``reason`` names which ("locked" |
-      "schema") for the report; None on every other verdict
-      (additive — consumers that ignore it are unchanged).
+      "corrupt" | "schema" — [1.0.0.36] the corrupt token is its
+      own class now, from the probe's own exception) for the
+      report; None on every other verdict (additive — consumers
+      that ignore it are unchanged).
 
     LOCAL ONLY, no network, no auto-sync (the resolution contract
     Proventos' ``_ipe_announcements()`` deliberately imports
@@ -225,19 +273,25 @@ def resolve_ticker(ticker: str) -> dict:
     # or readable-and-missing is the honest miss (sync is actionable).
     # [1.0.0.34] the existence half reads _path_present (deepseek's
     # P3-3: an unstatable path is PRESENT, never "absent").
-    # [1.0.0.35] the probe asks for THE TABLE THE LEG NEEDS (openai's
-    # P2-1: readability of the FILE was never the resolver's question
-    # — usability for the lookup it is about to perform is): fca
-    # without ``fca_valor_mobiliario`` or a bridge without
-    # ``ticker_map`` is a SCHEMA failure, never a miss, and the
-    # reason names it for the report.
-    for path, table in ((fca, "fca_valor_mobiliario"),
-                        (bridge, "ticker_map")):
-        if _path_present(path) and not _db_readable(path, table):
-            out["status"] = "unavailable"
-            out["reason"] = ("schema" if _db_readable(path)
-                             else "locked")
-            return out
+    # [1.0.0.35] the probe asked for THE TABLE THE LEG NEEDS; [1.0.0.36]
+    # it validates the COLUMNS the leg's SQL names (openai's P2-2 —
+    # wrong columns passed the name probe and failed the lookup inside
+    # the swallowing except), the FCA leg requires BOTH its tables
+    # (``fca_valor_mobiliario`` AND ``fca_geral`` — the lookup's own
+    # second query), and the reason comes from the SAME single probe
+    # (one open, not two — deepseek's P3-1) with the honest tokens:
+    # locked · corrupt · schema (claude 1's P3: a corrupt file no
+    # longer answers "locked"). The FIRST broken layer's reason owns
+    # the verdict (single token — the pinned contract; a second broken
+    # layer changes nothing actionable).
+    for path, legs in ((fca, _FCA_REQUIRED),
+                      (bridge, _BRIDGE_REQUIRED)):
+        if _path_present(path):
+            reason = _db_probe(path, legs)
+            if reason is not None:
+                out["status"] = "unavailable"
+                out["reason"] = reason
+                return out
     return out
 
 

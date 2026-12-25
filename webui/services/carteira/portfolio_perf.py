@@ -398,8 +398,8 @@ def _qty_at(rows: list[dict], dates: list[str], when: str) -> float:
 
 
 def _dividend_cashflows(accounts: list[dict], txs: list[dict],
-                        today: str, offline: bool = False,
-                        txs_rev: int = 0
+                        today: str, offline: bool = False, *,
+                        txs_rev: int
                         ) -> tuple[list[tuple[str, float, str]], dict]:
     """[(payment_date, net_cash, account_id)] — every provento this
     scope was ENTITLED to (ex-date join) and has been PAID
@@ -420,8 +420,15 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
     I'd make it required"): the ladder memo's openai-F8 rule is "a
     walk over rev-N txs never publishes under rev-N+1" — a None rev
     keyless memo could outlive its snapshot. Every caller passes the
-    snapshot's own ``rev``; the default 0 is the honest floor for
-    the direct-call test seams (an explicit rev, never None)."""
+    snapshot's own ``rev``.
+    [1.0.0.36] THE SIGNATURE FINALLY MEANS IT (openai's P3-7 on
+    1.0.0.35 — "the commit describes txs_rev as required, but the
+    signature still reads ``= 0``"): the default is GONE (keyword-only,
+    so nothing can slip past it positionally) and the callers read
+    ``snap["rev"]`` (the snapshot always carries it — portfolio.py's
+    own ``_snapshot`` keys its memo on it); a missing revision is a
+    TypeError at the call site, never a silent zero colliding with
+    another rev-0 entry."""
     from webui.services.carteira.portfolio_provents import _events as _prov_events
     out: list[tuple[str, float, str]] = []
     meta = {"events": 0, "no_pay_date": 0, "net_total": 0.0}
@@ -621,7 +628,7 @@ def cash_ledger(scope: str, offline: bool = False,
                          t.get("account_id") or ""))
     divs, div_meta = _dividend_cashflows(accounts, txs, today,
                                         offline=offline,
-                                        txs_rev=snap.get("rev"))
+                                        txs_rev=snap["rev"])
     # [v2.0.10] Per-account dividend cashflows (see _dividend_cashflows):
     # each (date, cash, account_id) credits/debits its OWN account's lane
     # — the account that held the position at the cum-date.
@@ -4016,7 +4023,7 @@ def intraday_report(scope: str) -> dict[str, Any]:
             flows, _prov_meta = _dividend_cashflows(accounts, txs,
                                                     book_date,
                                                     offline=True,
-                                                    txs_rev=snap.get("rev"))
+                                                    txs_rev=snap["rev"])
             day_credit = math.fsum(cash for pay, cash, _acc in flows
                                    if pay == book_date)
     except Exception:

@@ -520,7 +520,16 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
         # "exempt month" in the year summary (the flag used to read
         # True on a zero volume, inflating exempt_months and showing
         # "Isento" over a month that PAID).
-        exempt = bool(acao) and acao_vol <= EXEMPT_LIMIT + 1e-9
+        # [1.0.0.36] THE DAY-TRADE-ONLY MONTH (deepseek's P2-2 + openai's
+        # P3-5 on 1.0.0.35, both RAN the expression): ``bool(acao)``
+        # proves the AÇÃO bucket EXISTS — but the bucket is created by
+        # day trades too, and a month whose only Ação activity was
+        # day trade (swing_vol == 0, a positive day DARF) read as an
+        # exempt month. The flag requires actual SWING volume: a
+        # day-trade-only month has nothing riding the R$ 20k
+        # exemption.
+        exempt = (acao_vol > 0.0
+                  and acao_vol <= EXEMPT_LIMIT + 1e-9)
         # [v2.1.5] deepseek P1 — the per-SLICE swing walk: each class
         # reads its own rate (Ação 15% · FII 20% · ETF/BDR 15%), a
         # slice's loss feeds the shared swing pool, a slice's gain is

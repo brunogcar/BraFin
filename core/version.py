@@ -1,5 +1,102 @@
 """core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
 
+[1.0.0.36] THE FIVE-REVIEWS-EXECUTED + WEBUI-DEBUG ROUND — five LLMs
+reviewed the 1.0.0.35 COMMIT itself (openai · deepseek · claude 1 ·
+claude 2 · z.ai, four of them RAN their repros), the user's own
+startup log rode along (the GARE12 line), and the round's own
+shifted-clock runs enumerated the suite's calendar bombs. What
+executed: (1) **THE P1 — THE SUITE IS CALENDAR-TIED NO MORE**: the
+fresh-clone 1717-pass claim was true for ONE DAY (the time-bomb test
+pinned 2026-12-08 against a real-clock 30-day window and went red at
+midnight; the +8/+90/+400 shifted runs exposed THIRTEEN calendar-tied
+tests across painel · empresa_proventos · empresa_fundamentos ·
+carteira's baseline gates · extra_tab · cotahist). Every one is
+frozen at its own clock seam now — proventos and extra read the ONE
+``_today()`` seam (the BRT port, the portfolio_perf pattern — the
+old host-local date.today() windows rolled three hours early on a
+non-BRT host besides), painel and the gates pin brazil_now, and the
+prevention legs are permanent: ``BRAFIN_TEST_CLOCK_SHIFT_DAYS``
+(tests/conftest.py, time-machine) + the CI matrix at +8/+400 days +
+the tz_sensitive marker replacing the drifted substring selector
+(the UTC leg's -k never selected the TradingView observation-date
+pin — openai's P3-6). (2) **THE B3 VERDICTS TRACK THE SUCCESS HALF**
+(claude 2's P2 + openai's Q2 hole + z.ai's P2-1, all three RAN): the
+1.0.0.35 single last-published stamp let a newer REQUEST's failure
+throw away an older request's measured price, let the SAME request's
+Yahoo straggler failure park over its own TradingView success once
+the 60s TTL lapsed, and let every in-flight request publish its own
+failure — one transient outage at 0.3s polls × 4s timeouts walked
+all FIVE ladder rungs in a single storm (a 24h park from one bad
+minute). The rules now: a SUCCESS publishes unless a strictly newer
+success already has (real data beats a newer failure's "I found
+nothing" — the poll-storm pin flipped with it, documented); a
+FAILURE publishes only strictly newer than the last published
+success; the ladder's escalation is WINDOW-SCOPED (one rung per
+park window, never per request). (3) **THE GARE12 ANSWER, IN THE
+LOG ITSELF**: GARE12 is FII Guardian's subscription-RIGHTS token
+(GARE11's 8ª emissão — B3 lists it; Yahoo/TradingView do not carry
+rights), and the failure line now says so — the walk's terminal
+verdict is published by the TV leg (a TV miss used to publish
+nothing, and the line read the meaningless "nenhuma fonte
+respondeu"), the B3 instruments catalog names the code's identity in
+the line ("no catálogo B3 como <segmento> — os provedores de cotação
+não cobrem este código" / "NÃO consta no catálogo B3"), and the line
+is DEDUPED per ladder rung (a dead code tells its whole story in ~5
+lines per session, not one per park expiry). (4) **THE PROBE
+VALIDATES THE SCHEMA THE LEG'S SQL NAMES** (openai's P2-2, RAN): a
+ticker_map with wrong columns or an fca db without fca_geral passed
+the 1.0.0.35 table-NAME probe and failed the lookup inside the
+swallowing except — not_found, auto-sync over a layer that can
+never answer. One probe per leg now (PRAGMA table_info, both fca
+tables, the columns the SQL names) with the HONEST reason from that
+probe's own exception: locked · corrupt · schema (claude 1's P3 — a
+corrupt file no longer answers "locked"; deepseek's P3-1 — one
+open, not two). (5) **THE CONFTEST REBIND REBINDS** (deepseek P2-2 +
+openai P2-3 + z.ai P2-2, RAN the probe): the 1.0.0.35 derived scan
+skipped the exact ``data_sources.b3.cotahist.*`` prefix containing
+the four consumers it existed to re-pin, and its behavioral pin
+asserted while the patch was still live (both sides of every
+assertion the same mock — vacuously green). The scan covers the
+consumers now, the four known ones re-pin UNCONDITIONALLY after
+every test (a baked mock's __module__ is the fixture's — invisible
+to any scan), the rebind runs BEFORE each test too (teardown
+ordering is no longer load-bearing), and the rewritten pin asserts
+after the window has closed, with its synthetic consumer outside
+the tests.* namespace. The B3 quote state (cache · negative ·
+generations · log keys) resets per test in the root conftest
+(claude 1's P3). (6) **THE CACHE FAÇADE** (openai + claude 1 +
+claude 2 converged): ~40 WebUI import sites of the PRIVATE
+``data_sources._cache`` now go through ``data_sources.cache`` — a
+DELEGATING façade (PEP 562: attributes resolve against the live
+implementation at access time, so the suite's monkeypatch seams
+survive the door), pinned by the boundary rule that nothing under
+webui/ or skills/ imports the private module. (7) **THE SMALL
+CONTRACTS**: the exempt-month flag requires actual Ação SWING
+volume (deepseek P2-2 + openai P3-4 — a day-trade-only month was
+counting as exempt); ``txs_rev`` is keyword-only REQUIRED (openai
+P3-7 — the "required" the docstring claimed, finally enforced);
+the cotahist dedup ladder is (volume, trade_count, close) on all
+three reads (openai P3-8 — close-as-tiebreak was an upward price
+bias); ro_uri survives UNC data roots (four-slash form — claude 1's
+P2) and the fallback encodes % FIRST (deepseek P3-3); the
+``_schema_retry`` recovery covers the unlinked-inode class
+(readonly + the path's identity changed — openai's P3-5, never a
+blanket readonly-retry) and the maintenance writers ride it too.
+(8) **THE FLAKY SCREENER HANG, ROOT-CAUSED**: the ferramentas file
+could deadlock at the screener block (reproduced at 1.0.0.34's own
+tree — timing, not diff): the thread pool lazily imports the skills
+valuation chain, and two workers racing the same half-imported
+module under a tracing import wrapper deadlock on the import locks.
+The chains pre-warm ONCE at boot (the app lifespan, through
+screener.prewarm_request_imports — the executor's owner) and in the
+suite's session conftest; the request path only reads sys.modules.
+(9) **THE PARALLEL-SYNC LOG LINES NAME THEIR TABLE** (the user's
+startup log: four force-syncs interleaved into an unreadable braid —
+every walk line carries its table now). CI: ruff · the Windows
+suite · the TZ=UTC marker leg · the two shifted-clock legs. The
+suite: 1733 passed / 8 skipped at the real clock AND at +8/+90/
++180/+270/+400 days.
+
 [1.0.0.35] THE FIVE-FRONTIER-REVIEWS ROUND — five LLMs reviewed
 1.0.0.34 (openai · deepseek · claude 1 · claude 2 · z.ai, three of
 them RAN the repros), and their converged P2s are all executed: (1)
@@ -1212,4 +1309,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.35"
+__version__ = "1.0.0.36"

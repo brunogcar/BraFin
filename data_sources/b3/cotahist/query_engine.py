@@ -750,7 +750,8 @@ def price_series(symbol: str, date_from: str = "",
             _params.append(date_to)
         for bdi_filter in _BDI_LADDER:
             rows = conn.execute(
-                "SELECT refdate, close, volume FROM cotahist "
+                "SELECT refdate, close, volume, trade_count"
+                " FROM cotahist "
                 "WHERE symbol = ? AND market_type = 10 "
                 "AND close IS NOT NULL AND close > 0 "
                 f"{bdi_filter} {_NOT_DIRREC} {_bounds}"
@@ -767,19 +768,26 @@ def price_series(symbol: str, date_from: str = "",
         return []
     # one row per date — the highest volume wins (the tools' own
     # dedup, now owned here so the three consumers cannot drift)
-    best: dict[str, tuple[float, float]] = {}
+    best: dict[str, tuple[float, float, float]] = {}
     for r in rows:
         refdate, close, volume = (r["refdate"], r["close"], r["volume"])
         vol = float(volume or 0.0)
+        tc = float(r["trade_count"] or 0.0)
         prev = best.get(refdate)
         # [1.0.0.35] the deterministic tiebreak (openai's P3 on Q5):
         # two rows on the date with IDENTICAL volume used to win by
-        # SQLite row order — the (volume, close) tuple makes the
-        # higher close win deterministically instead.
-        cand = (vol, float(close))
+        # SQLite row order.
+        # [1.0.0.36] THE (volume, trade_count, close) LADDER (openai's
+        # P3-8 on 1.0.0.35): close-as-tiebreak picked the HIGHER price
+        # on an equal-volume pair — an upward selection bias — and
+        # the baseline read already used the three-key (volume,
+        # trade_count, close) order. All three reads agree now: the
+        # most-traded print of the day wins, the busier tape breaks a
+        # volume tie, close is the deterministic LAST resort.
+        cand = (vol, tc, float(close))
         if prev is None or cand > prev:
             best[refdate] = cand
-    return [{"refdate": d, "close": c[1], "volume": c[0]}
+    return [{"refdate": d, "close": c[2], "volume": c[0]}
             for d, c in sorted(best.items())]
 
 
@@ -824,7 +832,8 @@ def price_at(symbol: str, date: str) -> dict | None:
             # step 2: that session's rows — the highest volume wins
             # (the series' own dedup, applied to the point)
             rows = conn.execute(
-                "SELECT refdate, close, volume FROM cotahist "
+                "SELECT refdate, close, volume, trade_count"
+                " FROM cotahist "
                 "WHERE symbol = ? AND refdate = ? "
                 "AND market_type = 10 "
                 "AND close IS NOT NULL AND close > 0 "
@@ -835,8 +844,15 @@ def price_at(symbol: str, date: str) -> dict | None:
                 # [1.0.0.35] the deterministic tiebreak (openai's P3
                 # on Q5): identical volume, different close — the
                 # higher close wins, never the row order.
-                _best = max(rows, key=lambda r: (float(r["volume"] or 0.0),
-                                                 float(r["close"] or 0.0)))
+                # [1.0.0.36] THE THREE-KEY LADDER (openai's P3-8):
+                # (volume, trade_count, close) — the same order the
+                # baseline read and price_series own (an equal-volume
+                # pair answers the busier tape, close is the
+                # deterministic LAST resort, never a price bias).
+                _best = max(rows, key=lambda r: (
+                    float(r["volume"] or 0.0),
+                    float(r["trade_count"] or 0.0),
+                    float(r["close"] or 0.0)))
                 return {"refdate": _d, "close": float(_best["close"]),
                         "volume": float(_best["volume"] or 0.0)}
         return None

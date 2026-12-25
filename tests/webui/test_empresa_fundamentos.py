@@ -2303,15 +2303,25 @@ def test_red_flags_dcf_implausible_margin(monkeypatch):
 def test_red_flags_price_freshness_row(monkeypatch):
     """VF-2 — the Cotação row reads the price date: fresh (≤ 7 dias) =
     '✓ atualizada', stale = '⚠ Preço defasado (N dias)', absent = '— Sem
-    cotação'; the payload carries price_date_br + price_source first-class."""
-    fresh = _red_flags(monkeypatch, _DISTRESSED)
+    cotação'; the payload carries price_date_br + price_source first-class.
+
+    [1.0.0.36] THE RUNTIME DATE (the shifted-clock runs' bomb): the
+    fresh case rode _DISTRESSED's MODULE-CONSTANT price_date — baked
+    once at collection, while the service's staleness read the clock
+    at RUN time; any session that started before midnight (or a
+    shifted clock) read the fixture as stale. The fresh/stale dates
+    are built from the same runtime read the service answers to."""
+    _today = _date.today()
+    fresh = _red_flags(monkeypatch,
+                       dict(_DISTRESSED,
+                            price_date=_today.isoformat()))
     rows = _rows(fresh)
     assert rows["Cotação"][2] == "✓ atualizada"
     assert rows["Cotação"][1].endswith("· COTAHIST")
-    assert fresh["price_date_br"] == _date.today().strftime("%d/%m/%Y")
+    assert fresh["price_date_br"] == _today.strftime("%d/%m/%Y")
     assert fresh["price_source"] == "cotahist"
 
-    stale_date = (_date.today() - _timedelta(days=30)).isoformat()
+    stale_date = (_today - _timedelta(days=30)).isoformat()
     stale = _red_flags(monkeypatch, dict(_DISTRESSED, price_date=stale_date))
     assert _rows(stale)["Cotação"][2] == "⚠ Preço defasado (30 dias)"
 
@@ -5362,3 +5372,86 @@ def test_the_deleted_cache_file_recovers_mid_run(
     n = _c.execute("SELECT COUNT(*) FROM webui_payloads").fetchone()[0]
     _c.close()
     assert n >= 1
+
+
+def test_the_unlinked_inode_write_recovers_a_genuine_readonly_raises(
+        tmp_path, monkeypatch):
+    """[1.0.0.36] openai's P3-5 on 1.0.0.35 (RAN the POSIX repro):
+    a db deleted mid-batch while a connection stayed open answers
+    ``attempt to write a readonly database`` — the old classifier
+    re-raised it untouched and the batch was lost. The retry now
+    fires ONLY when the expected path's IDENTITY changed between the
+    attempt and the failure (gone or replaced) — a genuinely
+    read-only filesystem keeps raising immediately (never a blanket
+    readonly-retry)."""
+    from core.config import cfg
+    from data_sources import _cache as _dc
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    _dc._SCHEMA_ONCE.clear()
+    _db = _dc.db_path()
+    # a real payload write latches the schema and creates the file
+    _dc.set_webui_payload("t", "k", "fp-1", {"a": 1})
+    assert _db.exists()
+
+    # (a) the GENUINE readonly: the file untouched — raises at once
+    def _ro_persistent():
+        raise sqlite3.OperationalError(
+            "attempt to write a readonly database")
+    with pytest.raises(sqlite3.OperationalError):
+        _dc._schema_retry(_ro_persistent)
+
+    # (b) the UNLINKED-INODE class: the file vanishes under the
+    # writer's own connection → readonly + a CHANGED path identity
+    # → one retry, on the fresh connect
+    calls = {"n": 0}
+
+    def _ro_unlinked():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            _db.unlink()          # the inode the writer holds is gone
+            raise sqlite3.OperationalError(
+                "attempt to write a readonly database")
+        return "recovered"
+
+    assert _dc._schema_retry(_ro_unlinked) == "recovered"
+    assert calls["n"] == 2, "exactly one retry, never a loop"
+
+
+def test_the_maintenance_writers_ride_the_same_recovery(
+        tmp_path, monkeypatch):
+    """[1.0.0.36] openai's P3-5B: clear_webui_payloads and clear_cache
+    opened their write connections directly — a mid-run file deletion
+    left the maintenance clear silently failing (the swallowed
+    exception answered 0) until restart. Both ride ``_schema_retry``
+    now: after the clear over a deleted file, the schema is REBUILT
+    and the next payload write lands without any recovery assist."""
+    import sqlite3 as _sq
+    from core.config import cfg
+    from data_sources import _cache as _dc
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    _dc._SCHEMA_ONCE.clear()
+    _db = _dc.db_path()
+    _dc.set_webui_payload("t", "k", "fp-1", {"a": 1})
+    assert _db.exists()
+    # the mid-run deletion, with the schema LATCHED from the process
+    _db.unlink()
+    _dc._SCHEMA_ONCE[str(_db)] = True
+    # the maintenance clear recovers: the file rebuilds, the schema
+    # rebuilds with it, and the answer is the honest 0 (nothing to
+    # delete in the rebuilt file) instead of a swallowed failure
+    assert _dc.clear_webui_payloads() == 0
+    assert _db.exists(), "the clear must rebuild the deleted file"
+    _c = _sq.connect(str(_db))
+    try:
+        tables = {r[0] for r in _c.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "webui_payloads" in tables, (
+            "the schema must rebuild under the maintenance writer")
+    finally:
+        _c.close()
+    # the next write lands with no recovery assist — the layer is back
+    # (the "k" payload died with the unlinked file: only k2 remains)
+    _dc.set_webui_payload("t", "k2", "fp-2", {"b": 2})
+    assert _dc.clear_webui_payloads("t") == 1

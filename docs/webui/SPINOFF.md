@@ -292,6 +292,23 @@ for root-prefixed module paths; a new dynamic edge fails the suite
 until it lands here (and in `DYNAMIC_INVENTORY` /
 `DYNAMIC_PREFIX_INVENTORY`).
 
+### 4.6.1 [1.0.0.36] The screener's pre-warm rows
+
+The executor-deadlock fix (the flaky screener hang the 1.0.0.36 round
+reproduced at 1.0.0.34's own tree): the screener/comparison thread
+pool lazily imports the skills valuation chain on first request — two
+workers racing the same half-imported module under a tracing import
+wrapper can deadlock on the import locks and the request never
+answers. `screener.prewarm_request_imports()` (called once by the
+app's lifespan, in the boot thread) imports the chains up front — the
+request path only reads `sys.modules` from then on. The warm imports
+are ordinary from-imports and live in `webui/services/tools/screener.py`;
+the inventory rows they need are the PACKAGE rows
+(`skills.cvm.valuation` · `skills.cvm.valuation.modes` ·
+`skills.cvm.calculations` · `data_sources.b3.cotahist` →
+`webui.services.tools.screener`). If a new chain joins the warm list,
+its package row joins this list in the same commit.
+
 ### 4.7 The moving trees' OWN imports (the wave-2 measured correction)
 
 The inventory above is one-sided: it enumerates `webui → external`,

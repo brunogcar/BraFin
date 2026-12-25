@@ -44,6 +44,29 @@ def _no_legacy_csv_in_backfill(monkeypatch):
 # The webui tree's own protection (the explicit pre-import at
 # tests/conftest.py, [1.0.0.35]) closes the last bake window — the
 # one the 1.0.0.34 fix left to collection-order luck.
+#
+# ── [1.0.0.36] THE REBIND'S OWN TWO HOLES, CLOSED ────────────────────────
+# (deepseek's P2-2 + openai's P2-3 + z.ai's P2-2, all three on the
+# 1.0.0.35 reviews — z.ai RAN the probe: "the scan re-pins nothing
+# in the exact bake scenario it exists for, and its behavioral pin
+# passes vacuously"):
+#   1. the 1.0.0.35 scan skipped EVERY module under
+#      ``data_sources.b3.cotahist.`` — the prefix that contains the
+#      four by-value consumers the guard EXISTS to re-pin
+#      (query_engine · sync_engine · status_reporter · derivatives_
+#      query). Only the catalog module itself is skipped now.
+#   2. a mock baked inside a patch window carries the FIXTURE's
+#      __module__, invisible to any __module__ scan — the four KNOWN
+#      consumers are re-pinned UNCONDITIONALLY after every test
+#      (whatever their attribute currently holds), and the derived
+#      scan covers every other attribute whose function was defined
+#      in the catalog (aliases like ``_db_path`` included — the
+#      1.0.0.35 scan checked only the two canonical names).
+# The guard's own behavioral pin was rewritten with it: it asserts
+# AFTER the patch window has closed (the 1.0.0.35 pin ran while the
+# mock was still live — both sides of every assertion were the same
+# object, vacuously green), and its synthetic consumer lives OUTSIDE
+# the tests.* namespace the scan excludes.
 import pytest
 
 from data_sources.b3.cotahist import catalog as _cat
@@ -52,6 +75,9 @@ from data_sources.b3.cotahist import query_engine as _qe
 from data_sources.b3.cotahist import status_reporter as _sr
 from data_sources.b3.cotahist import sync_engine as _se
 
+# the KNOWN by-value consumers — re-pinned unconditionally (a baked
+# mock's __module__ is the fixture's, so no scan can see it)
+_COTAHIST_CONSUMERS = (_qe, _se, _sr, _dq)
 _CATALOG_TAGS = {"db_path", "connect"}
 
 
@@ -59,25 +85,57 @@ def _rebind_cotahist_catalog_names() -> None:
     """After every test in this tree, every by-value holder of the
     catalog's names points at the catalog module's LIVE functions
     again (whatever a fixture patched — restored or not — the next
-    test starts from the truth). The consumer list is DERIVED: any
-    module whose ``db_path``/``connect`` attribute is a function
-    DEFINED in the catalog module gets re-pinned."""
+    test starts from the truth). Two halves:
+    · the DERIVED scan: every module attribute whose function was
+      DEFINED in the catalog module (the __module__ tag survives a
+      by-value import — future consumers and aliased names are
+      covered the day they are written);
+    · the EXPLICIT list: the four known consumers re-pinned
+      UNCONDITIONALLY — a mock baked by a reload inside a patch
+      window carries the fixture's __module__ and is invisible to
+      any scan."""
     import sys
     for mod in list(sys.modules.values()):
         name = getattr(mod, "__name__", "") or ""
-        if not name or name.startswith(
-                ("data_sources.b3.cotahist.", "tests.")):
+        if (not name or name.startswith("tests.")
+                or name == _cat.__name__):
             continue
-        for attr in _CATALOG_TAGS:
-            fn = getattr(mod, attr, None)
+        try:
+            attrs = list(vars(mod))
+        except TypeError:
+            continue
+        for attr in attrs:
+            if attr.startswith("__"):
+                continue
+            try:
+                fn = getattr(mod, attr)
+            except Exception:
+                continue
             if (callable(fn)
                     and getattr(fn, "__module__", "") == _cat.__name__):
+                # rebind by the FUNCTION'S OWN name, not the holder's
+                # alias (``from ... import ensure_derivatives_schema
+                # as _ensure_deriv_schema`` — the alias is exactly the
+                # by-value shape the scan exists to follow)
+                live = getattr(_cat, fn.__name__, None)
+                if live is not None and live is not fn:
+                    setattr(mod, attr, live)
+    for mod in _COTAHIST_CONSUMERS:
+        for attr in _CATALOG_TAGS:
+            if hasattr(mod, attr):
                 setattr(mod, attr, getattr(_cat, attr))
     _qe._INSTRUMENT_CACHE.clear()
 
 
 @pytest.fixture(autouse=True)
-def _rebind_cotahist_after_each_test():
+def _rebind_cotahist_around_each_test():
+    """[1.0.0.36] Before AND after every test: the before-half makes
+    the guard immune to fixture-teardown ordering (a monkeypatch's
+    catalog restore may land before this conftest's teardown — the
+    next test would inherit the stale pin); the after-half is the
+    original contract (whatever a test baked, the next one starts
+    from the truth)."""
+    _rebind_cotahist_catalog_names()
     yield
     _rebind_cotahist_catalog_names()
 

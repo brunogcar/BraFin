@@ -231,7 +231,12 @@ def fetch_bdi_table_paged(table_name: str, date_str: str,
         return None
     cols, rows, page_count = first
     if not rows:
-        on_progress(f"[b3_sync] BDI respondeu vazio para {date_str}")
+        # [1.0.0.36] the table rides the line (the parallel-sync
+        # interleaving fix — four force-syncs walk at once on the
+        # user's startup log; a bare "respondeu vazio" belonged to
+        # whichever thread printed last)
+        on_progress(f"[b3_sync] BDI {table_name} respondeu vazio "
+                    f"para {date_str}")
         return None
     if page_count > _BDI_MAX_PAGES:
         # [1.0.0.8-fix] the catalog exceeds the page cap — walking would

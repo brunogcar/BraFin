@@ -277,7 +277,7 @@ def correlate(tickers: list[str], window: int = 2) -> dict[str, Any]:
     cache_key = ",".join(sorted(tks))
     if fp:
         try:
-            from data_sources import _cache as _dc
+            from data_sources import cache as _dc
             cached = _dc.get_webui_payload("tools_correlacao_v2",
                                            cache_key, fp)
             if cached is not None:
@@ -378,7 +378,7 @@ def correlate(tickers: list[str], window: int = 2) -> dict[str, Any]:
     }
     if fp:
         try:
-            from data_sources import _cache as _dc
+            from data_sources import cache as _dc
             _dc.set_webui_payload("tools_correlacao_v2",
                                   cache_key, fp, payload)
         except Exception:

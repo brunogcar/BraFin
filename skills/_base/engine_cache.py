@@ -132,7 +132,7 @@ def engine_cached(fn: Callable) -> Callable:
             if fn.__name__.endswith("_at") or (len(args) == 2 and not fn.__name__.endswith("_periods")):
                 # at_fn → engine_cache table
                 try:
-                    from data_sources._cache import is_valid, get_cached, set_cached
+                    from data_sources.cache import is_valid, get_cached, set_cached
                     company = str(args[0])
                     date = str(args[1])
                     if is_valid(fn.__name__, company):
@@ -148,7 +148,7 @@ def engine_cached(fn: Callable) -> Callable:
                 # Multi-arg periods_fn (e.g., price_series(ticker, date_from, date_to))
                 # → use engine_periods table with args_suffix
                 try:
-                    from data_sources._cache import is_valid, get_cached_periods, set_cached_periods
+                    from data_sources.cache import is_valid, get_cached_periods, set_cached_periods
                     company = str(args[0])
                     args_suffix = "_".join(str(a) for a in args[1:])
                     if is_valid(fn.__name__, company):
@@ -163,7 +163,7 @@ def engine_cached(fn: Callable) -> Callable:
         elif len(args) == 1:
             # periods_fn has (company) → use engine_periods table (JSON values)
             try:
-                from data_sources._cache import is_valid, get_cached_periods, set_cached_periods
+                from data_sources.cache import is_valid, get_cached_periods, set_cached_periods
                 company = str(args[0])
                 if is_valid(fn.__name__, company):
                     db_periods = get_cached_periods(fn.__name__, company)
@@ -205,7 +205,7 @@ def engine_cached(fn: Callable) -> Callable:
                             cache.setdefault("_pending", []).append(
                                 (fn.__name__, company, date, result))
                     else:
-                        from data_sources._cache import set_cached
+                        from data_sources.cache import set_cached
                         set_cached(fn.__name__, company, date, result)
                 except Exception:
                     pass
@@ -218,7 +218,7 @@ def engine_cached(fn: Callable) -> Callable:
                         cache.setdefault("_pending_periods", []).append(
                             (fn.__name__, company, args_suffix, result))
                     else:
-                        from data_sources._cache import set_cached_periods
+                        from data_sources.cache import set_cached_periods
                         set_cached_periods(fn.__name__, company,
                                            result, args_suffix)
                 except Exception:
@@ -231,7 +231,7 @@ def engine_cached(fn: Callable) -> Callable:
                     cache.setdefault("_pending_periods", []).append(
                         (fn.__name__, company, "", result))
                 else:
-                    from data_sources._cache import set_cached_periods
+                    from data_sources.cache import set_cached_periods
                     set_cached_periods(fn.__name__, company, result)
             except Exception:
                 pass
@@ -305,14 +305,14 @@ class engine_cache_scope:
         pending = buffers.get("_pending")
         if pending:
             try:
-                from data_sources._cache import set_cached_batch
+                from data_sources.cache import set_cached_batch
                 set_cached_batch(pending)
             except Exception:
                 pass
         pending_periods = buffers.get("_pending_periods")
         if pending_periods:
             try:
-                from data_sources._cache import set_cached_periods_batch
+                from data_sources.cache import set_cached_periods_batch
                 set_cached_periods_batch(pending_periods)
             except Exception:
                 pass

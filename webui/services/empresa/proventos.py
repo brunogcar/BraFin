@@ -78,6 +78,26 @@ from bisect import bisect_left
 from datetime import date, timedelta
 from typing import Any
 
+
+def _today() -> date:
+    """[1.0.0.36] THE ONE CLOCK SEAM (the five reviews' shared P1, the
+    second half): this service read the HOST-local ``date.today()`` at
+    seven sites while home.py's payments window and portfolio_perf
+    already read the Brasília clock — on a non-BRT host every window
+    here rolled three hours early, and the suite's calendar-pinned
+    fixtures had no seam to freeze (the 13 time-bomb tests the
+    shifted-clock runs exposed). The ``portfolio_perf._brazil_today``
+    pattern, verbatim: the port first, the host date as the fallback,
+    and the tests patch THIS name."""
+    try:
+        from webui.ports import brazil_now
+        now = brazil_now()
+        if now is not None:
+            return now.date()
+    except Exception:
+        pass
+    return date.today()
+
 # [v2.2.1.16] THE UNIFICATION IMPORT BLOCK — the canonical builder + the
 # shared numerics come FROM the dividends engine (the ONE implementation;
 # the engine hosts them because the skills layer never imports webui — the
@@ -670,8 +690,8 @@ class ProventosService:
         if not events:
             return self._error(tk, None, "Nenhum provento encontrado para este ticker.")
 
-        today = date.today().isoformat()
-        today_dt = date.today()
+        today = _today().isoformat()
+        today_dt = _today()
 
         # ── price context (graceful) ──
         last_price = None
@@ -1666,7 +1686,7 @@ class ProventosService:
         if not events:
             return self._error(tk, None, "Nenhum provento encontrado para este ticker.")
 
-        today = date.today().isoformat()
+        today = _today().isoformat()
         years = sorted({e["year"] for e in events if e["year"]})
 
         # [v2.1.14] SPLIT-ADJUSTED RATES: the per-year reads (the table
@@ -1758,7 +1778,7 @@ class ProventosService:
             # year ("2026 · R$ 1,02 · Δ% −58%" in February is 2 months
             # of data against 12). The row now flags "(parcial)" and
             # the Δ% reads "—".
-            partial = (y == date.today().year)
+            partial = (y == _today().year)
             delta = None if partial else (
                 ((total - prev) / prev) if prev else None)
             # [v2.1.14] the yield reads the SPLIT-BOUNDED income chain
@@ -2026,7 +2046,7 @@ class ProventosService:
         if not events:
             return self._error(tk, None, "Nenhum provento encontrado para este ticker.")
 
-        today = date.today().isoformat()
+        today = _today().isoformat()
         years = sorted({e["year"] for e in events if e["year"]})
         try:
             dates, closes = self._price_map(tk, f"{years[0]}-01-01", today)
@@ -2170,8 +2190,8 @@ class ProventosService:
                 "yield": _yield_cell(y_yld),
             }
 
-        default_year = (str(date.today().year)
-                        if str(date.today().year) in months_out
+        default_year = (str(_today().year)
+                        if str(_today().year) in months_out
                         else str(years[-1]) if years else "")
         # ── [v2.1.1→v2.1.4] THE PER-YEAR MONTHLY COMPOSITION — the
         # third chart's own data. [v2.1.1] the user's original ask: the

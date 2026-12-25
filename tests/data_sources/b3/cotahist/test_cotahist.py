@@ -597,6 +597,43 @@ class TestPromotedSeriesFamily:
         assert price_series("NOPE5") == []
         assert price_series("") == []
 
+    def test_the_volume_tie_breaks_on_the_busier_tape_not_the_price(
+            self, cotahist_db):
+        """[1.0.0.36] THE THREE-KEY LADDER (openai's P3-8 on 1.0.0.35):
+        the 1.0.0.35 dedup broke an identical-volume tie on the HIGHER
+        close — an upward selection bias — and the baseline read already
+        used (volume, trade_count, close). price_series and price_at
+        walk the same three keys now: the busier TAPE (more trades)
+        wins an equal-volume pair, even at the LOWER price; close stays
+        the deterministic LAST resort only."""
+        from data_sources.b3.cotahist.query_engine import (
+            price_at, price_series)
+        conn = sqlite3.connect(str(cotahist_db))
+        # equal volume on 2025-01-02: 100 trades @ 99.0 vs 900 trades
+        # @ 30.0 — the busier tape wins, never the higher price
+        conn.execute(
+            "INSERT INTO cotahist (refdate, symbol, corp_name, bdi_code,"
+            " market_type, close, volume, trade_count, _ingested_at)"
+            " VALUES ('2025-01-02', 'VALE3', 'VALE', 2, 10,"
+            " 99.0, 5_000_000, 100, 'x')")
+        conn.execute(
+            "INSERT INTO cotahist (refdate, symbol, corp_name, bdi_code,"
+            " market_type, close, volume, trade_count, _ingested_at)"
+            " VALUES ('2025-01-02', 'VALE3', 'VALE', 2, 10,"
+            " 30.0, 5_000_000, 900, 'x')")
+        conn.commit()
+        conn.close()
+        rows = price_series("VALE3", date_from="2025-01-02",
+                            date_to="2025-01-02")
+        assert rows == [{"refdate": "2025-01-02", "close": 30.0,
+                         "volume": 5_000_000.0}], (
+            "an equal-volume tie answers the BUSIER tape (900 trades), "
+            "never the higher close (99.0) — no price bias")
+        r = price_at("VALE3", "2025-01-02")
+        assert r["close"] == 30.0, (
+            "the point read walks the SAME three-key ladder as the "
+            "series read")
+
     def test_price_at_is_the_indexed_point_read_of_the_same_predicate(
             self, cotahist_db):
         """[1.0.0.34] THE POINT LOOKUP (openai's P2-5 + deepseek's
@@ -646,10 +683,28 @@ class TestPromotedSeriesFamily:
         assert price_at("PETR4", "2024-01-01") is None
         assert price_at("NOPE5", "2025-01-03") is None
 
-    def test_total_volume_windows_and_misses(self, cotahist_db):
+    def test_total_volume_windows_and_misses(self, cotahist_db,
+                                              monkeypatch):
         """The liquidity aggregate the screener used to own privately:
         Σ volume per symbol inside the window, 0.0 outside it and for
-        symbols with no rows."""
+        symbols with no rows.
+
+        [1.0.0.36] THE FROZEN WINDOW (the shifted-clock runs' bomb):
+        the seeded sessions sit at 2025-01-02/03 while the 800-day
+        window read the live clock — past 2027-01-04 the wide window
+        no longer reaches the seeds and the sums read 0. The window's
+        clock (query_engine's ``date.today()``) is frozen to the
+        fixtures' world (late 2026), and the test's own expectations
+        ride the same date."""
+        from datetime import date as _date
+
+        class _FrozenDate(_date):
+            @classmethod
+            def today(cls):
+                return _date(2026, 12, 15)
+
+        import data_sources.b3.cotahist.query_engine as qe
+        monkeypatch.setattr(qe, "date", _FrozenDate)
         from data_sources.b3.cotahist.query_engine import total_volume
         conn = sqlite3.connect(str(cotahist_db))
         # an ISIN-variant duplicate on 2025-01-03 with a HIGHER volume

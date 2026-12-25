@@ -266,7 +266,7 @@ class ScreenerService:
         fp = self._fingerprint(tks)
         if fp:
             try:
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 cached = _dc.get_webui_payload(self._NS, tk, fp)
             except Exception:
                 cached = None
@@ -280,7 +280,7 @@ class ScreenerService:
 
         if fp and payload.get("status") == "ok":
             try:
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 _dc.set_webui_payload(self._NS, tk, fp, payload)
             except Exception:
                 pass
@@ -387,7 +387,7 @@ class ScreenerService:
                                                cache_key)
         if fp:
             try:
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 cached = _dc.get_webui_payload(self._MED_NS, cache_key, fp)
             except Exception:
                 cached = None
@@ -543,7 +543,7 @@ class ScreenerService:
                           f"({len(peers)} empresas — fp-less shelf)",
                           file=sys.stderr)
                     return
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 _skip = False
                 _stored: str | None = None
                 # [1.0.0.34] THE SECTOR'S OWN PUBLICATION LOCK (openai's
@@ -785,7 +785,7 @@ class ScreenerService:
         composite (with it) rebuilds — the honest invalidation
         without the permanent rebuild storm."""
         try:
-            from data_sources import _cache as _dc
+            from data_sources import cache as _dc
             parts = []
             for tk in tks:
                 fp = _dc.webui_fingerprint(tk)
@@ -1583,3 +1583,24 @@ class ScreenerService:
                 },
             })
         return charts
+
+
+# [1.0.0.36] THE IMPORT PRE-WARM — the module's own executor owns it:
+# the screener (and comparison through the same fetch seam) dispatches
+# to a THREAD POOL whose workers lazily import the skills valuation
+# chain on first use; two workers racing the same half-imported module
+# under a tracing import wrapper can DEADLOCK on the import locks and
+# the request never answers (the flaky hang the 1.0.0.36 round
+# reproduced at 1.0.0.34's own tree — timing, not diff). The app's
+# lifespan calls this ONCE at boot, in the main thread, before any
+# worker exists; the request path then only reads sys.modules.
+def prewarm_request_imports() -> None:
+    """Import the lazily-imported request-path chains once, safely
+    (never raises — a pre-warm failure must not block a boot)."""
+    try:
+        from skills.cvm.valuation import fetchers  # noqa: F401
+        from skills.cvm.valuation.modes import ratios  # noqa: F401
+        from skills.cvm.calculations import snapshot  # noqa: F401
+        from data_sources.b3.cotahist import query_engine  # noqa: F401
+    except Exception:                     # pragma: no cover — warm only
+        pass

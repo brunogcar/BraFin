@@ -196,6 +196,7 @@ def test_first_visit_still_gets_the_today_proventos_alerts(
     assert settings_service().get("painel.last_visit") == d["generated"]
 
 
+@pytest.mark.tz_sensitive
 def test_the_stamp_writes_the_brasilia_clock_not_the_hosts(
         tmp_path, monkeypatch):
     """[1.0.0.3] THE STAMP'S OWN CLOCK (the review of 1.0.0.2's P2,
@@ -394,9 +395,22 @@ def test_prov_last_orders_by_data_ex_newest_first(
         tmp_path, monkeypatch):
     """💰 Últimos proventos (the WIDGET card, not the digest): the
     order rides the DATA-EX descending; the due cell reads the DATE
-    ALONE (no "pago"/"com" prefix)."""
+    ALONE (no "pago"/"com" prefix).
+
+    [1.0.0.36] THE FROZEN CLOCK (the five reviews' shared P1 — the
+    bomb that made 1.0.0.35 red on main the day after it shipped):
+    the fixture pinned a 2026-12-08 calendar while the card read the
+    REAL clock's 30-day window, so the oldest credit fell off the
+    card at midnight and every fresh clone went red. The card's own
+    clock (the brazil_now seam) is frozen to the fixture's world —
+    the pin holds at ANY real date, and the shifted-clock CI leg
+    (+8/+400) proves it."""
     homemod = _isolated_settings(tmp_path, monkeypatch)
     _today = date(2026, 12, 8)
+    from datetime import datetime as _dtmod
+    monkeypatch.setattr(
+        "webui.ports.brazil_now",
+        lambda: _dtmod(2026, 12, 8, 12, 0))
     d15 = (_today - timedelta(days=15)).isoformat()
     d5 = (_today - timedelta(days=5)).isoformat()
 
@@ -501,8 +515,18 @@ def test_prov_cards_link_each_row_to_its_company_proventos_page(
     /webui/company/PETR4/proventos"): every row of both cards carries
     the per-item href the client's home-alert renderer already honors
     (it.href || card.href) — the row goes to ITS OWN company's
-    Proventos page, on both tabs (MINHA CARTEIRA and TODOS)."""
+    Proventos page, on both tabs (MINHA CARTEIRA and TODOS).
+
+    [1.0.0.36] THE FROZEN CLOCK (the shifted-clock runs' bomb): the
+    upcoming half read the live clock while the recent half pinned
+    2026-11-23/2026-12-08 — past the 30-day window at any later date.
+    Both halves ride the SAME frozen world now (brazil_now pinned to
+    2026-12-08, the sibling test's own date)."""
     homemod = _isolated_settings(tmp_path, monkeypatch)
+    from datetime import datetime as _dtmod
+    monkeypatch.setattr(
+        "webui.ports.brazil_now",
+        lambda: _dtmod(2026, 12, 8, 12, 0))
     monkeypatch.setattr(homemod.HomeService, "_held_tickers",
                         staticmethod(lambda: {"PETR4", "VALE5"}),
                         raising=False)
@@ -518,8 +542,8 @@ def test_prov_cards_link_each_row_to_its_company_proventos_page(
 
     want = {"/webui/company/PETR4/proventos",
             "/webui/company/VALE5/proventos"}
-    # 📅 Próximos: the upcoming filter reads the REAL Brasília clock
-    _today = date.today()
+    # 📅 Próximos: the upcoming filter reads the frozen clock too
+    _today = date(2026, 12, 8)
     upcoming = [{"rate": 1.0,
                  "ex_date": (_today + timedelta(days=3)).isoformat(),
                  "data_ex": (_today + timedelta(days=2)).isoformat(),

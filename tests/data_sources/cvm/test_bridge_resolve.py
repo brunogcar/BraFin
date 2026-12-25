@@ -360,3 +360,166 @@ def test_a_name_query_never_touches_the_ticker_legs(
         assert ids == [1] and name == "Petrobras PN"
     finally:
         conn.close()
+
+
+# ── [1.0.0.36] the per-leg schema probe — openai's P2-2 + claude 1's
+# P3 + deepseek's P3-1, all on the 1.0.0.35 reviews ──────────────────────────
+
+def test_wrong_columns_in_ticker_map_answer_schema(tmp_path, monkeypatch):
+    """[1.0.0.36] OPENAI'S P2-2 REPRO (RAN at 1.0.0.35): a bridge db
+    whose ``ticker_map`` exists but carries the WRONG columns passed
+    the 1.0.0.35 table-NAME probe, the lookup failed with ``no such
+    column`` inside the swallowing except, and the verdict said
+    not_found — the auto-sync then fired over a layer that can never
+    answer. The probe validates the columns the leg's SQL names."""
+    _no_fca(monkeypatch)
+    wrong = tmp_path / "bridge.db"
+    conn = sqlite3.connect(str(wrong))
+    conn.execute("CREATE TABLE ticker_map (wrong_column TEXT)")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(
+        "data_sources.cvm._bridge.bridge_db_path",
+        lambda: wrong)
+    from data_sources.cvm._bridge import resolve_ticker
+    out = resolve_ticker("PETR4")
+    assert out["status"] == "unavailable", (
+        "a ticker_map without the leg's columns is a schema failure, "
+        "not a lookup miss")
+    assert out["reason"] == "schema"
+
+
+def test_a_missing_fca_geral_table_answers_schema(
+        tmp_path, monkeypatch):
+    """[1.0.0.36] OPENAI'S P2-2, THE FCA HALF: the fca lookup reads
+    ``fca_valor_mobiliario`` for the ticker and THEN ``fca_geral``
+    for the CD_CVM — but the 1.0.0.35 probe validated only the first
+    table, so an fca db carrying the first but not the second passed
+    the probe and failed the lookup inside the swallowing except."""
+    monkeypatch.setattr(
+        "data_sources.cvm._db.fca_db_path",
+        lambda: tmp_path / "fca.db")
+    p = tmp_path / "fca.db"
+    conn = sqlite3.connect(str(p))
+    conn.execute("CREATE TABLE fca_valor_mobiliario ("
+                 "Codigo_Negociacao TEXT, CNPJ_Companhia TEXT, "
+                 "Data_Referencia TEXT)")
+    conn.execute("INSERT INTO fca_valor_mobiliario VALUES "
+                 "('PETR4', '33000123000156', '2026-06-30')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(
+        "data_sources.cvm._bridge.bridge_db_path",
+        lambda: Path("/nonexistent/bridge.db"))
+    from data_sources.cvm._bridge import resolve_ticker
+    out = resolve_ticker("PETR4")
+    assert out["status"] == "unavailable", (
+        "an fca db without fca_geral is a schema failure — the "
+        "lookup's second query can never run")
+    assert out["reason"] == "schema"
+
+
+def test_a_corrupt_db_answers_corrupt_not_locked(
+        tmp_path, monkeypatch):
+    """[1.0.0.36] CLAUDE 1'S P3 (RAN at 1.0.0.35): a corrupt file
+    answered ``locked`` — the 1.0.0.35 reason needed a second probe
+    and read "locked" whenever BOTH probes failed. The honest reason
+    comes from the exception's own text now: a file that is not a
+    database says so."""
+    _no_fca(monkeypatch)
+    bad = tmp_path / "bridge.db"
+    bad.write_bytes(b"this is not a sqlite file at all")
+    monkeypatch.setattr(
+        "data_sources.cvm._bridge.bridge_db_path",
+        lambda: bad)
+    from data_sources.cvm._bridge import resolve_ticker
+    out = resolve_ticker("PETR4")
+    assert out["status"] == "unavailable"
+    assert out["reason"] == "corrupt", (
+        "a corrupt file must not read as locked — the reason names "
+        "the actionable class")
+
+
+def test_the_probe_opens_the_db_once_and_validates_the_legs(
+        tmp_path):
+    """[1.0.0.36] THE PROBE'S OWN CONTRACT (openai's P2-2 + deepseek's
+    P3-1): one probe answers both halves — usable-for-the-lookup AND
+    the honest reason. A full-valid bridge answers None (usable); a
+    missing table answers "schema"; a garbage file answers "corrupt";
+    and a db whose tables carry every required COLUMN with ZERO rows
+    is usable (the empty-but-valid contract — 0 rows is the honest
+    miss, never a schema failure)."""
+    from data_sources.cvm._bridge import (_db_probe, _BRIDGE_REQUIRED,
+                                          _FCA_REQUIRED)
+    good = _mk_bridge(tmp_path, [])      # schema present, ZERO rows
+    assert _db_probe(good, _BRIDGE_REQUIRED) is None, (
+        "an empty-but-valid bridge is usable — 0 rows is the honest "
+        "miss, not a schema failure")
+    fca = _mk_fca(tmp_path, "VALE3", "33041106000104", "19388")
+    assert _db_probe(fca, _FCA_REQUIRED) is None
+    bad = tmp_path / "bad.db"
+    bad.write_bytes(b"garbage, not sqlite")
+    assert _db_probe(bad, _BRIDGE_REQUIRED) == "corrupt"
+    partial = tmp_path / "partial.db"
+    conn = sqlite3.connect(str(partial))
+    conn.execute("CREATE TABLE ticker_map (ticker TEXT, cnpj TEXT)")
+    conn.commit()
+    conn.close()
+    assert _db_probe(partial, _BRIDGE_REQUIRED) == "schema", (
+        "a ticker_map missing cd_cvm is a schema failure")
+
+
+def test_a_unc_data_root_builds_an_authority_free_uri(tmp_path):
+    """[1.0.0.36] CLAUDE 1'S P2 (RAN the shape on 1.0.0.35):
+    ``PureWindowsPath(r"\\\\nas\\share\\x.db").as_uri()`` answers
+    ``file://nas/share/x.db`` — an AUTHORITY-bearing URI SQLite
+    rejects with ``invalid uri authority: nas`` (the old glued-string
+    form had no authority at all, so a UNC data root REGRESSED when
+    the 1.0.0.35 round moved it to as_uri). The helper widens every
+    authority-bearing result to the four-slash form (an EMPTY
+    authority), and a UNC STRING answers it directly even on a POSIX
+    host (where Path() would flatten the shape). The four-slash form
+    itself opens: pinned with a real SQLite connect round-trip."""
+    from data_sources._sqlite_uri import ro_uri
+    # the shape, both on Windows (a real UNC path) and on POSIX (the
+    # string form a mapped-drive resolve() hands back)
+    unc = chr(92) * 2 + "nas" + chr(92) + "share" + chr(92) + "x.db"
+    out = ro_uri(unc)
+    assert out.startswith("file:////"), (
+        f"an authority-bearing URI must widen to the empty-authority "
+        f"four-slash form (got {out!r})")
+    assert "file://nas" not in out, (
+        "SQLite rejects a non-empty URI authority on contact")
+    assert out.endswith("/nas/share/x.db?mode=ro")
+    # drive-letter and POSIX URIs pass through untouched (three slashes)
+    assert ro_uri(tmp_path / "x.db").startswith("file:///")
+    # the four-slash form itself opens read-only on this host: a real
+    # file addressed through the widened shape answers its own row
+    # (POSIX treats //path as /path — the same empty-authority shape)
+    p = tmp_path / "unc_roundtrip.db"
+    conn = sqlite3.connect(str(p))
+    conn.execute("CREATE TABLE t (x)")
+    conn.commit()
+    conn.close()
+    four_slash = "file:////" + str(p).lstrip("/")
+    conn = sqlite3.connect(four_slash + "?mode=ro", uri=True)
+    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 0
+    conn.close()
+
+
+def test_the_fallback_uri_encodes_the_percent_byte_first(tmp_path):
+    """[1.0.0.36] DEEPSEEK'S P3-3: the as_uri-failure fallback encoded
+    ``#`` and ``?`` but not ``%`` — a literal ``%23`` in a path decoded
+    back to ``#`` at the open, re-cutting the URI the helper exists to
+    protect. The escape order is %25 BEFORE %23/%3f (an encoded %
+    must never re-decode)."""
+    from data_sources._sqlite_uri import _fallback_uri
+    from pathlib import Path
+    out = _fallback_uri(Path("/tmp/a%23b/x.db"))
+    assert "%2523" in out, (
+        "a literal %23 must read as %25 23 — the % encoded FIRST, "
+        "never re-decodable to a fragment start")
+    assert "#" not in out and "?" not in out or out.count("?") == 1
+    # and the # / ? bytes still encode
+    out2 = _fallback_uri(Path("/tmp/a#b/c?d.db"))
+    assert "%23" in out2 and "%3f" in out2

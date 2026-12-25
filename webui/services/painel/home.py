@@ -4970,8 +4970,8 @@ class HomeService:
         líquida / lucro_liquido (DRE 3.01 / 3.11 — the
         _extract_metrics codes)."""
         try:
-            from data_sources._cache import resolve_cnpj
-            cnpj = resolve_cnpj(tk)
+            from data_sources import cache as _dc_cache
+            cnpj = _dc_cache.resolve_cnpj(tk)   # [1.0.0.36] the façade
             if not cnpj:
                 return None            # the legit missing: no CNPJ to join
             from skills.cvm.financials.fetchers import (

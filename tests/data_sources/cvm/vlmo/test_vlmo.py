@@ -860,6 +860,7 @@ class TestV2225FutureBoundAndOneCnpjHome:
         finally:
             _idx_reset()
 
+    @pytest.mark.tz_sensitive
     def test_the_bound_is_the_brasilia_day_not_utc(
             self, tmp_path, monkeypatch):
         """[v2.2.2.6] the review's P2 (openai + deepseek, BOTH

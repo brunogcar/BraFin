@@ -148,6 +148,24 @@ async def lifespan(app: FastAPI):
     The freshness check never syncs (logs stale sources only).
     WEBUI_NO_SYNC=1 (set by `python webui.py --no-sync`) skips it.
     """
+    # [1.0.0.36] THE IMPORT PRE-WARM (the sandbox's flaky-hang class,
+    # reproduced at 1.0.0.34 too — the timing, not the diff): the
+    # screener/comparison dispatch their fetches to a THREAD POOL, and
+    # the first request could race two workers into the same lazily-
+    # imported skills chain (snapshot.resolve_snapshot's own "lazy so
+    # it never cycles" imports) — under a tracing import wrapper that
+    # race DEADLOCKS (worker A waits on the module lock worker B holds
+    # mid-import; the request never answers). The chains import ONCE
+    # here, in the boot thread, before any worker exists: the request
+    # path never imports, it only reads sys.modules. The warm list
+    # lives with its owner (the screener's own executor seam) — this
+    # stays a call, not a second inventory.
+    try:
+        from webui.services.tools.screener import prewarm_request_imports
+        prewarm_request_imports()
+    except Exception:  # pragma: no cover — never block startup
+        pass
+
     # [v1.18] Startup schema self-heal for the acoes evolution store.
     # v1.17 added stocks_history to the acoes catalog's CREATE TABLE IF NOT
     # EXISTS script — but the table only materialized on the first ddm-acoes

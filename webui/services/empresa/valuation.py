@@ -435,7 +435,7 @@ class ValuationService:
     def _fingerprint(tk: str) -> str | None:
         """Composite DFP+ITR × COTAHIST fingerprint (None → skip cache)."""
         try:
-            from data_sources import _cache as _dc
+            from data_sources import cache as _dc
             return _dc.webui_fingerprint(tk)
         except Exception:
             return None
@@ -466,7 +466,7 @@ class ValuationService:
         fp = self._fingerprint(tk)
         if fp:
             try:
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 cached = _dc.get_webui_payload(namespace, tk, fp)
             except Exception:
                 cached = None
@@ -478,7 +478,7 @@ class ValuationService:
         result = build()
         if fp and isinstance(result, dict) and "_error" not in result:
             try:
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 _dc.set_webui_payload(namespace, tk, fp, result)
             except Exception:
                 pass

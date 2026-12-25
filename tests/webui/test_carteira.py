@@ -1835,6 +1835,7 @@ def test_rights_grant_zero_cost(svc):
         assert raw[tk]["qty"] * raw[tk]["pm"] == pytest.approx(0.0)
 
 
+@pytest.mark.tz_sensitive
 def test_rights_market_sell_and_expiry(svc):
     """The full lifecycle: receive 300 → sell 100 at R$1,50 (realized
     +150, the whole value — cost is zero) → the remaining 200 expire:
@@ -2918,6 +2919,7 @@ class TestV2115LiveOverlay:
         q2 = svc._quote("PETR4")
         assert q2["close"] == 42.10 and q2.get("live") is True
 
+    @pytest.mark.tz_sensitive
     def test_the_tradingview_fallback_carries_its_observation_date(
             self, monkeypatch, tmp_path):
         """[1.0.0.33] openai's P2-3 (the 1.0.0.32 reviews) — the
@@ -3095,17 +3097,17 @@ class TestV2115LiveOverlay:
         assert landed is True
         assert livemod._B3_NEG["PETR4"][2] == 1
 
-    def test_an_older_requests_late_success_cannot_erase_a_newer_failure(
+    def test_an_older_requests_late_success_wins_over_a_newer_failure(
             self, monkeypatch):
-        """[1.0.0.34] THE REVERSE HALF OF THE TWO-SIDED GUARD (openai's
-        P2-3 + deepseek's P2-4 on the 1.0.0.33 reviews): request A's
-        Yahoo straggler lands a SUCCESS after request B (newer) already
-        published its failure verdict — the 1.0.0.33 guard fenced the
-        late-FAILURE direction only, so A's success could erase B's
-        negative ladder and re-stamp a fresh TTL clock on data fetched
-        before B even started. The per-ticker request generation drops
-        the older result whole: the newest request owns the
-        publication, both directions."""
+        """[1.0.0.36] THE FLIPPED CONTRACT (claude 2's P2 + openai's
+        Q2 on the 1.0.0.35 reviews, adjudicated over the 1.0.0.34
+        "newest verdict owns the key" trade-off): request B (newer)
+        failed fast and published its failure; request A's Yahoo
+        straggler then lands a REAL price. A failure is the ABSENCE
+        of information — B's "I found nothing" must not throw away
+        A's measured data. The success publishes, the negative park
+        is CLEARED, and the next request that genuinely fails
+        re-parks at rung 1 (a fresh ladder — nothing inherited)."""
         import threading as _threading
         import time as _time
         import data_sources.quotes.live as livemod
@@ -3115,6 +3117,7 @@ class TestV2115LiveOverlay:
         monkeypatch.setattr(livemod, "_B3_CACHE", {})
         monkeypatch.setattr(livemod, "_B3_NEG", {})
         monkeypatch.setattr(livemod, "_B3_REQ", {})
+        monkeypatch.setattr(livemod, "_B3_OK", {})
         gate = _threading.Event()
         calls = {"n": 0}
 
@@ -3135,14 +3138,15 @@ class TestV2115LiveOverlay:
             #    lapses, A returns with the straggler callback installed
             r1 = livemod.b3_quotes(["PETR4"], ttl=0.0)
             assert r1.get("missing") == ["PETR4"]
-            # 2. request B (NEWER): fails fast, publishes the verdict
+            # 2. request B (NEWER): fails fast, publishes the failure
             #    under its own generation
             r2 = livemod.b3_quotes(["PETR4"], ttl=0.0)
             assert r2.get("missing") == ["PETR4"]
             assert "PETR4" in livemod._B3_NEG, (
                 "the newer request's failure must have published")
-            # 3. A's straggler lands its SUCCESS — generation 1 against
-            #    B's 2: dropped whole (no cache row, no ladder erase)
+            # 3. A's straggler lands its SUCCESS (gen 1, older than
+            #    B's failure): REAL DATA WINS — the row publishes and
+            #    the negative park is CLEARED
             gate.set()
             _deadline = _time.monotonic() + 5.0
             while _time.monotonic() < _deadline:
@@ -3150,10 +3154,24 @@ class TestV2115LiveOverlay:
                     break
                 _time.sleep(0.05)
             _time.sleep(0.3)      # let the straggler callback run
-            assert "PETR4" not in livemod._B3_CACHE, (
-                "an older request's late success must not publish")
+            assert "PETR4" in livemod._B3_CACHE, (
+                "an older request's late SUCCESS must publish over a "
+                "newer failure — a failure carries no data of its own")
+            assert livemod._B3_CACHE["PETR4"][1]["close"] == 11.0
+            assert "PETR4" not in livemod._B3_NEG, (
+                "the success clears the negative park")
+            # 4. the next request that genuinely fails re-parks at
+            #    rung 1 — a FRESH ladder, nothing inherited from the
+            #    cleared entry (the positive row ages past its TTL
+            #    first: the live-positive guard rightly holds the key
+            #    while the success is fresh)
+            _row = livemod._B3_CACHE["PETR4"][1]
+            livemod._B3_CACHE["PETR4"] = (
+                _time.monotonic() - 120.0, _row)
+            r3 = livemod.b3_quotes(["PETR4"], ttl=0.0)
+            assert r3.get("missing") == ["PETR4"]
             assert livemod._B3_NEG.get("PETR4", (0, "", 0))[2] == 1, (
-                "the newer failure's ladder must survive the late success")
+                "the re-parked ladder restarts at rung 1")
         finally:
             gate.set()
 
@@ -3182,7 +3200,7 @@ class TestV2115LiveOverlay:
         monkeypatch.setattr(livemod, "_B3_CACHE", {})
         monkeypatch.setattr(livemod, "_B3_NEG", {})
         monkeypatch.setattr(livemod, "_B3_REQ", {})
-        monkeypatch.setattr(livemod, "_B3_PUB", {})
+        monkeypatch.setattr(livemod, "_B3_OK", {})
         release = _threading.Event()
         landed: list[str] = []
 
@@ -3235,6 +3253,87 @@ class TestV2115LiveOverlay:
                     break
                 _time.sleep(0.05)   # let B's fetch drain (the stub's
                 #                     gate is open — it answers fast)
+
+    def test_a_same_generation_straggler_failure_never_parks(
+            self, monkeypatch):
+        """[1.0.0.36] OPENAI'S P2-1 ON 1.0.0.35 (RAN the state
+        machine): a request's TradingView fallback SUCCEEDS and
+        publishes (gen 7); its own Yahoo straggler then completes with
+        a FAILURE, still carrying gen 7 — the 1.0.0.35 equal-gen
+        allowance let it install a negative park the moment the
+        positive row's 60s TTL lapsed, suppressing a name that just
+        answered. The last-success gate drops it: a failure never
+        publishes at the generation of a published success (or older).
+        A strictly NEWER request's failure (gen 8) still legitimately
+        re-parks."""
+        import data_sources.quotes.live as livemod
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(livemod, "_B3_OK", {"PETR4": 7})
+        # the positive row AGED PAST its TTL (the old live-positive
+        # guard lapses — exactly openai's sequence)
+        import time as _time
+        now = _time.monotonic()
+        monkeypatch.setattr(livemod, "_B3_CACHE",
+                            {"PETR4": (now - 120.0,
+                                       {"ticker": "PETR4",
+                                        "close": 38.0})})
+        # the same-gen straggler failure (gen 7 == the success's gen)
+        with livemod._lock:
+            landed = livemod._b3_neg_publish_locked(
+                "PETR4", ["yahoo failed: offline"], gen=7)
+        assert landed is False, (
+            "a failure at the success's own generation must drop")
+        assert "PETR4" not in livemod._B3_NEG
+        # an OLDER straggler (gen 5) drops the same way
+        with livemod._lock:
+            landed = livemod._b3_neg_publish_locked(
+                "PETR4", ["yahoo failed: offline"], gen=5)
+        assert landed is False
+        # a strictly NEWER request's failure (gen 8) legitimately parks
+        with livemod._lock:
+            landed = livemod._b3_neg_publish_locked(
+                "PETR4", ["yahoo failed: offline"], gen=8)
+        assert landed is True
+        assert livemod._B3_NEG["PETR4"][2] == 1
+
+    def test_one_storm_climbs_one_rung_not_one_per_request(
+            self, monkeypatch):
+        """[1.0.0.36] Z.AI'S P2-1 ON 1.0.0.35 (RAN the probe): five
+        concurrent failing requests — all in flight before the first
+        failure lands, each with its own generation — used to publish
+        one failure EACH, walking the ladder five rungs in a single
+        storm (a 24h park from one bad minute; 0.3s polls × 4s
+        timeouts put ~13 requests in flight). The escalation is
+        WINDOW-SCOPED now: same-window failures refresh the stamp and
+        the diag but never the rung — the ladder measures TIME dead,
+        not requests failed."""
+        import data_sources.quotes.live as livemod
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(livemod, "_B3_OK", {})
+        # the storm: five generations, all failing inside the first
+        # entry's own 120s park window
+        for gen in range(1, 6):
+            with livemod._lock:
+                livemod._b3_neg_publish_locked(
+                    "DEAD5", ["yahoo failed: offline"], gen=gen)
+        assert livemod._B3_NEG["DEAD5"][2] == 1, (
+            "a single storm must climb ONE rung — the ladder measures "
+            "time dead, not requests failed")
+        assert livemod._b3_neg_window(
+            livemod._B3_NEG["DEAD5"][2]) == 120.0
+        # the storm passes, the window lapses, the NEXT failure
+        # escalates — the ladder still grows over TIME
+        import time as _time
+        _stamp, _diag, _fails = livemod._B3_NEG["DEAD5"]
+        livemod._B3_NEG["DEAD5"] = (_time.monotonic() - 700.0,
+                                    _diag, _fails)
+        with livemod._lock:
+            livemod._b3_neg_publish_locked(
+                "DEAD5", ["yahoo failed: offline"], gen=6)
+        assert livemod._B3_NEG["DEAD5"][2] == 2, (
+            "past its own window, the next failure escalates")
 
     def test_px_two_decimals_for_centavo_landing_quotes(self):
         """[v2.1.15] the user's report: "valor hj column displays
@@ -4183,7 +4282,17 @@ class TestV2215BaselineGates:
         "+R$ 0,00" — a stale-price comparison dressed as a measured
         21-session return. The quote's own session gate answers "—"
         instead; the ANO cell keeps its own completeness (the quote is
-        after its gate and its pre-Jan-1 close exists)."""
+        after its gate and its pre-Jan-1 close exists).
+
+        [1.0.0.36] FROZEN CLOCK (the shifted-clock runs' bomb): the
+        year gate rides the live calendar — past New Year the 2026
+        fixture universe turns "last year" and the cells flip. The
+        resumo's ONE clock seam (portfolio_perf._brazil_today, the
+        brazil_now port) is frozen to the fixtures' world (late 2026)."""
+        from datetime import datetime as _dtm
+        monkeypatch.setattr(
+            "webui.ports.brazil_now",
+            lambda: _dtm(2026, 12, 15, 12, 0))
         from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid, quantity=2, price=10.0)["ok"]
@@ -4274,7 +4383,15 @@ class TestV2215BaselineGates:
         from its own rows, so the ANO cell keeps its complete
         +R$ 66,00 (the old window silently dropped the baseline and the
         cell read "—"). The MÊS twin reads the carried close the same
-        no-cutoff way (SUSP3's 2025-03-10 close flags the carry)."""
+        no-cutoff way (SUSP3's 2025-03-10 close flags the carry).
+
+        [1.0.0.36] FROZEN CLOCK (the shifted-clock runs' bomb): the
+        "today−500d" window rides the live calendar — the same
+        New-Year drift as the sibling test. Frozen to late 2026."""
+        from datetime import datetime as _dtm
+        monkeypatch.setattr(
+            "webui.ports.brazil_now",
+            lambda: _dtm(2026, 12, 15, 12, 0))
         from webui.services.carteira.portfolio_perf import resumo_report
         _uid, aid = _seed(svc)
         assert _tx(svc, aid, ticker="PETR4", quantity=2,
@@ -5084,6 +5201,7 @@ class Test10029BaselinesShelf:
         finally:
             pp._BASELINES_SHELF.clear()
 
+    @pytest.mark.tz_sensitive
     def test_resumo_report_rides_the_shelf_and_parks_leg_clocks(
             self, svc, monkeypatch):
         """resumo_report reads baselines through the shelf door AND

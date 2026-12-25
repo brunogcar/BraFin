@@ -913,6 +913,24 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
 #  derivatives open-interest read, the cotahist spot read (the termo
 #  precedent's own pattern), the countdown and the ratio probe).
 
+def _today() -> _dt.date:
+    """[1.0.0.36] THE ONE CLOCK SEAM (the five reviews' shared P1,
+    second half): the countdown read the HOST-local date — on a
+    non-BRT host every prazo/roll countdown rolled three hours early,
+    and the calendar-pinned fixtures had no seam to freeze (the
+    shifted-clock runs' bombs). The ``portfolio_perf._brazil_today``
+    pattern: the port first, the host date as the fallback; the
+    tests patch THIS name."""
+    try:
+        from webui.ports import brazil_now
+        now = brazil_now()
+        if now is not None:
+            return now.date()
+    except Exception:
+        pass
+    return _dt.date.today()
+
+
 def _days_until(iso: Any) -> int | None:
     """[v2.2.1.16] THE COUNTDOWN READ — an ISO 'YYYY-MM-DD' minus HOJE
     (XprtnDt − hoje on the roll calendar, subscription_date − hoje on
@@ -927,7 +945,7 @@ def _days_until(iso: Any) -> int | None:
             d = _dt.date(int(s[:4]), int(s[5:7]), int(s[8:10]))
         except ValueError:
             return None
-        return (d - _dt.date.today()).days
+        return (d - _today()).days
     return None
 
 

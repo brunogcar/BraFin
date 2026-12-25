@@ -800,27 +800,33 @@ _B3_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 # publication. Older stragglers drop — the newer request's own
 # futures (or its re-ask after the TTL) own the answer.
 _B3_REQ: dict[str, int] = {}
-# [1.0.0.35] THE LAST-PUBLISHED GENERATION (claude 1's P2 + claude 2's
-# P2, BOTH RAN the starvation repro — openai's Q2 adjudication agrees
-# on the fix, with the conservative ordering kept): the 1.0.0.34 rule
-# dropped every result whose generation was not the NEWEST REQUEST —
-# so when callers poll faster than the upstream answers (0.6s
-# fetches arriving every 0.3s), EVERY completion arrived already
-# superseded, NOTHING ever published, and the cache stayed empty for
-# the whole poll storm (it filled only after the calls stopped —
-# each caller still got its own row, but every 60s refresh re-paid
-# the fetch). The rule that preserves BOTH 1.0.0.33/34 straggler
-# guards AND fills the cache: publish iff this generation is strictly
-# NEWER THAN THE LAST PUBLISHED ONE. An older success still cannot
-# land over a newer PUBLISHED failure (the 1.0.0.34 reverse guard,
-# openai's endorsed trade-off), and an older failure still cannot
-# poison a newer published success (the 1.0.0.33 guard) — but an
-# in-flight older result is no longer dropped on the FLOOR merely
-# because a newer REQUEST exists: it publishes, and the newer
-# request's own result supersedes it when it lands. The SAME gen may
-# publish twice BY DESIGN (Yahoo failure then TV success — the chain);
-# cross-request stragglers are the strictly-older class, dropped.
-_B3_PUB: dict[str, int] = {}
+# [1.0.0.36] THE LAST-SUCCESS GENERATION (claude 2's P2 + openai's
+# Q2 hole, both on the 1.0.0.35 reviews — the successor of the
+# 1.0.0.35 ``_B3_PUB`` stamp): a failure is the ABSENCE of
+# information, a success is real data — the old single "last
+# published verdict" stamp let a failure (newer REQUEST, no data of
+# its own) own the key over an in-flight success, and it let the
+# SAME request's late Yahoo straggler failure install a negative
+# park over that request's own TradingView success once the
+# positive row's 60s TTL lapsed. The verdicts now track the SUCCESS
+# half alone:
+#   · a SUCCESS publishes unless a strictly newer SUCCESS already
+#     has (a success always clears the negative park — real data
+#     beats a newer failure's "I found nothing");
+#   · a FAILURE publishes only while its generation is STRICTLY
+#     NEWER than the last published success — the same request's
+#     own chain (Yahoo fail → TV success) keeps working, and a
+#     newer request legitimately re-parks after the success's TTL;
+#   · the 1.0.0.35 starvation fix survives: an older request's
+#     result still publishes while only newer REQUESTS (no verdicts
+#     yet) are in flight — the cache fills DURING the poll storm.
+_B3_OK: dict[str, int] = {}
+# [1.0.0.36] THE LOG DEDUP KEY (the user's "GARE12 is being logged
+# everytime" report): a persistently dead code logged its failure
+# line on every park-window expiry — 5 lines per session is the
+# whole story the ladder has to tell (one per rung). The final
+# loop logs a ticker's line only when the (diag, fails) pair CHANGED.
+_B3_LOGGED: dict[str, tuple[str, int]] = {}
 # [1.0.0.32] THE ESCALATING NEGATIVE CACHE (the user's GARE12 report:
 # "keeps trying to get info for this ticker"): the flat 120s park
 # re-fetched a dead/delisted code ~720 times a day and re-logged the
@@ -829,6 +835,14 @@ _B3_PUB: dict[str, int] = {}
 # → 2 h → 24 h); any success pops the entry (the existing v2.1.15.3
 # F1 rule) and the ladder restarts from scratch. Old-shape 2-tuples
 # (a same-process leftover) are handled leniently wherever read.
+# [1.0.0.36] THE ESCALATION IS WINDOW-SCOPED (z.ai's P2-1, RAN): the
+# 1.0.0.35 rule let every IN-FLIGHT request publish its own failure
+# — a single transient outage at 0.3s polls × 4s timeouts put ~13
+# requests in flight and the ladder walked all FIVE rungs in one
+# storm (a 24h park from one bad minute). The count now grows only
+# when the previous entry has OUTLIVED its own window; a same-storm
+# failure refreshes the stamp and the diag but not the rung — the
+# ladder measures TIME dead, not requests failed.
 _B3_NEG: dict[str, tuple[float, str, int]] = {}
 _B3_TTL = 60.0
 _B3_NEG_TTL = 120.0
@@ -871,29 +885,32 @@ def _b3_neg_publish_locked(tk: str, diag: list[str],
     must not park over a newer attempt's verdict either).
     ``gen=None`` (the public twin / the test seam) publishes
     unconditionally.
-    [1.0.0.35] THE LAST-PUBLISHED RULE (see _B3_PUB's own note): the
-    check is ``gen < last published`` now — a failure whose
-    generation is NEWER than the last published verdict still parks
-    (a dead name's ladder keeps escalating), a strictly-older one
-    drops (the newer request's verdict owns the key). EQUAL is
-    allowed: the same request's own chain continues — its Yahoo
-    failure publishes first, its TradingView SUCCESS must still be
-    able to land on top (the fallback the chain exists for; the
-    positive row pops the negative entry, and the live-positive
-    guard below blocks the same-gen late straggler failure while
-    the row is fresh)."""
-    if gen is not None and gen < _B3_PUB.get(tk, 0):
-        return False    # a strictly-older generation already
-        # published this ticker's verdict
+    [1.0.0.36] THE LAST-SUCCESS GATE (see _B3_OK's own note — claude
+    2's P2 + openai's same-gen hole): a failure publishes only while
+    its generation is STRICTLY NEWER than the last published SUCCESS
+    — a same-generation failure (the request's own Yahoo straggler
+    after its TradingView success) can never park over the success
+    its own request already landed, no matter how long the positive
+    row's TTL lasted; an older failure cannot either. A strictly
+    newer REQUEST legitimately re-parks after the success's TTL.
+    [1.0.0.36] THE WINDOW-SCOPED LADDER (z.ai's P2-1): same-storm
+    failures (the previous entry still inside its own park window)
+    refresh the stamp and the diag but DO NOT escalate the rung —
+    the count measures TIME dead, not requests failed."""
+    if gen is not None and gen <= _B3_OK.get(tk, 0):
+        return False    # this generation (or a newer one) already
+        # published a SUCCESS — its verdict owns the key
     hit = _B3_CACHE.get(tk)
     if hit and time.monotonic() - hit[0] < _B3_TTL:
         return False    # a fresh row already won this key's chain
     _old = _B3_NEG.get(tk)
-    _fails = (_old[2] + 1) if _old and len(_old) > 2 else 1
+    _in_window = bool(
+        _old and len(_old) > 2
+        and (time.monotonic() - _old[0]) < _b3_neg_window(_old[2]))
+    _fails = (_old[2] if _in_window else
+              (_old[2] + 1) if _old and len(_old) > 2 else 1)
     _B3_NEG[tk] = (time.monotonic(),
                    "; ".join(diag) or "sem fonte", _fails)
-    if gen is not None:
-        _B3_PUB[tk] = gen          # [1.0.0.35] the published stamp
     return True
 
 
@@ -902,6 +919,60 @@ def _b3_neg_publish(tk: str, diag: list[str]) -> bool:
     the behavioral test seam (and any future non-b3_quotes caller)."""
     with _lock:
         return _b3_neg_publish_locked(tk, diag)
+
+
+# [1.0.0.36] THE CATALOG HINT (the user's GARE12 report — "still dont
+# know why GARE12 is being logged everytime"): the B3 instruments
+# catalog (synced daily, ~60K codes) is the authority on WHAT a code
+# IS. A ticker the live chain cannot serve gets its catalog identity
+# IN the failure line — a subscription-rights token (GARE12 — FII
+# Guardian's 8ª emissão: B3 lists it, Yahoo/TradingView do not carry
+# rights) reads "exists on B3 as <segment> — the quote sources do not
+# carry it", a typo/delisted code reads "not in the B3 catalog". The
+# answer rides WHERE the user reads the failure, not in a doc they
+# have to find. Cached per code (the query is per LOG EVENT, and the
+# log is deduped per rung); every failure here answers None — a hint
+# must never break the quote chain.
+_B3_CATALOG_HINT: dict[str, str | None] = {}
+
+
+def _b3_catalog_hint(tk: str) -> str | None:
+    """The B3-catalog identity of a code the quote chain cannot serve
+    (None when unknown/unavailable — the line stays as it was)."""
+    key = str(tk or "").strip().upper()
+    if not key:
+        return None
+    if key in _B3_CATALOG_HINT:
+        return _B3_CATALOG_HINT[key]
+    out: str | None = None
+    try:
+        from data_sources.b3.api.catalog import connect as _api_connect
+        conn = _api_connect("instruments", read_only=True)
+        try:
+            row = conn.execute(
+                "SELECT SgmtNm, CrpnNm FROM instruments "
+                "WHERE TckrSymb = ? LIMIT 1", (key,)).fetchone()
+            if row:
+                seg = str(row[0] or "").strip().lower()
+                corp = str(row[1] or "").strip()
+                if seg or corp:
+                    bits = [b for b in (seg, corp) if b]
+                    out = (f"no catálogo B3 como {' · '.join(bits)} — "
+                           f"os provedores de cotação não cobrem "
+                           f"este código")
+                else:
+                    out = "no catálogo B3 — os provedores de cotação não cobrem este código"
+            else:
+                out = "NÃO consta no catálogo B3 — confira o código"
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    except Exception:
+        out = None            # no catalog / locked / wrong shape: no hint
+    _B3_CATALOG_HINT[key] = out
+    return out
 
 
 # [v2.1.15.1] the cap was a silent truncation all along (deepseek 2 +
@@ -1039,21 +1110,17 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                      gen: int | None = None) -> None:
             row, diag = res
             with _lock:
-                if gen is not None and gen < _B3_PUB.get(tk, 0):
-                    # [1.0.0.34] the two-sided straggler guard,
-                    # [1.0.0.35] re-anchored on the LAST PUBLISHED
-                    # generation: a result STRICTLY older than the
-                    # last published verdict drops (the newer
-                    # request's verdict owns the key — BOTH
-                    # directions of the 1.0.0.33/34 guards). EQUAL
-                    # still publishes — the request's own chain
-                    # (Yahoo failure → TradingView success) is the
-                    # fallback design itself. An IN-FLIGHT older
-                    # result whose newer requests have not published
-                    # yet DOES land (the starvation fix): the newer
-                    # request's own result supersedes it on landing.
-                    return
                 if row:
+                    # [1.0.0.36] THE LAST-SUCCESS RULE (see _B3_OK's
+                    # own note — claude 2's P2 + openai's Q2): a SUCCESS
+                    # drops only when a strictly NEWER SUCCESS already
+                    # published — real data beats a newer failure's "I
+                    # found nothing" (the 1.0.0.33-35 newest-verdict
+                    # rule lost the good price to a request that never
+                    # got one). A success ALWAYS clears the negative
+                    # park and the log-dedup key.
+                    if gen is not None and gen < _B3_OK.get(tk, 0):
+                        return
                     # [v2.1.15.1] deepseek 7: variation_pct rides the
                     # CACHED row too (the returned copy used to carry
                     # a field the cache never did — a future reader of
@@ -1066,7 +1133,7 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                         if v is not None and p not in (None, 0) else None)
                     _B3_CACHE[tk] = (t0, row)
                     if gen is not None:
-                        _B3_PUB[tk] = gen  # [1.0.0.35] published
+                        _B3_OK[tk] = max(gen, _B3_OK.get(tk, 0))
                     # [v2.1.15.3] F1 (openai F1/mistral F1) — a SUCCESS
                     # also clears the ticker's negative-cache entry: the
                     # old flow left a stale _B3_NEG alive under the
@@ -1074,6 +1141,7 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     # 120s-old "failed" verdict silently suppressed
                     # the next refreshes of a name that IS answering.
                     _B3_NEG.pop(tk, None)
+                    _B3_LOGGED.pop(tk, None)
                 else:
                     # [1.0.0.33] the failure publication moved to the
                     # module-level seam (the two-sided straggler guard
@@ -1310,6 +1378,26 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                            "as_of": hit.get("as_of") or _obs}
                     fresh[tk] = row
                     _b3_done(tk, (row, []), gen=_b3_gen.get(tk))
+                else:
+                    # [1.0.0.36] THE TV MISS PUBLISHES ITS HALF (the
+                    # user's GARE12 report — "still dont know why
+                    # GARE12 is being logged everytime"): a code the
+                    # Yahoo leg missed AND the TradingView batch
+                    # returned no row for used to leave the failure
+                    # STORY unpublished (only the Yahoo straggler's
+                    # line ever landed, and on a lapsed budget not
+                    # even that) — the final line then read the
+                    # generic "nenhuma fonte respondeu". The walk's
+                    # terminal verdict for the ticker is now
+                    # published HERE, where both legs' outcomes are
+                    # known: the honest "sem cotação para o código"
+                    # (the sources ANSWERED — they just do not carry
+                    # this code; a rights/fraction token or an
+                    # unknown symbol, not a network outage).
+                    _b3_done(tk, (None, ["nenhuma fonte cota este "
+                                         "código (yahoo sem dados · "
+                                         "tradingview sem dados)"]),
+                             gen=_b3_gen.get(tk))
         for tk in to_fetch:
             if tk not in fresh:
                 _neg = _B3_NEG.get(tk)
@@ -1323,6 +1411,23 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     _neg[2] if _neg and len(_neg) > 2 else 1)
                 _wait = (f"{_w / 60.0:.0f} min" if _w < 3600.0
                          else f"{_w / 3600.0:.0f} h")
+                # [1.0.0.36] THE LOG DEDUP + THE CATALOG HINT (the
+                # user's GARE12 report): the line fires only when the
+                # story CHANGED (a new rung or a new diag — a dead
+                # code tells its whole story in ~5 lines per session,
+                # one per ladder rung, instead of one per park-window
+                # expiry), and a code the B3 catalog itself doesn't
+                # list (or lists as a non-quotable segment) says so
+                # in the line — "why is this ticker failing" answered
+                # where the user reads it.
+                _fails = (_neg[2] if _neg and len(_neg) > 2 else 1)
+                _key = (why, _fails)
+                if _B3_LOGGED.get(tk) == _key:
+                    continue          # same rung, same story — quiet
+                _B3_LOGGED[tk] = _key
+                _hint = _b3_catalog_hint(tk)
+                if _hint:
+                    why = f"{why} · {_hint}"
                 _log(f"{tk} (B3) — todas as fontes falharam (failed): "
                      f"{why} · tenta de novo em {_wait}")
 

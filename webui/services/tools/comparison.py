@@ -190,7 +190,7 @@ class ComparisonService:
         fp = self._fingerprint(tks)
         if fp:
             try:
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 cached = _dc.get_webui_payload(self._NS, cache_key, fp)
             except Exception:
                 cached = None
@@ -205,7 +205,7 @@ class ComparisonService:
 
         if fp and payload.get("status") == "ok":
             try:
-                from data_sources import _cache as _dc
+                from data_sources import cache as _dc
                 _dc.set_webui_payload(self._NS, cache_key, fp, payload)
             except Exception:
                 pass
@@ -222,7 +222,7 @@ class ComparisonService:
         partial fingerprint could serve a stale column).
         """
         try:
-            from data_sources import _cache as _dc
+            from data_sources import cache as _dc
             parts = []
             for tk in tks:
                 fp = _dc.webui_fingerprint(tk)

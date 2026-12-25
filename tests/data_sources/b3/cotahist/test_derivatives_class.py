@@ -143,6 +143,7 @@ def no_instruments_dbs(tmp_path, monkeypatch):
 
 class TestPutCallRatioClass:
 
+    @pytest.mark.tz_sensitive
     def test_class_ticker_reads_its_own_book(self, class_dbs):
         """put_call_ratio('PETR4') counts ONLY the PETR4-class rows —
         the class resolution names the book and the payload says so
@@ -160,6 +161,7 @@ class TestPutCallRatioClass:
         assert obs[0]["put_volume"] == 1_500.0
         assert obs[0]["ratio"] == 0.5
 
+    @pytest.mark.tz_sensitive
     def test_the_other_class_reads_its_own_book(self, class_dbs):
         """The ON twin: put_call_ratio('PETR3') reads PETRJ26+PETRJ60 —
         the class filter is symmetric, not a PETR4 hardcode."""
@@ -172,6 +174,7 @@ class TestPutCallRatioClass:
         assert obs[0]["call_volume"] == 3_000.0   # 1.000 + 2.000
         assert obs[0]["put_volume"] == 0.0
 
+    @pytest.mark.tz_sensitive
     def test_root_ticker_still_reads_the_mixed_book(self, class_dbs):
         """put_call_ratio('PETR') (root-only) sums BOTH classes and
         carries NO class keys — the root read is unchanged."""
@@ -185,6 +188,7 @@ class TestPutCallRatioClass:
         assert obs[0]["put_volume"] == 1_500.0
         assert obs[0]["ratio"] == 0.25
 
+    @pytest.mark.tz_sensitive
     def test_missing_instruments_degrades_to_unavailable(
             self, no_instruments_dbs):
         """instruments.db MISSING → the ROOT book answers (both classes

@@ -400,14 +400,16 @@ def test_the_walk_back_log_names_the_failed_date(monkeypatch, capsys):
     assert res["status"] == "no_data"
 
     err = capsys.readouterr().err
-    assert ("[b3_sync] No data for 2026-12-16, trying 2026-12-15"
-            ) in err                       # the FIRST step
-    assert ("[b3_sync] No data for 2026-12-15, trying 2026-12-14"
-            ) in err                       # the SECOND step
+    # [1.0.0.36] the table rides the walk line (the parallel-sync
+    # interleaving fix) — the pin walks the SAME two steps with it
+    assert ("[b3_sync] instruments: no data for 2026-12-16, "
+            "trying 2026-12-15") in err           # the FIRST step
+    assert ("[b3_sync] instruments: no data for 2026-12-15, "
+            "trying 2026-12-14") in err           # the SECOND step
     # the FAILED date advances — the old bug printed the ORIGINAL date
     # on every line (its second line was exactly this one)
-    assert ("[b3_sync] No data for 2026-12-16, trying 2026-12-14"
-            ) not in err
+    assert ("[b3_sync] instruments: no data for 2026-12-16, "
+            "trying 2026-12-14") not in err
 
 
 # ── [1.0.0.9] openai P2 — the paged route's own null semantics ─────────────

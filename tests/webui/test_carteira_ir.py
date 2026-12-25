@@ -517,6 +517,35 @@ def test_exemption_is_acao_only_fii_stays_taxed(svc, monkeypatch):
         ps._quotes_seen = set()
 
 
+def test_a_day_trade_only_month_is_not_an_exempt_month(svc):
+    """[1.0.0.36] deepseek's P2-2 + openai's P3-5 (both RAN the
+    expression on 1.0.0.35): a month whose only Ação activity was DAY
+    TRADE (swing_vol == 0, a positive day DARF) read as an exempt
+    month — ``bool(acao)`` proved the bucket EXISTS, and the day
+    trade itself creates it. The exempt flag requires actual SWING
+    volume: there is nothing riding the R$ 20k exemption in a
+    day-trade-only month."""
+    uid, acc = _ir_seed(svc)
+    aid = acc()
+    # same-day Ação buy+sell: day trade, +R$ 200 (day_res), no swing
+    _ir_tx(svc, aid, quantity=100, price=10.0, date="2026-03-10")
+    _ir_tx(svc, aid, type="sell", quantity=100, price=12.0,
+           date="2026-03-10")
+    rows = _rows(svc, uid)
+    m = rows["2026-03"]
+    assert m["acao_vol"] == 0.0, (
+        "precondition: the month carries no Ação swing volume")
+    assert m["day_res_br"] == "+200,00", (
+        "precondition: the day trade answered its own result")
+    assert m["exempt"] is False, (
+        "a day-trade-only month has nothing riding the R$ 20k "
+        "exemption — never an exempt month over a month that PAID")
+    # the year summary does not count it as an exempt month either
+    out = ir_report(f"user:{uid}")
+    y = out["users"][0]["years"][0]
+    assert y["exempt_months"] == 0
+
+
 def test_the_bdr_split_classification_widens_tax_does_not(
         svc, monkeypatch):
     """[1.0.0.35] THE TWO-PREDICATE SPLIT (both 1.0.0.34 reviews'

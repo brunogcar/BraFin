@@ -106,3 +106,55 @@ from data_sources.b3.cotahist import query_engine as _query_engine  # noqa: F401
 from data_sources.b3.cotahist import sync_engine as _sync_engine  # noqa: F401
 from data_sources.b3.cotahist import status_reporter as _status_reporter  # noqa: F401
 from data_sources.b3.cotahist import derivatives_query as _derivatives_query  # noqa: F401
+
+@pytest.fixture(autouse=True)
+def _reset_b3_quote_state():
+    """[1.0.0.36] THE SHARED LIVE-QUOTE STATE RESET (claude 1's P3 on
+    the 1.0.0.35 reviews): the b3_quotes module state (_B3_CACHE ·
+    _B3_NEG · _B3_REQ · _B3_OK · _B3_LOGGED · _B3_CATALOG_HINT) is
+    process-global, and only SOME of the tests that touch it rebind
+    the dicts (monkeypatch.setattr) — the rest read whatever the
+    previous test left behind (a parked negative from a ladder test
+    silently answering a freshness window, a published generation
+    leaking into the next publication check). Every test starts from
+    the empty state now; the tests that rebind the dicts themselves
+    keep working unchanged (their setattr replaces the same objects
+    this fixture just emptied)."""
+    import data_sources.quotes.live as _live
+    for _d in (_live._B3_CACHE, _live._B3_NEG, _live._B3_REQ,
+               _live._B3_OK, _live._B3_LOGGED, _live._B3_CATALOG_HINT):
+        _d.clear()
+    yield
+    for _d in (_live._B3_CACHE, _live._B3_NEG, _live._B3_REQ,
+               _live._B3_OK, _live._B3_LOGGED, _live._B3_CATALOG_HINT):
+        _d.clear()
+
+
+# ── [1.0.0.36] THE CLOCK-SHIFT HARNESS (the five reviews' shared P1) ──────
+# The 1.0.0.35 suite went red on main the day after it shipped:
+# test_prov_last_orders_by_data_ex_newest_first pinned a 2026-12-08
+# calendar against home.py's REAL-clock 30-day window, and the fixture's
+# oldest event fell off the card at midnight. The prevention leg the
+# reviewers asked for ("a CI leg that runs the suite shifted +8 and
+# +400 days", claude 1; "the date a year ahead", claude 2): set
+# BRAFIN_TEST_CLOCK_SHIFT_DAYS=N and every test in this session runs
+# with the wall clock N days ahead (time-machine shifts time.time,
+# datetime.now and date.today process-wide; tick=True keeps the clock
+# running from the shifted start so "now"-relative logic stays live).
+# The .github/workflows/lint.yml clock-shift job sets the variable;
+# locally the same command reproduces it:
+#   BRAFIN_TEST_CLOCK_SHIFT_DAYS=8 python -m pytest -q
+_CLOCK_SHIFT_DAYS = os.environ.get("BRAFIN_TEST_CLOCK_SHIFT_DAYS", "").strip()
+
+if _CLOCK_SHIFT_DAYS:
+    import datetime as _dt
+
+    import time_machine as _time_machine
+
+    _SHIFT_TARGET = _dt.datetime.now() + _dt.timedelta(days=float(_CLOCK_SHIFT_DAYS))
+
+    @pytest.fixture(scope="session", autouse=True)
+    def _shifted_suite_clock():
+        """The whole suite sees a wall clock N days ahead."""
+        with _time_machine.travel(_SHIFT_TARGET, tick=True):
+            yield

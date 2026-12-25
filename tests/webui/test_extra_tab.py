@@ -32,6 +32,8 @@ import sys
 import unittest
 from pathlib import Path
 
+import pytest                    # [1.0.0.36] the tz_sensitive marker
+
 REPO = Path(__file__).resolve().parents[2]
 from tests.webui.js_bundle import WEBUI_JS
 
@@ -2697,6 +2699,7 @@ class TestTheV22112Round(unittest.TestCase):
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 
     # ── 2. the mixed-representation session normalizes (openai 3) ───
+    @pytest.mark.tz_sensitive
     def test_the_market_termo_mixed_session_dates(self):
         """openai 3 — a pregão carrying MIXED representations (a
         date-only row beside a '…T00:00:00' timestamp row) made the
@@ -2952,13 +2955,22 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         """The roadmap's (a) — the futures rows sorted by MATURITY
         (XprtnDt ascending), one row per contract: Vencimento · Último
         (trades last) · Dias restantes (XprtnDt − hoje); a missing
-        maturity reads the honest '—' (never a fabricated date)."""
+        maturity reads the honest '—' (never a fabricated date).
+
+        [1.0.0.36] FROZEN COUNTDOWN: the test's own read and the
+        service's read could straddle midnight (an off-by-one race —
+        the same clock both sides read, at two different instants);
+        both sides ride the frozen seam now."""
         import datetime as _dt
         import os
         import tempfile
+        from unittest import mock
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import extra as _xmod
         from webui.services.extra.extra import ExtraService
-        with tempfile.TemporaryDirectory() as td:
+        _frozen = _dt.date(2026, 12, 15)
+        with mock.patch.object(_xmod, "_today", lambda: _frozen), \
+                tempfile.TemporaryDirectory() as td:
             self._build_futures_root(td)
             os.environ["WEBUI_DATA_ROOT"] = td
             try:
@@ -2978,8 +2990,8 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
                 self.assertEqual(rows[0][1]["text"], "18/06/2027")
                 self.assertEqual(rows[1][1]["text"], "17/12/2027")
                 self.assertEqual(rows[2][1]["text"], "—")
-                # the countdown — the SAME clock the service reads
-                exp_days = (_dt.date(2027, 6, 18) - _dt.date.today()).days
+                # the countdown — the SAME frozen clock both sides read
+                exp_days = (_dt.date(2027, 6, 18) - _frozen).days
                 self.assertEqual(rows[0][3]["text"], str(exp_days))
                 self.assertEqual(rows[2][3], "—")
                 # Último rides the trades daily read; the contract with
@@ -3120,14 +3132,26 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         then the issuer's own ON/PN/UNIT classes); the ANNUALIZED basis
         = basis ÷ spot × (252 ÷ dias restantes) when spot > 0 and the
         countdown answers; the honest '—' when either leg is missing
-        (no Último · no spot · no maturity)."""
+        (no Último · no spot · no maturity).
+
+        [1.0.0.36] THE FROZEN COUNTDOWN (the shifted-clock runs' bomb):
+        the fixture's contracts mature 2027-06-18 while the countdown
+        read the live clock — at any date past maturity the annualized
+        cell and the test's own expectation drift apart. The
+        service's ONE clock seam (extra._today) is frozen to the
+        fixtures' world (late 2026), and the test's own countdown
+        read rides the same date."""
         import datetime as _dt
         import os
         import tempfile
+        from unittest import mock
         from webui.services._fmt import fmt_num as _fmt
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import extra as _xmod
         from webui.services.extra.extra import ExtraService
-        with tempfile.TemporaryDirectory() as td:
+        _frozen = _dt.date(2026, 12, 15)
+        with mock.patch.object(_xmod, "_today", lambda: _frozen), \
+                tempfile.TemporaryDirectory() as td:
             self._build_futures_root(td)
             os.environ["WEBUI_DATA_ROOT"] = td
             try:
@@ -3143,7 +3167,7 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
                 self.assertEqual(rows[0][1]["text"], "39,10")
                 self.assertEqual(rows[0][2]["text"], "38,50")
                 self.assertEqual(rows[0][3]["text"], "0,60")
-                days = (_dt.date(2027, 6, 18) - _dt.date.today()).days
+                days = (_dt.date(2027, 6, 18) - _frozen).days
                 exp = 0.60 / 38.50 * (252.0 / days) * 100.0
                 self.assertEqual(rows[0][4]["text"],
                                  _fmt(exp, decimals=2) + "%")
@@ -3162,7 +3186,8 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
 
         # PHASE 2 — no cotahist at all: the spot leg reads '—' and the
         # basis with it (the honest '—', never a fabricated spot)
-        with tempfile.TemporaryDirectory() as td:
+        with mock.patch.object(_xmod, "_today", lambda: _frozen), \
+                tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             self._build_futures_root(td)
             (b3 / "cotahist.db").unlink()
@@ -3187,14 +3212,25 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
         exact value when the spot answers, the honest '—' when it
         does not; the prazo countdown (the 9999 sentinel → '—', a
         past deadline → 'encerrado'); the arbitrage = the direito's
-        market Último vs the theoretical."""
+        market Último vs the theoretical.
+
+        [1.0.0.36] THE FROZEN COUNTDOWN (the shifted-clock runs' bomb):
+        the fixture's prazo 2027-03-01 read the live clock — past it
+        the cell reads 'encerrado' while the test expected a
+        countdown. The service's ONE clock seam (extra._today) is
+        frozen to the fixtures' world (late 2026); the test's own
+        countdown read rides the same date."""
         import datetime as _dt
         import os
         import tempfile
+        from unittest import mock
         from webui.services._fmt import fmt_num as _fmt
         os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import extra as _xmod
         from webui.services.extra.extra import ExtraService
-        with tempfile.TemporaryDirectory() as td:
+        _frozen = _dt.date(2026, 12, 15)
+        with mock.patch.object(_xmod, "_today", lambda: _frozen), \
+                tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True, exist_ok=True)
             self._subscriptions(b3, [
@@ -3240,8 +3276,9 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
                                  _fmt(10.0, decimals=2))
                 self.assertIn("(P + r·S)/(1+r)", by_cls["PETR4"][9]["tooltip"])
                 self.assertIn("FECHAMENTO", by_cls["PETR4"][9]["tooltip"])
-                # the prazo countdown — the SAME clock the service reads
-                exp = (_dt.date(2027, 3, 1) - _dt.date.today()).days
+                # the prazo countdown — the SAME frozen clock both
+                # sides read
+                exp = (_dt.date(2027, 3, 1) - _frozen).days
                 self.assertEqual(by_cls["PETR4"][11]["text"], str(exp))
                 # the arbitrage — the direito's Último (12) vs the
                 # theoretical (10) → +20%
@@ -3258,7 +3295,8 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
 
         # PHASE 2 — no cotahist: every TERP/Teórico/Arbitragem reads
         # the honest '—' (the prazo still answers — it needs no spot)
-        with tempfile.TemporaryDirectory() as td:
+        with mock.patch.object(_xmod, "_today", lambda: _frozen), \
+                tempfile.TemporaryDirectory() as td:
             b3 = Path(td) / "b3"
             b3.mkdir(parents=True, exist_ok=True)
             self._subscriptions(b3, [

@@ -129,3 +129,13 @@ Painel settings round).**
 ---
 
 *Last updated: 2026-11-26 (v1.2 — BDRs in the filter + the share-like quote universe).*
+
+## v1.0.0.36 — 2026-12-25
+
+**The dedup ladder is (volume, trade_count, close).** `price_series`
+and `price_at` broke an identical-volume tie on the HIGHER close — an
+upward selection bias — while the baseline read already used the
+three-key order. All three reads agree now: the most-traded print of
+the day wins, the busier tape breaks a volume tie, close is the
+deterministic LAST resort. Pinned in `test_cotahist.py`
+(test_the_volume_tie_breaks_on_the_busier_tape_not_the_price).

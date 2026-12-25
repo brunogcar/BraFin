@@ -1376,13 +1376,38 @@ def _schema_retry(fn):
     ``no such table`` OperationalError on a WRITE now clears the
     latch and retries once — the next connect re-runs the schema
     script (IF NOT EXISTS, idempotent) over the fresh file. Every
-    other error re-raises untouched."""
+    other error re-raises untouched.
+    [1.0.0.36] THE UNLINKED-INODE RECOVERY (openai's P3-5 on the
+    1.0.0.35 reviews, RAN the POSIX repro): a db deleted mid-batch
+    while a connection stayed open answers ``attempt to write a
+    readonly database`` (POSIX keeps honoring writes to the unlinked
+    inode; the DIRECTORY no longer names it, so the retry's fresh
+    connect opens the recreated file). The retry fires ONLY when the
+    expected path's identity changed between the attempt and the
+    failure — gone (unlinked) or replaced (a different inode) — so a
+    genuinely read-only filesystem keeps raising immediately (never
+    a blanket readonly-retry)."""
+    import os
     import sqlite3
+
+    def _sig():
+        try:
+            st = os.stat(db_path())
+            return (st.st_dev, st.st_ino)
+        except OSError:
+            return None
+
+    _before = _sig()
     try:
         return fn()
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e).lower():
-            raise
+            # [1.0.0.36] the unlinked-inode class: readonly + the path
+            # it was writing is gone or replaced — retry the fresh
+            # connect once; anything else raises untouched
+            if ("readonly" not in str(e).lower()
+                    or _sig() == _before):
+                raise
         # [1.0.0.35] SCOPED, not global (openai's P2-3 secondary
         # note): clearing the WHOLE _SCHEMA_ONCE dict made every
         # other root's next write re-run the schema script for a
@@ -1577,21 +1602,30 @@ def set_webui_payload(namespace: str, key: str, fingerprint: str | None,
 
 
 def clear_webui_payloads(namespace: str | None = None) -> int:
-    """Clear WebUI payload cache rows (all, or one namespace)."""
+    """Clear WebUI payload cache rows (all, or one namespace).
+
+    [1.0.0.36] THE WRAP (openai's P3-5B): this maintenance writer
+    opened its write connection directly — the batch writers' own
+    deleted-file recovery (``_schema_retry``) never covered it, so a
+    mid-run file deletion left the clear silently failing (the
+    swallowed exception answered 0) until restart."""
     try:
         with _lock:
-            conn = connect(read_only=False)
-            try:
-                if namespace:
-                    cur = conn.execute(
-                        "DELETE FROM webui_payloads WHERE namespace = ?",
-                        (namespace,))
-                else:
-                    cur = conn.execute("DELETE FROM webui_payloads")
-                conn.commit()
-                return cur.rowcount
-            finally:
-                conn.close()
+            def _wipe():
+                conn = connect(read_only=False)
+                try:
+                    if namespace:
+                        cur = conn.execute(
+                            "DELETE FROM webui_payloads"
+                            " WHERE namespace = ?",
+                            (namespace,))
+                    else:
+                        cur = conn.execute("DELETE FROM webui_payloads")
+                    conn.commit()
+                    return cur.rowcount
+                finally:
+                    conn.close()
+            return _schema_retry(_wipe)
     except Exception:
         return 0
 
@@ -1599,28 +1633,34 @@ def clear_webui_payloads(namespace: str | None = None) -> int:
 # ── Maintenance ──────────────────────────────────────────────────────────────
 
 def clear_cache(engine_name: str | None = None, cnpj: str | None = None) -> int:
-    """Clear cache entries. Returns count of deleted rows."""
+    """Clear cache entries. Returns count of deleted rows.
+
+    [1.0.0.36] THE WRAP (openai's P3-5B): the same ``_schema_retry``
+    the batch writers own — a maintenance clear over a mid-run
+    deleted/recreated file recovers instead of answering 0."""
     try:
         with _lock:
-            conn = connect(read_only=False)
-            try:
-                clauses = []
-                params = []
-                if engine_name:
-                    clauses.append("engine_name = ?")
-                    params.append(engine_name)
-                if cnpj:
-                    clauses.append("cnpj = ?")
-                    params.append(cnpj)
-                where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            def _purge():
+                conn = connect(read_only=False)
+                try:
+                    clauses = []
+                    params = []
+                    if engine_name:
+                        clauses.append("engine_name = ?")
+                        params.append(engine_name)
+                    if cnpj:
+                        clauses.append("cnpj = ?")
+                        params.append(cnpj)
+                    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
-                cur = conn.execute(f"DELETE FROM engine_cache {where}", params)
-                conn.execute(f"DELETE FROM engine_periods {where}", params)
-                conn.execute(f"DELETE FROM engine_cache_meta {where}", params)
-                conn.commit()
-                return cur.rowcount
-            finally:
-                conn.close()
+                    cur = conn.execute(f"DELETE FROM engine_cache {where}", params)
+                    conn.execute(f"DELETE FROM engine_periods {where}", params)
+                    conn.execute(f"DELETE FROM engine_cache_meta {where}", params)
+                    conn.commit()
+                    return cur.rowcount
+                finally:
+                    conn.close()
+            return _schema_retry(_purge)
     except Exception:
         return 0
 

@@ -1615,19 +1615,21 @@ def test_clean_prices_bdi_and_dedupe(tmp_path, monkeypatch):
     import sqlite3
     db = tmp_path / "cotahist.db"
     conn = sqlite3.connect(db)
+    # [1.0.0.36] trade_count rides the schema (the dedup ladder's
+    # middle key — see the three-key tiebreak pin in test_cotahist)
     conn.execute("CREATE TABLE cotahist (refdate TEXT, symbol TEXT, "
                  "bdi_code INT, market_type INT, close REAL, volume REAL, "
-                 "spec_code TEXT)")
+                 "trade_count REAL, spec_code TEXT)")
     rows = [
         # day 1: the real share + a DIR/REC right + a low-volume dupe
-        ("2026-01-01", "TEST4", 2, 10, 10.0, 1_000_000, None),
-        ("2026-01-01", "TEST4", 14, 10, 0.5, 25_000, None),
-        ("2026-01-01", "TEST4", 2, 10, 10.5, 500, None),   # dupe — loses on volume
+        ("2026-01-01", "TEST4", 2, 10, 10.0, 1_000_000, 900, None),
+        ("2026-01-01", "TEST4", 14, 10, 0.5, 25_000, 10, None),
+        ("2026-01-01", "TEST4", 2, 10, 10.5, 500, 5, None),   # dupe — loses on volume
         # day 2: only a rights row (the 0.5 trap)
-        ("2026-01-02", "TEST4", 2, 10, 11.0, 800_000, None),
-        ("2026-01-02", "TEST4", 96, 10, 0.5, 25_000, None),
+        ("2026-01-02", "TEST4", 2, 10, 11.0, 800_000, 850, None),
+        ("2026-01-02", "TEST4", 96, 10, 0.5, 25_000, 10, None),
     ]
-    conn.executemany("INSERT INTO cotahist VALUES (?,?,?,?,?,?,?)", rows)
+    conn.executemany("INSERT INTO cotahist VALUES (?,?,?,?,?,?,?,?)", rows)
     conn.commit()
     conn.close()
     s = BacktestService()
@@ -1643,10 +1645,10 @@ def test_clean_prices_fallback_without_bdi2(tmp_path, monkeypatch):
     conn = sqlite3.connect(db)
     conn.execute("CREATE TABLE cotahist (refdate TEXT, symbol TEXT, "
                  "bdi_code INT, market_type INT, close REAL, volume REAL, "
-                 "spec_code TEXT)")
+                 "trade_count REAL, spec_code TEXT)")
     # a paper with ONLY odd bdi codes (BDR-ish) — the fallback keeps it
     conn.execute("INSERT INTO cotahist VALUES "
-                 "('2026-01-01','TEST4',82,10,3.0,10,NULL)")
+                 "('2026-01-01','TEST4',82,10,3.0,10,2,NULL)")
     conn.commit()
     conn.close()
     s = BacktestService()

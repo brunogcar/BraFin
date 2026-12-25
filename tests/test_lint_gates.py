@@ -80,11 +80,30 @@ def test_ci_runs_both_gates():
     import yaml
     jobs = yaml.safe_load(wf)["jobs"]
     # [1.0.0.35] the TZ=UTC smoke leg joined (deepseek's P2-4): a
-    # ~9-test SUBSET under TZ=UTC on ubuntu — NOT a second suite
+    # ~10-test SUBSET under TZ=UTC on ubuntu — NOT a second suite
     # (the full `python -m pytest -q` still runs exactly once, on
     # the Windows job).
-    assert set(jobs) == {"ruff", "pytest", "pytest-tz-utc"}
+    # [1.0.0.36] THE SHIFTED-CLOCK LEGS JOINED (the five reviews'
+    # shared P1): the clock-shift matrix job runs the full suite at
+    # +8/+400 days — the SECOND and THIRD full suites are the P1
+    # time-bomb prevention legs (a test that pins "today" against
+    # the real clock fails THERE, not on main a week later); the
+    # one-suite contract keeps its meaning: only the Windows job
+    # answers the app's own platform.
+    assert set(jobs) == {"ruff", "pytest", "pytest-tz-utc",
+                         "pytest-clock-shift"}
     assert jobs["pytest"]["runs-on"] == "windows-latest"
     assert jobs["pytest-tz-utc"]["runs-on"] == "ubuntu-latest"
     assert jobs["pytest-tz-utc"]["env"]["TZ"] == "UTC"
-    assert "-k " in wf and "clock or tz" in wf
+    # [1.0.0.36] THE MARKER, NOT THE SUBSTRING (openai's P3-6): the
+    # UTC leg selects -m tz_sensitive (the marker rides each test —
+    # a renamed test stays selected); the old -k substring selector
+    # silently dropped the TradingView observation-date pin.
+    assert "-m tz_sensitive" in wf
+    assert "-k " not in wf
+    # the shifted-clock legs: the full suite under both shifts
+    shifts = jobs["pytest-clock-shift"]["strategy"]["matrix"]["shift"]
+    assert shifts == ["8", "400"], (
+        "the time-bomb prevention legs run at +8 and +400 days")
+    assert jobs["pytest-clock-shift"]["env"][
+        "BRAFIN_TEST_CLOCK_SHIFT_DAYS"] == "${{ matrix.shift }}"

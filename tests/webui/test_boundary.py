@@ -76,7 +76,11 @@ INVENTORY: dict[str, set[str]] = {
                      "webui.services.empresa.financials",
                      "webui.services.empresa.historical",
                      "webui.services.tools.screener",
-                     "webui.services.empresa.valuation"},
+                     "webui.services.empresa.valuation",
+                     # [1.0.0.36] THE CACHE FAÇADE (the private-module
+                     # row retired): home's CNPJ resolution reaches the
+                     # shared cache through ``data_sources.cache``.
+                     "webui.services.painel.home"},
     # [v2.2.0.9] the root-isolation sweep (G15/G18): proventos' events
     # cache/self-heal keys and home's Painel payload memo signature
     # carry the resolved data root — the ONE chain lives here.
@@ -132,14 +136,13 @@ INVENTORY: dict[str, set[str]] = {
     # resolution (resolve_cnpj: the engine-cache layer's own FCA/bridge
     # resolution, in-process cached). SPINOFF.md's table row needs the
     # docs owner's twin update; the inventory here is the gate.
-    "data_sources._cache": {"webui.services.painel.home"},
-    # [1.0.0.35] THE ONE READ-ONLY URI BUILDER (claude 1's P2 on the
-    # 1.0.0.34 reviews, RAN by the reviewer): ``f"file:{p}?mode=ro"``
-    # cuts the path at a ``#`` (URI fragment) and silently CREATES an
-    # empty db at the truncated path — every read-only connect in the
-    # tree routes through ro_uri() now (Path.as_uri percent-encodes
-    # the fragment/query bytes). A leaf module, no state, no cycle —
-    # the 1.0.0.35 sweep's own gate row.
+    # [1.0.0.36] THE ROW RETIRED WITH THE FAÇADE (openai + claude 1 +
+    # claude 2, all on the 1.0.0.35 reviews): no webui module imports
+    # the private ``data_sources._cache`` anymore — the public door is
+    # ``data_sources.cache`` (the façade), and the boundary rule that
+    # holds it is test_the_private_cache_module_imports_only_through_
+    # the_facade below. The implementation module keeps its name
+    # (prose references in docstrings stay accurate).
     "data_sources._sqlite_uri": {
         "webui.services.empresa.company",
         "webui.services.empresa.financials",
@@ -195,6 +198,15 @@ INVENTORY: dict[str, set[str]] = {
     # cards it fed (the proventos pair now reads through
     # ProventosService's own ddm/b3 dividends catalogs — the offline +
     # shared rework of the restored pair).
+    # [1.0.0.36] THE SCREENER'S PRE-WARM PARENTS (the from-import
+    # shape records the package): the executor-deadlock fix warms the
+    # lazily-imported request-path chains once at boot — the rows
+    # above cover the leaves, these cover the packages the from-import
+    # names.
+    "data_sources.b3.cotahist": {"webui.services.tools.screener"},
+    "skills.cvm.calculations": {"webui.services.tools.screener"},
+    "skills.cvm.valuation": {"webui.services.tools.screener"},
+    "skills.cvm.valuation.modes": {"webui.services.tools.screener"},
     "data_sources.b3.cotahist.derivatives_query": {"webui.services.opcoes.options"},
     "data_sources.b3.cotahist.query_engine": {"webui.services.extra.extra",
                                                   "webui.services.painel.home",
@@ -1120,3 +1132,41 @@ def test_the_promoted_query_seams_never_import_private_helpers():
            "sync_engine.py").read_text(encoding="utf-8")
     assert ("from data_sources.b3.index.query_engine import bdrx_tickers"
             in src), "the sync seed delegates to the public read"
+
+
+def test_the_private_cache_module_imports_only_through_the_facade():
+    """[1.0.0.36] THE CACHE FAÇADE'S OWN RULE (openai's façade
+    recommendation + claude 2's "add a boundary-test rule forbidding
+    other data_sources._cache imports" — the 1.0.0.35 reviews'
+    converged adjudication): the WebUI and the skills reached the
+    shared engine cache through the IMPLEMENTATION'S PRIVATE NAME
+    (~40 import sites of data_sources._cache) — every internal
+    reshape of the private module silently became a WebUI-wide
+    churn, and the private/public boundary lived in convention only.
+    data_sources/cache.py is the public door now; nothing under
+    webui/ or skills/ imports the private module anymore."""
+    offenders: list[str] = []
+    for base in ("webui", "skills"):
+        for p in (REPO / base).rglob("*.py"):
+            src = p.read_text(encoding="utf-8")
+            for line in src.splitlines():
+                s = line.strip()
+                if (s.startswith(("from data_sources._cache import",
+                                  "from data_sources import _cache",
+                                  "import data_sources._cache"))):
+                    offenders.append(f"{p.relative_to(REPO)}: {s}")
+    assert offenders == [], (
+        "the private cache module is imported outside data_sources/ — "
+        "route it through data_sources.cache (the façade):\n  "
+        + "\n  ".join(offenders))
+    # the façade itself re-exports the public API the consumers use
+    from data_sources import cache as _f
+    for fn in ("get_cached", "set_cached", "set_cached_batch",
+               "get_cached_periods", "set_cached_periods",
+               "set_cached_periods_batch", "is_valid", "resolve_cnpj",
+               "get_current_fingerprint", "webui_fingerprint",
+               "webui_fingerprint_statements", "get_webui_payload",
+               "get_webui_payload_stale", "set_webui_payload",
+               "clear_webui_payloads", "clear_cache", "cache_stats",
+               "db_path", "connect"):
+        assert callable(getattr(_f, fn)), f"the façade must carry {fn}"

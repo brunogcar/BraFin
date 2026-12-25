@@ -51,3 +51,9 @@ ruff==0.17.7                # the lint truth gate — the SAME pin CI runs
                              # [1.0.0.5] joined requirements.txt itself so
                              # `pip install -r requirements.txt` brings the
                              # venv to CI parity in one command.
+time-machine==2.16.0         # [1.0.0.36] the clock-shift harness's engine
+                             # (tests/conftest.py reads BRAFIN_TEST_CLOCK_
+                             # SHIFT_DAYS and shifts the whole session);
+                             # the CI pytest-clock-shift legs (+8/+400
+                             # days) install it through this same file —
+                             # the P1 time-bomb prevention round's pin.

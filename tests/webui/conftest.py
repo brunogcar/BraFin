@@ -152,6 +152,30 @@ def _bridge(root: Path, pairs: list[tuple[str, str]]) -> None:
 
 # ── the singleton determinism kit ────────────────────────────────────────────
 
+@pytest.fixture(autouse=True, scope="session")
+def _warm_lazy_import_chains():
+    """[1.0.0.36] THE IMPORT PRE-WARM, SUITE HALF (the flaky-hang the
+    1.0.0.36 round reproduced at 1.0.0.34's own tree): the screener and
+    comparison tests dispatch their fetches to a THREAD POOL whose
+    workers lazily import the skills valuation chain on first use —
+    two workers racing the same half-imported module under a tracing
+    import wrapper can DEADLOCK on the import locks and the request
+    never answers (the ferramentas file's screener block, timing-
+    dependent). The chains import ONCE here, in the collection thread,
+    before any worker exists; the app's lifespan owns the same warm-up
+    for production. Pure imports, no I/O."""
+    import importlib
+    for _mod in ("skills.cvm.valuation.fetchers",
+                 "skills.cvm.valuation.modes.ratios",
+                 "skills.cvm.calculations.snapshot",
+                 "data_sources.b3.cotahist.query_engine"):
+        try:
+            importlib.import_module(_mod)
+        except Exception:               # pragma: no cover — warm only
+            pass
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _pristine_portfolio_singletons():
     """[v2.2.0.5] Every test starts from a PRISTINE process-wide singleton.

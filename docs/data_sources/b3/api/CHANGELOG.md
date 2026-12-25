@@ -18,3 +18,13 @@
 ---
 
 *Last updated: 2026-08-25 (v2.2 — forward_positions() mode for the term skill's stock-term fallback).*
+
+## v1.0.0.36 — 2026-12-25
+
+**The parallel-walk log lines name their table.** The startup
+freshness check force-syncs up to four tables in PARALLEL, and the
+date-walk lines ("no data for X, trying Y" · "BDI respondeu vazio")
+carried no table identity — the user's startup log interleaved four
+walks into an unreadable braid. Every walk line now names its own
+table (`[b3_sync] lending_balance: no data for 2026-12-19, trying
+2026-12-18`). Pinned in `tests/data_sources/b3/api/test_bdi_expansion.py`.

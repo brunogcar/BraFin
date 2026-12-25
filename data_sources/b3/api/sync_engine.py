@@ -199,7 +199,14 @@ def sync(
             tried_date = actual_date
             dt = datetime.strptime(actual_date, "%Y-%m-%d") - timedelta(days=1)
             actual_date = dt.strftime("%Y-%m-%d")
-            _progress(f"[b3_sync] No data for {tried_date}, trying {actual_date}")
+            # [1.0.0.36] THE TABLE RIDES THE WALK LINE (the user's
+            # startup log: four force-syncs walk in PARALLEL, and a
+            # bare "No data for 2026-12-19, trying 2026-12-18" under a
+            # "[b3_sync] Syncing lending_balance" banner told the
+            # reader WHOSE walk it was only until the next thread's
+            # line interleaved — the line names its own table now.
+            _progress(f"[b3_sync] {table}: no data for {tried_date}, "
+                      f"trying {actual_date}")
             if actual_date < (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d"):
                 if table == "instruments":
                     # [1.0.0.8] the ORIGINAL date here too — the BDI

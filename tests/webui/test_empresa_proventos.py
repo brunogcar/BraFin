@@ -266,6 +266,25 @@ def _chip_ev(**kw):
     return base
 
 
+# ── [1.0.0.36] THE FROZEN PROVENTOS CLOCK (the five reviews' shared
+# P1 — the shifted-clock runs' bombs) ─────────────────────────────────────
+# These five fixtures were designed for "today sits LATE in the current
+# year": at any January the year-relative events turn future/previous-
+# year and the pins break (9 failures at +8 days on 1.0.0.35). The
+# service's ONE clock seam (proventos._today, [1.0.0.36]) is frozen
+# here, and each frozen test's own calendar reads use the same date —
+# the pin holds at ANY real date (the +8/+400 CI legs prove it).
+_PROV_FROZEN_TODAY = date(2026, 12, 15)
+
+
+def _freeze_prov_clock(monkeypatch):
+    """Freeze the proventos service's clock at the fixtures' world
+    (late 2026) and answer the same date to the test's own reads."""
+    from webui.services.empresa import proventos as _pvmod
+    monkeypatch.setattr(_pvmod, "_today",
+                        lambda: _PROV_FROZEN_TODAY)
+
+
 def test_proventos_resumo_rows_wear_their_chips():
     """[v1.28.10] The two_column's Último/Próximo pagamento rows wear
     their schemes — Tipo the proventos pastel chip, Valor por ação the
@@ -306,13 +325,18 @@ def test_proventos_resumo_rows_wear_their_chips():
     assert "chip" not in left["Relativo a"]
 
 
-def test_proventos_anual_yield_column_wears_the_divyield_chip():
+def test_proventos_anual_yield_column_wears_the_divyield_chip(
+        monkeypatch):
     """[v1.28.10] The Anual table's Yield no ano cells wear the
     dividend-yield ladder chip — the {text, chip} cell contract (the
     same scheme the KPI card and the two_column row wear); the other
-    value cells keep the {text, dpa} shape they already had."""
-    from webui.services.empresa.proventos import ProventosService
+    value cells keep the {text, dpa} shape they already had.
 
+    [1.0.0.36] FROZEN CLOCK: the row label rode the live calendar
+    year while the fixture rode hardcoded 2026/2025 events — the pin
+    broke at every New Year (a shifted-clock bomb)."""
+    from webui.services.empresa.proventos import ProventosService
+    _freeze_prov_clock(monkeypatch)
     svc = ProventosService()
     svc._events = lambda tk: [
         _chip_ev(rate=1.13, yield_ex=0.113),
@@ -332,7 +356,7 @@ def test_proventos_anual_yield_column_wears_the_divyield_chip():
     # 2026: total 1.13 ÷ close 10.0 = 0.113 → the 0.10-0.20 pale-blue band
     # [v2.1.12] the CURRENT calendar year reads "(parcial)" (mistral 1 —
     # a running total never wears a bare year label)
-    y26 = rows[f"{date.today().year} (parcial)"]
+    y26 = rows[f"{_PROV_FROZEN_TODAY.year} (parcial)"]
     assert y26[-1] == {"text": "11,30%",
                        "chip": {"bg": "#C9DAF8", "color": "#000",
                                 "range": "0,10 < X ≤ 0,20 — Alto"}}
@@ -807,14 +831,20 @@ def test_v210_mensal_raw_fields_and_the_restored_overview_charts(monkeypatch):
     KeyError the run showed). The signature is frozen for the test's
     whole body now — the seeded key is the key every read computes,
     whatever the live files do mid-test.
+
+    [1.0.0.36] FROZEN CLOCK: the fixture world assumed "today LATE in
+    year y" — at a January the y-relative events turn future and the
+    pins break (a shifted-clock bomb). The service clock AND the
+    test's own reads ride _PROV_FROZEN_TODAY.
     """
     import time as _t
     from webui.services.empresa import proventos as _pv
+    _freeze_prov_clock(monkeypatch)
     monkeypatch.setattr(_pv, "_events_source_sig", lambda: "frozen-test-sig")
     from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
     from datetime import date as _d
-    y = _d.today().year
+    y = _PROV_FROZEN_TODAY.year
     events = [
         _prov_event(f"{y}-02-10", f"{y}-02-20", 1.0),
         _prov_event(f"{y}-08-10", f"{y}-08-20", 2.0, "JCP"),
@@ -862,7 +892,7 @@ def test_v210_mensal_raw_fields_and_the_restored_overview_charts(monkeypatch):
     from datetime import date as _date
     _d0 = _date(y - 1, 5, 1)
     _end_y, _end_m = y, 8
-    _today = _date.today()
+    _today = _PROV_FROZEN_TODAY
     if (_today.year, _today.month) > (_end_y, _end_m):
         _end_y, _end_m = _today.year, _today.month
     _d1 = _date(_end_y, _end_m, 1)
@@ -882,7 +912,7 @@ def test_v210_mensal_raw_fields_and_the_restored_overview_charts(monkeypatch):
     # the monthly yield: one point per event-bearing month whose month
     # END has passed AND has a close (a future month is a gap — the
     # honest read; spanGaps connects the points that exist).
-    _today = _d.today()
+    _today = _PROV_FROZEN_TODAY
     _yld_valid = 1                                   # {y-1}-05: always past
     if _today >= _d(y, 2, 28):
         _yld_valid += 1                              # {y}-02: 1,00 / 20,00
@@ -994,7 +1024,8 @@ def test_v212_overview_seasonality_reads_the_r_value(monkeypatch):
     import time as _t
     from webui.services.empresa.proventos import ProventosService
     from datetime import date as _d
-    y = _d.today().year
+    _freeze_prov_clock(monkeypatch)      # [1.0.0.36] shifted-clock bomb
+    y = _PROV_FROZEN_TODAY.year
     svc = ProventosService()
     events = [
         _prov_event(f"{y}-02-10", f"{y}-04-15", 2.0, "JCP"),
@@ -1579,9 +1610,15 @@ class TestPartialYearDelta:
 
     def test_the_current_year_reads_parcial_and_no_yoy(self, monkeypatch):
         """The Anual table's current-year row: "(parcial)" on the year
-        cell, "—" on the Δ% — never a half-built year vs a full one."""
+        cell, "—" on the Δ% — never a half-built year vs a full one.
+
+        [1.0.0.36] FROZEN CLOCK: the current-year event rode the live
+        calendar year — at a January it turned future and the row
+        vanished (a shifted-clock bomb)."""
         from datetime import date as _d
         import webui.services.empresa.proventos as pv
+        _freeze_prov_clock(monkeypatch)
+        _y = _PROV_FROZEN_TODAY.year
         monkeypatch.setattr(
             pv.ProventosService, "_events",
             lambda self, tk, offline=False: [
@@ -1597,18 +1634,18 @@ class TestPartialYearDelta:
                  "ex_date": "2025-11-10", "pay_date": "2025-11-30",
                  "event_date": "2025-11-10", "year": 2025},
                 {"type": "Dividendo", "type_key": "div", "rate": 0.5,
-                 "ex_date": f"{_d.today().year}-02-10",
-                 "pay_date": f"{_d.today().year}-02-28",
-                 "event_date": f"{_d.today().year}-02-10",
-                 "year": _d.today().year},
+                 "ex_date": f"{_y}-02-10",
+                 "pay_date": f"{_y}-02-28",
+                 "event_date": f"{_y}-02-10",
+                 "year": _y},
             ])
         out = pv.ProventosService().anual("PETR4")
         sec = out["sections"][0]
         # newest first: the CURRENT year is row 0
-        assert sec["rows"][0][0] == f"{_d.today().year} (parcial)"
+        assert sec["rows"][0][0] == f"{_y} (parcial)"
         assert sec["rows"][0][6] == "—"          # Δ% suppressed
         # the PREVIOUS full year keeps its honest YoY
-        assert sec["rows"][1][0] == str(_d.today().year - 1)
+        assert sec["rows"][1][0] == str(_y - 1)
         assert sec["rows"][1][6] == "100,00%"   # the pct spec has no sign
 
 
@@ -1850,9 +1887,16 @@ def test_v2114_anual_reads_the_split_adjusted_totals(tmp_path, monkeypatch):
     sat its whole world 3 years ahead (split effective year+2), so the
     .17 rule correctly stopped adjusting it and the test read the RAW
     R$ 2,00. The years are today−2/today−1 now: the split is history
-    and the adjusted basis holds."""
+    and the adjusted basis holds.
+
+    [1.0.0.36] FROZEN CLOCK: "today" rode the live calendar — at a
+    January the year-relative split window shifted and the partial-
+    year label drifted (a shifted-clock bomb). The service clock AND
+    the test's own reads ride _PROV_FROZEN_TODAY.
+    """
     import time as _t
-    year = date.today().year + 1
+    _freeze_prov_clock(monkeypatch)      # [1.0.0.36] shifted-clock bomb
+    year = _PROV_FROZEN_TODAY.year + 1
     _seed_b3_stock_dividends(tmp_path, monkeypatch, [
         # the doubling split BETWEEN the two event years (in the past)
         ("SPLT4", "DESDOBRAMENTO", "BRSPLACNOR1", f"{year - 1}-05-01",
@@ -1880,7 +1924,7 @@ def test_v2114_anual_reads_the_split_adjusted_totals(tmp_path, monkeypatch):
     # year now (the past-shifted world) — the row wears the current
     # year's own "(parcial)" coverage label
     y_last = (str(year - 1)
-              if str(year - 1) != str(date.today().year)
+              if str(year - 1) != str(_PROV_FROZEN_TODAY.year)
               else f"{year - 1} (parcial)")
     assert by_year[y_last][5]["text"] == "R$ 1,000000"
     # a CURRENT partial year carries no full-year Δ% (the honest "—")
