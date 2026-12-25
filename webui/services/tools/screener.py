@@ -1587,20 +1587,64 @@ class ScreenerService:
 
 # [1.0.0.36] THE IMPORT PRE-WARM — the module's own executor owns it:
 # the screener (and comparison through the same fetch seam) dispatches
-# to a THREAD POOL whose workers lazily import the skills valuation
-# chain on first use; two workers racing the same half-imported module
-# under a tracing import wrapper can DEADLOCK on the import locks and
-# the request never answers (the flaky hang the 1.0.0.36 round
-# reproduced at 1.0.0.34's own tree — timing, not diff). The app's
-# lifespan calls this ONCE at boot, in the main thread, before any
-# worker exists; the request path then only reads sys.modules.
+# to a THREAD POOL whose workers lazily import the skills chains on
+# first use. The warm removes FIRST-IMPORT LATENCY from the worker
+# pool — the 1.0.0.36 round reproduced the flaky hang at 1.0.0.34's
+# own tree and pinned its TIMING (not the diff); the earlier wording
+# ("under a tracing import wrapper") named a wrapper the tree does not
+# carry (minimax's P2-10 on 1.0.0.36 — zero meta_path hooks, zero
+# import-system patches in the repo), so the claim now states exactly
+# what was observed: the hang was a first-import race on the worker
+# threads, the warm is its mitigation, and the census pin in
+# tests/webui/test_screener_prewarm.py holds the list COMPLETE.
+# The app's lifespan calls this ONCE at boot, in the main thread,
+# before any worker exists; the request path then only reads
+# sys.modules.
+# [1.0.0.37] THE LIST IS THE WORKERS' OWN IMPORT SET (minimax's P1-1 +
+# mistral's F1 + openai's P2-1, all three RAN their censuses on
+# 1.0.0.36 — 8 worker-path modules stayed cold after the 4-module
+# warm): the comparison workers' function-level imports
+# (comparison.py:280/297/316/329/330/340/341, screener.py:834/998,
+# the engine_cache façade reads) execute at REQUEST time on the pool.
+# Every module a worker can lazily import is warmed here now — and
+# each entry carries its OWN try (openai's P2-1 second half: the
+# 1.0.0.36 single try aborted the remaining warms on the first
+# failure, silently), with the failure named on stderr (a warm that
+# died is a startup fact, not a quiet shrug).
+_PREWARM_MODULES = (
+    "skills.cvm.valuation.fetchers",
+    "skills.cvm.valuation.modes.ratios",
+    "skills.cvm.calculations.snapshot",
+    "skills.cvm.financials.modes.summary",
+    "skills.cvm.financials.modes.quarterly",
+    "skills.cvm.dividends.modes.summary",
+    "skills.cvm.comparison.fetchers",
+    "skills.cvm.comparison.helpers",
+    "skills._base",
+    "data_sources.cache",
+    "data_sources.b3.cotahist.query_engine",
+    # the workers' own data-layer lazy imports (the census in
+    # tests/webui/test_screener_prewarm.py walks the five worker-path
+    # files — these are every external module their function bodies
+    # reach for; a new one fails that pin until it joins this tuple)
+    "data_sources._base.catalog",
+    "data_sources.b3.dividends.catalog",
+    "data_sources.cvm._db",
+    "data_sources.cvm._bridge",
+    "data_sources.cvm.cad.query_engine",
+)
+
+
 def prewarm_request_imports() -> None:
-    """Import the lazily-imported request-path chains once, safely
-    (never raises — a pre-warm failure must not block a boot)."""
-    try:
-        from skills.cvm.valuation import fetchers  # noqa: F401
-        from skills.cvm.valuation.modes import ratios  # noqa: F401
-        from skills.cvm.calculations import snapshot  # noqa: F401
-        from data_sources.b3.cotahist import query_engine  # noqa: F401
-    except Exception:                     # pragma: no cover — warm only
-        pass
+    """Import every lazily-imported request-path chain once, safely
+    (never raises — a pre-warm failure must not block a boot; each
+    module carries its own try and a failed warm is NAMED on stderr,
+    never swallowed with the rest of the list)."""
+    import importlib
+    import sys
+    for name in _PREWARM_MODULES:
+        try:
+            importlib.import_module(name)
+        except Exception as e:            # pragma: no cover — warm only
+            print(f"[webui] pre-warm falhou: {name} ({e})",
+                  file=sys.stderr, flush=True)

@@ -569,16 +569,23 @@ def test_ttm_demands_a_real_ex_date():
 
 # ── the annual YoY compares with the PREVIOUS calendar year ─────────────────
 
-def test_mensal_year_selector_payload():
+def test_mensal_year_selector_payload(monkeypatch):
     """[v2.0.20] The Mensal subtab: every year's 12-month breakdown in
     ONE payload + the year selector's list + the per-year summary; the
     DEFAULT year is the current calendar year when it has events (the
-    user's ask — "period selector of years, default is current year")."""
-    from datetime import date as _d
+    user's ask — "period selector of years, default is current year").
+    [1.0.0.37] THE FIXTURE READS THE SERVICE'S OWN CLOCK (openai's
+    P3-4 on the 1.0.0.36 reviews): the service reads ``_today()``
+    (Brasília via brazil_now), the fixture anchored the HOST's
+    date.today() — under TZ=UTC the two disagreed three hours a day
+    and the "current year" could label the wrong year. Both sides
+    read the ONE frozen seam now."""
+    from datetime import date as _d  # noqa: F401 — the seam's own fallback shape
     import time as _t
+    _freeze_prov_clock(monkeypatch)
     from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
-    y = _d.today().year
+    y = _PROV_FROZEN_TODAY.year
     events = [
         _prov_event(f"{y}-02-10", f"{y}-02-20", 1.0),
         _prov_event(f"{y}-02-25", f"{y}-03-05", 0.5),
@@ -654,14 +661,20 @@ def test_anual_yoy_compares_with_the_previous_calendar_year():
     assert by_year[str(year - 1)][6] == "100,00%"
 
 
-def test_anual_current_year_is_parcial_with_no_yoy():
+def test_anual_current_year_is_parcial_with_no_yoy(monkeypatch):
     """[v2.1.12] mistral 1 + deepseek 4 — the CURRENT calendar year is a
     running total: the row reads "(parcial)" and the Δ% reads "—"
-    (never a half-built year against the previous full one)."""
-    from webui.services.empresa.proventos import ProventosService
+    (never a half-built year against the previous full one).
+    [1.0.0.37] THE FIXTURE READS THE SERVICE'S OWN CLOCK (openai's
+    P3-4 on the 1.0.0.36 reviews): the anchor rode the HOST's
+    date.today() while the service reads the Brasília seam — the
+    "current year" could disagree across timezones. Both sides read
+    the ONE frozen seam now."""
     import time as _t
+    _freeze_prov_clock(monkeypatch)
+    from webui.services.empresa.proventos import ProventosService
     svc = ProventosService()
-    today = date.today()
+    today = _PROV_FROZEN_TODAY
     events = [_prov_event(f"{y}-06-01", f"{y}-06-30", float(yi))
               for yi, y in enumerate(
                   (today.year - 2, today.year - 1, today.year), 1)]

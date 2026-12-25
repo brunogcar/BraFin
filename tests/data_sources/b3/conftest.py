@@ -75,6 +75,17 @@ from data_sources.b3.cotahist import query_engine as _qe
 from data_sources.b3.cotahist import status_reporter as _sr
 from data_sources.b3.cotahist import sync_engine as _se
 
+# [1.0.0.37] THE SCAN'S OWN WARNINGS ARE NOT FINDINGS (the user's own
+# report — 2226 warnings on a green 1.0.0.36 run): the derived scan
+# getattr()s EVERY attribute of EVERY loaded module, and modules with
+# lazy deprecated attributes (typing.io · typing.re) WARN on access —
+# 2,2xx warnings per run that said nothing about the tree. The scan
+# runs under a warnings filter that ignores DeprecationWarning: the
+# rebind is a test-support pass over arbitrary module state, not a
+# consumer of deprecated APIs — a real finding belongs to the test
+# that read the attribute, not to the sweep that touched it.
+import warnings as _warnings
+
 # the KNOWN by-value consumers — re-pinned unconditionally (a baked
 # mock's __module__ is the fixture's, so no scan can see it)
 _COTAHIST_CONSUMERS = (_qe, _se, _sr, _dq)
@@ -95,31 +106,35 @@ def _rebind_cotahist_catalog_names() -> None:
       window carries the fixture's __module__ and is invisible to
       any scan."""
     import sys
-    for mod in list(sys.modules.values()):
-        name = getattr(mod, "__name__", "") or ""
-        if (not name or name.startswith("tests.")
-                or name == _cat.__name__):
-            continue
-        try:
-            attrs = list(vars(mod))
-        except TypeError:
-            continue
-        for attr in attrs:
-            if attr.startswith("__"):
+    with _warnings.catch_warnings():
+        # the sweep getattr()s arbitrary module state — a deprecated
+        # lazy attribute (typing.io) warning belongs to nobody here
+        _warnings.simplefilter("ignore", DeprecationWarning)
+        for mod in list(sys.modules.values()):
+            name = getattr(mod, "__name__", "") or ""
+            if (not name or name.startswith("tests.")
+                    or name == _cat.__name__):
                 continue
             try:
-                fn = getattr(mod, attr)
-            except Exception:
+                attrs = list(vars(mod))
+            except TypeError:
                 continue
-            if (callable(fn)
-                    and getattr(fn, "__module__", "") == _cat.__name__):
-                # rebind by the FUNCTION'S OWN name, not the holder's
-                # alias (``from ... import ensure_derivatives_schema
-                # as _ensure_deriv_schema`` — the alias is exactly the
-                # by-value shape the scan exists to follow)
-                live = getattr(_cat, fn.__name__, None)
-                if live is not None and live is not fn:
-                    setattr(mod, attr, live)
+            for attr in attrs:
+                if attr.startswith("__"):
+                    continue
+                try:
+                    fn = getattr(mod, attr)
+                except Exception:
+                    continue
+                if (callable(fn)
+                        and getattr(fn, "__module__", "") == _cat.__name__):
+                    # rebind by the FUNCTION'S OWN name, not the holder's
+                    # alias (``from ... import ensure_derivatives_schema
+                    # as _ensure_deriv_schema`` — the alias is exactly the
+                    # by-value shape the scan exists to follow)
+                    live = getattr(_cat, fn.__name__, None)
+                    if live is not None and live is not fn:
+                        setattr(mod, attr, live)
     for mod in _COTAHIST_CONSUMERS:
         for attr in _CATALOG_TAGS:
             if hasattr(mod, attr):

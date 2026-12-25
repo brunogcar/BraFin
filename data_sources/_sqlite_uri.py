@@ -69,6 +69,13 @@ def ro_uri(path) -> str:
     Never raises for a plain unusable path — the caller's connect
     owns that verdict (FileNotFoundError / locked / garbage-file are
     the caller's contract, unchanged by this helper).
+    [1.0.0.37] the contract now holds for EVERY input (minimax's
+    P2-13 on 1.0.0.36, executed: ``ro_uri("/tmp/a\\x00b.db")`` raised
+    ValueError — ``Path(path)`` sat outside every try, and the
+    "caller owns the verdict" sentence was false for exactly the
+    exotic inputs the fallback exists for). An unusable path answers
+    the hand-escaped form of whatever string it was handed — the
+    connect then fails on it, as promised.
     """
     # a Windows UNC string survives even on a POSIX host: Path() there
     # is PurePosixPath and treats "\\\\nas\\share\\x.db" as a relative
@@ -86,12 +93,18 @@ def ro_uri(path) -> str:
             from urllib.parse import quote
             return _unc_widened(
                 "file://" + quote(joined)) + "?mode=ro"
-    p = Path(path)
     try:
-        resolved = p.resolve()
-    except OSError:                      # pragma: no cover — exotic fs
-        resolved = p.absolute()
-    try:
-        return _unc_widened(resolved.as_uri()) + "?mode=ro"
-    except ValueError:                   # pragma: no cover — non-path
-        return _fallback_uri(resolved)
+        p = Path(path)
+        try:
+            resolved = p.resolve()
+        except (OSError, ValueError):     # pragma: no cover — exotic fs
+            resolved = p.absolute()
+        try:
+            return _unc_widened(resolved.as_uri()) + "?mode=ro"
+        except ValueError:                # pragma: no cover — non-path
+            return _fallback_uri(resolved)
+    except (OSError, ValueError):
+        # the path itself is unusable (an embedded null byte, a
+        # non-string-ish object's str()): answer the escaped form of
+        # the raw text — the caller's connect owns the failure
+        return _fallback_uri(s)

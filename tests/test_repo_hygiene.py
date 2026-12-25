@@ -107,6 +107,24 @@ def _is_tracked(tracked: set[str] | None, p: Path) -> bool:
         t == p.name or t.startswith(f"{p.name}/") for t in tracked)
 
 
+def _is_gitignored(p: Path) -> bool:
+    """[1.0.0.37] The scratch the machine ALREADY knows about: a file
+    git check-ignore names (.git-commit-message*.txt, brafin-*.zip —
+    both .gitignore entries) is DECLARED scratch — the 1.0.0.36 shape
+    warned about the apply step's own standard files on every run
+    between extract and commit (the user's own noise report). A
+    DECLARED leftover stays silent; an untracked-and-unignored one
+    still warns; a TRACKED one still fails (checked first)."""
+    if not (REPO / ".git").exists():
+        return False
+    try:
+        r = subprocess.run(["git", "check-ignore", "-q", p.name],
+                           cwd=REPO, capture_output=True, timeout=30)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
 def test_no_nested_project_copy_at_the_root():
     """The repo never carries a second copy of itself under a top-level
     ``BraFin/`` (or any case variant) — the 1.0.0.20 accident."""
@@ -154,6 +172,8 @@ def test_no_delivery_artifacts_at_the_root():
                     f"delivery artifact COMMITTED at the root: {p.name} — "
                     "run `git rm --cached "
                     f"{p.name}` (the zip never rides the repo)")
+            if _is_gitignored(p):
+                continue        # [1.0.0.37] declared scratch — silent
             _warn_local(p.name, "arquivo de entrega baixado")
             continue
         if p.name.startswith("brafin-1.0.0."):
@@ -162,6 +182,8 @@ def test_no_delivery_artifacts_at_the_root():
                     f"delivery artifact COMMITTED at the root: {p.name} — "
                     "run `git rm --cached "
                     f"{p.name}` (the zip never rides the repo)")
+            if _is_gitignored(p):
+                continue        # [1.0.0.37] declared scratch — silent
             _warn_local(p.name, "arquivo de entrega baixado")
     msg = REPO / ".git-commit-message.txt"
     if msg.exists():
@@ -170,6 +192,8 @@ def test_no_delivery_artifacts_at_the_root():
                 ".git-commit-message.txt COMMITTED at the root — run "
                 "`git rm --cached .git-commit-message.txt` (the apply "
                 "step's scratch never rides the repo)")
+        if _is_gitignored(msg):
+            return          # [1.0.0.37] declared scratch — silent
         _warn_local(".git-commit-message.txt",
                     "scratch do passo de apply do zip")
 

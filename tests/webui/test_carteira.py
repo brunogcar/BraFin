@@ -5315,3 +5315,41 @@ class Test10029LadderMemo:
                 "a no-account call must never park a memo")
         finally:
             svc._ladder_cache.clear()
+
+
+class TestTheB3StateResetParity:
+    """[1.0.0.37] THE RESET-COVERAGE PARITY PIN (minimax's P2-17 +
+    deepseek's P3-2 on the 1.0.0.36 reviews): the root conftest's
+    _reset_b3_quote_state cleared the six _B3_* dicts but left the
+    module's OTHER process-global containers alive across tests — the
+    generic quotes caches (``_cache``/``_neg``), the Yahoo bootstrap
+    state, the intraday cache and the new ``_B3_FAIL`` stamp. The
+    tuple is now every ticker/global-keyed container the module owns,
+    and THIS pin holds it there: a future container joins the tuple
+    in the same commit or the parity goes red."""
+
+    def test_every_ticker_keyed_dict_is_in_the_reset_tuple(self):
+        import data_sources.quotes.live as livemod
+        from tests.conftest import _reset_b3_quote_state
+        # derive the tuple from the fixture's own source — the pin
+        # reads what the fixture ACTUALLY clears, not a copy
+        import inspect
+        src = inspect.getsource(_reset_b3_quote_state)
+        names = {n for n in dir(livemod)
+                 if n.startswith("_B3_")
+                 and isinstance(getattr(livemod, n), dict)}
+        names.update({"_cache", "_neg", "_INTRADAY_CACHE"})
+        missing = {n for n in names if f"_live.{n}" not in src}
+        assert not missing, (
+            f"live.py carries ticker-keyed state the reset fixture "
+            f"never clears: {sorted(missing)} — add them to "
+            f"_reset_b3_quote_state in tests/conftest.py (a leftover "
+            "row leaks into the next test's verdicts)")
+
+    def test_the_yahoo_bootstrap_resets_between_tests(self):
+        import data_sources.quotes.live as livemod
+        # the fixture resets opener/boot around every test — prove a
+        # set opener is torn down (the autouse fixture ran before this
+        # test body: the state must be the reset one)
+        assert livemod._yahoo_state["opener"] is None
+        assert livemod._yahoo_state["boot"] == 0.0

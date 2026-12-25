@@ -28,10 +28,22 @@ Usage:
     python run.py --port 7860        # custom port (beats WEBUI_PORT for one run)
     python run.py --reload           # dev mode (auto-restart on change)
     python run.py --no-sync          # skip the startup freshness walk
+    python run.py --no-dep-check     # [1.0.0.37] skip the requirements check
 
 [1.0.0.10] WEBUI_PORT — the .env var that owns the DEFAULT port (8000
 when unset; the same value the example .env documents). ``--port``
 still overrides it for one run.
+
+[1.0.0.37] THE DEPENDENCY AUTO-CHECK (the user's own ask — "it needs
+to be automated with run.py like on sdnext so users dont have to read
+all the changelogs"): before anything else, run.py verifies the
+venv against requirements.txt (pinned lines exactly, unpinned by
+presence) and — on drift — reinstalls from the file itself. A
+release that bumps a pin heals the user's environment on the next
+boot, silently; failures warn + print the manual command and the
+boot continues (fail-open — a dep check must never be the reason
+the app does not start). ``--no-dep-check`` / BRAFIN_NO_DEP_CHECK=1
+opt out (core/dep_check.py owns the contract and its pins).
 """
 from __future__ import annotations
 
@@ -188,7 +200,16 @@ def main() -> None:
                         help=f"Port (default: {_env_port} — WEBUI_PORT from .env)")
     parser.add_argument("--reload", action="store_true", help="Dev mode: auto-restart on file change")
     parser.add_argument("--no-sync", action="store_true", help="Skip startup freshness check / auto-sync")
+    parser.add_argument("--no-dep-check", action="store_true",
+                        help="Skip the requirements.txt dependency check")
     args = parser.parse_args()
+
+    # ── [1.0.0.37] THE DEPENDENCY AUTO-CHECK — BEFORE the uvicorn
+    # import (a fresh clone with no deps heals itself right here,
+    # before any ImportError can name them) — fail-open, opt-out-able.
+    from core.dep_check import dep_check_enabled, ensure_dependencies
+    if dep_check_enabled():
+        ensure_dependencies(_REPO_ROOT / "requirements.txt")
 
     try:
         import uvicorn

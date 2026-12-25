@@ -157,22 +157,21 @@ def _warm_lazy_import_chains():
     """[1.0.0.36] THE IMPORT PRE-WARM, SUITE HALF (the flaky-hang the
     1.0.0.36 round reproduced at 1.0.0.34's own tree): the screener and
     comparison tests dispatch their fetches to a THREAD POOL whose
-    workers lazily import the skills valuation chain on first use —
-    two workers racing the same half-imported module under a tracing
-    import wrapper can DEADLOCK on the import locks and the request
-    never answers (the ferramentas file's screener block, timing-
-    dependent). The chains import ONCE here, in the collection thread,
-    before any worker exists; the app's lifespan owns the same warm-up
-    for production. Pure imports, no I/O."""
-    import importlib
-    for _mod in ("skills.cvm.valuation.fetchers",
-                 "skills.cvm.valuation.modes.ratios",
-                 "skills.cvm.calculations.snapshot",
-                 "data_sources.b3.cotahist.query_engine"):
-        try:
-            importlib.import_module(_mod)
-        except Exception:               # pragma: no cover — warm only
-            pass
+    workers lazily import the skills chains on first use — the warm
+    removes first-import latency from the worker pool. The chains
+    import ONCE here, in the collection thread, before any worker
+    exists; the app's lifespan owns the same warm-up for production.
+
+    [1.0.0.37] THE SUITE CALLS THE PRODUCT'S OWN WARM (minimax's P2-9
+    on the 1.0.0.36 reviews): the 1.0.0.36 copy hand-duplicated the
+    four-module list with DIFFERENT semantics (per-module try) than
+    production's single-try warm — a green suite was evidence about
+    the conftest, not about the product. The suite now calls
+    ``prewarm_request_imports()`` itself: one list, one behavior, the
+    census pin (tests/webui/test_screener_prewarm.py) holds it
+    complete against the workers' own import graph."""
+    from webui.services.tools.screener import prewarm_request_imports
+    prewarm_request_imports()
     yield
 
 

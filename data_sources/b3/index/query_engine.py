@@ -176,11 +176,21 @@ def history(index_code: str = "", days: int = 90) -> dict:
 
     conn = connect(read_only=True)
     try:
+        # [1.0.0.37] THE BRASÍLIA BOUND IS A PARAMETER (mistral's F3 on
+        # the 1.0.0.36 reviews): ``ref_date >= date('now', ?)`` read
+        # SQLite's own UTC wall clock — unshiftable by the clock-shift
+        # CI legs and three hours off the BRT session calendar. The
+        # bound computes the Brasília day in Python
+        # (data_sources/b3/_br_date.py) and binds as a plain value.
+        from datetime import date as _date, timedelta as _td
+        from data_sources.b3._br_date import br_today
+        _bound = (_date.fromisoformat(br_today())
+                  - _td(days=days)).isoformat()
         dates = conn.execute(
             """SELECT DISTINCT ref_date FROM index_constituents
-               WHERE index_code = ? AND ref_date >= date('now', ?)
+               WHERE index_code = ? AND ref_date >= ?
                ORDER BY ref_date DESC""",
-            (index_code, f"-{days} days"),
+            (index_code, _bound),
         ).fetchall()
 
         if not dates:
@@ -297,28 +307,30 @@ def rank_history(index_code: str = "", days: int = 400) -> dict:
 
     conn = connect(read_only=True)
     try:
-        # [v2.1.7 fix] UNION the ALWAYS-populated constituents history —
-        # one row set per date: rank_history's own rows for its dates,
-        # index_constituents' rows for every historical ref_date that has
-        # no rank_history snapshot yet (NOT IN keeps the live record the
-        # single winner on shared dates). An empty rank_history simply
-        # reads the whole evolution from index_constituents.
+        # [1.0.0.37] THE BRASÍLIA BOUND IS A PARAMETER (mistral's F3 —
+        # see history()'s own note): both halves of the UNION bind the
+        # same Python-computed BRT day; ``date('now')`` is gone from
+        # this query.
+        from datetime import date as _date, timedelta as _td
+        from data_sources.b3._br_date import br_today
+        _bound = (_date.fromisoformat(br_today())
+                  - _td(days=days)).isoformat()
         rows = conn.execute(
             """SELECT ticker, company_name, snap_date, rank, participation
                FROM rank_history
-               WHERE index_code = ? AND snap_date >= date('now', ?)
+               WHERE index_code = ? AND snap_date >= ?
                UNION ALL
                SELECT c.ticker, c.company_name, c.ref_date, c.rank,
                       c.participation
                FROM index_constituents c
                WHERE c.index_code = ?
-                 AND c.ref_date >= date('now', ?)
+                 AND c.ref_date >= ?
                  AND c.ref_date NOT IN (
                      SELECT DISTINCT snap_date FROM rank_history
                      WHERE index_code = ?)
                ORDER BY snap_date ASC, rank ASC""",
-            (index_code, f"-{days} days",
-             index_code, f"-{days} days",
+            (index_code, _bound,
+             index_code, _bound,
              index_code),
         ).fetchall()
         if not rows:

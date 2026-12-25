@@ -75,7 +75,7 @@ import threading
 import time
 import traceback
 from bisect import bisect_left
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 
@@ -96,7 +96,15 @@ def _today() -> date:
             return now.date()
     except Exception:
         pass
-    return date.today()
+    # [1.0.0.37] THE FIXED −3 OFFSET, NEVER THE HOST DAY (minimax's
+    # P2-16 on the 1.0.0.36 reviews): the seam exists to kill the
+    # "window rolls three hours early on a non-BRT host" class — a
+    # host-local date.today() fallback undoes exactly that in the
+    # seam's own failure case. The fixed −3 offset (the same
+    # arithmetic home.py's agenda fallback and live.py's _br_today
+    # own) is the honest degraded read: a UTC host still answers the
+    # BRASÍLIA day.
+    return (datetime.now(timezone.utc) - timedelta(hours=3)).date()
 
 # [v2.2.1.16] THE UNIFICATION IMPORT BLOCK — the canonical builder + the
 # shared numerics come FROM the dividends engine (the ONE implementation;
@@ -690,8 +698,13 @@ class ProventosService:
         if not events:
             return self._error(tk, None, "Nenhum provento encontrado para este ticker.")
 
-        today = _today().isoformat()
+        # [1.0.0.37] ONE READ, ONE TODAY (openai's P3-5 on 1.0.0.36):
+        # two independent ``_today()`` reads could straddle Brasília
+        # midnight — price_at got the previous day while the 365-day
+        # cutoff used the next one, in one payload. One capture owns
+        # both.
         today_dt = _today()
+        today = today_dt.isoformat()
 
         # ── price context (graceful) ──
         last_price = None

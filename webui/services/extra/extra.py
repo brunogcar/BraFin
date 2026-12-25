@@ -928,7 +928,13 @@ def _today() -> _dt.date:
             return now.date()
     except Exception:
         pass
-    return _dt.date.today()
+    # [1.0.0.37] THE FIXED −3 OFFSET, NEVER THE HOST DAY (minimax's
+    # P2-16 on the 1.0.0.36 reviews — see proventos' own seam note):
+    # the seam's degraded read still answers the Brasília day on a
+    # non-BRT host, never the host-local date the seam exists to
+    # retire.
+    return (_dt.datetime.now(_dt.timezone.utc)
+            - _dt.timedelta(hours=3)).date()
 
 
 def _days_until(iso: Any) -> int | None:

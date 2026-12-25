@@ -1,4 +1,4 @@
-# pyproject.toml — BraFin 1.0.0.26
+# pyproject.toml — BraFin 1.0.0.37
 #
 # The agent repo carried webui/pyproject.toml as an INERT packaging seed
 # (SPINOFF.md §13.2 — "pinned BEFORE the cut, not discovered during it");
@@ -10,16 +10,19 @@
 # versioning). If a wheel build ever enters the workflow, normalize to
 # a PEP-440 shape then (1.0.0) and record the mapping in CHANGELOG.md —
 # the app itself never reads this field (the launcher is run.py).
+# [1.0.0.37] THE VERSION IS DERIVED, NOT DUPLICATED (minimax's P2-14
+# on the 1.0.0.36 reviews): two hand-maintained literals agreed only
+# because every bump edited both — a release that touched one forgot
+# the other shipped pip-metadata and app banners disagreeing. The
+# wheel reads core/version.py's own __version__ (the ONE stamp, the
+# importable source) through setuptools' attr mechanism.
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "brafin"
-# [1.0.0.7] THE ONE STAMP — kept in sync with core/version.py (the
-# importable source) by tests/webui/test_version_agreement.py; the
-# 1.0.0.5→.6 reviews' drift finding died with that pin.
-version = "1.0.0.36"
+dynamic = ["version"]
 description = "BraFin — the Brazilian financial data WebUI (the agent repo's WebUI, spun off)"
 requires-python = ">=3.11"
 dependencies = [
@@ -56,6 +59,12 @@ test = ["pytest", "pyyaml"]
 
 [tool.setuptools]
 include-package-data = true
+
+# [1.0.0.37] THE ONE STAMP, DERIVED (minimax's P2-14 on the 1.0.0.36
+# reviews — see the header note): the wheel's version answers
+# core/version.py's own __version__, never a second literal here.
+[tool.setuptools.dynamic]
+version = { attr = "core.version.__version__" }
 
 # [1.0.0.1] minimax P2-12: skills/cvm/calculations + skills/b3/index/
 # modes carry __init__.py files now — find_packages() descends into

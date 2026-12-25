@@ -120,9 +120,18 @@ def _db_readable(path, required_table: str | None = None) -> bool:
 # schema-only read — the empty-but-valid-table contract is untouched:
 # 0 rows is still the honest miss, only a missing table/column is a
 # schema failure).
+# [1.0.0.37] SEGMENTO JOINS THE REQUIRED SET (mistral's F7 + minimax's
+# P3-8 on the 1.0.0.36 reviews): the screener's own FCA leg
+# (``_resolve_via_fca_segmento`` — ``SELECT Segmento FROM
+# fca_valor_mobiliario …``) sits OUTSIDE the probe's coverage — a db
+# missing that column passed the probe and failed inside the
+# screener's swallowing except → the Segmento filter silently
+# disappeared. The probe now names every column every leg's SQL
+# names, the segmento leg included.
 _FCA_REQUIRED = (
     ("fca_valor_mobiliario",
-     ("Codigo_Negociacao", "CNPJ_Companhia", "Data_Referencia")),
+     ("Codigo_Negociacao", "CNPJ_Companhia", "Data_Referencia",
+      "Segmento")),
     ("fca_geral",
      ("CNPJ_Companhia", "Codigo_CVM", "Data_Referencia")),
 )
@@ -134,38 +143,79 @@ def _sqlite_error_class(e: Exception) -> str:
     exception's OWN text (claude 1's P3 + deepseek's P3-1 on 1.0.0.35:
     the reason needed a SECOND probe that doubled the open, and a
     corrupt file still answered "locked" because both probes fail).
-    "locked" for a busy/locked db, "corrupt" for a file that is not a
-    database, "locked" for anything else unreadable (the safe class —
-    never a miss)."""
+    "corrupt" for a file that is not a database, "locked" for a
+    busy/locked db, "unreadable" for a file the process cannot open
+    ([1.0.0.37] — deepseek's P2-3 + minimax's P2-4 on 1.0.0.36: a
+    permission-denied file, an unopenable directory or a missing
+    parent used to answer "locked" — three different situations with
+    three different repairs, and the safe catch-all hid two of them).
+    "locked" stays the final catch-all (never a miss)."""
     msg = str(e).lower()
     if "not a database" in msg or "malformed" in msg \
             or "encrypted" in msg:
         return "corrupt"
+    if ("permission denied" in msg or "access denied" in msg
+            or "unable to open database file" in msg
+            or "disk i/o error" in msg):
+        return "unreadable"
     return "locked"
 
 
-def _db_probe(path, legs: tuple = ()) -> str | None:
+def _db_probe(path, legs: tuple) -> str | None:
     """[1.0.0.36] ONE probe, the honest reason: ``None`` = the db
     serves the legs (opens read-only, and every leg's table carries
     the columns its SQL names); otherwise the reason token "locked" |
-    "corrupt" | "schema". The old verdict loop probed TWICE (once for
-    the table, again for the reason — deepseek's P3-1 cost note) and
-    the table half only asked the NAME (openai's P2-2); this probe
-    opens the file once and classifies from that open's own
-    exception."""
+    "corrupt" | "unreadable" | "schema" | "empty". The old verdict loop
+    probed TWICE (once for the table, again for the reason — deepseek's
+    P3-1 cost note) and the table half only asked the NAME (openai's
+    P2-2); this probe opens the file once and classifies from that
+    open's own exception.
+
+    [1.0.0.37] THE THREE RESIDUAL CLASSES THE REVIEWS CONVERGED ON
+    (minimax's P1-3 + P2-1 + P2-5 + P2-6, mistral's P2-2, deepseek's
+    P3-1, openai's P3-7 — all on 1.0.0.36):
+    · ``"empty"`` — a file with NO tables at all (a 0-byte file, the
+      ordinary state of an interrupted sync): a SYNC away, not a dead
+      layer. The caller treats it exactly like an absent file (the
+      auto-sync fires); the 1.0.0.36 probe answered "schema" and the
+      bridge's self-healing was permanently off for that whole class.
+    · a VIEW with the right columns no longer passes — the writers
+      (``DELETE FROM fca_valor_mobiliario`` …) need a real TABLE; the
+      probe checks sqlite_master's type, not just the columns.
+    · the column comparison is CASE-FOLDED (SQLite's own SQL matches
+      column names case-insensitively; some FCA exports ship
+      UPPERCASE headers), the PRAGMA's table name is QUOTED (a
+      future table name with a special character must fail
+      honestly, not parse as something else), and ``legs`` is a
+      REQUIRED parameter (the default ``()`` answered "usable" for
+      ANY openable file — a classifier that classifies nothing)."""
     try:
         conn = sqlite3.connect(ro_uri(path), uri=True,
                                timeout=0.5)
     except Exception as e:                      # the OPEN itself failed
         return _sqlite_error_class(e)
     try:
+        _names = {
+            str(r[0] or "").strip().casefold()
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()}
+        if not _names:
+            return "empty"    # no tables at all — a sync away
         for table, cols in legs:
+            _quoted = '"' + str(table).replace('"', '""') + '"'
+            kind = conn.execute(
+                "SELECT type FROM sqlite_master WHERE name = ?",
+                (str(table),)).fetchone()
+            if not kind or str(kind[0]).lower() != "table":
+                return "schema"    # absent — or a VIEW where the
+                # writers need a real table
             rows = conn.execute(
-                f"PRAGMA table_info({table})").fetchall()
-            have = {str(r[1] or "").strip() for r in rows}
+                f"PRAGMA table_info({_quoted})").fetchall()
+            have = {str(r[1] or "").strip().casefold() for r in rows}
             if not have:
                 return "schema"
-            if any(c not in have for c in cols):
+            if any(str(c).casefold() not in have for c in cols):
                 return "schema"
         return None
     except Exception as e:                     # the read failed
@@ -234,31 +284,56 @@ def resolve_ticker(ticker: str) -> dict:
     from data_sources.cvm._db import fca_db_path
     fca = fca_db_path()
     bridge = bridge_db_path()
-    # the FCA leg (primary, local)
-    cnpj, cd_cvm = _resolve_via_fca(tk)
-    if cnpj:
-        out.update(status="found", cnpj=cnpj, cd_cvm=cd_cvm,
-                   source="fca")
-        return out
-    # the bridge leg (cached from a prior dividends/CAD sync).
-    # [1.0.0.35] the LOOKUP legs carry the 0.5s budget too (openai's
-    # P2-2 + deepseek's P2-1, both RAN the 5s default): the
-    # "unavailable in half a second" contract the probe owns is
-    # worthless if the leg above it already burned SQLite's default
-    # 5s busy timeout on the same lock — a locked fca + locked
-    # bridge could stall the resolver for TWO five-second waits
-    # before the probe ever ran. The legs are probes too: a locked
-    # db must fail FAST, not eventually.
-    if bridge.exists():
+    # [1.0.0.37] THE PROBE RUNS BEFORE THE LEGS (deepseek's P2-2 on the
+    # 1.0.0.36 reviews): the 1.0.0.36 order ran BOTH lookup legs first
+    # (each paying its own 0.5s against a locked db) and only then
+    # probed for the reason — a locked fca + locked bridge stalled the
+    # resolver ~1.5s before the verdict. The probe now classifies each
+    # layer up front and a layer that cannot serve is SKIPPED (the
+    # verdict the leg would have swallowed into not_found is the
+    # honest answer). The FIRST broken layer's reason still owns the
+    # verdict (single token — the pinned contract; a second broken
+    # layer changes nothing actionable), and an "empty" layer never
+    # blocks anything (minimax's P1-3: a 0-byte/interrupted-sync file
+    # is a SYNC away — the auto-sync fires over it exactly as over an
+    # absent file, instead of the 1.0.0.36 "schema"→"unavailable" that
+    # permanently disabled the bridge's own self-healing).
+    verdict: str | None = None
+    fca_usable = False
+    if _path_present(fca):
+        reason = _db_probe(fca, _FCA_REQUIRED)
+        fca_usable = reason is None
+        if reason is not None and reason != "empty":
+            verdict = reason
+    bridge_usable = False
+    if _path_present(bridge):
+        reason = _db_probe(bridge, _BRIDGE_REQUIRED)
+        bridge_usable = reason is None
+        if reason is not None and reason != "empty" and verdict is None:
+            verdict = reason
+    # the FCA leg (primary, local) — only over a layer that serves
+    cnpj, cd_cvm = (None, None)
+    if fca_usable:
+        cnpj, cd_cvm = _resolve_via_fca(tk)
+        if cnpj:
+            out.update(status="found", cnpj=cnpj, cd_cvm=cd_cvm,
+                       source="fca")
+            return out
+    # the bridge leg (cached from a prior dividends/CAD sync) — same
+    # rule. [1.0.0.35] the legs carry the 0.5s budget (openai's P2-2 +
+    # deepseek's P2-1, both RAN the 5s default): a locked db must fail
+    # FAST, not eventually.
+    if bridge_usable:
         try:
             conn = sqlite3.connect(ro_uri(bridge), uri=True,
                                    timeout=0.5)
-            conn.row_factory = sqlite3.Row
-            row = conn.execute(
-                "SELECT cnpj, cd_cvm FROM ticker_map WHERE ticker = ?",
-                (tk,),
-            ).fetchone()
-            conn.close()
+            try:
+                conn.row_factory = sqlite3.Row
+                row = conn.execute(
+                    "SELECT cnpj, cd_cvm FROM ticker_map "
+                    "WHERE ticker = ?", (tk,)).fetchone()
+            finally:
+                conn.close()
             if row and (row["cnpj"] or row["cd_cvm"]):
                 out.update(status="found",
                            cnpj=(row["cnpj"] or None),
@@ -269,29 +344,14 @@ def resolve_ticker(ticker: str) -> dict:
             pass
     # nothing answered: not_found vs unavailable — a db that EXISTS
     # but cannot open read-only was never actually consulted (the
-    # OperationalError the swallowing legs hid); a db that is absent
-    # or readable-and-missing is the honest miss (sync is actionable).
-    # [1.0.0.34] the existence half reads _path_present (deepseek's
-    # P3-3: an unstatable path is PRESENT, never "absent").
-    # [1.0.0.35] the probe asked for THE TABLE THE LEG NEEDS; [1.0.0.36]
-    # it validates the COLUMNS the leg's SQL names (openai's P2-2 —
-    # wrong columns passed the name probe and failed the lookup inside
-    # the swallowing except), the FCA leg requires BOTH its tables
-    # (``fca_valor_mobiliario`` AND ``fca_geral`` — the lookup's own
-    # second query), and the reason comes from the SAME single probe
-    # (one open, not two — deepseek's P3-1) with the honest tokens:
-    # locked · corrupt · schema (claude 1's P3: a corrupt file no
-    # longer answers "locked"). The FIRST broken layer's reason owns
-    # the verdict (single token — the pinned contract; a second broken
-    # layer changes nothing actionable).
-    for path, legs in ((fca, _FCA_REQUIRED),
-                      (bridge, _BRIDGE_REQUIRED)):
-        if _path_present(path):
-            reason = _db_probe(path, legs)
-            if reason is not None:
-                out["status"] = "unavailable"
-                out["reason"] = reason
-                return out
+    # OperationalError the swallowing legs hid); a db that is absent,
+    # EMPTY, or readable-and-missing is the honest miss (sync is
+    # actionable). The verdict here is the probe's own token: locked ·
+    # corrupt · unreadable · schema ([1.0.0.37] "unreadable" is its
+    # own class now, and "empty" never reaches this branch).
+    if verdict is not None:
+        out["status"] = "unavailable"
+        out["reason"] = verdict
     return out
 
 
@@ -360,38 +420,42 @@ def _resolve_via_fca(ticker: str) -> tuple[str | None, str | None]:
     try:
         # [1.0.0.35] the 0.5s budget (the resolver's legs are probes
         # too — see resolve_ticker's own note).
+        # [1.0.0.37] THE CONNECTION CLOSES ON EVERY PATH (minimax's
+        # P3-9 on 1.0.0.36): the success paths closed it, the
+        # exception path leaked it — a locked db under a page read
+        # leaked one handle per swallowed miss.
         conn = sqlite3.connect(ro_uri(fca), uri=True,
                                timeout=0.5)
-        conn.row_factory = sqlite3.Row
+        try:
+            conn.row_factory = sqlite3.Row
 
-        # Get CNPJ from fca_valor_mobiliario (latest filing)
-        row = conn.execute(
-            "SELECT CNPJ_Companhia FROM fca_valor_mobiliario "
-            "WHERE UPPER(Codigo_Negociacao) = ? "
-            "ORDER BY Data_Referencia DESC LIMIT 1",
-            (ticker,),
-        ).fetchone()
+            # Get CNPJ from fca_valor_mobiliario (latest filing)
+            row = conn.execute(
+                "SELECT CNPJ_Companhia FROM fca_valor_mobiliario "
+                "WHERE UPPER(Codigo_Negociacao) = ? "
+                "ORDER BY Data_Referencia DESC LIMIT 1",
+                (ticker,),
+            ).fetchone()
 
-        if not row or not row["CNPJ_Companhia"]:
+            if not row or not row["CNPJ_Companhia"]:
+                return None, None
+
+            cnpj = cnpj_digits(row["CNPJ_Companhia"])
+            if not cnpj:
+                return None, None
+
+            # Get CD_CVM from fca_geral (latest filing for this CNPJ)
+            cvm_row = conn.execute(
+                "SELECT Codigo_CVM FROM fca_geral "
+                "WHERE REPLACE(REPLACE(REPLACE(CNPJ_Companhia,'.',''),'/',''),'-','') = ? "
+                "ORDER BY Data_Referencia DESC LIMIT 1",
+                (cnpj,),
+            ).fetchone()
+
+            cd_cvm = cvm_row["Codigo_CVM"] if cvm_row and cvm_row["Codigo_CVM"] else None
+            return cnpj, cd_cvm
+        finally:
             conn.close()
-            return None, None
-
-        cnpj = cnpj_digits(row["CNPJ_Companhia"])
-        if not cnpj:
-            conn.close()
-            return None, None
-
-        # Get CD_CVM from fca_geral (latest filing for this CNPJ)
-        cvm_row = conn.execute(
-            "SELECT Codigo_CVM FROM fca_geral "
-            "WHERE REPLACE(REPLACE(REPLACE(CNPJ_Companhia,'.',''),'/',''),'-','') = ? "
-            "ORDER BY Data_Referencia DESC LIMIT 1",
-            (cnpj,),
-        ).fetchone()
-
-        cd_cvm = cvm_row["Codigo_CVM"] if cvm_row and cvm_row["Codigo_CVM"] else None
-        conn.close()
-        return cnpj, cd_cvm
     except Exception:
         return None, None
 

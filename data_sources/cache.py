@@ -21,10 +21,25 @@ that patch them — the exact class of drift the façade exists to
 prevent). ``data_sources._cache`` stays the private implementation;
 ``__all__`` below is the public API surface, and nothing else
 resolves through the façade.
+
+[1.0.0.37] THE PRIVATE SURFACE IS NOT AN ATTRIBUTE OF THE FAÇADE
+(deepseek's P2-4 + openai's P3-6 + minimax's P2-7/P3-1, all executed
+on 1.0.0.36): ``from data_sources import _cache as _impl`` left the
+implementation module bound as ``data_sources.cache._impl`` — a real
+module attribute the boundary rule's text scan could not see, one
+``from data_sources.cache import _impl`` away from every consumer
+(the docstring's "nothing else resolves through the façade" was
+false). The implementation is resolved INSIDE ``__getattr__`` now
+(importlib, per access) — the façade module's own namespace carries
+only this docstring and the public tuple — and ``__dir__`` answers
+the public surface (``dir()`` and autocomplete used to show none of
+the 22 names). The parity pin (tests/webui/test_boundary.py) holds
+the tuple against the implementation: a public name added to _cache
+without joining ``__all__`` fails the suite, not a consumer.
 """
 from __future__ import annotations
 
-from data_sources import _cache as _impl
+import importlib
 
 __all__ = (
     # paths + the connection seam
@@ -49,7 +64,20 @@ __all__ = (
 def __getattr__(name: str):
     """Delegate the public API to the live implementation module
     (access-time resolution: a monkeypatched seam on _cache answers
-    through the façade; an unknown name raises AttributeError)."""
+    through the façade; an unknown name raises AttributeError). The
+    implementation module is resolved HERE, per access — the façade
+    namespace itself never carries it (import-time binding left it
+    one import away from every consumer on 1.0.0.36)."""
     if name in __all__:
+        _impl = importlib.import_module("data_sources._cache")
         return getattr(_impl, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    raise AttributeError(f"module {__name__!r} has no attribute "
+                         f"{name!r}")
+
+
+def __dir__() -> list[str]:
+    """The public surface, introspectable (deepseek's P2-4: the PEP
+    562 delegation without ``__dir__`` answered an empty list —
+    ``from data_sources.cache import *`` worked while ``dir()`` and
+    autocomplete showed none of the names)."""
+    return list(__all__)

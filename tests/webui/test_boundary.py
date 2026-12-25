@@ -199,14 +199,19 @@ INVENTORY: dict[str, set[str]] = {
     # ProventosService's own ddm/b3 dividends catalogs — the offline +
     # shared rework of the restored pair).
     # [1.0.0.36] THE SCREENER'S PRE-WARM PARENTS (the from-import
-    # shape records the package): the executor-deadlock fix warms the
-    # lazily-imported request-path chains once at boot — the rows
-    # above cover the leaves, these cover the packages the from-import
-    # names.
-    "data_sources.b3.cotahist": {"webui.services.tools.screener"},
-    "skills.cvm.calculations": {"webui.services.tools.screener"},
-    "skills.cvm.valuation": {"webui.services.tools.screener"},
-    "skills.cvm.valuation.modes": {"webui.services.tools.screener"},
+    # shape records the package) — the rows lived here while the warm
+    # itself was written as import statements inside screener.py.
+    # [1.0.0.37] THE WARM OWNS ITS OWN INVENTORY NOW: the completed
+    # warm list (minimax's P1-1 + mistral's F1 + openai's P2-1 on the
+    # 1.0.0.36 reviews — 8 worker-path modules stayed cold behind the
+    # 4-module list) lives as _PREWARM_MODULES in screener.py and is
+    # driven through importlib, and its COMPLETENESS is pinned by
+    # execution (tests/webui/test_screener_prewarm.py — the census
+    # subprocess walks the five worker-path files' function-level
+    # imports and fails on any cold one). Four package rows retired
+    # with the statements that carried them:
+    #   data_sources.b3.cotahist · skills.cvm.calculations ·
+    #   skills.cvm.valuation · skills.cvm.valuation.modes
     "data_sources.b3.cotahist.derivatives_query": {"webui.services.opcoes.options"},
     "data_sources.b3.cotahist.query_engine": {"webui.services.extra.extra",
                                                   "webui.services.painel.home",
@@ -727,6 +732,33 @@ DYNAMIC_INVENTORY: dict[str, set[str]] = {
     "data_sources.b3.dividends.catalog": {"webui.services.empresa.proventos"},
     "data_sources.ddm.dividends.catalog": {"webui.services.empresa.proventos"},
     "data_sources.b3.cotahist.catalog": {"webui.services.empresa.proventos"},
+    # [1.0.0.37] THE PRE-WARM LIST, AS DATA (the 1.0.0.36 warm was
+    # four import statements — the completed warm (minimax's P1-1 +
+    # mistral's F1 + openai's P2-1) drives the workers' own 16-module
+    # import set through importlib in screener.py's
+    # _PREWARM_MODULES). The completeness is pinned by execution
+    # (tests/webui/test_screener_prewarm.py — the census subprocess);
+    # these rows keep the dynamic-string scan honest about WHO
+    # reaches them.
+    "skills.cvm.valuation.fetchers": {"webui.services.tools.screener"},
+    "skills.cvm.valuation.modes.ratios": {"webui.services.tools.screener"},
+    "skills.cvm.calculations.snapshot": {"webui.services.tools.screener"},
+    "skills.cvm.financials.modes.summary": {"webui.services.tools.screener"},
+    "skills.cvm.financials.modes.quarterly": {"webui.services.tools.screener"},
+    "skills.cvm.dividends.modes.summary": {"webui.services.tools.screener"},
+    "skills.cvm.comparison.fetchers": {"webui.services.tools.screener"},
+    "skills.cvm.comparison.helpers": {"webui.services.tools.screener"},
+    "skills._base": {"webui.services.tools.screener"},
+    "data_sources.cache": {"webui.services.tools.screener"},
+    "data_sources.b3.cotahist.query_engine": {"webui.services.tools.screener"},
+    "data_sources._base.catalog": {"webui.services.tools.screener"},
+    # data_sources.cvm._db · data_sources.b3.dividends.catalog: the
+    # statement rows above already carry
+    # webui.services.tools.screener (the workers' function-level
+    # imports) — the strings ride them. These two are warm-only
+    # strings (no webui import statement reaches them from screener):
+    "data_sources.cvm._bridge": {"webui.services.tools.screener"},
+    "data_sources.cvm.cad.query_engine": {"webui.services.tools.screener"},
 }
 
 # [v1.28.12] Dynamic PREFIX loads — f-string imports (f"skills._colors.
@@ -1144,21 +1176,66 @@ def test_the_private_cache_module_imports_only_through_the_facade():
     reshape of the private module silently became a WebUI-wide
     churn, and the private/public boundary lived in convention only.
     data_sources/cache.py is the public door now; nothing under
-    webui/ or skills/ imports the private module anymore."""
+    webui/ or skills/ imports the private module anymore.
+
+    [1.0.0.37] THE RULE IS AST-BASED AND REPO-WIDE (minimax's P2-8 +
+    openai's P3-6 + deepseek's P2-4, all on 1.0.0.36): the 1.0.0.36
+    rule was a LINE-PREFIX text scan — a multi-line import, a
+    parenthesized ``from data_sources import (\\n _cache,)``, a
+    ``from data_sources.cache import _impl`` (the façade's own leak,
+    fixed this round) and an ``import data_sources`` followed by
+    ``data_sources._cache`` attribute use all slipped past it, and it
+    scanned only webui/ + skills/ while 31 test sites imported the
+    private module by name. The rule now walks the IMPORT AST of
+    every production file (webui · skills · core · run.py ·
+    mcp_server.py) and resolves the ALIASES, not the line text.
+    tests/ stay exempt BY DESIGN — the suite's own patches target the
+    implementation's private seams on purpose; production is the
+    boundary the rule owns."""
     offenders: list[str] = []
-    for base in ("webui", "skills"):
-        for p in (REPO / base).rglob("*.py"):
-            src = p.read_text(encoding="utf-8")
-            for line in src.splitlines():
-                s = line.strip()
-                if (s.startswith(("from data_sources._cache import",
-                                  "from data_sources import _cache",
-                                  "import data_sources._cache"))):
-                    offenders.append(f"{p.relative_to(REPO)}: {s}")
+    roots = [REPO / base for base in ("webui", "skills", "core")]
+    files = []
+    for base in roots:
+        files.extend(base.rglob("*.py"))
+    files.append(REPO / "run.py")
+    files.append(REPO / "mcp_server.py")
+    for p in files:
+        if not p.exists():
+            continue
+        try:
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+        except SyntaxError:                # pragma: no cover
+            offenders.append(f"{p.relative_to(REPO)}: <unparsable>")
+            continue
+        rel = str(p.relative_to(REPO))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if mod == "data_sources._cache":
+                    offenders.append(
+                        f"{rel}: from data_sources._cache import …")
+                elif mod == "data_sources" and any(
+                        a.name == "_cache" for a in node.names):
+                    offenders.append(
+                        f"{rel}: from data_sources import _cache")
+                elif mod == "data_sources.cache" and any(
+                        a.name == "_impl" for a in node.names):
+                    offenders.append(
+                        f"{rel}: from data_sources.cache import _impl "
+                        "(the 1.0.0.36 façade leak — the private "
+                        "module is not a façade attribute anymore)")
+            elif isinstance(node, ast.Import):
+                for a in node.names:
+                    if a.name == "data_sources._cache" or (
+                            a.name == "data_sources"
+                            and a.asname and "_cache" in a.asname):
+                        offenders.append(
+                            f"{rel}: import data_sources._cache")
     assert offenders == [], (
-        "the private cache module is imported outside data_sources/ — "
-        "route it through data_sources.cache (the façade):\n  "
-        + "\n  ".join(offenders))
+        "the private cache module is imported in PRODUCTION code — "
+        "route it through data_sources.cache (the façade; tests are "
+        "exempt by design, they patch the implementation's seams on "
+        "purpose):\n  " + "\n  ".join(offenders))
     # the façade itself re-exports the public API the consumers use
     from data_sources import cache as _f
     for fn in ("get_cached", "set_cached", "set_cached_batch",
@@ -1170,3 +1247,40 @@ def test_the_private_cache_module_imports_only_through_the_facade():
                "clear_webui_payloads", "clear_cache", "cache_stats",
                "db_path", "connect"):
         assert callable(getattr(_f, fn)), f"the façade must carry {fn}"
+
+
+def test_the_cache_facade_hides_the_implementation_and_carries_it_all():
+    """[1.0.0.37] THE FAÇADE'S OWN THREE-PART CONTRACT (minimax's
+    P2-7/P3-1 + openai's P3-6 + deepseek's P2-4, all executed on
+    1.0.0.36): the private module is NOT an attribute of the façade
+    (``from data_sources.cache import _impl`` used to work), ``dir()``
+    shows the public surface (it showed none of the 22 names), and
+    the public tuple is COMPLETE against the implementation — a
+    public name added to _cache without joining ``__all__`` fails
+    HERE, not at a consumer's import site."""
+    import data_sources
+    import data_sources._cache as _impl
+    from data_sources import cache as _f
+    assert not hasattr(_f, "_impl"), (
+        "the implementation module must not be an attribute of the "
+        "façade — one import away from every consumer is not a "
+        "boundary")
+    # only names DEFINED in the implementation count (its own imports
+    # — Path, json, ro_uri … — are not part of its public surface)
+    import types as _types
+    defined = []
+    for n, v in vars(_impl).items():
+        if n.startswith("_") or isinstance(v, _types.ModuleType):
+            continue
+        if getattr(v, "__module__", _impl.__name__) == _impl.__name__:
+            defined.append(n)
+    missing = [n for n in sorted(defined) if n not in _f.__all__]
+    assert missing == [], (
+        f"public names live on the implementation but not the façade's "
+        f"__all__ — add them (the façade is the only door): {missing}")
+    assert sorted(dir(_f)) == sorted(_f.__all__), (
+        "dir(façade) must answer the public surface — autocomplete "
+        "and introspection read it")
+    # the delegation is live (access-time), so the suite's patches on
+    # the implementation answer through the public door
+    assert _f.get_cached is _impl.get_cached

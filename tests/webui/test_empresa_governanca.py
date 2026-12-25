@@ -23,6 +23,23 @@ import sqlite3
 from tests.webui.conftest import TEST, _bridge
 
 
+# [1.0.0.37] THE MIX-CLASS ANCHOR (minimax's P1-4 on the 1.0.0.36
+# reviews): the insiders/vlmo/shareholders production paths read the
+# BRASÍLIA clock (webui.ports.brazil_now / the vlmo São-Paulo now),
+# while these fixtures used to anchor on the HOST's date.today() —
+# under TZ=UTC the two disagree three hours a day (21:00–24:00 BRT)
+# and a Monday/Tuesday rollover split the "one week" the twins
+# fixture needs. Every fixture anchor reads the SAME clock the
+# production path under test reads.
+def _brt_today():
+    from datetime import date as _date
+    from webui.ports import brazil_now
+    _b = brazil_now()
+    return _b.date() if _b is not None else _date.today()
+
+
+
+
 # ══════════════════════════════════════════════════════════════════════════
 # FROM test_governance_ipe.py
 # ══════════════════════════════════════════════════════════════════════════
@@ -878,7 +895,7 @@ def _recent_vlmo_root(tmp_path, monkeypatch, months_back):
     _bridge(tmp_path, [("TEST4", TEST)])
     v = sqlite3.connect(str(cvm / "vlmo.db"))
     v.executescript(VLMO_SCHEMA)
-    m0 = (date.today().replace(day=1))
+    m0 = (_brt_today().replace(day=1))
     from datetime import timedelta
     m1 = (m0 - timedelta(days=1)).replace(day=10)   # the previous month
     m2 = (m0 - timedelta(days=40)).replace(day=5)   # two months back
@@ -957,7 +974,7 @@ def test_monthly_window_is_24_calendar_months(tmp_path, monkeypatch):
     import sqlite3
     from datetime import date, timedelta
     root = _recent_vlmo_root(tmp_path, monkeypatch, 2)
-    old = (date.today() - timedelta(days=30 * 31)).isoformat()
+    old = (_brt_today() - timedelta(days=30 * 31)).isoformat()
     v = sqlite3.connect(str(root / "cvm" / "vlmo.db"))
     v.execute("""INSERT INTO vlmo_movements (CNPJ_Companhia,
                  Data_Movimentacao, Tipo_Cargo, Tipo_Movimentacao,
@@ -1386,7 +1403,7 @@ def test_v2113_fre_freshness_stamp(monkeypatch):
     from webui.services.empresa.shareholders import ShareholdersService
 
     ff = {"status": "ok", "periods": [{
-        "data_referencia": (date.today() - timedelta(days=95)).isoformat(),
+        "data_referencia": (_brt_today() - timedelta(days=95)).isoformat(),
         "pct_on_circulacao": None, "pct_pn_circulacao": None,
         "pct_total_circulacao": 40.0, "qtd_total_circulacao": None,
         "qtd_acionistas_pf": 100, "qtd_acionistas_pj": 10,
@@ -1683,6 +1700,7 @@ class TestV2222InsiderClusterTwins:
         from webui.services.empresa.insiders import InsiderService
         return InsiderService()
 
+    @pytest.mark.tz_sensitive
     def test_compra_and_venda_twins(self):
         from datetime import date, timedelta
         svc = self._svc()
@@ -1693,8 +1711,8 @@ class TestV2222InsiderClusterTwins:
         # read two rows). The fixture anchors LAST week's Monday: the
         # 3 compras and the 4 vendas each ride ONE week, any weekday
         # the suite runs on.
-        d0 = (date.today()
-              - timedelta(days=date.today().weekday())
+        d0 = (_brt_today()
+              - timedelta(days=_brt_today().weekday())
               - timedelta(days=7))
         movs = [
             {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
@@ -1728,7 +1746,7 @@ class TestV2222InsiderClusterTwins:
         from datetime import date, timedelta
         from webui.services.empresa.insiders import InsiderService
         svc = InsiderService()
-        _today = date.today()
+        _today = _brt_today()
         # three cluster weeks anchored on their OWN Mondays (1 · 3 ·
         # 6 weeks back — all inside the 90-day window, 4 records each)
         mondays = [_today - timedelta(days=_today.weekday())
@@ -1767,7 +1785,7 @@ class TestV2222InsiderClusterTwins:
         compras only, the section renders alone (no dangling pair)."""
         from datetime import date, timedelta
         from webui.services.empresa.insiders import InsiderService
-        d0 = date.today() - timedelta(days=5)
+        d0 = _brt_today() - timedelta(days=5)
 
         def _mv(side, n):
             return [{"Data_Movimentacao": d0.isoformat(),
@@ -1839,8 +1857,8 @@ class TestV2222PortfolioInsidersTab:
         from datetime import date, timedelta
         from webui.services.empresa.insiders import InsiderService
         self._patch_scope(monkeypatch, ["PETR4", "VALE3"])
-        d = date.today() - timedelta(days=10)
-        older = date.today() - timedelta(days=40)
+        d = _brt_today() - timedelta(days=10)
+        older = _brt_today() - timedelta(days=40)
 
         def fake_purchases(company, since_iso):
             if company == "PETR4":
@@ -1950,7 +1968,7 @@ class TestTheV2224CompanyClusterHonesty:
         from tests.webui.conftest import _isolated_settings
         from datetime import date, timedelta
         homemod = _isolated_settings(tmp_path, monkeypatch)
-        d0 = date.today() - timedelta(days=5)
+        d0 = _brt_today() - timedelta(days=5)
         movs = [
             {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
              "Tipo_Movimentacao": "Compra", "Volume": 1000.0}
@@ -1987,7 +2005,7 @@ class TestTheV2224CompanyClusterHonesty:
         from tests.webui.conftest import _isolated_settings
         from datetime import date, timedelta
         homemod = _isolated_settings(tmp_path, monkeypatch)
-        d0 = date.today() - timedelta(days=5)
+        d0 = _brt_today() - timedelta(days=5)
         movs = [
             {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
              "Tipo_Movimentacao": "Compra", "Volume": 1000.0}

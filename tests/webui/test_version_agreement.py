@@ -33,10 +33,25 @@ def test_every_version_surface_agrees():
     # the health payload carries it in its own body
     body = papi.health_payload()
     assert body["version"] == __version__
-    # the package itself (pyproject) agrees — the drift is dead
+    # [1.0.0.37] THE PACKAGE DERIVES THE STAMP (minimax's P2-14 on the
+    # 1.0.0.36 reviews): pyproject no longer carries a second literal —
+    # it declares the version DYNAMIC and reads core.version.__version__
+    # through setuptools' attr mechanism. The agreement pin holds the
+    # DERIVATION itself: dynamic declared, the attr pointed at the one
+    # stamp's own home, and no version literal left in [project].
     data = tomllib.loads(
         (Path(REPO) / "pyproject.toml").read_text(encoding="utf-8"))
-    assert data["project"]["version"] == __version__
+    assert "version" in data["project"].get("dynamic", []), (
+        "pyproject must derive its version (dynamic = [\"version\"]) — "
+        "a second hand-maintained literal is the drift class this "
+        "file was born to kill")
+    assert data["tool"]["setuptools"]["dynamic"]["version"] == {
+        "attr": "core.version.__version__"}, (
+        "the wheel's version must read the ONE stamp's own home — "
+        "core.version.__version__")
+    assert "version" not in data["project"], (
+        "a literal version in [project] would override the derivation "
+        "and re-open the drift")
 
 
 def test_the_one_stamp_is_the_quadruple_patch():

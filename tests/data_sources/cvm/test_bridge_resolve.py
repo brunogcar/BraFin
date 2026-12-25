@@ -495,16 +495,35 @@ def test_a_unc_data_root_builds_an_authority_free_uri(tmp_path):
     assert ro_uri(tmp_path / "x.db").startswith("file:///")
     # the four-slash form itself opens read-only on this host: a real
     # file addressed through the widened shape answers its own row
-    # (POSIX treats //path as /path — the same empty-authority shape)
+    # (POSIX treats //path as /path — the same empty-authority shape).
+    # [1.0.0.37] THE ROUND-TRIP IS PER-PLATFORM (the user's own Windows
+    # run caught 1.0.0.36 red): the POSIX leg glued
+    # ``"file:////" + str(p)`` — on Windows str(p) carries BACKSLASHES
+    # and a drive letter (``file:////C:\…`` is not a URI any SQLite
+    # opens). The POSIX leg keeps its four-slash proof; a Windows host
+    # proves the shape the ro_uri() ITSELF builds there (as_uri()'s
+    # three-slash drive form round-trips — the widened form's
+    # drive-letter sibling does not exist on Windows: ``//C:/…`` is a
+    # UNC to host "C", not a drive path).
+    import sys as _sys
     p = tmp_path / "unc_roundtrip.db"
     conn = sqlite3.connect(str(p))
     conn.execute("CREATE TABLE t (x)")
     conn.commit()
     conn.close()
-    four_slash = "file:////" + str(p).lstrip("/")
-    conn = sqlite3.connect(four_slash + "?mode=ro", uri=True)
-    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 0
-    conn.close()
+    if _sys.platform != "win32":
+        four_slash = "file:////" + str(p).lstrip("/")
+        conn = sqlite3.connect(four_slash + "?mode=ro", uri=True)
+        assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 0
+        conn.close()
+    else:
+        # on a drive-letter host the WIDENED form does not exist
+        # (``//C:/…`` is a UNC to host "C"); the honest round-trip is
+        # the URI ro_uri() itself builds there — as_uri()'s own
+        # three-slash drive form — which must open read-only
+        conn = sqlite3.connect(ro_uri(p), uri=True)
+        assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 0
+        conn.close()
 
 
 def test_the_fallback_uri_encodes_the_percent_byte_first(tmp_path):
@@ -523,3 +542,181 @@ def test_the_fallback_uri_encodes_the_percent_byte_first(tmp_path):
     # and the # / ? bytes still encode
     out2 = _fallback_uri(Path("/tmp/a#b/c?d.db"))
     assert "%23" in out2 and "%3f" in out2
+
+
+# ══ [1.0.0.37] THE FRONTIER-REVIEWS' PROBE FINDINGS, PINNED ═════════════════
+# (minimax P1-3/P2-1/P2-4/P2-5/P2-6 + mistral F7/P2-2 + deepseek P2-3/P3-1 +
+# openai P3-7 — all executed against 1.0.0.36)
+
+def test_a_zero_byte_db_is_a_sync_away_not_a_dead_layer(
+        tmp_path, monkeypatch):
+    """[1.0.0.37] MINIMAX'S P1-3 (RAN the repro): a 0-byte db file —
+    the ordinary state of an interrupted sync — probed as "schema" on
+    1.0.0.36, resolve_ticker answered "unavailable", and the
+    auto-sync gate (status != "unavailable") then NEVER fired: the
+    bridge's own self-healing was permanently off for that whole
+    class, with no path out but a manual delete. A blank file is its
+    own verdict now — "empty" — and it reads as the honest MISS (the
+    sync can heal it)."""
+    monkeypatch.setattr(
+        "data_sources.cvm._db.fca_db_path",
+        lambda: tmp_path / "fca.db")
+    p = tmp_path / "fca.db"
+    p.write_bytes(b"")            # 0 bytes: an interrupted sync
+    monkeypatch.setattr(
+        "data_sources.cvm._bridge.bridge_db_path",
+        lambda: Path("/nonexistent/bridge.db"))
+    from data_sources.cvm._bridge import _db_probe, _FCA_REQUIRED, \
+        resolve_ticker
+    assert _db_probe(p, _FCA_REQUIRED) == "empty", (
+        "a file with no tables at all is a SYNC away — its own class, "
+        "never 'schema'")
+    out = resolve_ticker("PETR4")
+    assert out["status"] == "not_found", (
+        "an empty layer must read as the honest miss so the "
+        "self-healing auto-sync can fire over it — never "
+        "'unavailable' (the 1.0.0.36 gate disabled the bridge's own "
+        "healing for every interrupted sync)")
+
+
+def test_a_view_with_the_right_columns_is_a_schema_failure(tmp_path):
+    """[1.0.0.37] MINIMAX'S P2-1 (RAN): PRAGMA table_info happily
+    returns a VIEW's columns, so a ticker_map that is a view passed
+    the probe as "usable" — while the tree's writers (DELETE FROM
+    ticker_map …) need a real TABLE and the sync failed on every
+    run inside a caller that never saw the reason. The probe checks
+    sqlite_master's TYPE, not just the columns."""
+    from data_sources.cvm._bridge import _db_probe, _BRIDGE_REQUIRED
+    p = tmp_path / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.execute("CREATE TABLE real (ticker TEXT, cnpj TEXT, "
+                 "cd_cvm TEXT)")
+    conn.execute("CREATE VIEW ticker_map AS SELECT ticker, cnpj, "
+                 "cd_cvm FROM real")
+    conn.commit()
+    conn.close()
+    assert _db_probe(p, _BRIDGE_REQUIRED) == "schema", (
+        "a view carries the columns but the writers need a table — "
+        "'usable' here would lie about every sync")
+
+
+def test_uppercase_columns_still_serve_the_leg(tmp_path):
+    """[1.0.0.37] MINIMAX'S P2-5 (RAN): SQLite matches column names
+    case-insensitively (some FCA exports ship UPPERCASE headers) —
+    the 1.0.0.36 probe compared exactly, so a serving db answered
+    "schema" and the auto-sync disabled over it."""
+    from data_sources.cvm._bridge import _db_probe, _BRIDGE_REQUIRED
+    p = tmp_path / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.execute("CREATE TABLE ticker_map (TICKER TEXT, CNPJ TEXT, "
+                 "CD_CVM TEXT)")
+    conn.commit()
+    conn.close()
+    assert _db_probe(p, _BRIDGE_REQUIRED) is None, (
+        "the probe compares the way SQLite itself compares — a db "
+        "the leg's SQL can serve is usable")
+
+
+def test_the_probe_requires_its_legs_parameter(tmp_path):
+    """[1.0.0.37] MINIMAX'S P2-6: the 1.0.0.36 default ``legs=()``
+    answered None ("usable") for ANY openable file — a classifier
+    that classifies nothing. ``legs`` is required now."""
+    from data_sources.cvm._bridge import _db_probe
+    p = tmp_path / "any.db"
+    p.write_bytes(b"")
+    try:
+        _db_probe(p)              # the call itself is the pin
+    except TypeError:
+        return                    # the required-parameter shape
+    raise AssertionError(
+        "_db_probe without legs classified a 0-byte db as usable — a "
+        "classifier must be handed the classes first")
+
+
+def test_permission_denied_answers_unreadable_not_locked(
+        tmp_path):
+    """[1.0.0.37] DEEPSEEK'S P2-3 + MINIMAX'S P2-4: a file the
+    process may not read answered "locked" on 1.0.0.36 — wait,
+    sync, or fix-permissions are three different repairs, and the
+    reason token must name the right one."""
+    import sys
+    if sys.platform == "win32":
+        import pytest
+        pytest.skip("POSIX permission bits do not map to Windows ACLs")
+    from data_sources.cvm._bridge import _db_probe, _BRIDGE_REQUIRED
+    p = tmp_path / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.execute("CREATE TABLE ticker_map (ticker TEXT, cnpj TEXT, "
+                 "cd_cvm TEXT)")
+    conn.commit()
+    conn.close()
+    import os
+    os.chmod(p, 0)
+    try:
+        assert _db_probe(p, _BRIDGE_REQUIRED) == "unreadable", (
+            "a permission-denied file is its own class — never "
+            "'locked' (the wait-for-the-lock advice is wrong here)")
+    finally:
+        os.chmod(p, 0o644)
+
+
+def test_the_probe_runs_before_the_legs(tmp_path, monkeypatch):
+    """[1.0.0.37] DEEPSEEK'S P2-2: the 1.0.0.36 order ran BOTH lookup
+    legs before the verdict loop — a locked fca + locked bridge
+    stalled the resolver for three 0.5s waits (~1.5s). The probe
+    classifies first and a layer that cannot serve never sees its
+    leg (the verdict the leg would have swallowed IS the answer)."""
+    monkeypatch.setattr(
+        "data_sources.cvm._db.fca_db_path",
+        lambda: tmp_path / "fca.db")
+    monkeypatch.setattr(
+        "data_sources.cvm._bridge.bridge_db_path",
+        lambda: tmp_path / "bridge.db")
+    for f in ("fca.db", "bridge.db"):
+        (tmp_path / f).write_bytes(b"garbage, not sqlite")
+    from data_sources.cvm import _bridge
+    calls = {"n": 0}
+
+    def _must_not_run(ticker):
+        calls["n"] += 1
+        raise AssertionError(
+            "the FCA leg ran over a layer the probe already "
+            "classified as broken — the leg must be skipped")
+
+    monkeypatch.setattr(_bridge, "_resolve_via_fca", _must_not_run)
+    out = _bridge.resolve_ticker("PETR4")
+    assert out["status"] == "unavailable"
+    assert out["reason"] == "corrupt"
+    assert calls["n"] == 0, "a broken layer's leg must never run"
+
+
+def test_segmento_is_a_required_column_of_the_fca_leg(tmp_path):
+    """[1.0.0.37] MISTRAL'S F7 + MINIMAX'S P3-8: the screener's own
+    FCA leg (SELECT Segmento …) sat OUTSIDE the probe's coverage — a
+    db missing that column passed and the Segmento filter silently
+    disappeared inside the screener's swallowing except."""
+    from data_sources.cvm._bridge import _db_probe, _FCA_REQUIRED
+    p = tmp_path / "fca.db"
+    conn = sqlite3.connect(str(p))
+    conn.execute("CREATE TABLE fca_valor_mobiliario ("
+                 "Codigo_Negociacao TEXT, CNPJ_Companhia TEXT, "
+                 "Data_Referencia TEXT)")      # no Segmento
+    conn.execute("CREATE TABLE fca_geral (CNPJ_Companhia TEXT, "
+                 "Codigo_CVM TEXT, Data_Referencia TEXT)")
+    conn.commit()
+    conn.close()
+    assert _db_probe(p, _FCA_REQUIRED) == "schema", (
+        "the probe names every column every leg's SQL names — the "
+        "segmento leg included")
+
+
+def test_ro_uri_never_raises_on_an_unusable_path():
+    """[1.0.0.37] MINIMAX'S P2-13 (executed on 1.0.0.36:
+    ``ro_uri('/tmp/a\\x00b.db')`` raised ValueError — ``Path(path)``
+    sat outside every try, and the docstring's "never raises" was
+    false for exactly the exotic inputs the fallback exists for)."""
+    from data_sources._sqlite_uri import ro_uri
+    out = ro_uri("/tmp/a\x00b.db")
+    assert out.startswith("file:"), (
+        "an unusable path answers the escaped form of whatever it "
+        "was handed — the caller's connect owns the failure")

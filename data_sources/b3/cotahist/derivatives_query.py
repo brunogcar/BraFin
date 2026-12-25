@@ -250,14 +250,21 @@ def options_chain(underlying: str = "", maturity: str = "", limit: int = 200) ->
         # class only on the final data query — a PETR4 page could
         # inherit PETR3's newer maturity/refdate and answer an empty
         # chain. The class's own universe owns every selection now.
+        # [1.0.0.37] THE MATURITY FLOOR IS A PARAMETER (mistral's F3 on
+        # the 1.0.0.36 reviews): ``maturity >= date('now')`` read
+        # SQLite's own UTC wall clock — unshiftable by the clock-shift
+        # CI legs and three hours off the BRT session calendar. The
+        # floor binds the Python-computed Brasília day
+        # (data_sources/b3/_br_date.py) like the 1.0.0.0 VLMO fix did.
+        from data_sources.b3._br_date import br_today
         if not maturity:
             row = conn.execute(
                 "SELECT DISTINCT maturity FROM cotahist_derivatives "
                 "WHERE underlying = ? AND maturity IS NOT NULL "
-                "AND maturity >= date('now')"
+                "AND maturity >= ?"
                 + (_wx if syms is not None else "")
                 + " ORDER BY maturity ASC LIMIT 1",
-                _cls_params((u,)),
+                _cls_params((u, br_today())),
             ).fetchone()
             if row:
                 maturity = row["maturity"]
@@ -458,14 +465,18 @@ def volume_by_strike(underlying: str = "", maturity: str = "") -> dict:
         # [v2.1.15] openai P1 — the class filter joins every selection
         # query here too (see options_chain's own note): the class's own
         # maturities and refdates, never the root book's.
+        # [1.0.0.37] THE MATURITY FLOOR IS A PARAMETER (mistral's F3 —
+        # see options_chain's own note): the Brasília day binds as a
+        # value; ``date('now')`` is gone from this query too.
+        from data_sources.b3._br_date import br_today
         if not maturity:
             row = conn.execute(
                 "SELECT DISTINCT maturity FROM cotahist_derivatives "
                 "WHERE underlying = ? AND maturity IS NOT NULL "
-                "AND maturity >= date('now')"
+                "AND maturity >= ?"
                 + (_wx if syms is not None else "")
                 + " ORDER BY maturity ASC LIMIT 1",
-                _cls_params((u,)),
+                _cls_params((u, br_today())),
             ).fetchone()
             if row:
                 maturity = row["maturity"]

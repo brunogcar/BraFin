@@ -1,4 +1,103 @@
-"""core/version.py — [1.0.0.26] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.37] THE ONE VERSION STAMP.
+
+[1.0.0.37] THE FRONTIER-REVIEWS-EXECUTED ROUND — four frontier models
+(minimax ×2 · mistral · deepseek · openai, three of them RAN their
+repros against the 1.0.0.36 tree) reviewed the 1.0.0.36 commit, the
+user's own Windows run caught TWO red tests in the shipped pins, and
+the user's GARE12 follow-up ("it was never on my watch list or in my
+positions, thats why i said odd") sharpened the book's own answer.
+What executed: (1) **THE TWO WINDOWS REDS, FIXED**: the cotahist
+ladder pin wrote a PYTHON numeric literal inside its SQL string
+("5_000_000" — SQLite answers "unrecognized token"; plain digits
+now), and the UNC round-trip leg glued "file:////" + a Windows
+str(p) (backslashes + a drive letter — not a URI any SQLite opens;
+the leg is per-platform now: the four-slash proof on POSIX, the
+ro_uri()-built three-slash drive form on Windows). (2) **THE PRE-WARM
+IS THE WORKERS' OWN IMPORT SET NOW** (minimax P1-1 + mistral F1 +
+openai P2-1, all three RAN censuses: the 1.0.0.36 warm left EIGHT
+worker-path modules cold — financials/dividends summaries, quarterly,
+comparison fetchers/helpers, skills._base, the cache façade): the
+warm list is 16 modules driven through importlib, per-module try with
+the failure NAMED on stderr, and a SUBPROCESS CENSUS PIN walks the
+five worker-path files' function-level imports and fails on any cold
+one — "the request path only reads sys.modules" is executed, not
+prose. The suite's conftest warm calls the product's own function
+(one list, one behavior — minimax P2-9), the lifespan entered by a
+test for the first time (minimax P2-12 — ISOLATED: a bare lifespan
+walks the checkout's own database/ and force-syncs into it, learned
+live in this round's sandbox), and the "tracing import wrapper" root
+cause is reworded to what was observed (minimax P2-10 — the tree
+carries no import-system hook). (3) **THE B3 VERDICTS GATE BOTH
+HALVES** (minimax P1-2 + mistral F4, both RAN: an older straggler
+FAILURE overwrote a newer request's failure verdict — the GARE12
+"log storm" reborn through the back door): _B3_FAIL carries the
+failure half of the generation gate, a SUCCESS pops it, the TV-miss
+verdict claims ONLY what ran (a TV outage reads "tradingview
+indisponível", never "the sources do not carry this code" — mistral
+F2/openai P2-2, both executed), the log dedup keys on the RUNG + the
+story class instead of the volatile error text (minimax P2-3), the
+dedup read/write sits under _lock (mistral F5), and the catalog hint
+is ONE 0.25s-timeout batched lookup for the whole log pass that
+caches only REAL answers (openai P2-2 + mistral F6 + minimax P3-2/3
+— the 1.0.0.36 shape opened the instruments db per ticker on the
+catalog's 5s busy timeout AFTER the budget, and cached a transient
+"unavailable" forever). (4) **THE PROBE FINISHED** (minimax P1-3 +
+P2-1/P2-4/P2-5/P2-6 + deepseek P2-3 + openai P3-7): a 0-byte db is
+its own verdict "empty" — a SYNC away, never "schema"→"unavailable"
+with the bridge's self-healing permanently off; a VIEW with the right
+columns is "schema" (the writers need a real table); columns compare
+CASE-FOLDED; the PRAGMA's table name is quoted; permission-denied is
+"unreadable", not "locked"; ``legs`` is required (the default ()
+answered "usable" for any openable file); the probe runs BEFORE the
+legs (deepseek P2-2 — locked layers paid 1.5s, now 0.5s + skipped
+legs); Segmento joins the FCA required set (mistral F7 — the
+screener's segment filter no longer disappears silently); the FCA
+leg closes its connection on the exception path (minimax P3-9); and
+ro_uri never raises on ANY input (minimax P2-13 — Path() sat outside
+every try). (5) **THE CLOCK HARNESS COVERS COLLECTION** (deepseek
+P2-1): the +8/+400 travel starts at the ROOT CONFTEST'S IMPORT —
+import-time clock reads ride the shift now — with a timezone-aware
+target (deepseek P3-4), the tm by-value-binding question is SETTLED
+BY EXECUTION and pinned (minimax's updated P1-5 did NOT reproduce:
+time-machine 2.16.0 patches the class in place — the pin is the
+tripwire if a future version swaps the mechanism), a FULL TZ=UTC CI
+leg joins the matrix (minimax P1-4ii — the zone axis; verified green
+here: 1741 passed at TZ=UTC), the two host-vs-BRT mix anchors (the
+painel upcoming filter + the governança cluster twins) read the
+production clock, and the tz_sensitive set is gated (non-decreasing,
+the two mix tests pinned by name). The five SQL ``date('now')`` reads
+are PARAMETERS now (mistral F3 — SQLite's own UTC wall clock was
+unshiftable and three hours off the BRT calendar), the proventos
+overview reads _today() ONCE (openai P3-5), and the two unfrozen
+proventos tests ride the frozen seam (openai P3-4). (6) **THE FAÇADE
+HAS NO PRIVATE DOOR** (minimax P2-7/P3-1 + deepseek P2-4 + openai
+P3-6): the implementation resolves INSIDE __getattr__ (importlib),
+__dir__ answers the public surface, a parity pin holds __all__ against
+the implementation's own defined names, and the boundary rule is
+AST-based over all production trees (webui · skills · core · run.py ·
+mcp_server.py — a line-prefix text scan could not see a multi-line
+import or the façade's own _impl leak; tests stay exempt BY DESIGN,
+stated in the message). (7) **THE BOOK AUDIT** (the user's GARE12
+follow-up): ``python -m webui.book_audit GARE12`` prints every store
+row that puts a name in the live-walk book — the account+qty of every
+"open" position (a 0.0003-share replay residue keeps one alive
+forever; the origin label names the qty now), the ⭐ row, the full
+alert row (op · price · created_at). (8) **THE DEPENDENCY AUTO-CHECK**
+(the user's own ask — "automated with run.py like on sdnext so users
+dont have to read all the changelogs"): run.py verifies the venv
+against requirements.txt (== pins exactly, the rest by presence) and
+reinstalls from the file on drift, fail-open with the manual command,
+--no-dep-check / BRAFIN_NO_DEP_CHECK=1 to opt out (core/dep_check.py).
+(9) **THE NOISE**: the 2226-warning green run is quiet — the
+cotahist rebind scan's typing.io/typing.re deprecation spam (the
+sweep getattr()s arbitrary module state) is filtered at the scan
+itself; the hygiene test no longer warns for gitignored scratch.
+(10) **THE PACKAGE DERIVES THE STAMP** (minimax P2-14): pyproject
+declares dynamic = ["version"] and reads core.version.__version__ —
+the two-literals drift class is dead. Also: the state-reset fixture
+covers every ticker-keyed container the quotes module owns (minimax
+P2-17 + deepseek P3-2 — _B3_FAIL, the generic quotes caches, the
+Yahoo bootstrap, the intraday cache), pinned by parity.
 
 [1.0.0.36] THE FIVE-REVIEWS-EXECUTED + WEBUI-DEBUG ROUND — five LLMs
 reviewed the 1.0.0.35 COMMIT itself (openai · deepseek · claude 1 ·
@@ -1309,4 +1408,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.36"
+__version__ = "1.0.0.37"

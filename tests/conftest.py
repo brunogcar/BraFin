@@ -119,15 +119,37 @@ def _reset_b3_quote_state():
     leaking into the next publication check). Every test starts from
     the empty state now; the tests that rebind the dicts themselves
     keep working unchanged (their setattr replaces the same objects
-    this fixture just emptied)."""
+    this fixture just emptied).
+
+    [1.0.0.37] THE RESET COVERS THE WHOLE MODULE SURFACE NOW (minimax's
+    P2-17 + deepseek's P3-2 on the 1.0.0.36 reviews): the 1.0.0.36
+    tuple cleared the six _B3_* dicts but left the module's OTHER
+    process-global containers alive across tests — the generic
+    quotes() caches (``_cache``/``_neg``), the Yahoo bootstrap state
+    (``_yahoo_state`` — an opener booted by one test's stubbed chain
+    rides the next test), the intraday cache (``_INTRADAY_CACHE``)
+    and the new ``_B3_FAIL`` stamp (the 1.0.0.37 failure gate — a
+    leftover generation would suppress the NEXT test's failures).
+    The tuple is now every ticker/global-keyed dict the module owns,
+    pinned by test_the_b3_state_reset_covers_every_module_dict in
+    tests/webui/test_carteira.py (a future container joins this
+    tuple in the same commit or the pin goes red)."""
     import data_sources.quotes.live as _live
     for _d in (_live._B3_CACHE, _live._B3_NEG, _live._B3_REQ,
-               _live._B3_OK, _live._B3_LOGGED, _live._B3_CATALOG_HINT):
+               _live._B3_OK, _live._B3_FAIL, _live._B3_LOGGED,
+               _live._B3_CATALOG_HINT, _live._cache, _live._neg,
+               _live._INTRADAY_CACHE):
         _d.clear()
+    _live._yahoo_state["opener"] = None
+    _live._yahoo_state["boot"] = 0.0
     yield
     for _d in (_live._B3_CACHE, _live._B3_NEG, _live._B3_REQ,
-               _live._B3_OK, _live._B3_LOGGED, _live._B3_CATALOG_HINT):
+               _live._B3_OK, _live._B3_FAIL, _live._B3_LOGGED,
+               _live._B3_CATALOG_HINT, _live._cache, _live._neg,
+               _live._INTRADAY_CACHE):
         _d.clear()
+    _live._yahoo_state["opener"] = None
+    _live._yahoo_state["boot"] = 0.0
 
 
 # ── [1.0.0.36] THE CLOCK-SHIFT HARNESS (the five reviews' shared P1) ──────
@@ -144,17 +166,42 @@ def _reset_b3_quote_state():
 # The .github/workflows/lint.yml clock-shift job sets the variable;
 # locally the same command reproduces it:
 #   BRAFIN_TEST_CLOCK_SHIFT_DAYS=8 python -m pytest -q
+#
+# [1.0.0.37] THE TRAVEL STARTS AT THIS FILE'S IMPORT, NOT AT SESSION
+# START (deepseek's P2-1 on the 1.0.0.36 reviews): pytest imports
+# every test module — and therefore every module-level
+# ``date.today()``/``datetime.now()`` constant and every module-level
+# ``from datetime import datetime`` binding — BEFORE any session
+# fixture runs, so the +8/+400 legs could never see import-time
+# clock reads. The conftest itself imports before all of them: the
+# travel now starts HERE, guarded by the env var, and covers
+# collection too. (minimax's 1.0.0.36-updated P1-5 claimed a
+# by-value ``from datetime import datetime`` binding stays UNshifted
+# under travel — EXECUTED here against time-machine 2.16.0, it does
+# not reproduce: the C extension patches the class methods in place,
+# so every by-value binding sees the shifted clock. The harness's own
+# pin (test_the_travel_covers_import_time_and_by_value_bindings in
+# tests/webui/test_clock_shift_harness.py) holds that executed fact
+# green; if a future time-machine changes the mechanism, that pin —
+# not a reader's reasoning — goes red first.) The target is
+# TIMEZONE-AWARE (deepseek's P3-4): a naive ``datetime.now()`` target
+# under a leg whose TZ differs from the build machine's reads a
+# different instant than intended; the shift target carries Brasília
+# explicitly.
 _CLOCK_SHIFT_DAYS = os.environ.get("BRAFIN_TEST_CLOCK_SHIFT_DAYS", "").strip()
 
 if _CLOCK_SHIFT_DAYS:
     import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZoneInfo
 
     import time_machine as _time_machine
 
-    _SHIFT_TARGET = _dt.datetime.now() + _dt.timedelta(days=float(_CLOCK_SHIFT_DAYS))
-
-    @pytest.fixture(scope="session", autouse=True)
-    def _shifted_suite_clock():
-        """The whole suite sees a wall clock N days ahead."""
-        with _time_machine.travel(_SHIFT_TARGET, tick=True):
-            yield
+    try:
+        _zone = _ZoneInfo("America/Sao_Paulo")
+    except Exception:                     # pragma: no cover — no tzdata
+        _zone = _dt.timezone.utc
+    _SHIFT_TARGET = _dt.datetime.now(_zone) + _dt.timedelta(
+        days=float(_CLOCK_SHIFT_DAYS))
+    _time_machine.travel(_SHIFT_TARGET, tick=True).start()
+    # no .stop(): the leg is a terminal CI process — the shift owns
+    # the whole session, import-time constants included.

@@ -22,6 +22,27 @@ import webui.services.mercado.juros as jmod
 import webui.services.mercado.poupanca as pmod
 
 
+# [1.0.0.37] THE RANK-HISTORY DATES RIDE THE PRODUCTION CLOCK (the
+# +400 shifted leg exposed the 1.0.0.36 blind spot these tests rode):
+# the fixtures pinned FIXED 2026-12-0x snapshot dates while the query
+# bound read SQLite's own UTC clock — unshiftable, so the legs never
+# saw it move. The bound is the Brasília day as a PARAMETER now
+# (mistral's F3), so the fixtures derive their dates from the SAME
+# seam: under any shift, fixture and query agree.
+from datetime import date as _dmod, timedelta as _tdmod
+
+from data_sources.b3._br_date import br_today as _br_today
+
+_D2 = _br_today()
+_D1 = (_dmod.fromisoformat(_D2) - _tdmod(days=1)).isoformat()
+_D3 = (_dmod.fromisoformat(_D2) + _tdmod(days=1)).isoformat()
+_D4 = (_dmod.fromisoformat(_D2) + _tdmod(days=2)).isoformat()
+
+
+def _F(iso: str) -> str:
+    """The view's own dd/mm/yyyy column format, derived."""
+    return _dmod.fromisoformat(iso).strftime("%d/%m/%Y")
+
 
 # ══════════════════════════════════════════════════════════════════════════
 # FROM test_mercado.py
@@ -1328,12 +1349,14 @@ _CONS_D2 = [
 ]
 
 
-def _tmp_index_db(tmp_path, snapshots=(("2026-12-01", _CONS_D1),
-                                        ("2026-12-02", _CONS_D2))):
+def _tmp_index_db(tmp_path, snapshots=None):
     """A real index.db under tmp_path carrying the rank_history rows —
     connect() reads it through catalog.db_path, which the fixture
-    patches."""
+    patches. [1.0.0.37] the default two snapshots ride the derived
+    _D1/_D2 dates (the production-bound seam — see the block above)."""
     from data_sources.b3.index import catalog
+    if snapshots is None:
+        snapshots = ((_D1, _CONS_D1), (_D2, _CONS_D2))
     db = tmp_path / "index.db"
     conn = sqlite3.connect(db)
     conn.executescript(catalog.SCHEMA_SQL)
@@ -1364,7 +1387,7 @@ def index_db(tmp_path, monkeypatch):
     # real query would work; the day-2 list is stubbed for determinism.
     monkeypatch.setattr(ixmod, "_index_data", lambda code: {
         "status": "ok", "name": "Ibovespa",
-        "description": "Principal índice", "ref_date": "2026-12-02",
+        "description": "Principal índice", "ref_date": _D2,
         "constituents": _CONS_D2})
     return tmp_path
 
@@ -1412,13 +1435,13 @@ def test_rank_history_query_answers_dates_and_ranks(index_db):
     from data_sources.b3.index.query_engine import rank_history
     h = rank_history("IBOV")
     assert h["status"] == "ok"
-    assert h["dates"] == ["2026-12-01", "2026-12-02"]
+    assert h["dates"] == [_D1, _D2]
     by = {(r["ticker"], r["snap_date"]): r["rank"] for r in h["rows"]}
-    assert by[("PETR4", "2026-12-01")] == 2
-    assert by[("PETR4", "2026-12-02")] == 1     # ↑1
-    assert by[("VALE3", "2026-12-02")] == 2      # ↓1
-    assert ("ITUB4", "2026-12-02") not in by     # left the index
-    assert by[("BBAS3", "2026-12-02")] == 3       # entered
+    assert by[("PETR4", _D1)] == 2
+    assert by[("PETR4", _D2)] == 1     # ↑1
+    assert by[("VALE3", _D2)] == 2      # ↓1
+    assert ("ITUB4", _D2) not in by     # left the index
+    assert by[("BBAS3", _D2)] == 3       # entered
 
 
 def test_rank_history_unions_the_constituents_history(tmp_path, monkeypatch):
@@ -1439,16 +1462,17 @@ def test_rank_history_unions_the_constituents_history(tmp_path, monkeypatch):
         conn.execute(
             """INSERT OR REPLACE INTO rank_history
                (index_code, ticker, company_name, rank, participation,
-                snap_date) VALUES ('IBOV', ?, ?, ?, ?, '2026-12-02')""",
-            (c["ticker"], c["company_name"], c["rank"], c["participation"]))
+                snap_date) VALUES ('IBOV', ?, ?, ?, ?, ?)""",
+            (c["ticker"], c["company_name"], c["rank"],
+             c["participation"], _D2))
     for c in _CONS_D1:
         conn.execute(
             """INSERT OR REPLACE INTO index_constituents
                (index_code, ticker, company_name, type, theorical_qty,
                 participation, rank, ref_date, synced_at)
-               VALUES ('IBOV', ?, ?, ?, ?, ?, ?, '2026-12-01', 'x')""",
+               VALUES ('IBOV', ?, ?, ?, ?, ?, ?, ?, 'x')""",
             (c["ticker"], c["company_name"], c["type"],
-             c["theorical_qty"], c["participation"], c["rank"]))
+             c["theorical_qty"], c["participation"], c["rank"], _D1))
     conn.commit()
     conn.close()
     monkeypatch.setattr(catalog, "db_path", lambda: db)
@@ -1456,10 +1480,10 @@ def test_rank_history_unions_the_constituents_history(tmp_path, monkeypatch):
     assert h["status"] == "ok"
     # the union carries BOTH dates — the view renders the Δ + the
     # movers chart + the matrix from the very first run.
-    assert h["dates"] == ["2026-12-01", "2026-12-02"]
+    assert h["dates"] == [_D1, _D2]
     by = {(r["ticker"], r["snap_date"]): r["rank"] for r in h["rows"]}
-    assert by[("PETR4", "2026-12-01")] == 2      # from constituents
-    assert by[("PETR4", "2026-12-02")] == 1       # from rank_history
+    assert by[("PETR4", _D1)] == 2      # from constituents
+    assert by[("PETR4", _D2)] == 1       # from rank_history
     # the empty-rank_history extreme (the pre-v2.1.7 read: not_found)
     conn = sqlite3.connect(db)
     conn.execute("DELETE FROM rank_history")
@@ -1467,8 +1491,8 @@ def test_rank_history_unions_the_constituents_history(tmp_path, monkeypatch):
     conn.close()
     h2 = rank_history("IBOV")
     assert h2["status"] == "ok"
-    assert h2["dates"] == ["2026-12-01"]
-    assert all(r["snap_date"] == "2026-12-01" for r in h2["rows"])
+    assert h2["dates"] == [_D1]
+    assert all(r["snap_date"] == _D1 for r in h2["rows"])
 
 
 # ── 2. the view: the pills, the Δ column, the movers chart, the matrix ──────
@@ -1506,7 +1530,7 @@ def test_view_ships_the_movers_chart_and_matrix(index_db):
               if s["title"] == "Rank por sincronização"][0]
     hcols = [c if isinstance(c, str) else c.get("text")
              for c in matrix["columns"]]
-    assert hcols[:4] == ["Ticker", "Empresa", "02/12/2026", "01/12/2026"]
+    assert hcols[:4] == ["Ticker", "Empresa", _F(_D2), _F(_D1)]
     mrows = {r[0]["text"]: r for r in matrix["rows"]}
     # ITUB4: rank 3 on day 1 (a dict cell), "—" on day 2 (SAIU — the
     # exited row sorts last)
@@ -1527,13 +1551,13 @@ def test_view_with_one_snapshot_stays_plain(tmp_path, monkeypatch):
     NOTHING; now the feature is visible from day one and says when the
     evolution starts)."""
     from data_sources.b3.index import catalog
-    _tmp_index_db(tmp_path, snapshots=(("2026-12-02", _CONS_D2),))
+    _tmp_index_db(tmp_path, snapshots=((_D2, _CONS_D2),))
     monkeypatch.setattr(catalog, "db_path",
                         lambda: tmp_path / "index.db")
     import webui.services.mercado.indexes as ixmod
     monkeypatch.setattr(ixmod, "_index_data", lambda code: {
         "status": "ok", "name": "Ibovespa", "description": "d",
-        "ref_date": "2026-12-02", "constituents": _CONS_D2})
+        "ref_date": _D2, "constituents": _CONS_D2})
     out = ixmod.IndexesService()._view("IBOV")
     tbl = [s for s in out["sections"]
            if s["title"].startswith("Todos os constituintes")][0]
@@ -1549,7 +1573,7 @@ def test_view_with_one_snapshot_stays_plain(tmp_path, monkeypatch):
     m = matrix[0]
     assert len(m["rows"]) == len(_CONS_D2)
     assert "UM snapshot" in m["note"]
-    assert "02/12/2026" in m["note"]
+    assert _F(_D2) in m["note"]
     # with a single snapshot every ticker is in the index that day —
     # no "—" cells anywhere
     assert "—" not in [c for row in m["rows"] for c in row]
@@ -1568,14 +1592,14 @@ def test_view_delta_column_survives_identical_ranks(tmp_path, monkeypatch):
     unchanged book reads a clean column of "—"."""
     from data_sources.b3.index import catalog
     # BOTH days carry _CONS_D2 verbatim — identical ranks
-    _tmp_index_db(tmp_path, snapshots=(("2026-12-01", _CONS_D2),
-                                       ("2026-12-02", _CONS_D2)))
+    _tmp_index_db(tmp_path, snapshots=((_D1, _CONS_D2),
+                                       (_D2, _CONS_D2)))
     monkeypatch.setattr(catalog, "db_path",
                         lambda: tmp_path / "index.db")
     import webui.services.mercado.indexes as ixmod
     monkeypatch.setattr(ixmod, "_index_data", lambda code: {
         "status": "ok", "name": "Ibovespa", "description": "d",
-        "ref_date": "2026-12-02", "constituents": _CONS_D2})
+        "ref_date": _D2, "constituents": _CONS_D2})
     out = ixmod.IndexesService()._view("IBOV")
     tbl = [s for s in out["sections"]
            if s["title"].startswith("Todos os constituintes")][0]
@@ -1604,12 +1628,12 @@ def test_view_ships_the_daily_drift_chart(index_db, monkeypatch):
 
     def _fake_daily(symbols, date_from):
         return {"status": "ok", "symbols": {
-            "PETR4": {"2026-12-02": 35.0, "2026-12-03": 34.0,
-                      "2026-12-04": 33.0},
-            "VALE3": {"2026-12-02": 30.0, "2026-12-03": 32.0,
-                      "2026-12-04": 34.0},
-            "BBAS3": {"2026-12-02": 20.0, "2026-12-03": 20.0,
-                      "2026-12-04": 20.0},
+            "PETR4": {_D2: 35.0, _D3: 34.0,
+                      _D4: 33.0},
+            "VALE3": {_D2: 30.0, _D3: 32.0,
+                      _D4: 34.0},
+            "BBAS3": {_D2: 20.0, _D3: 20.0,
+                      _D4: 20.0},
         }, "date_from": date_from}
 
     monkeypatch.setattr(qe, "daily_closes", _fake_daily)
@@ -1623,8 +1647,8 @@ def test_view_ships_the_daily_drift_chart(index_db, monkeypatch):
     # the y axis is REVERSED — rank 1 on top (the sync chart's own rule)
     assert cd["options"]["scales"]["y"]["reverse"] is True
     # ISO labels ride the range selector's lexicographic contract
-    assert cd["data"]["labels"] == ["2026-12-02", "2026-12-03",
-                                    "2026-12-04"]
+    assert cd["data"]["labels"] == [_D2, _D3,
+                                    _D4]
     assert sec["price_range_selector"] is True
     # the qty-equal fixture makes the weights ∝ the prices: VALE3 rises
     # 2→1 (weight 30000→34000 passing PETR4's 35000→33000), PETR4 falls
@@ -1634,7 +1658,7 @@ def test_view_ships_the_daily_drift_chart(index_db, monkeypatch):
     assert by_tk["PETR4"] == [1, 1, 2]
     assert by_tk["BBAS3"] == [3, 3, 3]
     # the anchor disclosure names the official snapshot
-    assert "carteira oficial de 02/12/2026" in sec["description"]
+    assert f"carteira oficial de {_F(_D2)}" in sec["description"]
 
 
 # ── [v2.1.9] THE COLLAPSED TABLE + THE DRIFT SELECTOR + THE ONE BASIS ─────────
@@ -1674,16 +1698,16 @@ def test_v219_drift_ships_every_member_and_the_selector_payload(
     import webui.services.mercado.indexes as ixmod
     monkeypatch.setattr(ixmod, "_index_data", lambda code: {
         "status": "ok", "name": "Ibovespa", "description": "d",
-        "ref_date": "2026-12-02", "constituents": cons})
+        "ref_date": _D2, "constituents": cons})
 
     def _fake_daily(symbols, date_from):
         syms = {}
         for j, tk in enumerate(symbols):
             # every member walks a distinct drift so the ranks move
             # (T00 holds the top price, T09 falls the most)
-            syms[tk] = {"2026-12-02": 100.0,
-                        "2026-12-03": 100.0 * (1.0 - 0.02 * j),
-                        "2026-12-04": 100.0 * (1.0 - 0.04 * j)}
+            syms[tk] = {_D2: 100.0,
+                        _D3: 100.0 * (1.0 - 0.02 * j),
+                        _D4: 100.0 * (1.0 - 0.04 * j)}
         return {"status": "ok", "symbols": syms, "date_from": date_from}
 
     monkeypatch.setattr(qe, "daily_closes", _fake_daily)
@@ -1738,10 +1762,10 @@ def test_v219_drift_never_mixes_weight_bases(index_db, monkeypatch):
     ]
     monkeypatch.setattr(ixmod, "_index_data", lambda code: {
         "status": "ok", "name": "Ibovespa", "description": "d",
-        "ref_date": "2026-12-02", "constituents": cons})
+        "ref_date": _D2, "constituents": cons})
 
     def _fake_daily(symbols, date_from):
-        syms = {tk: {"2026-12-02": 10.0, "2026-12-03": 11.0}
+        syms = {tk: {_D2: 10.0, _D3: 11.0}
                 for tk in symbols}
         return {"status": "ok", "symbols": syms, "date_from": date_from}
 
@@ -2152,7 +2176,7 @@ def test_view_doughnut_caps_at_top15_plus_outros(monkeypatch):
     ]
     monkeypatch.setattr(ixmod, "_index_data", lambda code: {
         "status": "ok", "name": "Ibovespa", "description": "d",
-        "ref_date": "2026-12-02", "constituents": constituents})
+        "ref_date": _D2, "constituents": constituents})
     monkeypatch.setattr(ixmod, "_query_rank_history",
                        lambda code: {"status": "error"})
     monkeypatch.setattr(

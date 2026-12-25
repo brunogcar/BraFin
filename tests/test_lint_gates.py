@@ -90,11 +90,19 @@ def test_ci_runs_both_gates():
     # the real clock fails THERE, not on main a week later); the
     # one-suite contract keeps its meaning: only the Windows job
     # answers the app's own platform.
+    # [1.0.0.37] THE ZONE AXIS JOINED (minimax's P1-4(ii) on the
+    # 1.0.0.36 reviews): the marker leg runs only the ~12 marked
+    # tests — a NEW zone-sensitive test landed unmarked had no net.
+    # The pytest-zone-utc job runs the FULL suite at TZ=UTC: the
+    # host-vs-BRT mix class goes red THERE, whatever the run hour.
     assert set(jobs) == {"ruff", "pytest", "pytest-tz-utc",
-                         "pytest-clock-shift"}
+                         "pytest-zone-utc", "pytest-clock-shift"}
     assert jobs["pytest"]["runs-on"] == "windows-latest"
     assert jobs["pytest-tz-utc"]["runs-on"] == "ubuntu-latest"
     assert jobs["pytest-tz-utc"]["env"]["TZ"] == "UTC"
+    assert jobs["pytest-zone-utc"]["runs-on"] == "ubuntu-latest"
+    assert jobs["pytest-zone-utc"]["env"]["TZ"] == "UTC"
+    assert "Full suite at TZ=UTC" in wf
     # [1.0.0.36] THE MARKER, NOT THE SUBSTRING (openai's P3-6): the
     # UTC leg selects -m tz_sensitive (the marker rides each test —
     # a renamed test stays selected); the old -k substring selector

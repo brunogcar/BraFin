@@ -292,22 +292,33 @@ for root-prefixed module paths; a new dynamic edge fails the suite
 until it lands here (and in `DYNAMIC_INVENTORY` /
 `DYNAMIC_PREFIX_INVENTORY`).
 
-### 4.6.1 [1.0.0.36] The screener's pre-warm rows
+### 4.6.1 [1.0.0.36 → 1.0.0.37] The screener's pre-warm rows
 
-The executor-deadlock fix (the flaky screener hang the 1.0.0.36 round
+The executor-hang mitigation (the flaky screener hang the 1.0.0.36 round
 reproduced at 1.0.0.34's own tree): the screener/comparison thread
-pool lazily imports the skills valuation chain on first request — two
-workers racing the same half-imported module under a tracing import
-wrapper can deadlock on the import locks and the request never
-answers. `screener.prewarm_request_imports()` (called once by the
-app's lifespan, in the boot thread) imports the chains up front — the
-request path only reads `sys.modules` from then on. The warm imports
-are ordinary from-imports and live in `webui/services/tools/screener.py`;
-the inventory rows they need are the PACKAGE rows
-(`skills.cvm.valuation` · `skills.cvm.valuation.modes` ·
-`skills.cvm.calculations` · `data_sources.b3.cotahist` →
-`webui.services.tools.screener`). If a new chain joins the warm list,
-its package row joins this list in the same commit.
+pool lazily imports the skills chains on first request — a first-import
+race on the worker threads. `screener.prewarm_request_imports()`
+(called once by the app's lifespan, in the boot thread) imports the
+chains up front — the request path only reads `sys.modules` from then
+on. **[1.0.0.36] correction (minimax's P2-10):** the earlier wording
+blamed "a tracing import wrapper" the tree does not carry; what was
+observed was the first-import race itself, and the warm is its
+mitigation.
+
+**[1.0.0.37] the list is the workers' own import set** (minimax's
+P1-1 + mistral's F1 + openai's P2-1, all three RAN censuses on
+1.0.0.36: the 4-module warm left 8 worker-path modules cold). The
+warm lives as `_PREWARM_MODULES` in `webui/services/tools/screener.py`
+(16 modules, driven through `importlib`, each entry with its own
+try), and its COMPLETENESS is pinned by execution —
+`tests/webui/test_screener_prewarm.py`'s census subprocess walks the
+five worker-path files' function-level imports and fails on any cold
+one. The 1.0.0.36 package rows (`skills.cvm.valuation` ·
+`skills.cvm.valuation.modes` · `skills.cvm.calculations` ·
+`data_sources.b3.cotahist`) retired with the import statements that
+carried them; if a new chain joins the worker path, the census pin
+fails until it joins `_PREWARM_MODULES` — the same-commit rule,
+enforced by a machine instead of a row.
 
 ### 4.7 The moving trees' OWN imports (the wave-2 measured correction)
 

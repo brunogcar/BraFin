@@ -73,6 +73,7 @@ Contract (unchanged shape)::
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -821,11 +822,32 @@ _B3_REQ: dict[str, int] = {}
 #     result still publishes while only newer REQUESTS (no verdicts
 #     yet) are in flight — the cache fills DURING the poll storm.
 _B3_OK: dict[str, int] = {}
+# [1.0.0.37] THE LAST-FAILURE GENERATION (minimax's P1-2 + mistral's
+# F4 on the 1.0.0.36 reviews, both RAN their repros): 1.0.0.36 deleted
+# the 1.0.0.35 ``_B3_PUB`` stamp instead of SPLITTING it in two — the
+# failure gate compares only against SUCCESSES (``_B3_OK``), so an
+# OLDER request's late failure overwrites a NEWER request's failure
+# verdict (diag replaced, park stamp re-armed — the exact "GARE12
+# logged every time" class the round set out to kill, reborn through
+# the back door). Failures now carry their own half of the gate: a
+# failure publishes only while strictly NEWER than the last published
+# FAILURE too, and a success pops the stamp (a fresh chain starts from
+# rung 1, same as the ladder itself).
+_B3_FAIL: dict[str, int] = {}
 # [1.0.0.36] THE LOG DEDUP KEY (the user's "GARE12 is being logged
 # everytime" report): a persistently dead code logged its failure
 # line on every park-window expiry — 5 lines per session is the
 # whole story the ladder has to tell (one per rung). The final
 # loop logs a ticker's line only when the (diag, fails) pair CHANGED.
+# [1.0.0.37] THE KEY IS THE RUNG + THE STORY CLASS, NEVER THE RAW
+# DIAGNOSTIC (minimax's P2-3): the Yahoo error text varies per attempt
+# ("HTTP 429" → "TimeoutError" → …) and every variation was a NEW key
+# — "one line per rung" collapsed exactly when the TV leg was
+# budget-skipped and the volatile Yahoo text was all the line had.
+# The key now carries the ladder RUNG plus whether the story is the
+# terminal "the sources do not carry this code" verdict or a transport
+# failure — the full diagnostic stays in the PRINTED line, out of the
+# key.
 _B3_LOGGED: dict[str, tuple[str, int]] = {}
 # [1.0.0.32] THE ESCALATING NEGATIVE CACHE (the user's GARE12 report:
 # "keeps trying to get info for this ticker"): the flat 120s park
@@ -896,10 +918,24 @@ def _b3_neg_publish_locked(tk: str, diag: list[str],
     [1.0.0.36] THE WINDOW-SCOPED LADDER (z.ai's P2-1): same-storm
     failures (the previous entry still inside its own park window)
     refresh the stamp and the diag but DO NOT escalate the rung —
-    the count measures TIME dead, not requests failed."""
+    the count measures TIME dead, not requests failed.
+    [1.0.0.37] THE FAILURE-VS-FAILURE GATE (``_B3_FAIL`` — minimax's
+    P1-2 + mistral's F4, both executed against the 1.0.0.36 module):
+    an OLDER request's straggler failure can no longer overwrite a
+    newer request's failure verdict (diag replaced, park stamp
+    re-armed — the "GARE12 logged every time" class reborn through
+    the back door). The gate suppresses STRICTLY OLDER failures only:
+    the SAME request's own progression (the Yahoo leg's transient
+    diag → the walk's terminal "the sources do not carry this code"
+    verdict) is a refinement, not a straggler, and keeps publishing.
+    ``gen=None`` (the public twin / the test seam) publishes
+    unconditionally, as ever."""
     if gen is not None and gen <= _B3_OK.get(tk, 0):
         return False    # this generation (or a newer one) already
         # published a SUCCESS — its verdict owns the key
+    if gen is not None and gen < _B3_FAIL.get(tk, 0):
+        return False    # a NEWER request's failure already published —
+        # an older straggler's story must not replace it
     hit = _B3_CACHE.get(tk)
     if hit and time.monotonic() - hit[0] < _B3_TTL:
         return False    # a fresh row already won this key's chain
@@ -911,6 +947,8 @@ def _b3_neg_publish_locked(tk: str, diag: list[str],
               (_old[2] + 1) if _old and len(_old) > 2 else 1)
     _B3_NEG[tk] = (time.monotonic(),
                    "; ".join(diag) or "sem fonte", _fails)
+    if gen is not None:
+        _B3_FAIL[tk] = max(gen, _B3_FAIL.get(tk, 0))
     return True
 
 
@@ -930,49 +968,87 @@ def _b3_neg_publish(tk: str, diag: list[str]) -> bool:
 # rights) reads "exists on B3 as <segment> — the quote sources do not
 # carry it", a typo/delisted code reads "not in the B3 catalog". The
 # answer rides WHERE the user reads the failure, not in a doc they
-# have to find. Cached per code (the query is per LOG EVENT, and the
-# log is deduped per rung); every failure here answers None — a hint
-# must never break the quote chain.
+# have to find.
+# [1.0.0.37] ONE BATCHED, TIME-BOUNDED LOOKUP (openai's P2-2 + mistral's
+# F6 + minimax's P3-2/P3-3, all three on the 1.0.0.36 reviews): the
+# 1.0.0.36 shape opened the instruments db PER TICKER, sequentially,
+# through the shared catalog connect (SQLite's default 5s busy timeout
+# + PRAGMA busy_timeout=5000) AFTER the provider walk's budget was
+# spent — 40 first-failure codes under a held lock could add ~200s of
+# serial waits to a 15s-budget call, and a transient "cannot ask the
+# catalog" answer was CACHED FOREVER (the exception path wrote None
+# into the memo — a catalog that appeared a minute later stayed
+# silent for the process lifetime). The lookup is ONE connection for
+# the whole log batch (a single IN (...) query per 500 codes), its
+# busy timeout is the hint's own 0.25s (a diagnostic must never stall
+# the quote path), and only REAL answers are memoized — an exception
+# answer is not cached at all, so the next log event asks again.
 _B3_CATALOG_HINT: dict[str, str | None] = {}
 
 
-def _b3_catalog_hint(tk: str) -> str | None:
-    """The B3-catalog identity of a code the quote chain cannot serve
-    (None when unknown/unavailable — the line stays as it was)."""
-    key = str(tk or "").strip().upper()
-    if not key:
-        return None
-    if key in _B3_CATALOG_HINT:
-        return _B3_CATALOG_HINT[key]
-    out: str | None = None
+def _b3_catalog_hints(tickers: list[str]) -> dict[str, str | None]:
+    """[1.0.0.37] The batched B3-catalog identity of the codes the log
+    loop is about to name (``{ticker: hint | None}``; only codes with a
+    REAL answer join the memo — an unavailable catalog answers an
+    EMPTY dict and stays askable). Never raises, never blocks: the
+    whole batch shares one 0.25s-timeout read-only connection."""
+    out: dict[str, str | None] = {}
+    want: list[str] = []
+    for t in tickers or []:
+        key = str(t or "").strip().upper()
+        if key and key in _B3_CATALOG_HINT:
+            out[key] = _B3_CATALOG_HINT[key]
+        elif key and key not in want:
+            want.append(key)
+    if not want:
+        return out
     try:
-        from data_sources.b3.api.catalog import connect as _api_connect
-        conn = _api_connect("instruments", read_only=True)
+        from data_sources.b3.api.catalog import db_path as _api_db_path
+        p = _api_db_path("instruments")
+        conn = sqlite3.connect(ro_uri(p), uri=True, timeout=0.25)
         try:
-            row = conn.execute(
-                "SELECT SgmtNm, CrpnNm FROM instruments "
-                "WHERE TckrSymb = ? LIMIT 1", (key,)).fetchone()
-            if row:
-                seg = str(row[0] or "").strip().lower()
-                corp = str(row[1] or "").strip()
-                if seg or corp:
-                    bits = [b for b in (seg, corp) if b]
-                    out = (f"no catálogo B3 como {' · '.join(bits)} — "
-                           f"os provedores de cotação não cobrem "
-                           f"este código")
-                else:
-                    out = "no catálogo B3 — os provedores de cotação não cobrem este código"
-            else:
-                out = "NÃO consta no catálogo B3 — confira o código"
+            found: dict[str, Any] = {}
+            for i in range(0, len(want), 500):
+                chunk = want[i:i + 500]
+                marks = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"SELECT TckrSymb, SgmtNm, CrpnNm FROM instruments "
+                    f"WHERE TckrSymb IN ({marks})", chunk).fetchall()
+                for r in rows:
+                    found[str(r[0] or "").strip().upper()] = r
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
     except Exception:
-        out = None            # no catalog / locked / wrong shape: no hint
-    _B3_CATALOG_HINT[key] = out
+        return out      # no catalog / locked / wrong shape: no hint,
+        # and NOTHING cached — the next log event asks again
+    for key in want:
+        row = found.get(key)
+        if row is None:
+            hint = "NÃO consta no catálogo B3 — confira o código"
+        else:
+            seg = str(row[1] or "").strip().lower()
+            corp = str(row[2] or "").strip()
+            bits = [b for b in (seg, corp) if b]
+            if bits:
+                hint = (f"no catálogo B3 como {' · '.join(bits)} — "
+                        f"os provedores de cotação não cobrem este "
+                        f"código")
+            else:
+                hint = ("no catálogo B3 — os provedores de cotação não "
+                        "cobrem este código")
+        _B3_CATALOG_HINT[key] = hint
+        out[key] = hint
     return out
+
+
+def _b3_catalog_hint(tk: str) -> str | None:
+    """The single-code twin (kept for the callers/tests that ask one
+    code) — rides the batched lookup under the hood."""
+    return _b3_catalog_hints([str(tk or "")]).get(
+        str(tk or "").strip().upper())
 
 
 # [v2.1.15.1] the cap was a silent truncation all along (deepseek 2 +
@@ -1134,6 +1210,11 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     _B3_CACHE[tk] = (t0, row)
                     if gen is not None:
                         _B3_OK[tk] = max(gen, _B3_OK.get(tk, 0))
+                    # [1.0.0.37] a SUCCESS also retires the failure-half
+                    # stamp (minimax's P1-2): the next failure is a fresh
+                    # chain's verdict, never a straggler the gate owes an
+                    # answer to.
+                    _B3_FAIL.pop(tk, None)
                     # [v2.1.15.3] F1 (openai F1/mistral F1) — a SUCCESS
                     # also clears the ticker's negative-cache entry: the
                     # old flow left a stale _B3_NEG alive under the
@@ -1387,17 +1468,56 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     # STORY unpublished (only the Yahoo straggler's
                     # line ever landed, and on a lapsed budget not
                     # even that) — the final line then read the
-                    # generic "nenhuma fonte respondeu". The walk's
-                    # terminal verdict for the ticker is now
-                    # published HERE, where both legs' outcomes are
-                    # known: the honest "sem cotação para o código"
-                    # (the sources ANSWERED — they just do not carry
-                    # this code; a rights/fraction token or an
-                    # unknown symbol, not a network outage).
-                    _b3_done(tk, (None, ["nenhuma fonte cota este "
-                                         "código (yahoo sem dados · "
-                                         "tradingview sem dados)"]),
-                             gen=_b3_gen.get(tk))
+                    # generic "nenhuma fonte respondeu".
+                    # [1.0.0.37] THE VERDICT CLAIMS ONLY WHAT RAN
+                    # (mistral's F2 + openai's P2-2 + minimax's P3-4,
+                    # all executed against 1.0.0.36): the 1.0.0.36
+                    # branch published the terminal "nenhuma fonte
+                    # cota este código (yahoo sem dados · tradingview
+                    # sem dados)" for EVERY miss — including a TV
+                    # transport FAILURE (tv_err), where the honest
+                    # story is "the provider is DOWN, will retry", and
+                    # a budget-skipped Yahoo leg, where Yahoo was
+                    # never asked at all. Three honest shapes now:
+                    #   · tv_err → a transient-outage story (never
+                    #     "the sources do not carry this code", and no
+                    #     catalog-hint "não cobrem este código" rides
+                    #     an outage);
+                    #   · both legs answered and missed → the terminal
+                    #     verdict (the GARE12 class — a rights token
+                    #     the free providers genuinely do not quote);
+                    #   · TV answered, Yahoo never asked (the budget
+                    #     gate skipped its chunk) → the verdict names
+                    #     ONLY the leg that answered.
+                    _yh_story = None
+                    with _lock:
+                        _yneg = _B3_NEG.get(tk)
+                        _yh_story = (_yneg[1] if _yneg and len(_yneg) > 1
+                                     else None)
+                    if tv_err:
+                        _b3_done(tk, (None, [
+                            f"tradingview indisponível: "
+                            f"{str(tv_err)[:80]}"]),
+                                 gen=_b3_gen.get(tk))
+                    elif (_yh_story or "").startswith("yahoo failed"):
+                        _b3_done(tk, (None, ["nenhuma fonte cota este "
+                                             "código (yahoo sem dados · "
+                                             "tradingview sem dados)"]),
+                                 gen=_b3_gen.get(tk))
+                    else:
+                        _b3_done(tk, (None, ["nenhuma fonte cota este "
+                                             "código (tradingview sem "
+                                             "dados)"]),
+                                 gen=_b3_gen.get(tk))
+        # [1.0.0.37] THE LOG PASS — deduped per (rung, story-class) with
+        # the catalog hints fetched as ONE batch up front (openai's
+        # P2-2: the 1.0.0.36 loop opened the instruments db per
+        # ticker inside the line build — sequential, after the budget,
+        # each on the catalog's shared 5s busy timeout). The hint
+        # lookup runs BEFORE the loop, once, on the codes that will
+        # actually log.
+        _to_log_tk: list[str] = []
+        _to_log_why: list[tuple[str, str, str]] = []
         for tk in to_fetch:
             if tk not in fresh:
                 _neg = _B3_NEG.get(tk)
@@ -1413,23 +1533,47 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                          else f"{_w / 3600.0:.0f} h")
                 # [1.0.0.36] THE LOG DEDUP + THE CATALOG HINT (the
                 # user's GARE12 report): the line fires only when the
-                # story CHANGED (a new rung or a new diag — a dead
-                # code tells its whole story in ~5 lines per session,
-                # one per ladder rung, instead of one per park-window
-                # expiry), and a code the B3 catalog itself doesn't
-                # list (or lists as a non-quotable segment) says so
-                # in the line — "why is this ticker failing" answered
-                # where the user reads it.
+                # story CHANGED, and a code the B3 catalog itself
+                # doesn't list (or lists as a non-quotable segment)
+                # says so in the line — "why is this ticker failing"
+                # answered where the user reads it.
+                # [1.0.0.37] THE KEY IS THE RUNG + THE STORY CLASS
+                # (minimax's P2-3): the raw diagnostic is VOLATILE
+                # (the Yahoo error text changes per attempt) and every
+                # variation used to be a new key — the dedup now rides
+                # the ladder rung plus a two-value story class
+                # (terminal "does not carry this code" vs transport
+                # failure), and the full text stays in the line.
                 _fails = (_neg[2] if _neg and len(_neg) > 2 else 1)
-                _key = (why, _fails)
-                if _B3_LOGGED.get(tk) == _key:
-                    continue          # same rung, same story — quiet
-                _B3_LOGGED[tk] = _key
-                _hint = _b3_catalog_hint(tk)
+                _class = ("sem-cotação"
+                          if why.startswith("nenhuma fonte cota")
+                          else "falha")
+                _key = (_class, _fails)
+                # [1.0.0.37] THE DEDUP READS/WITES UNDER _lock (mistral's
+                # F5): a straggler SUCCESS pops _B3_LOGGED under the
+                # lock while this loop wrote it bare — one stale line
+                # for a code that just answered. The check-and-set is a
+                # single locked section now; the hint/print stay out.
+                with _lock:
+                    if _B3_LOGGED.get(tk) == _key:
+                        continue      # same rung, same story — quiet
+                    _B3_LOGGED[tk] = _key
+                _to_log_tk.append(tk)
+                _to_log_why.append((why, _wait, _class))
+        if _to_log_tk:
+            _hints = _b3_catalog_hints(_to_log_tk)
+            for _lt, (_why, _wait, _class) in zip(_to_log_tk,
+                                                  _to_log_why):
+                # the hint speaks ONLY on the terminal verdict — a
+                # transport outage must not read "os provedores de
+                # cotação não cobrem este código" (the catalog says
+                # what the code IS, not whether the provider is up)
+                _hint = (_hints.get(_lt)
+                         if _class == "sem-cotação" else None)
                 if _hint:
-                    why = f"{why} · {_hint}"
-                _log(f"{tk} (B3) — todas as fontes falharam (failed): "
-                     f"{why} · tenta de novo em {_wait}")
+                    _why = f"{_why} · {_hint}"
+                _log(f"{_lt} (B3) — todas as fontes falharam (failed): "
+                     f"{_why} · tenta de novo em {_wait}")
 
     def _var(row: dict[str, Any]) -> dict[str, Any]:
         v, p = row.get("close"), row.get("prev_close")

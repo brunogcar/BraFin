@@ -611,16 +611,20 @@ class TestPromotedSeriesFamily:
         conn = sqlite3.connect(str(cotahist_db))
         # equal volume on 2025-01-02: 100 trades @ 99.0 vs 900 trades
         # @ 30.0 — the busier tape wins, never the higher price
+        # [1.0.0.37] the volume literals are PLAIN digits inside the
+        # SQL string (the user's own Windows run caught 1.0.0.36 red:
+        # ``5_000_000`` is a PYTHON numeric literal — SQLite reads it
+        # as the token error "unrecognized token: 5_000_000")
         conn.execute(
             "INSERT INTO cotahist (refdate, symbol, corp_name, bdi_code,"
             " market_type, close, volume, trade_count, _ingested_at)"
             " VALUES ('2025-01-02', 'VALE3', 'VALE', 2, 10,"
-            " 99.0, 5_000_000, 100, 'x')")
+            " 99.0, 5000000, 100, 'x')")
         conn.execute(
             "INSERT INTO cotahist (refdate, symbol, corp_name, bdi_code,"
             " market_type, close, volume, trade_count, _ingested_at)"
             " VALUES ('2025-01-02', 'VALE3', 'VALE', 2, 10,"
-            " 30.0, 5_000_000, 900, 'x')")
+            " 30.0, 5000000, 900, 'x')")
         conn.commit()
         conn.close()
         rows = price_series("VALE3", date_from="2025-01-02",

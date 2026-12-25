@@ -1419,9 +1419,17 @@ class PortfolioService:
                                             rev=rev)
             for tk, pos in raw.items():
                 if abs(pos.get("qty") or 0.0) > 1e-9:
-                    out.add((tk or "").upper())
-                    origins.setdefault((tk or "").upper(), set()).add(
-                        "posição aberta")
+                    _tk = (tk or "").upper()
+                    out.add(_tk)
+                    # [1.0.0.37] THE LABEL CARRIES THE QTY (the user's
+                    # GARE12 follow-up: "it was never on my watch list
+                    # or in my positions" — a replay residue of
+                    # 0.0003 shares keeps a position "open" forever,
+                    # and the bare "posição aberta" label hid it; the
+                    # qty names the dust in the line itself)
+                    _q = pos.get("qty") or 0.0
+                    origins.setdefault(_tk, set()).add(
+                        f"posição aberta (qty {_q:g})")
         for w in snap.get("watchlist") or []:
             if w.get("ticker"):
                 _wt = str(w["ticker"]).upper()
@@ -1431,7 +1439,18 @@ class PortfolioService:
             if a.get("ticker"):
                 _at = str(a["ticker"]).upper()
                 out.add(_at)
-                origins.setdefault(_at, set()).add("alerta ativo")
+                # [1.0.0.37] THE LABEL NAMES THE ALERT'S OWN ROW (the
+                # GARE12 follow-up: an old price alert is easy to
+                # forget — the label now carries its op, price and
+                # created_at so the line itself answers "which alert?")
+                _op = ("acima de" if a.get("op") == "above"
+                       else "abaixo de")
+                _bits = [f"alerta ativo ({_op} "
+                         f"{_px(a.get('price') or 0.0)}"]
+                if a.get("created_at"):
+                    _bits.append(f"criado {a['created_at']}")
+                origins.setdefault(_at, set()).add(
+                    ", ".join(_bits) + ")")
         frozen = frozenset(t for t in out if _TICKER_RE.match(t))
         _origin_map = {k: sorted(v) for k, v in origins.items()
                        if _TICKER_RE.match(k)}
@@ -1470,6 +1489,62 @@ class PortfolioService:
         if hit is not None and hit[0] == self._rev:
             return hit[1]
         return {}
+
+    def explain_book(self, ticker: str) -> dict:
+        """[1.0.0.37] THE BOOK AUDIT — every store row that puts a
+        ticker in the live-walk book (the user's GARE12 follow-up:
+        \"it was never on my watch list or in my positions, thats why
+        i said odd\"). The half-hour origin ECHO names the FAMILIES;
+        this answers with the ROWS — the account + qty of every open
+        position (a replay residue of 0.0003 shares keeps a
+        \"position\" open forever), the ⭐ watch row with its own
+        added_at, and the full alert row (op · price · created_at ·
+        note). ``python -m webui.book_audit GARE12`` prints it on
+        the machine that owns the mystery.
+
+        Returns {\"ticker\": str, \"in_book\": bool,
+        \"origins\": [str, …], \"positions\": [{account, qty, pm}],
+        \"watch\": [row, …], \"alerts\": [row, …]} — never raises;
+        an empty book answers in_book=False with the raw rows
+        (whatever the store carries, even below the 1e-9 open
+        filter)."""
+        tk = str(ticker or "").strip().upper()
+        snap = self._snapshot()
+        rev = snap["rev"]
+        raw_by_acc: dict[str, dict] = {}
+        for acc in snap.get("accounts") or []:
+            acc_txs = [t for t in snap.get("txs") or []
+                       if t.get("account_id") == acc.get("id")]
+            if not acc_txs:
+                continue
+            raw, _shorts = self._replay_for(acc.get("id") or "",
+                                            acc_txs, rev=rev)
+            if raw:
+                raw_by_acc[acc.get("id") or ""] = raw
+        positions: list[dict] = []
+        for acc in snap.get("accounts") or []:
+            raw = raw_by_acc.get(acc.get("id") or "") or {}
+            pos = raw.get(tk)
+            if pos is None:
+                continue
+            positions.append({
+                "account_id": acc.get("id"),
+                "account": acc.get("name") or "",
+                "user": acc.get("user_id") or "",
+                "qty": pos.get("qty") or 0.0,
+                "avg_price": pos.get("pm"),
+                "still_open": abs(pos.get("qty") or 0.0) > 1e-9,
+            })
+        watch = [dict(w) for w in snap.get("watchlist") or []
+                 if str(w.get("ticker") or "").upper() == tk]
+        alerts = [dict(a) for a in snap.get("alerts") or []
+                  if str(a.get("ticker") or "").upper() == tk]
+        eligible = self._live_eligible()
+        in_book = tk in eligible
+        origins = list(self._live_origin_map().get(tk) or [])
+        return {"ticker": tk, "in_book": in_book, "origins": origins,
+                "positions": positions, "watch": watch,
+                "alerts": alerts}
 
     def _maybe_refresh_live(self, tickers: set[str],
                             wait: bool = False) -> None:

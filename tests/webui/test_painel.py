@@ -329,6 +329,7 @@ def _fmt(d: date) -> str:
     return d.strftime("%d/%m/%Y")
 
 
+@pytest.mark.tz_sensitive
 def test_prov_upcoming_puts_the_next_data_ex_dates_first(
         tmp_path, monkeypatch):
     """[1.0.0.10] 📅 Próximos proventos (the WIDGET card): the rows
@@ -339,8 +340,15 @@ def test_prov_upcoming_puts_the_next_data_ex_dates_first(
     tail — still useful, never in front of the upcoming ex dates."""
     homemod = _isolated_settings(tmp_path, monkeypatch)
     # the card reads the REAL Brasília clock — the events ride TODAY's
-    # own offsets (a fixed date would drift past the upcoming filter)
-    _today = date.today()
+    # own offsets (a fixed date would drift past the upcoming filter).
+    # [1.0.0.37] THE ANCHOR READS THE SAME CLOCK (minimax's P1-4 on the
+    # 1.0.0.36 reviews): home.py pins brazil_now; a HOST date.today()
+    # anchor disagreed three hours a day under TZ=UTC and the
+    # upcoming/earned split flipped with it. Marked tz_sensitive —
+    # the UTC leg runs it.
+    from webui.ports import brazil_now
+    _b = brazil_now()
+    _today = (_b.date() if _b is not None else date.today())
 
     class _FakeSvc:
         def events_for(self, tk, offline=False):

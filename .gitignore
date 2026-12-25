@@ -38,6 +38,9 @@ tmp/
 .env
 .DS_Store
 Thumbs.db
+# a downloaded release zip dropped in the repo (the extract
+# step's other local leftover)
+brafin-1.0.0.*.zip
 # the delivery's commit-message artifacts — never repo content
 # (the zip carries them; a tracked copy is a cut-process leftover;
 # [1.0.0.2] the pattern covers the numbered amend files too — the

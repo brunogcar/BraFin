@@ -153,13 +153,21 @@ async def lifespan(app: FastAPI):
     # screener/comparison dispatch their fetches to a THREAD POOL, and
     # the first request could race two workers into the same lazily-
     # imported skills chain (snapshot.resolve_snapshot's own "lazy so
-    # it never cycles" imports) — under a tracing import wrapper that
-    # race DEADLOCKS (worker A waits on the module lock worker B holds
-    # mid-import; the request never answers). The chains import ONCE
-    # here, in the boot thread, before any worker exists: the request
-    # path never imports, it only reads sys.modules. The warm list
-    # lives with its owner (the screener's own executor seam) — this
-    # stays a call, not a second inventory.
+    # it never cycles" imports) — a first-import race on the pool. The
+    # chains import ONCE here, in the boot thread, before any worker
+    # exists: the request path never imports, it only reads
+    # sys.modules. The warm list lives with its owner (the screener's
+    # own executor seam) — this stays a call, not a second inventory.
+    # [1.0.0.37] THE CLAIM IS EXECUTED, NOT PROSE (minimax's P1-1 +
+    # mistral's F1 + openai's P2-1 on the 1.0.0.36 reviews): the warm
+    # list is the workers' OWN import set now (16 modules — the
+    # 1.0.0.36 list warmed 4), each entry carries its own try, and
+    # tests/webui/test_screener_prewarm.py's census subprocess fails
+    # if any worker-path lazy import is missing from it. The earlier
+    # wording blamed "a tracing import wrapper" — a wrapper the tree
+    # does not carry (minimax's P2-10); what was observed was a
+    # first-import race on the worker threads, and the warm is its
+    # mitigation.
     try:
         from webui.services.tools.screener import prewarm_request_imports
         prewarm_request_imports()
