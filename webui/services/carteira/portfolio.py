@@ -3759,6 +3759,32 @@ class PortfolioService:
                 acc_cash[aid] = cash
         return {"ok": True, "count": len(rows), "rows": rows}
 
+    # ── [1.0.0.41] THE READ TIMINGS ────────────────────────────────
+    # The user's 30-second /webui/carteira + /usuario reports (after
+    # 1.0.0.40 closed the network self-heal): the service math was
+    # fast everywhere I could reproduce it, and the real cost proved
+    # to be the READ-ONLY CONNECTION OPENS (60 per cold directory
+    # walk — two per held ticker — on the Windows/AV disk class;
+    # fixed at the catalog layer by the [1.0.0.41] read pool). These
+    # timings ride every state/directory/positions payload so the
+    # NEXT slow report names its own leg (the devtools Network tab,
+    # or the slow line below in the syslog drawer).
+    _SLOW_READ_S = 2.0
+
+    def _timings_finish(self, payload: dict, label: str,
+                        t0: float, legs: dict | None = None) -> dict:
+        timings = dict(legs or {})
+        timings.update(payload.get("_timings") or {})
+        timings["total"] = round(time.monotonic() - t0, 3)
+        payload["_timings"] = timings
+        if timings["total"] >= self._SLOW_READ_S:
+            legs_s = " · ".join(
+                f"{k}={v}s" for k, v in sorted(
+                    timings.items(), key=lambda kv: -kv[1]))
+            print(f"[webui] slow read: carteira {label} "
+                  f"{timings['total']:.2f}s — {legs_s}", file=sys.stderr)
+        return payload
+
     def _recurrence_tick(self) -> None:
         """Fire-and-forget materialization on the read paths (page
         loads). Cheap when nothing is due (a per-rule date compare); a
@@ -4822,15 +4848,23 @@ class PortfolioService:
         (state/directory/positions) — opening the Carteira books every
         due agendamento at its own date.
         """
+        _t0 = time.monotonic()
+        _t = _t0
         self._recurrence_tick()
+        _legs: dict[str, Any] = {
+            "recurrence": round(time.monotonic() - _t, 3)}
+        _t = time.monotonic()
         snap = self._snapshot()
+        _legs["snapshot"] = round(time.monotonic() - _t, 3)
         with self._lock:
             store_error = self._load_error
         needed = {t.get("ticker") for t in snap["txs"]}
         needed.update(w.get("ticker") for w in snap["watchlist"])
         needed = {t for t in needed if t}
+        _t = time.monotonic()
         if needed:
             self._refresh_quotes(needed)
+        _legs["quotes"] = round(time.monotonic() - _t, 3)
         tx_counts: dict[str, int] = {}
         for t in snap["txs"]:
             tx_counts[t.get("account_id") or ""] = \
@@ -4843,8 +4877,12 @@ class PortfolioService:
                          if u.get("id") == a.get("user_id")), None)
             accounts.append({**a, "user_name": user["name"] if user else "—",
                              "tx_count": tx_counts.get(a["id"], 0)})
+        _t = time.monotonic()
         tickers = self._ticker_table(snap)
-        return {"users": users, "accounts": accounts,
+        _legs["ticker_table"] = round(time.monotonic() - _t, 3)
+        return self._timings_finish(
+            {"_timings": dict(_legs),
+             "users": users, "accounts": accounts,
                 "watchlist": sorted(snap["watchlist"],
                                     key=lambda w: w.get("ticker") or ""),
                 "tickers": tickers,
@@ -4855,7 +4893,7 @@ class PortfolioService:
                                 for r in snap.get("recurrences") or []],
                 # [v1.22] Degraded-store banner (corrupt file on disk —
                 # writes refused). Null when healthy.
-                "store_error": store_error}
+                "store_error": store_error}, "state", _t0)
 
     def _ticker_table(self, snap: dict) -> list[dict]:
         """Held + watched tickers with their cached metadata (manage UI).
@@ -5251,6 +5289,8 @@ class PortfolioService:
         return list(snap["accounts"])
 
     def positions(self, scope: str) -> dict:
+        _t0 = time.monotonic()
+        _legs: dict[str, Any] = {}
         self._recurrence_tick()
         """The Carteira page payload: KPIs + position rows + totals + txs."""
         snap = self._snapshot()
@@ -5303,7 +5343,9 @@ class PortfolioService:
         # Quotes for the union of held tickers (shorts included — a
         # negative position still needs its Valor Hoje).
         held = [tk for tk, m in merged.items() if abs(m["qty"]) > 1e-9]
+        _t = time.monotonic()
         self._refresh_quotes(set(held))
+        _legs["quotes"] = round(time.monotonic() - _t, 3)
         quotes_ok = bool(self._quotes_ok)
         missing = [tk for tk in held if self._quote(tk) is None]
         complete = quotes_ok and not missing
@@ -5315,7 +5357,9 @@ class PortfolioService:
         try:
             from webui.services.carteira.portfolio_provents import \
                 received_12m_by_ticker as _recv12_map
+            _t = time.monotonic()
             _recv12 = _recv12_map(scope)
+            _legs["recv12"] = round(time.monotonic() - _t, 3)
         except Exception:
             _recv12 = {}
         # [v2.1.10] THE ADJUSTED-COST COLUMN (roadmap): the TOTAL received
@@ -5334,7 +5378,9 @@ class PortfolioService:
         try:
             from webui.services.carteira.portfolio_provents import \
                 adjusted_cost_by_ticker as _adjcost_map
+            _t = time.monotonic()
             _adjcost = _adjcost_map(scope)
+            _legs["adjcost"] = round(time.monotonic() - _t, 3)
         except Exception:
             _adjcost = {}
         rows: list[dict[str, Any]] = []
@@ -5608,7 +5654,8 @@ class PortfolioService:
                 "Sem cotação no cotahist para " + ", ".join(missing)
                 + " — o papel pode não ter negócios no histórico "
                 "sincronizado (os totais exigem todas as cotações).")
-        return payload
+        return self._timings_finish(payload, "positions", _t0,
+                                     legs=_legs)
 
     def _scope_label(self, snap: dict, scope: str, accounts: list[dict]) -> str:
         if scope.startswith("account:"):
@@ -6306,20 +6353,30 @@ class PortfolioService:
     # ── the Carteira landing/user pages payload ──────────────────────────────
 
     def directory(self) -> dict:
+        _t0 = time.monotonic()
+        _t = _t0
         self._recurrence_tick()
+        _legs: dict[str, Any] = {
+            "recurrence": round(time.monotonic() - _t, 3)}
         """[v1.21 fix 1] Users → accounts tree with live KPIs.
 
         Powers the Carteira landing page (the USERS cards — totals of
         their accounts) and the user page (the ACCOUNTS cards). Sums are
         PER USER ONLY (accounts of the same user add up; users never do).
         """
+        _t = time.monotonic()
         snap = self._snapshot()
+        _legs["snapshot"] = round(time.monotonic() - _t, 3)
         if not snap["users"]:
-            return {"status": "ok", "empty": "no_users", "users": []}
+            return self._timings_finish(
+                {"status": "ok", "empty": "no_users", "users": [],
+                 "_timings": dict(_legs)}, "directory", _t0)
 
         held = self._held_tickers(snap)
+        _t = time.monotonic()
         if held:
             self._refresh_quotes(held)
+        _legs["quotes"] = round(time.monotonic() - _t, 3)
         quotes_ok = bool(self._quotes_ok)
 
         tx_count: dict[str, int] = {}
@@ -6341,7 +6398,9 @@ class PortfolioService:
             from webui.services.carteira.portfolio_perf import resumo_batch
             _scopes = ([f"account:{a['id']}" for a in snap["accounts"]]
                        + [f"user:{u['id']}" for u in snap["users"]])
+            _t = time.monotonic()
             _batch = resumo_batch(_scopes)
+            _legs["resumo_batch"] = round(time.monotonic() - _t, 3)
             # the user's own order — dia · mês · ano · total, the
             # caixa cell closing the band (the ask's list, not the
             # resumo grid's own patrimônio-first order)
@@ -6475,6 +6534,7 @@ class PortfolioService:
                 "accounts": account_rows,
             })
 
+        _t = time.monotonic()
         payload: dict[str, Any] = {
             "status": "ok",
             "empty": None,
@@ -6483,9 +6543,11 @@ class PortfolioService:
             if quotes_ok and self._session_date else None,
             "quotes_ok": quotes_ok,
         }
+        _legs["users_rows"] = round(time.monotonic() - _t, 3)
         if not quotes_ok:
             payload["quotes_note"] = _COTAHIST_ERR
-        return payload
+        return self._timings_finish(payload, "directory", _t0,
+                                     legs=_legs)
 
 
 # ── module-level singleton (the settings.py/syslog.py pattern) ───────────────

@@ -299,11 +299,19 @@ def _poison_sync_state(conn, slug: str) -> bool:
                      old.keys() else "") or ""
         row_count = (old["row_count"] if old and "row_count" in
                      old.keys() else 0) or 0
-        conn.execute(
-            "INSERT OR REPLACE INTO sync_state "
-            "(slug, last_date, synced_at, row_count) "
-            "VALUES (?, ?, ?, ?)",
-            (slug, str(last_date), "", int(row_count)))
+        # [1.0.0.41] deepseek P3-6: an UPDATE when the row exists
+        # (a future column of sync_state survives the poison instead
+        # of being wiped by the four-column REPLACE), an INSERT only
+        # when it does not.
+        cur = conn.execute(
+            "UPDATE sync_state SET synced_at='' WHERE slug=?",
+            (slug,))
+        if cur.rowcount == 0:
+            conn.execute(
+                "INSERT INTO sync_state "
+                "(slug, last_date, synced_at, row_count) "
+                "VALUES (?, ?, ?, ?)",
+                (slug, str(last_date), "", int(row_count)))
         return True
     except Exception:
         return False

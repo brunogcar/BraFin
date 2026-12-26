@@ -1,85 +1,88 @@
-# PostgreSQL — the migration runbook
+# PostgreSQL — the external read layer + the migration runbook
 
-> [1.0.0.40] The user is standing up a server
-> (`postgresql://brafin:…@192.168.1.12:5432/brafin`). This page is the
-> honest map of where the PostgreSQL work stands, what you can verify
-> TODAY on your own machine, and exactly what the migration phase
-> ships. The DESIGN contract lives in `docs/webui/SPINOFF.md` §9b
-> (the decision record: why PostgreSQL won, what `external` refuses
-> and why, the freeze/verify/flip shape). This runbook is the
-> operator's page — no design is repeated here, only the steps.
+> [1.0.0.41] The external READ path is LIVE (§9b's step-4 flip).
+> Your probe run was all green — this page is the rest of the way.
 
-## Where things stand
+## The model in one paragraph
 
-| What | Status |
-| --- | --- |
-| The DB-source gate (`WEBUI_DB_SOURCE` / `WEBUI_DB_URL`) | **Shipped** (v1.28.14) — `file` works; `external` is recognized, validated, and **refuses to start** (the external read path arrives with the migration phase — a flag that lies is worse than no flag). |
-| The URL validator | **Shipped** — unknown values, `external` without a URL, and non-PostgreSQL URLs all fail loud at boot; credentials never echo (`db_url_masked`). |
-| The probe (`python -m core.pg_probe <url>`) | **Shipped this round** — tests your server end to end (below). |
-| The migration phase (DDL translation, one-shot import, external read paths, dual-read verification) | **Next round** — the shape is §9b's five steps; nothing to run yet. |
+`WEBUI_DB_SOURCE=external` routes every **read** through your
+PostgreSQL server; the **syncs keep writing the SQLite files** (they
+own the writes); and the server copy is refreshed **by command,
+never automatically** (your explicit ask): re-run the migration's
+`--refresh` after syncing. The boot pre-checks the server (driver +
+connection) and refuses to start with a PT-BR error naming the fix.
 
-## Probe your server today
-
-From the repo root, on the machine that will run BraFin:
+## The commands (in order)
 
 ```powershell
-pip install "psycopg[binary]"          # the driver (none ships as a hard dependency)
-python -m core.pg_probe "postgresql://brafin:teclado1@192.168.1.12:5432/brafin"
+# 0 · the one-time driver install (the app's only new soft dep)
+pip install "psycopg[binary]"
+
+# 1 · probe the server (you already did — all green)
+python -m core.pg_probe "postgresql://user:senha@URL:PORT/DB"
+
+# 2 · SEE what the import would create (DDL only, nothing written)
+python -m database.migrate_pg "postgresql://user:senha@URL:PORT/DB" --dry-run
+
+# 3 · IMPORT everything (one PG schema per data folder: cvm · b3 ·
+#     bcb · ddm · anbima; tables keep their names; the two JSON
+#     stores become JSONB)
+python -m database.migrate_pg "postgresql://user:senha@URL:PORT/DB" --json-stores
+
+# 4 · VERIFY — every table counted on both sides, divergences listed
+python -m database.migrate_pg "postgresql://user:senha@URL:PORT/DB" --verify
+
+# 5 · FLIP the reads (edit .env, restart run.py)
+#     WEBUI_DB_SOURCE=external
+#     WEBUI_DB_URL=postgresql://user:senha@URL:PORT/DB
 ```
 
-The probe answers, in order:
+## After the flip — the refresh loop
 
-1. **the URL's shape** (user/host/port/db parsed out — the password is
-   masked in every line it prints);
-2. **TCP reachability** — a plain socket connect, no driver needed:
-   if this fails the server or the firewall is the problem, not BraFin;
-3. **the driver** — psycopg v3, psycopg2 or pg8000, whichever you
-   installed;
-4. **connect + authenticate** with the URL's own credentials;
-5. **the exact rights the migration needs**: `CREATE TABLE`,
-   `INSERT`, `SELECT`, `DROP TABLE` on a throwaway
-   `brafin_probe_<timestamp>` table it cleans up after itself.
-
-Exit code `0` = every leg green (a missing driver alone still exits 0
-— the TCP leg answered and the driver is a one-line install).
-
-## Stage the URL now (optional)
-
-You can put the server in `.env` today — it is **validated and
-ignored** while `WEBUI_DB_SOURCE=file` (a warning rides the boot and
-the preflight panel names it):
-
-```ini
-WEBUI_DB_SOURCE=file
-WEBUI_DB_URL=postgresql://brafin:teclado1@192.168.1.12:5432/brafin
+```powershell
+# you synced on the Sincronização page (the files moved) — update the copy:
+python -m database.migrate_pg --refresh          # reads WEBUI_DB_URL from .env
+python -m database.migrate_pg --verify           # always verify after a refresh
 ```
 
-The day the migration phase ships, `WEBUI_DB_SOURCE=external` flips
-the read path to that URL — and the gate that refuses today is the
-same gate that will refuse to read anything else.
+`--refresh` TRUNCATEs and re-copies each table (idempotent — running
+it twice is safe); `--domain ddm` scopes it to one family.
 
-## What the migration phase will do (§9b's five steps, condensed)
+## What is read externally, what stays on files
 
-1. **DDL per domain** — the 26 SQLite catalogs' `CREATE TABLE`s
-   translated (the two JSON stores — `webui_portfolio.json`,
-   `webui_settings.json` — become JSONB tables);
-2. **a one-shot import** from a checksummed freeze of the SQLite
-   slice (pgloader or a small importer — the freeze step is what makes
-   the import reproducible);
-3. **the engines' external read paths** — per-domain psycopg
-   connections behind the same query-engine doors the WebUI reads
-   today, with a **dual-read verification** (files vs server, every
-   table, before anything switches);
-4. **the flip** — `WEBUI_DB_SOURCE=external` stops refusing;
-5. backups become `pg_dump` (the compose file ships with the phase).
+| Surface | Mode |
+| --- | --- |
+| Every WebUI read (pages, APIs, the freshness lines, the preflight 🗄️ rows) | **the server** |
+| The sync engines (writing) | **the files** |
+| The carteira book (`webui_portfolio.json`) | **the file** (you edit it through the UI; the JSONB copy is a backup) |
+| `python -m database.migrate_pg` | reads the files, writes the server |
 
-**Until step 4: `external` refusing to start is the contract, not a
-bug** — a silent half-fork (the WebUI reading the files while you
-believe the server answers) is exactly the failure the gate exists to
-kill.
+If a source looks stale under `external`, that is the COPY being
+stale: run `--refresh` — the freshness lines read the server's
+`sync_state` (the imported stamps), so they honestly report the
+copy's age.
 
-## The data that will move (the inventory the probe's checklist rides)
+## The honest limits (read once)
 
-The `database/` tree, one schema per domain after the import —
-`docs/DATABASES.md` maps every file to its owner module (the
-preflight panel's inventory walks the same list live).
+- **The dialect layer translates the SQL the engines actually
+  speak** (placeholders, `strftime`, `rowid`, the `date('now')`
+  family, `sqlite_master` via a compat table). Anything outside the
+  translated set fails **loudly** (a PostgreSQL error naming the
+  query) — never silently-wrong data.
+- **Writes refuse loudly** on the external layer
+  (`WriteNotSupported`): there is no path that would half-write the
+  server while the files own the truth.
+- **The embedded-PostgreSQL test rig** (pgserver) runs the whole
+  path in CI's full tier: import → verify → dual-read through the
+  real query engines → write-refusal — the same guarantees your
+  server gets.
+
+## The probe (unchanged, still the first stop)
+
+```powershell
+python -m core.pg_probe "postgresql://brafin:SENHA@192.168.1.12:5432/brafin"
+```
+
+URL shape → TCP → driver → auth → server version → the exact
+CREATE/INSERT/SELECT/DROP rights the migration needs. Credentials
+masked everywhere.

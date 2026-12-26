@@ -90,6 +90,34 @@ def row_cells_raw(tr_html: str) -> list[str]:
     return [m.group(0) for m in _CELL_RE.finditer(tr_html or "")]
 
 
+# [1.0.0.41] THE SHARED HEADER-VOCABULARY GUARD — z.ai's P2-2 on the
+# 1.0.0.40 reviews (the cambial tbody-less repro): a table whose
+# first <tr> is the HEADER (no <thead> around it) classifies as
+# nothing and the whole table silently drops. The fluxo family
+# learned this lesson the hard way ("the header row never speaks for
+# the table"); the helper is shared so the NEXT parser in the family
+# is born with it.
+_HEADER_VOCAB = {
+    "per\u00edodo", "periodo", "total", "comercial", "financeiro",
+    "data", "m\u00eas", "mes", "ano", "sem ana", "semana",
+    "varia\u00e7\u00e3o", "variacao", "indicador", "ticker",
+}
+
+
+def first_data_row(rows: list[list[str]]) -> list[list[str]]:
+    """[1.0.0.41] A table's DATA rows with any LEADING header-
+    vocabulary rows stripped — a bare <tr> header (no <thead>) never
+    classifies the table it rides (see the guard's own note)."""
+    out = list(rows)
+    while out:
+        first = (out[0][0] or "").strip().lower()
+        if first and first in _HEADER_VOCAB:
+            out = out[1:]
+            continue
+        break
+    return out
+
+
 def _rows(table_html: str) -> list[str]:
     """The table's <tr> blocks (tbody first when present)."""
     if not table_html:

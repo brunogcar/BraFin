@@ -181,6 +181,51 @@ def _monthly_chart(snap: dict, months: int = 60) -> dict[str, Any]:
     }
 
 
+def _series_bar_chart(labels: list[str], rows: list[dict],
+                       title: str, description: str) -> dict[str, Any]:
+    """[1.0.0.41] The user's ask: the Semana and Ano charts carry the
+    SAME three buckets + the PTAX line the Visão Geral/Mês chart
+    wears ("add to Semana and Ano charts, comercial financeiro and
+    ptax like you did to Visão Geral and Mês") — one builder, the
+    PTAX line best-effort per period anchor."""
+    datasets = [
+        {"label": "Total", "type": "bar", "data": [r.get("total") for r in rows],
+         "backgroundColor": _C_TOTAL, "yAxisID": "y"},
+        {"label": "Comercial", "type": "bar",
+         "data": [r.get("comercial") for r in rows],
+         "backgroundColor": _C_COMERCIAL, "yAxisID": "y"},
+        {"label": "Financeiro", "type": "bar",
+         "data": [r.get("financeiro") for r in rows],
+         "backgroundColor": _C_FINANCEIRO, "yAxisID": "y"},
+    ]
+    note = ""
+    ptax = _ptax_month_ends()
+    if ptax and rows:
+        # the PTAX read per row's anchor month (semana: the end
+        # month; ano: the January of the year)
+        line = []
+        for r in rows:
+            ref = (r.get("period_end") or r.get("ref") or "")
+            line.append(ptax.get(ref[:7]))
+        datasets.append({
+            "label": "Dólar (PTAX fim do mês)", "type": "line",
+            "data": line, "borderColor": _C_DOLAR,
+            "backgroundColor": _C_DOLAR, "borderWidth": 2,
+            "pointRadius": 0, "pointHoverRadius": 4, "tension": 0.25,
+            "fill": False, "yAxisID": "y1"})
+    else:
+        note = (" A linha do dólar precisa da fonte sgs (BCB — série 1) "
+                "sincronizada.")
+    return chart_section(
+        title,
+        {"type": "bar", "data": {"labels": labels,
+                                 "datasets": datasets},
+         "options": {"scales": {
+             "y": {"title": {"display": True, "text": "US$ mi"}},
+             "y1": {"title": {"display": True, "text": "R$/US$"}}}}},
+        description=description + note)
+
+
 class CambialService:
     """The mercado/cambial family's payload builder."""
 
@@ -227,21 +272,14 @@ class CambialService:
         if "_error" in snap:
             return snap
         rows = ((snap.get("semanas") or {}).get("observations") or [])
-        labels, data = [], []
-        for r in rows[:52]:
-            labels.append((r.get("period_label") or "")[:20])
-            data.append(r.get("total"))
+        chart = _series_bar_chart(
+            [(r.get("period_label") or "")[:20] for r in rows[:52]],
+            rows[:52],
+            "Saldo semanal — Total · Comercial · Financeiro · Dólar",
+            "As últimas 52 semanas — a semana corrente está incompleta. "
+            "Fonte: DDM.")
         sections = [
-            chart_section(
-                "Saldo semanal (Total)",
-                {"type": "bar", "data": {"labels": labels[::-1],
-                                          "datasets": [{
-                    "label": "Total", "type": "bar", "data": data[::-1],
-                    "backgroundColor": _C_TOTAL}]},
-                 "options": {"scales": {"y": {"title": {
-                     "display": True, "text": "US$ mi"}}}}},
-                description=("As últimas 52 semanas — a semana corrente "
-                             "está incompleta. Fonte: DDM.")),
+            chart,
             table_section(
                 "Histórico — por semana",
                 ["Semana", "Total", "Comercial", "Financeiro"],
@@ -282,20 +320,13 @@ class CambialService:
         if "_error" in snap:
             return snap
         rows = ((snap.get("anos") or {}).get("observations") or [])
-        labels = [r.get("period_label") or r.get("ref") or ""
-                  for r in rows]
-        data = [r.get("total") for r in rows]
+        chart = _series_bar_chart(
+            [r.get("period_label") or r.get("ref") or "" for r in rows],
+            rows,
+            "Saldo por ano — Total · Comercial · Financeiro · Dólar",
+            "2008 → hoje. O ano corrente está incompleto. Fonte: DDM.")
         sections = [
-            chart_section(
-                "Saldo por ano",
-                {"type": "bar", "data": {"labels": labels,
-                                         "datasets": [{
-                    "label": "Total", "type": "bar", "data": data,
-                    "backgroundColor": _C_TOTAL}]},
-                 "options": {"scales": {"y": {"title": {
-                     "display": True, "text": "US$ mi"}}}}},
-                description=("2008 → hoje. O ano corrente está "
-                             "incompleto. Fonte: DDM.")),
+            chart,
             table_section(
                 "Histórico — por ano",
                 ["Ano", "Total", "Comercial", "Financeiro"],

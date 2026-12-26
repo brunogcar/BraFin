@@ -4,6 +4,10 @@
 # rides the tree so the folder itself exists on a fresh clone.
 database/*
 !database/.gitkeep
+# [1.0.0.41] the database PACKAGE is code (the migration CLI lives
+# there); the data files stay ignored
+!database/__init__.py
+!database/*.py
 # a stray DB outside the root (an accidental seed, a scratch copy) is
 # state too — never repo content
 *.db

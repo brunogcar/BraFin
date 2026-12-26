@@ -409,3 +409,138 @@ def test_deepseek_a_div_titled_ytd_table_is_read():
     rows = parse_fluxo_table(html)
     assert len(rows) == 1, rows
     assert rows[0]["ref_date"] == "2026-12-21"
+
+
+# ── [1.0.0.41] THE 1.0.0.41 REVIEW BATTERY ──────────────────────────
+# (claude 1's pre-ship check on the 40 rule + openai's anchored P1 +
+# deepseek P2-2/P2-3 + z.ai P3-1 — each lost under 1.0.0.40.)
+
+def test_claude1_a_variation_aggregate_never_wins_the_mixed_title():
+    """[1.0.0.41] "Variação acumulada no ano" carried the POSITIVE
+    word "variação" under 1.0.0.40 — a mixed title with the positive
+    side winning — so the 20-row aggregate beat the 5-row "Fluxo
+    diário". Only DIÁRIO is positive now (claude 1's rule), and the
+    aggregate vocabulary grew anual/mensal/semanal: the aggregate is
+    refused, the daily table wins."""
+    html = ("<html><body>"
+            + _titled_table(
+                "Variação acumulada no ano",
+                _row("21/12/2026", "-52.000,00", "31.000,00",
+                     "8.000,00", "-12.000,00", "9.000,00")
+                + _row("18/12/2026", "-51.500,00", "30.800,00",
+                       "8.100,00", "-12.200,00", "8.900,00")
+                + _row("17/12/2026", "-54.000,00", "29.900,00",
+                       "7.650,00", "-11.800,00", "8.720,00"))
+            + _titled_table(
+                "Fluxo diário",
+                _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                     "183,26", "70,12"))
+            + "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 1, rows
+    assert rows[0]["estrangeiro"] == -407.96
+
+
+def test_claude1_historico_anual_is_refused():
+    """[1.0.0.41] "Histórico anual" was positive under 1.0.0.40
+    ("histórico") — it beat a real table titled "Movimentação por
+    investidor". "anual" rides the aggregate side now and the REAL
+    table (untitled-neutral, dense daily dates) wins by class."""
+    html = ("<html><body>"
+            + _titled_table(
+                "Histórico anual",
+                _month_end_rows(10))
+            + _titled_table(
+                "Movimentação por investidor",
+                _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                     "183,26", "70,12")
+                + _row("18/12/2026", "2.556,44", "996,82", "451,57",
+                       "-4.187,22", "182,39"))
+            + "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 2, rows
+    assert rows[0]["estrangeiro"] == -407.96
+
+
+def test_zai_a_weekly_table_never_passes_as_daily():
+    """[1.0.0.41] z.ai P3-1: "Variação semanal" (51 rows, 7-day
+    spacing) beat "Variação diária" (3 rows) under 1.0.0.40 — the
+    10-day gap let 7-day spacing pass as dense. The gap is 6 now
+    (the worst real daily closure ≈ 6 calendar days), and "semanal"
+    rides the aggregate vocabulary — the weekly table is refused and
+    the DAILY one wins."""
+    weekly = "".join(_row(d) for d in
+                     ["21/12/2026", "14/12/2026", "07/12/2026",
+                      "30/11/2026", "23/11/2026"])       # 7-day steps
+    html = ("<html><body>"
+            + _titled_table("Variação semanal", weekly)
+            + _titled_table(
+                "Variação diária",
+                _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                     "183,26", "70,12"))
+            + "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 1, rows
+    assert rows[0]["ref_date"] == "2026-12-21"
+
+
+def test_openai_the_anchored_aggregate_is_refused():
+    """[1.0.0.41] openai's P1 on 1.0.0.39 (still true through
+    1.0.0.40): an aggregate table keeping the legacy
+    class="normal-table" id="flow" anchor bypassed the title guard
+    entirely — openai RAN the repro. The anchored path joins the
+    picker now: the anchored AGGREGATE is skipped and an unanchored
+    daily table on the same page wins."""
+    html = ("<html><body>"
+            "<h3>Acumulado no ano</h3>"
+            '<table class="normal-table" id="flow"><tbody>'
+            + _row("19/12/2026", "-52.000,00", "31.000,00", "8.000,00",
+                   "-12.000,00", "9.000,00")
+            + "</tbody></table>"
+            + _titled_table(
+                "Variação diária",
+                _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                     "183,26", "70,12"))
+            + "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 1, rows
+    assert rows[0]["estrangeiro"] == -407.96
+
+
+def test_deepseek_a_caption_never_bleeds_from_the_next_table():
+    """[1.0.0.41] deepseek P2-2: _table_title's caption lookup read
+    4000 chars PAST the table start — a captionless table could
+    inherit the NEXT table's caption (a daily table refused by an
+    "Acumulado no ano" caption it did not carry). The lookup is
+    bounded to the table's own block."""
+    html = ("<html><body>"
+            # a captionless DAILY table, then a captioned aggregate
+            "<table><tbody>"
+            + _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                   "183,26", "70,12")
+            + _row("18/12/2026", "2.556,44", "996,82", "451,57",
+                   "-4.187,22", "182,39")
+            + "</tbody></table>"
+            "<table><caption>Acumulado no ano</caption><tbody>"
+            + _month_end_rows(10)
+            + "</tbody></table>"
+            + "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 2, rows
+    assert rows[0]["estrangeiro"] == -407.96
+
+
+def test_deepseek_a_single_date_daily_table_is_dense():
+    """[1.0.0.41] deepseek P2-3: a ONE-row daily table fell to class 4
+    (not dense) and lost to any bigger sparse aggregate. A single
+    distinct date is a daily table."""
+    html = ("<html><body>"
+            "<table><tbody>" + _month_end_rows(10) + "</tbody></table>"
+            "<table><tbody>"
+            + _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                   "183,26", "70,12")
+            + "</tbody></table>"
+            + "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 1, rows
+    assert rows[0]["ref_date"] == "2026-12-21"

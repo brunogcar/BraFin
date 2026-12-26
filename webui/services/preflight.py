@@ -889,15 +889,50 @@ class PreflightService:
                      "ou no ambiente"))
         else:
             if source == "external":
-                checks.append(self._check(
-                    "cfg:dbsource", "Fonte de dados (DB)", _FAIL,
-                    f"external ({db_url_masked(url)}) — a leitura externa "
-                    "(PostgreSQL) chega com a fase de migração "
-                    "(SPINOFF.md §9b); hoje o WebUI lê os arquivos SQLite "
-                    "e o launcher recusa iniciar",
-                    hint="use WEBUI_DB_SOURCE=file — e teste o servidor "
-                         "com python -m core.pg_probe (docs/webui/"
-                         "POSTGRES.md)"))
+                # [1.0.0.41] THE GATE FLIPS — the read layer is LIVE:
+                # the honest pre-flight now probes the server itself
+                # (a green external boot needs the driver + a
+                # reachable PostgreSQL; the copy is refreshed by the
+                # migration command, never autorun).
+                try:
+                    import psycopg                     # noqa: F401
+                    _drv_ok = True
+                except ImportError:
+                    _drv_ok = False
+                if not _drv_ok:
+                    checks.append(self._check(
+                        "cfg:dbsource", "Fonte de dados (DB)", _FAIL,
+                        "external — o driver psycopg não está instalado "
+                        '(pip install "psycopg[binary]"; '
+                        "docs/webui/POSTGRES.md)",
+                        hint="pip install \"psycopg[binary]\""))
+                else:
+                    _ok_ext = False
+                    _err = ""
+                    try:
+                        import psycopg as _pg
+                        _c = _pg.connect(url, connect_timeout=8)
+                        _c.execute("SELECT 1")
+                        _c.close()
+                        _ok_ext = True
+                    except Exception as e:
+                        _err = str(e)[:160]
+                    if _ok_ext:
+                        checks.append(self._check(
+                            "cfg:dbsource", "Fonte de dados (DB)", _OK,
+                            f"external ({db_url_masked(url)}) — a leitura "
+                            "vem do PostgreSQL ([1.0.0.41]); os syncs "
+                            "escrevem os ARQUIVOS e a cópia é atualizada "
+                            "com python -m database.migrate_pg --refresh",
+                            hint="docs/webui/POSTGRES.md — o modelo de "
+                                 "atualização da cópia"))
+                    else:
+                        checks.append(self._check(
+                            "cfg:dbsource", "Fonte de dados (DB)", _FAIL,
+                            f"external ({db_url_masked(url)}) — o "
+                            f"PostgreSQL não conectou: {_err}",
+                            hint="corrija WEBUI_DB_URL / o servidor "
+                                 "(python -m core.pg_probe testa tudo)"))
             else:
                 checks.append(self._check(
                     "cfg:dbsource", "Fonte de dados (DB)",

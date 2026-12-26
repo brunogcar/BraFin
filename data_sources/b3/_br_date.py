@@ -24,9 +24,19 @@ from datetime import date, datetime, timedelta, timezone
 
 
 def br_today() -> str:
-    """The Brasília CALENDAR DAY as iso text (never raises)."""
+    """The Brasília CALENDAR DAY as iso text (never raises).
+
+    [1.0.0.41] deepseek P3-3: the except fallback answered the HOST
+    day — the one clock rule this module exists to avoid. A
+    datetime.now() failure is near-impossible, but the fallback now
+    keeps the SAME fixed −3 arithmetic over the local clock instead
+    of silently switching timezones (never raises, never lies about
+    whose day it is)."""
     try:
         return ((datetime.now(timezone.utc) - timedelta(hours=3))
                 .date().isoformat())
     except Exception:
-        return date.today().isoformat()
+        # the same −3 offset over the local clock — a naive local
+        # datetime is at worst minutes off a real tz-aware read, not
+        # three hours
+        return (datetime.now() - timedelta(hours=3)).date().isoformat()

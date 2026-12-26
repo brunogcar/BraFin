@@ -41,12 +41,25 @@ _MAX_LADDER = 7        # business-day walk-back attempts
 
 def _br_number(s: str) -> float | None:
     """PT-BR comma decimal, dot thousands, scientific notation
-    ('1,17E-02' → 0.0117) — the CSV's own shapes."""
+    ('1,17E-02' → 0.0117) — the CSV's own shapes.
+
+    [1.0.0.41] deepseek P3-1: a DOT-MANTISSA scientific form
+    ('1.2E-03' — not the observed comma form, but another ANBIMA
+    export uses it) used to have its dot stripped BEFORE the float
+    parse ('12E-03' = 0.012, 10× high). The E-form parses its
+    mantissa directly now."""
     if s is None:
         return None
     s = s.strip()
     if not s or s in ("--", "-"):
         return None
+    if "e" in s.lower():
+        # scientific: the mantissa carries a comma decimal only
+        # (a dot mantissa never survives the thousands strip anyway)
+        try:
+            return float(s.replace(",", "."))
+        except ValueError:
+            return None
     s = s.replace(".", "").replace(",", ".")
     try:
         return float(s)
@@ -67,8 +80,18 @@ def fetch_ettj_csv(ref: date | None = None) -> dict:
 
     Returns {"status": "ok", "csv": <str>, "ref_date": "YYYY-MM-DD"}
     or {"status": "error", "error": <str>}.
+
+    [1.0.0.41] deepseek P2-4 + z.ai P3-4: the anchor is the BRASÍLIA
+    day (the codebase's own one-clock rule — a UTC host flips the day
+    at 21:00–03:00 BRT and asks for "tomorrow", an empty ladder hop).
     """
-    cur = ref or date.today()
+    if ref is None:
+        try:
+            from data_sources.b3._br_date import br_today
+            ref = date.fromisoformat(br_today())
+        except Exception:
+            ref = date.today()
+    cur = ref
     last_err = ""
     for _ in range(_MAX_LADDER):
         body = {
@@ -161,7 +184,13 @@ def parse_ettj_csv(csv: str, ref_date: str) -> dict:
         head = cells[0].strip().lower()
         days_raw = head.replace(".", "")
         if head == "vertices":
+            # [1.0.0.41] deepseek P3-2 + z.ai P2-1: the circular flag
+            # is CONSUMED by the header it classifies — the old flag
+            # was sticky for the rest of the parse, so a reordered or
+            # repeated layout classified every later Vertices table
+            # as circular (its IPCA column stored as curve=pref).
             in_vertices = ("circular" if _in_circular else "main")
+            _in_circular = False
             continue
         if not in_vertices:
             if "circular" in head and "prefix" in head:

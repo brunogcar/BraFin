@@ -28,7 +28,21 @@ import pytest
 def book(tmp_path, monkeypatch):
     """A one-user/one-account book holding two tickers, over a root
     where NO dividends data exists (every ticker is data-less — the
-    self-heal's exact trigger)."""
+    self-heal's exact trigger).
+
+    [1.0.0.41] THE ISOLATION, AT BIRTH: the 1.0.0.40 version of this
+    fixture wrote the synthetic book to the REAL resolved data root —
+    `data_file("webui_portfolio.json")` with no monkeypatch — so the
+    release-verification suite REPLACED THE USER'S BOOK with this
+    2-ticker store the moment they ran `python -m pytest -q` on
+    their own machine (their .bak saved them). THE round's own fault,
+    and the reason the session tripwire in tests/conftest.py now
+    exists: this fixture isolates the root like every sibling, and
+    NO test can touch the real stores again without a red suite."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
     from data_sources._base.catalog import data_file
     store = {
         "users": [{"id": "u1", "name": "Usuário 1",
@@ -62,7 +76,12 @@ def test_directory_and_positions_never_fire_the_self_heal(
 
     svc = pfmod.portfolio_service()
 
-    def _no_network(ticker, offline=False, with_prices=True):
+    def _no_network(self, ticker, offline=False, with_prices=True):
+        """[1.0.0.41] THE STUB TAKES SELF — the class-level patch
+        binds it as a method; the 1.0.0.40 shape (no self) raised
+        TypeError on every call and the swallowing callers turned
+        the whole pin VACUOUS (the joins failed, the excepts hid
+        it, the assertions never ran). The pin is real now."""
         assert offline is True, (
             "events_for fired with offline=False on a carteira read "
             f"path ({ticker}) — the b3-dividends self-heal network "
@@ -78,10 +97,13 @@ def test_directory_and_positions_never_fire_the_self_heal(
     p = svc.positions("user:u1")
     assert p.get("status") == "ok"
     assert len(p.get("positions") or []) == 2
-    # the ledger-reading reports ride the same contract
+    # the ledger-reading reports ride the same contract —
+    # [1.0.0.41] attribution_report joins the covered list (z.ai's
+    # P2-3: it was the one read path the 1.0.0.40 sweep missed)
     assert perf.funds_report("user:u1").get("ok") is True
     assert perf.performance_report("user:u1").get("ok") is True
     assert prov.agenda_report("user:u1").get("ok") is True
+    assert perf.attribution_report("user:u1").get("ok") is True
 
 
 def test_the_ledger_default_is_offline():

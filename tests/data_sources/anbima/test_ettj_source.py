@@ -226,3 +226,78 @@ def test_the_zero_parse_verdict_is_an_error(tmp_path, monkeypatch):
     res = se.sync_all()
     assert res["status"] == "error"
     assert "0 observações" in res["error"]
+
+
+# ── [1.0.0.41] the review battery ──────────────────────────────────
+
+def test_the_circular_section_reset_on_a_reordered_layout():
+    """[1.0.0.41] z.ai P2-1 + deepseek P3-2, RAN its repro: with the
+    Circular 3.361 section BEFORE the main table, the sticky
+    _in_circular flag classified the main "Vertices" header as
+    circular too — the main table's IPCA column was stored as
+    curve=pref. The flag is CONSUMED by the header it classifies; a
+    reordered layout now answers both tables correctly."""
+    from data_sources.anbima.fetcher import parse_ettj_csv
+    csv = (
+        "24/12/2026;Beta 1;Beta 2;Beta 3;Beta 4;Lambda 1;Lambda 2\r\n"
+        "PREFIXADOS;0,12;0,01;-0,02;0,05;0,71;0,24\r\n"
+        "IPCA;0,07;-0,07;0,07;0,01;1,59;0,25\r\n"
+        "\r\n"
+        "PREFIXADOS (CIRCULAR 3.361)\r\n"       # FIRST — the reorder
+        "Vertices;Taxa (%a.a.)\r\n"
+        "21;13,7412\r\n"
+        "42;13,6882\r\n"
+        "\r\n"
+        "Vertices;ETTJ IPCA;ETTJ PREF;Infla\xe7\xe3o Impl\xedcita\r\n"
+        "126;3,6079;13,5294;9,5760\r\n"
+        "252;5,4960;13,4122;7,5037\r\n")
+    p = parse_ettj_csv(csv, "2026-12-24")
+    by_curve: dict[str, dict[int, float]] = {}
+    for o in p["observations"]:
+        by_curve.setdefault(o["curve"], {})[o["vertex_days"]] = o["rate"]
+    # the circular table's short vertices are pref (OR IGNORE fill)
+    assert by_curve["pref"][21] == 13.7412
+    assert by_curve["pref"][42] == 13.6882
+    # THE REORDER CASE: the main table's columns land on the right
+    # curves — ipca's 126 is NOT pref's
+    assert by_curve["ipca"][126] == 3.6079
+    assert by_curve["pref"][126] == 13.5294
+    assert by_curve["implicita"][126] == 9.576
+
+
+def test_the_scientific_dot_mantissa_parses():
+    """[1.0.0.41] deepseek P3-1: a dot-mantissa scientific form
+    ('1.2E-03') used to lose its dot ('12E-03' = 0.012 — 10× high).
+    The E-form parses its mantissa directly."""
+    from data_sources.anbima.fetcher import _br_number
+    assert _br_number("1.2E-03") == pytest.approx(0.0012)
+    assert _br_number("1,17E-02") == pytest.approx(0.0117)
+    assert _br_number("1.582,35") == pytest.approx(1582.35)
+
+
+def test_the_anchor_is_the_brasilia_day(monkeypatch):
+    """[1.0.0.41] deepseek P2-4: the ladder's start is the BRASÍLIA
+    day (a UTC host used to ask for "tomorrow" after 21:00 BRT — an
+    empty ladder hop at best, the wrong ref_date at worst)."""
+    import data_sources.anbima.fetcher as fe
+
+    calls: list[str] = []
+
+    class _Resp:
+        status_code = 200
+
+        def __init__(self, body):
+            self.content = body.encode("iso-8859-1")
+
+    def fake_post(url, data=None, timeout=None, headers=None):
+        calls.append(data["Dt_Ref"])
+        return _Resp(_CSV if len(calls) > 1 else "")
+
+    monkeypatch.setattr(fe.httpx, "post", fake_post)
+    monkeypatch.setattr(
+        "data_sources.b3._br_date.br_today",
+        lambda: "2026-12-26", raising=True)     # the pinned BRT day
+    res = fe.fetch_ettj_csv()
+    assert res["status"] == "ok"
+    assert calls[0] == "26/12/2026"            # the BRASÍLIA day, not
+    # the host's

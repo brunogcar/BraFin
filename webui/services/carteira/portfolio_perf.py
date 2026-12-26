@@ -2960,7 +2960,13 @@ def attribution_report(scope: str) -> dict[str, Any]:
             if not rows:
                 continue
             dates = [r["date"] for r in rows]
-            for ev in _prov_events(tk):
+            # [1.0.0.41] z.ai P2-3: attribution_report's join was the
+            # one read path the 1.0.0.40 offline sweep missed — the
+            # bare _prov_events(tk) inherited the NETWORK default, so
+            # a cold Atribuição deep link re-paid the 40s the round
+            # had just closed. Offline like every sibling join (the
+            # v2.1.9 contract: the sync happens where the user asks).
+            for ev in _prov_events(tk, offline=True):
                 ex = ev.get("ex_date") or ""
                 pay = ev.get("pay_date") or ""
                 rate = ev.get("rate")

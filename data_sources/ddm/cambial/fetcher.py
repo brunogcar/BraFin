@@ -81,7 +81,15 @@ def _week_range(label: str) -> tuple[str, str] | None:
 
 def _table_rows(table_html: str) -> list[list[str]]:
     """The table's data rows as cleaned cell lists (td AND th — the
-    redesign's <th scope="row"> label cells are cells)."""
+    redesign's <th scope="row"> label cells are cells).
+
+    [1.0.0.41] z.ai P2-2: a tbody-LESS table rides its header as the
+    first bare <tr> — the shared first_data_row strips the header
+    vocabulary before _classify ever reads a label (the 1.0.0.40
+    shape dropped the whole weekly histórico with a green "ok"
+    face: sync "ok", 4 rows, weekly scope 0, no zero-parse, no
+    dump)."""
+    from data_sources.ddm._parsers import first_data_row
     body = re.search(r"<tbody[^>]*>([\s\S]*?)</tbody>", table_html)
     src = body.group(1) if body else table_html
     rows: list[list[str]] = []
@@ -89,7 +97,7 @@ def _table_rows(table_html: str) -> list[list[str]]:
         cells = row_cells(tr.group(1))
         if len(cells) >= 4:
             rows.append(cells[:4])
-    return rows
+    return first_data_row(rows)
 
 
 def _classify(rows: list[list[str]]) -> str:
@@ -110,6 +118,12 @@ def _classify(rows: list[list[str]]) -> str:
         return "resumo"
     if parse_mes_ano(label):
         return "mes"
+    # [1.0.0.41] z.ai P3-3: a REORDERED summary table (the page
+    # serving "Ano de 2026" first) classified '' and the whole
+    # summary silently dropped — _classify consults _summary_key
+    # before giving up (the five summary labels are shapes too).
+    if _summary_key(label):
+        return "resumo"
     y = year_in_text(label)
     if y and not parse_mes_ano(label):
         # "2026" or "2008 (desde 01/09/2008)" — a year, not a month
@@ -204,12 +218,20 @@ def parse_cambial_page(html: str) -> dict:
 
 
 def _summary_week_range(label: str) -> tuple[str, str] | None:
-    """("Semana de 14/12 a 18/12/2026") → the week's range."""
+    """("Semana de 14/12 a 18/12/2026") → the week's range — the
+    SAME day/month validation its _week_range twin always had (z.ai
+    P3-5: a malformed label used to answer a garbage ref)."""
     m = _SEMANA_DE_RE.search(label or "")
     if not m:
         return None
     d1, mo1, d2, mo2, y2 = (int(g) for g in m.groups())
     y1 = y2 - 1 if mo1 > mo2 else y2
+    import calendar
+    if not (1 <= mo1 <= 12 and 1 <= mo2 <= 12 and 1900 <= y2 <= 2100):
+        return None
+    for d, mo, y in ((d1, mo1, y1), (d2, mo2, y2)):
+        if not 1 <= d <= calendar.monthrange(y, mo)[1]:
+            return None
     return (f"{y1:04d}-{mo1:02d}-{d1:02d}", f"{y2:04d}-{mo2:02d}-{d2:02d}")
 
 

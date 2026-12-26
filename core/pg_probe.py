@@ -54,6 +54,14 @@ def _parse_url(url: str) -> dict:
             "port": int(m.group(5) or 5432), "db": m.group(6)}
 
 
+def _scrub(e: BaseException) -> str:
+    """[1.0.0.41] A driver message for stdout, with any credential
+    fragment masked (deepseek P3-5 — psycopg errors normally omit the
+    password, but a driver can echo host/user/db; the DSN itself is
+    never printed)."""
+    return re.sub(r"password=\S+", "password=…", str(e))
+
+
 def _driver():
     """The first importable PostgreSQL driver (none is a hard dep)."""
     for name in ("psycopg", "psycopg2", "pg8000.native"):
@@ -142,7 +150,9 @@ def main(argv: list[str] | None = None) -> int:
             conn = mod.connect(dsn)
             cur = conn.cursor().execute
     except Exception as e:
-        print(f"  ✗ conexão/autenticação: {e}")
+        # [1.0.0.41] deepseek P3-5 — the same scrub: a driver message
+        # may echo credentials; they never land on stdout.
+        print(f"  ✗ conexão/autenticação: {_scrub(e)}")
         return 1
     print("  ✓ conexão: autenticado")
 
@@ -153,13 +163,16 @@ def main(argv: list[str] | None = None) -> int:
             db = cur("SELECT current_database()")[0][0]
             who = cur("SELECT current_user")[0][0]
         else:
-            cur("SELECT 1")
-            ver, db, who = conn.execute(
-                "SELECT version(), current_database(), current_user"
-            ).fetchone() if driver == "psycopg" else \
-                conn.cursor().execute(
-                    "SELECT version(), current_database(), current_user"
-                ).fetchone()
+            # [1.0.0.41] z.ai P1-1: the psycopg2 branch chained
+            # .fetchone() on cursor.execute()'s None (only psycopg v3
+            # returns a chainable cursor) — the probe CRASHED with a
+            # raw AttributeError right after a successful auth, for
+            # exactly the users the runbook sent here. One shape for
+            # both drivers now: hold the cursor, fetch from it.
+            _c = conn.cursor()
+            _c.execute("SELECT version(), current_database(), "
+                       "current_user")
+            ver, db, who = _c.fetchone()
         print(f"  ✓ servidor: {str(ver).split(',')[0]} · banco {db} "
               f"· usuário {who}")
 
@@ -176,34 +189,35 @@ def main(argv: list[str] | None = None) -> int:
         ]
         for sql, label in steps:
             try:
-                if driver == "psycopg":
-                    with conn.cursor() as c:
-                        c.execute(sql)
-                    conn.commit()
-                elif driver == "pg8000.native":
+                if driver == "pg8000.native":
                     cur(sql)
                 else:
-                    conn.cursor().execute(sql)
+                    with conn.cursor() as c:
+                        c.execute(sql)
                     conn.commit()
                 print(f"  ✓ {label}")
             except Exception as e:
                 ok = False
-                print(f"  ✗ {label}: {e}")
+                # [1.0.0.41] deepseek P3-5: a driver's message may
+                # echo credentials — the text is scrubbed of any
+                # password= fragment before it lands on stdout.
+                print(f"  ✗ {label}: {_scrub(e)}")
                 # best-effort cleanup of the half-made table
                 try:
-                    if driver == "psycopg":
-                        with conn.cursor() as c:
-                            c.execute(f"DROP TABLE IF EXISTS {table}")
-                        conn.commit()
-                    elif driver == "pg8000.native":
+                    if driver == "pg8000.native":
                         cur(f"DROP TABLE IF EXISTS {table}")
                     else:
-                        conn.cursor().execute(
-                            f"DROP TABLE IF EXISTS {table}")
+                        with conn.cursor() as c:
+                            c.execute(f"DROP TABLE IF EXISTS {table}")
                         conn.commit()
                 except Exception:
                     pass
                 break
+    except Exception as e:
+        # [1.0.0.41] the whole driver block answers as probe LINES —
+        # nothing in step 4 ever escapes as a raw traceback.
+        ok = False
+        print(f"  ✗ servidor: {_scrub(e)}")
     finally:
         try:
             conn.close()

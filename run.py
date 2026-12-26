@@ -16,7 +16,8 @@ the agent repo's ``webui.py`` launcher with the agent heritage removed:
     repo root inside core.config, the one normalization every consumer
     shares) > the database/ default;
   - everything else rides as-is: the DB-source gate (WEBUI_DB_SOURCE —
-    file today, external refuses to start), the SQLite WAL pass over
+    file, or external over the [1.0.0.41] PostgreSQL read layer),
+    the SQLite WAL pass over
     the resolved root, and the uvicorn factory boot.
 
 Lineage: the agent repo's WebUI v2.2.2.6 (github.com/brunogcar/BraFin
@@ -88,16 +89,37 @@ def _data_source_gate() -> int:
         print(f"[startup] ERRO: {e}", file=sys.stderr)
         return 2
     if source == DB_SOURCE_EXTERNAL:
-        print("[startup] ERRO: WEBUI_DB_SOURCE=external — a leitura externa "
-              "(PostgreSQL) chega com a fase de migração "
-              "(docs/webui/SPINOFF.md §9b); hoje o BraFin lê os arquivos "
-              "SQLite. Use WEBUI_DB_SOURCE=file para iniciar.",
-              file=sys.stderr)
-        return 2
+        # [1.0.0.41] THE GATE FLIPS — the external READ layer is live
+        # (data_sources/_base/pg.py): every read routes through
+        # PostgreSQL, the writes stay on the files (the syncs own
+        # them), and the server copy is refreshed by the migration
+        # command — never autorun (the user's explicit ask). The
+        # honest pre-flight: can the app actually REACH the server?
+        import httpx
+        try:
+            import psycopg
+        except ImportError:
+            print("[startup] ERRO: WEBUI_DB_SOURCE=external precisa do "
+                  "driver — pip install \"psycopg[binary]\" "
+                  "(docs/webui/POSTGRES.md).", file=sys.stderr)
+            return 2
+        try:
+            c = psycopg.connect(url, connect_timeout=8)
+            c.execute("SELECT 1")
+            c.close()
+        except Exception as e:
+            print(f"[startup] ERRO: a leitura externa não conectou em "
+                  f"{db_url_masked(url)} — {e}", file=sys.stderr)
+            return 2
+        print(f"[startup] leitura externa LIGADA — {db_url_masked(url)} "
+              "(os syncs continuam escrevendo os ARQUIVOS; atualize a "
+              "cópia com python -m database.migrate_pg --refresh — "
+              "docs/webui/POSTGRES.md).", file=sys.stderr)
+        return 0
     if url:
         print(f"[startup] AVISO: WEBUI_DB_URL definido ({db_url_masked(url)}) "
-              "mas WEBUI_DB_SOURCE=file — a URL fica guardada para a fase "
-              "de migração (docs/webui/SPINOFF.md §9b); as leituras seguem "
+              "mas WEBUI_DB_SOURCE=file — a URL fica guardada para o dia "
+              "da migração (docs/webui/POSTGRES.md); as leituras seguem "
               "nos arquivos SQLite.", file=sys.stderr)
     return 0
 

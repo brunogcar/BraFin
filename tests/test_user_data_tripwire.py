@@ -1,0 +1,68 @@
+"""tests/test_user_data_tripwire.py — [1.0.0.0.41] the deletion's own
+pins.
+
+The 1.0.0.40 round shipped a test fixture that wrote a synthetic
+portfolio to the REAL data root — the release-verification suite
+REPLACED THE USER'S BOOK the moment they ran `python -m pytest -q` on
+their own machine. These pins hold the three halves of the fix:
+
+  1. the ROOT CONFTEST carries the user-data tripwire (an autouse
+     fixture that snapshots the real root's two user stores at import
+     time and fails any test that changes them);
+  2. the offending fixture isolates the root (the pattern it skipped);
+  3. the STATIC AUDIT — no test file writes a user store through
+     `data_file(...)` without isolating the root first (the grep the
+     1.0.0.40 round failed to run).
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+_REPO = Path(__file__).resolve().parents[1]
+
+
+def test_the_root_conftest_carries_the_tripwire():
+    """The autouse fixture exists, snapshots at import, restores on
+    fire — the three properties the deletion taught."""
+    src = (_REPO / "tests" / "conftest.py").read_text(encoding="utf-8")
+    assert "_user_data_tripwire" in src
+    assert "TRIPWIRE_SNAPSHOT" in src
+    # restore-before-raise (a dirty tripwire that survives the run
+    # would be the deletion one run later)
+    assert "write_bytes(original)" in src
+    # both user stores ride the wire
+    assert '"webui_portfolio.json", "webui_settings.json"' in src
+
+
+def test_the_offending_fixture_isolates_the_root():
+    """The 1.0.0.40 `book` fixture (test_carteira_offline_reads.py)
+    wrote the synthetic book to the REAL root — the [1.0.0.41]
+    version must isolate like every sibling."""
+    src = (_REPO / "tests" / "webui" / "test_carteira_offline_reads.py"
+           ).read_text(encoding="utf-8")
+    assert 'monkeypatch.setattr(cfg, "database_root", str(tmp_path)' in src
+
+
+def test_no_test_writes_a_user_store_without_isolation():
+    """THE STATIC AUDIT: every WRITING `data_file(` call in tests/
+    must sit in a file that also monkeypatches cfg.database_root
+    (the _isolated_root pattern) — the grep the 1.0.0.40 round never
+    ran.
+
+    A bare `assert data_file(...) == path` (read-only, the config
+    resolution pin in test_engines.py) is exempt — the audit hunts
+    WRITES: an assignment whose result is written to disk."""
+    offenders: list[str] = []
+    for f in (_REPO / "tests").rglob("test_*.py"):
+        src = f.read_text(encoding="utf-8")
+        writes = [
+            ln for ln in src.splitlines()
+            if "data_file(" in ln and "assert" not in ln
+            and not ln.strip().startswith("#")
+        ]
+        if writes and 'setattr(cfg, "database_root"' not in src:
+            offenders.append(str(f.relative_to(_REPO)))
+    assert not offenders, (
+        "test files WRITING through data_file( without a "
+        "database_root isolation in the same file (the 1.0.0.40 "
+        f"deletion class): {offenders}")

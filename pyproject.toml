@@ -1,4 +1,6 @@
-# pyproject.toml — BraFin 1.0.0.37
+# pyproject.toml — BraFin (the version is DYNAMIC from
+# core/version.py — the one stamp; the header carries no
+# number of its own to drift)
 #
 # The agent repo carried webui/pyproject.toml as an INERT packaging seed
 # (SPINOFF.md §13.2 — "pinned BEFORE the cut, not discovered during it");

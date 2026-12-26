@@ -1,4 +1,105 @@
-"""core/version.py — [1.0.0.40] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.41] THE ONE VERSION STAMP.
+
+[1.0.0.41] THE CARTEIRA ROUND — the user asked for "carteira in
+general, focusing on debugging… how it interacts with data_sources
+and databases… to make those pages more efficient", and the round
+answers on four fronts:
+
+(1) **THE DELETION, FIXED STRUCTURALLY.** The 1.0.0.40 suite shipped
+one test fixture that wrote its synthetic book to the REAL data root
+— the release-verification run replaced the user's carteira with a
+2-ticker store (their .bak saved them). Three halves now: the
+fixture isolates like every sibling; the ROOT CONFTEST carries a
+USER-DATA TRIPWIRE (the two JSON stores are snapshotted at import
+time and re-read after EVERY test — a test that changes either one
+FAILS BY NAME, and the original bytes are RESTORED before the
+failure raises, so even a buggy test can never leave damage behind
+it); and a static audit pins that no test file ever writes a user
+store through data_file( without an isolation in the same file.
+
+(2) **THE 30-SECOND PAGES, CLOSED AT THE CONNECTION LAYER.** The
+measured cause: the users/usuario payloads paid ~60 READ-ONLY
+OPENS of dividends.db on every cold walk (two per held ticker — the
+events join; a fresh service = every load past the events cache,
+which a sync's mtime bump re-colds), and on the Windows/AV disk
+class each open of a multi-megabyte SQLite file costs hundreds of
+ms — the exact reported asymmetry (users/user pages 30s; the conta
+page, riding the warm cache, 3s). The [1.0.0.41] READ POOL
+(data_sources/_base/catalog.py): read-only connects serve a
+per-thread pooled handle keyed on (path, mtime_ns, size) — the
+first open per thread pays, the rest ride the same handle; a
+rebuilt file reopens; the pool is OFF under pytest (the suite's
+open/close semantics — the Windows unlink flows included — stay
+exactly as they always were). Plus every state/directory/positions
+payload carries ``_timings`` (its own legs) and a slow-read line
+names the legs in the syslog drawer when a read exceeds 2s — the
+next report self-diagnoses.
+
+(3) **THE 1.0.0.40 REVIEWS, EXECUTED.** deepseek · openai · claude 1
+· claude 2 · z.ai reviewed the 1.0.0.39 + 1.0.0.40 commits (openai
+REJECTED 39 on the anchored-table bypass; claude 1 checked the 40
+fluxo rule before it shipped and found the positive-word hole; z.ai
+RAN a psycopg2 stub against the probe). Everything converged landed
+pinned: the fluxo anchored path joins the picker (an aggregate table
+keeping the legacy class/id anchor can no longer bypass the title
+guard); the daily vocabulary is DIÁRIO-only (variação/histórico were
+positive words — "Variação acumulada no ano" and "Histórico anual"
+still won their mixed titles) with anual/mensal/semanal on the
+aggregate side and the density gap 10→6 (a 7-day-spaced WEEKLY table
+passed); the caption lookup is bounded to the table's own block (a
+captionless table inherited the NEXT table's caption); a single-date
+daily table is dense; the ANBIMA circular flag is consumed by the
+header it classifies (a reordered layout swapped IPCA values into
+PREF) + the ladder anchor is the Brasília day + the dot-mantissa
+scientific form parses; core.pg_probe's psycopg2 branch holds the
+cursor (it chained .fetchone() on execute()'s None — a raw crash
+right after a successful auth) and every driver message is
+credential-scrubbed; the cambial classifier consults _summary_key
+before giving up (a reordered "Ano de 2026" summary dropped) and a
+tbody-less table's bare header row never classifies (the shared
+first_data_row guard — fluxo's hardest-won lesson, born into the
+new parser) + the summary week range validates its dates;
+attribution_report's events join rides offline (the one path the
+1.0.0.40 sweep missed); docs/DATABASES.md's map is complete (b3/ 12
+DBs — investor_volume · derivatives_summary · extra_catalog rows
+added; the ddm header count corrected); the poison check-in UPDATEs
+(a future column survives) instead of REPLACE; br_today's fallback
+keeps the −3 arithmetic instead of the host clock; and the
+stamp-movement pin (full-tier, git-read) ends the 1.0.0.39 class
+(a round that ships stamped as its parent fails by name).
+
+(4) **THE EXTERNAL READ LAYER IS LIVE.** The user's PostgreSQL
+server probed all green, and the ask ("lets implement the
+external") is answered: data_sources/_base/pg.py translates the
+engines' SQLite dialect on the fly (placeholders · strftime · rowid
+· the date('now') family · sqlite_master via a compat table) over
+one psycopg connection per (thread, schema) — WEBUI_DB_SOURCE=
+external routes every READ through the server, the SYNCS keep
+writing the files (they own the writes), writes REFUSE loudly on
+the external layer (WriteNotSupported), and the copy is refreshed
+BY COMMAND, never automatically (the user's explicit ask): ``python
+-m database.migrate_pg <url>`` imports (DDL per domain schema +
+copy + the two JSON stores as JSONB), ``--verify`` counts both
+sides table by table, ``--refresh`` re-syncs the copy, ``--dry-run``
+shows the DDL — the boot pre-checks the server (driver +
+connection) and the preflight panel probes it live. The .env is
+rewritten top-to-bottom (every knob, in boot order, with what each
+DOES); docs/webui/POSTGRES.md is the command runbook. The whole
+path is pinned over a REAL embedded PostgreSQL (pgserver) in the
+full tier: migrate → verify → dual-read through the real engines →
+write-refusal.
+
+Plus the user's own reports: the Curvas family's blank pane (the
+route hardcoded the first sub as "overview" — a pane that does not
+exist on that family; the boot now resolves the family's REAL first
+sub), the Cambial Semana/Ano charts carry the Total/Comercial/
+Financeiro bars + the PTAX line like Visão Geral/Mês, the two new
+sources answer Cobertura (the static map never learned them), the
+settings-panel Fontes table fits its width (fixed layout + wrapped
+coverage — no scrollbar), and the release page carries
+copy-markdown buttons. Verified: ruff clean · default 1682 · full
+tier green (+ the embedded-PG pins) · clock-shift +8 green ·
+TZ=UTC tz_sensitive 12 passed.
 
 [1.0.0.40] THE MERCADO-FAMILIES ROUND — the user asked for mercado
 "in general" ("focusing on debuging, and improving also how it
@@ -1539,4 +1640,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.40"
+__version__ = "1.0.0.41"

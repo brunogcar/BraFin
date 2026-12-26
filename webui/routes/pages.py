@@ -543,10 +543,19 @@ def mercado_family_page(request: Request, family: str):
     # template marks the row's active pill and the pane fetch reads
     # the pane's data-sec-classe (the same forwarding pattern as
     # mercado_date one line above).
+    # [1.0.0.41] THE FIRST SUB IS THE FAMILY'S OWN — the route used to
+    # hard-code mercado_sub="overview", which is right for every
+    # family whose first sub IS overview… until Curvas arrived with
+    # prefixada/ipca_mais/implicita (the user's report: the Curvas
+    # pane stayed on "Loading…" forever — the booted loader looked
+    # for tab-curvas-overview, a pane that does not exist). The
+    # family's first sub id answers now.
+    first_sub = (entry["subs"][0]["id"] if entry["subs"]
+                 else "overview")
     return templates.TemplateResponse(
         request, "pages/mercado.html",
         _ctx(request, active_tab="mercado", mercado_family=entry["id"],
-             mercado_sub="overview",
+             mercado_sub=first_sub,
              mercado_date=request.query_params.get("date", ""),
              mercado_classe=request.query_params.get("classe", "")),
     )

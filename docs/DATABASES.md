@@ -13,19 +13,23 @@
 ```
 database/
 ├── cvm/        9 DBs   — the CVM filings family
-├── b3/         10 DBs  — the B3 family (cotahist + the API CSVs + the
-│                         BDI-only tables, all sharing lending.db's
-│                         schema pattern per-table)
-├── bcb/        2 DBs   — the BCB family (SGS series + BCB Focus)
-├── ddm/        7 DBs   — the DDM scrape family (one DB per page
-│                         family, side by side)
-├── anbima/     1 DB    — the OFFICIAL ETTJ curves (born 1.0.0.40)
+├── b3/         12 DBs — the B3 family (cotahist + dividends + the API
+│                         CSV family + the BDI-only tables)
+├── bcb/        2 DBs  — the BCB family (SGS series + BCB Focus)
+├── ddm/        8 DBs  — the DDM scrape family (one DB per page
+│                        family, side by side)
+├── anbima/     1 DB   — the OFFICIAL ETTJ curves (born 1.0.0.40)
 ├── cache/      — the payload/quote caches (safe to delete; rebuilt)
 ├── ddm_dumps/  — the zero-parse EVIDENCE pages (≤3 per slug,
 │                 pruned with their .reason.txt twins)
 ├── webui_portfolio.json  — the carteira book (the JSON store)
 └── webui_settings.json  — the WebUI settings (the JSON store)
 ```
+
+<!-- [1.0.0.41] z.ai P2-4: the map is the reorg round's deliverable —
+     the 1.0.0.40 header said b3/10 while the folder carries 12 and
+     the table omitted three BDI-era files; ddm said 7 while its own
+     table listed 8 rows. Counts verified against the live folder. -->
 
 ## The map
 
@@ -42,6 +46,9 @@ database/
 | `cvm/cgvn.db` | `cgvn` | `data_sources/cvm/` | Governança |
 | `b3/cotahist.db` | `cotahist` | `data_sources/b3/cotahist/` | cotações, o book, o resumo |
 | `b3/dividends.db` | `b3_dividends` | `data_sources/b3/dividends/` | proventos por ticker |
+| `b3/extra_catalog.db` | `b3-api-extra-catalog` · `b3-api-futures-catalog` | `data_sources/b3/api/` | os registros por data (o histórico de cotações dos extras) |
+| `b3/derivatives_summary.db` | `b3-api-derivatives-mtm` · `b3-api-derivatives-daily-average` | `data_sources/b3/api/` | os somatórios de derivativos (MTM · média diária) |
+| `b3/investor_volume.db` | `b3-api-investor-volume` | `data_sources/b3/api/` | a participação por investidor (BDI SharesInvesVolum) |
 | `b3/instruments.db` | `b3-api-instruments` | `data_sources/b3/api/` | Opções, instrumentos |
 | `b3/trades.db` | `b3-api-trades` | `data_sources/b3/api/` | o tape |
 | `b3/after_hours.db` | `b3-api-after-hours` | `data_sources/b3/api/` | after-hours |

@@ -69,15 +69,27 @@ def _warn(msg: str) -> None:
 # BY ITS OWN TITLE — an honest 0 off a perfectly parseable table. A
 # title is now read against BOTH vocabularies and the POSITIVE side
 # wins ties (z.ai's D repro: "diário e acumulado" is a DAILY table).
-_YTD_TITLE_RE = re.compile(r"acumulad[oa]|saldo|ytd|year.?to.?date", re.I)
-_DAILY_TITLE_RE = re.compile(r"di[áa]ri|varia[çc]|hist[óo]ric", re.I)
+# [1.0.0.41] THE VOCABULARY, TIGHTENED (claude 1's pre-ship check on
+# the 40 rule: "variação" and "histórico" as positive words meant
+# "Variação acumulada no ano" and "Histórico anual" still WON their
+# mixed titles — exactly the tables the guard exists to refuse). Only
+# DIÁRIO (and its variants) is positive now; the aggregate side
+# grows: anual · mensal · semanal · 12 meses — a weekly/monthly/yearly
+# table is not a daily table however the words arrange.
+_YTD_TITLE_RE = re.compile(
+    r"acumulad[oa]|saldo|ytd|year.?to.?date|anual|mensal|semanal"
+    r"|12\s*meses", re.I)
+_DAILY_TITLE_RE = re.compile(r"di[áa]ri|\bpor\s*dia\b", re.I)
 _HEADING_ELS_RE = re.compile(
     r"<(h[1-6]|caption|strong|b|div|span|p|li|th)\b[^>]*>([\s\S]*?)</\1>",
     re.I)
 _TR_ROW_RE = re.compile(r"<tr[^>]*>([\s\S]*?)</tr>")
 _TBODY_RE = re.compile(r"<tbody[^>]*>([\s\S]*?)</tbody>")
 _MAX_TITLE_LEN = 60
-_MAX_DAILY_GAP_DAYS = 10
+# [1.0.0.41] 10 → 6: the worst real daily gap (Easter
+# + a bridged holiday) is ~6 calendar days; a 7-day-spaced
+# WEEKLY table passed at 10 (z.ai's P3-1).
+_MAX_DAILY_GAP_DAYS = 6
 
 
 def _table_title(html: str, table_start: int, prev_table_end: int) -> str:
@@ -88,10 +100,17 @@ def _table_title(html: str, table_start: int, prev_table_end: int) -> str:
     between tables cannot masquerade as a title. Returns "" when the
     page gives the table no label at all."""
     # The table's own caption wins — it is structurally the table's
-    # title, whatever precedes it.
+    # title, whatever precedes it. [1.0.0.41] BOUNDED to THIS table's
+    # own block (deepseek P2-2: the old 4000-char lookahead could
+    # read the NEXT table's caption as this one's — a daily table
+    # inheriting "Acumulado no ano" was refused; an aggregate
+    # inheriting "Variação diária" was promoted).
+    block_end = html.find("</table>", table_start)
+    if block_end == -1:
+        block_end = table_start + 4000
     cap = re.search(
         r"<caption\b[^>]*>([\s\S]*?)</caption>",
-        html[table_start:table_start + 4000])
+        html[table_start:block_end])
     if cap:
         text = strip_html(cap.group(1))
         if text:
@@ -131,8 +150,13 @@ def _dense_daily_dates(rows: list[dict]) -> bool:
     is why the title classes below, not this check, remain the YTD
     discriminator."""
     dates = sorted({r["ref_date"] for r in rows if r.get("ref_date")})
-    if len(dates) < 2:
+    if not dates:
         return False
+    # [1.0.0.41] deepseek P2-3: a SINGLE distinct date is still a
+    # daily table (a brand-new page, the day after a long closure) —
+    # it ranked class 4 before and lost to any bigger sparse table.
+    if len(dates) == 1:
+        return True
     try:
         from datetime import date as _date
         ys = [_date.fromisoformat(d) for d in dates]
@@ -239,7 +263,22 @@ def parse_fluxo_table(html: str) -> list[dict]:
             html,
         )
     if table_match:
-        return _parse_rows(table_match.group(0))
+        rows = _parse_rows(table_match.group(0))
+        # [1.0.0.41] THE ANCHORED PATH JOINS THE GUARD (openai's P1 on
+        # the 1.0.0.39 commit + deepseek P2-1 + z.ai P3-2, all three
+        # found it independently): the 1.0.0.39/40 anchored shortcut
+        # returned BEFORE any title check, so an aggregate table that
+        # kept the legacy class="normal-table" or id="flow" bypassed
+        # the two-sided picker entirely — the exact poisoning the
+        # picker exists to refuse, served through the door nobody
+        # guarded. The anchor still wins every NON-refused shape (a
+        # confidence boost, not an override of semantics).
+        title = _table_title(html, table_match.start(), 0)
+        if _pick_class(rows, title) != 5:
+            return rows
+        # an aggregate-titled ANCHORED table: fall through to the
+        # picker — maybe an unanchored daily table exists on the page
+
 
     # [1.0.0.38 → 1.0.0.39 → 1.0.0.40] the signature picker over every
     # table on the page — now CLASS-RANKED (title classes first, the

@@ -115,6 +115,11 @@ _COVERAGE: dict[str, str] = {
     "ddm-acoes": "DDM — ações B3",
     "ddm-focus": "DDM — boletim Focus",
     "ddm-fluxo": "DDM — fluxo B3",
+    # [1.0.0.41] the two 1.0.0.40 families' own coverage lines (the
+    # user's report: the Cobertura column answered "—" for both —
+    # the static map never learned them).
+    "ddm-cambial": "DDM — fluxo cambial (US$ · semana/mês/ano)",
+    "anbima-ettj": "ANBIMA — ETTJ (curvas de juros oficiais)",
     "ddm-dividends": "DDM — proventos",
     "b3_dividends": "",        # the live BDRX seed note owns this cell
 }

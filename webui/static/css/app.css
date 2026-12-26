@@ -2821,6 +2821,38 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 /* [1.0.0.25] THE GROUP HEADER ROWS — the family bands (CVM · B3 · BCB ·
    DDM) the story order already walked, named at last: a full-width
    label row, the app's brand tint, tracked spacing. */
+/* [1.0.0.41] THE FONTES TABLE IN THE SETTINGS PANEL — the user's
+   report ("on ⚙️ Configurações > 🔄 Sincronização > 📋 Fontes there is
+   a scroll bar but there is space to make it not needed, space the
+   columns better"): the side panel is much narrower than the Sync
+   page, and the table's nowrap columns overflowed it sideways. In
+   the panel: fixed layout shares the panel's width across the five
+   columns, the coverage wraps (never an ellipsis), the source key
+   breaks instead of pushing, and the button column rides a fixed
+   rail — no scrollbar, every column readable. */
+#sp-sync-holder .sync-table {
+  font-size: 12px; table-layout: fixed; width: 100%;
+}
+#sp-sync-holder .sync-table th:nth-child(1),
+#sp-sync-holder .sync-table td:nth-child(1) { width: 32%; }
+#sp-sync-holder .sync-table th:nth-child(2),
+#sp-sync-holder .sync-table td:nth-child(2) { width: 34%; }
+#sp-sync-holder .sync-table th:nth-child(3),
+#sp-sync-holder .sync-table td:nth-child(3) { width: 17%; }
+#sp-sync-holder .sync-table th:nth-child(4),
+#sp-sync-holder .sync-table td:nth-child(4) { width: 13%; }
+#sp-sync-holder .sync-table th:nth-child(5),
+#sp-sync-holder .sync-table td:nth-child(5) { width: 40px; }
+#sp-sync-holder .sync-table th,
+#sp-sync-holder .sync-table td { padding: 5px 6px; vertical-align: top; }
+#sp-sync-holder .sync-source {
+  white-space: normal; word-break: break-word; line-height: 1.3;
+}
+#sp-sync-holder .sync-coverage {
+  max-width: none; white-space: normal; line-height: 1.3;
+}
+#sp-sync-holder .sync-btn-cell .settings-btn,
+#sp-sync-holder .sync-table .settings-btn { padding: 3px 7px; font-size: 11px; }
 .sync-group-row td {
   padding: var(--space-3) var(--space-3) var(--space-1);
   font-size: 11px; font-weight: 700; letter-spacing: 0.08em;

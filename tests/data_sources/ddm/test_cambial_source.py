@@ -189,3 +189,61 @@ def test_the_zero_parse_verdict_poisons_and_dumps(monkeypatch, capsys):
     res = sync_engine.sync_all()
     assert res["status"] == "error"
     assert "0 observações" in res["error"]
+
+
+# ── [1.0.0.41] the review battery ──────────────────────────────────
+
+def test_zai_a_tbodyless_table_still_classifies():
+    """[1.0.0.41] z.ai P2-2, RAN its repro: a page where the weekly
+    histórico rides its header as a bare first <tr> (no <thead>/<tbody>
+    — the exact shape the fluxo page served in the 1.0.0.39 round)
+    classified '' and the sync answered OK with weekly scope 0 — a
+    silent drop with a green face. The shared first_data_row strips
+    the header vocabulary: the table classifies and its rows land."""
+    from data_sources.ddm.cambial.fetcher import parse_cambial_page
+    html = ("<html><body><p>Dados até 18/12/2026.</p>"
+            # the weekly histórico WITHOUT tbody — header as bare tr
+            "<table><tr><td>Período</td><td>Total</td>"
+            "<td>Comercial</td><td>Financeiro</td></tr>"
+            + _row("14/12 a 18/12/2026").replace("<td>", "<td>", 1)
+            + _row("07/12 a 11/12/2026")
+            + "</table>"
+            # the monthly histórico (so the page is not week-only)
+            + _table(_row("Dezembro de 2026") +
+                     _row("Novembro de 2026"), _HEAD)
+            + "</body></html>")
+    parsed = parse_cambial_page(html)
+    scopes = {o["scope"] for o in parsed["observations"]}
+    assert "semana" in scopes, parsed["observations"]
+    weeks = [o for o in parsed["observations"] if o["scope"] == "semana"]
+    assert weeks[0]["ref"] == "2026-12-14"
+
+
+def test_zai_a_reordered_summary_table_survives():
+    """[1.0.0.41] z.ai P3-3: a summary table LED by "Ano de 2026"
+    (row reorder) classified '' — the whole summary dropped. The
+    classifier consults _summary_key before giving up."""
+    from data_sources.ddm.cambial.fetcher import parse_cambial_page
+    html = ("<html><body><p>Dados até 18/12/2026.</p>"
+            + _table(
+                _row("Ano de 2026", "22.437", "61.082", "-38.646")
+                + _row("18/12/2026", "-659", "-423", "-236")
+                + _row("Últimos 12 meses", "8.814", "62.965",
+                       "-54.151"), _HEAD)
+            + _table(_row("14/12 a 18/12/2026"), _HEAD)
+            + "</body></html>")
+    parsed = parse_cambial_page(html)
+    assert set(parsed["summary"]) >= {"ano", "hoje", "doze_meses"}
+    assert parsed["summary"]["ano"]["total"] == 22437.0
+
+
+def test_zai_a_malformed_summary_week_never_yields_a_garbage_ref():
+    """[1.0.0.41] z.ai P3-5: "Semana de 32/13 a 40/14/2026" used to
+    answer a made-up ISO ref — the day/month validation its twin
+    always had."""
+    from data_sources.ddm.cambial.fetcher import (
+        _summary_week_range, _week_range)
+    assert _summary_week_range("Semana de 32/13 a 40/14/2026") is None
+    assert _week_range("32/13 a 40/14/2026") is None
+    assert _summary_week_range(
+        "Semana de 14/12 a 18/12/2026") == ("2026-12-14", "2026-12-18")

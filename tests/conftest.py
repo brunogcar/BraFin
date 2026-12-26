@@ -92,6 +92,74 @@ def _isolate_database_root_env(monkeypatch):
     monkeypatch.delenv("DATABASE_ROOT", raising=False)
 
 
+# ── [1.0.0.41] THE USER-DATA TRIPWIRE — never again ───────────────────────────
+# The 1.0.0.40 round shipped a test fixture (test_carteira_offline_
+# reads.py's `book`) that wrote its synthetic portfolio to the REAL
+# resolved data root — `data_file("webui_portfolio.json")` with no
+# isolation — so the release-verification suite REPLACED THE USER'S
+# BOOK with a 2-ticker store the moment they ran `python -m pytest -q`
+# on their own machine (their .bak saved them). The fixture is fixed;
+# this tripwire is the structural half of the promise: the REAL root's
+# two user stores are snapshotted ONCE at import time (before any
+# test can patch anything) and re-read after EVERY test — any test
+# that creates, modifies or replaces either file FAILS BY NAME. The
+# invariant it pins is real: every legitimate test isolates the root,
+# so the real stores never change during a suite run.
+from pathlib import Path as _TripPath
+
+try:
+    from data_sources._base.catalog import (
+        resolve_data_root as _trip_resolve,
+    )
+    _TRIPWIRE_ROOT = _TripPath(_trip_resolve()[0])
+except Exception:                       # pragma: no cover — no root
+    _TRIPWIRE_ROOT = None
+_TRIPWIRE_FILES = tuple(
+    _TRIPWIRE_ROOT / name for name in
+    ("webui_portfolio.json", "webui_settings.json")
+) if _TRIPWIRE_ROOT is not None else ()
+_TRIPWIRE_SNAPSHOT = {
+    str(p): (p.read_bytes() if p.exists() else None) for p in
+    _TRIPWIRE_FILES
+}
+
+
+@pytest.fixture(autouse=True)
+def _user_data_tripwire(request):
+    """Any test that touches the real root's user stores fails here —
+    the offending test's id rides the message (the 1.0.0.40 deletion
+    class can never ship silently again). The ORIGINAL bytes are
+    RESTORED before the failure raises: even a buggy test can never
+    leave the user's file damaged behind it (a dirty tripwire that
+    survives the suite would just be the deletion, one run later)."""
+    yield
+    dirty: list = []
+    for p in _TRIPWIRE_FILES:
+        original = _TRIPWIRE_SNAPSHOT[str(p)]
+        now = p.read_bytes() if p.exists() else None
+        if now == original:
+            continue
+        try:
+            if original is None:
+                if p.exists():
+                    p.unlink()
+            else:
+                p.write_bytes(original)
+        except OSError:
+            pass               # best-effort — the failure below still fires
+        dirty.append(p.name)
+    if dirty:
+        raise AssertionError(
+            f"TRIPWIRE: {request.node.nodeid} modificou o(s) arquivo(s) "
+            f"do usuário {', '.join(dirty)} na raiz de dados REAL "
+            f"({_TRIPWIRE_ROOT}). Nenhum teste pode escrever nos "
+            "stores do usuário — isole a raiz (monkeypatch "
+            "cfg.database_root, o padrão _isolated_root) ou use "
+            "tmp_path. O conteúdo original foi restaurado; este "
+            "tripwire existe porque a 1.0.0.40 apagou o book do "
+            "usuário com exatamente esse descuido.")
+
+
 # [1.0.0.35] THE EXPLICIT PRE-IMPORT (deepseek's P2-3, second half):
 # tests/webui's own cotahist_db fixture patches the catalog, and the
 # by-value consumers (query_engine · sync_engine · status_reporter ·

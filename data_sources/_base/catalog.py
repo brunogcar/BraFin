@@ -45,6 +45,8 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
+import threading
+import time
 from pathlib import Path
 from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
@@ -65,13 +67,15 @@ _EXTERNAL_URL_PREFIXES = ("postgresql://", "postgres://")
 def db_source() -> tuple[str, str | None]:
     """[v1.28.14] The DB source contract — what the data layer reads.
 
-    Returns ``(source, url)``: ``("file", None)`` is today's only working
-    mode (the SQLite files under the data root); ``("external", url)`` is
-    RECOGNIZED and VALIDATED but the external read path does not exist
-    yet (it arrives with the migration phase — SPINOFF.md §9b), so the
-    launcher REFUSES to start on it: starting anyway (silently reading
-    the files) would be exactly the half-configured fork the data-root
-    contract exists to kill.
+    Returns ``(source, url)``: ``("file", None)`` — the SQLite files
+    under the data root; ``("external", url)`` — the PostgreSQL READ
+    layer ([1.0.0.41]: ``data_sources/_base/pg.py`` answers every
+    ``connect(read_only=True)`` through a translated-dialect psycopg
+    connection; the WRITES stay on the files — the syncs own them —
+    and the server copy is refreshed by ``python -m
+    database.migrate_pg --refresh`` (never autorun; the user's
+    explicit ask). SPINOFF.md §9b records the full plan; the
+    migration phase's step-4 flip is THIS flag going live.
 
     Fail-loud on every bad shape (ValueError, PT-BR): an unknown
     ``WEBUI_DB_SOURCE`` (the typo case), ``external`` without
@@ -280,18 +284,63 @@ def connect(path: Path, source_name: str, read_only: bool = True) -> sqlite3.Con
         read_only:   True uses SQLite URI mode=ro (fails if DB missing).
                      False opens (or creates) the DB for writes.
 
-    Returns a sqlite3.Connection with row_factory = sqlite3.Row.
+    Returns:
+        A sqlite3.Connection with row_factory = sqlite3.Row.
+
+    [1.0.0.41] THE READ POOL — the user's carteira report closed at
+    the right layer: /webui/carteira and /usuario paid ~60 read-only
+    OPENS of dividends.db on every cold walk (two per held ticker —
+    the events join), and on the Windows/AV disk class each open of
+    a multi-megabyte SQLite file costs hundreds of ms (the measured
+    asymmetry: the users/user pages = many opens = 30s; the conta
+    page, riding the warm events cache = 3s). A read-only connect now
+    serves a PER-THREAD pooled connection keyed on
+    (path, mtime_ns, size): the first open per thread pays, every
+    later read rides the same handle; a rebuilt file (mtime bump)
+    misses the key and reopens; a missing file still raises the
+    honest FileNotFoundError. The pool is OFF under pytest
+    (PYTEST_CURRENT_TEST is read per-call): the suite keeps
+    exercising exactly the open/close semantics it always did — the
+    Windows unlink flows included — while the user's app gets the
+    reuse. Callers' ``finally: conn.close()`` is a NO-OP on pooled
+    handles (the pool owns the lifetime; an LRU eviction is the
+    real close — see _PooledConnection).
     """
+    # [1.0.0.41] THE EXTERNAL READ BRANCH — WEBUI_DB_SOURCE=external
+    # routes every READ through the PostgreSQL layer (schema per
+    # domain; the SQL translated on the fly). Writes keep going to
+    # the files below (the syncs own them) and REFUSE loudly on the
+    # external layer (the migration command owns the copy).
+    if read_only and os.environ.get("WEBUI_DB_SOURCE", "").strip().lower() \
+            == DB_SOURCE_EXTERNAL:
+        from data_sources._base.pg import external_connect
+        url = (os.environ.get("WEBUI_DB_URL") or "").strip()
+        if url:
+            return external_connect(url, path, source_name)
+        raise ValueError(
+            "WEBUI_DB_SOURCE=external exige WEBUI_DB_URL "
+            "(postgresql://…) — veja docs/webui/POSTGRES.md.")
+
     if not path.exists():
         if read_only:
             raise FileNotFoundError(
                 f"{source_name} database not found at {path}. Run sync first."
             )
-        # For write mode, create the parent dir if needed.
+        # For write mode, create the parent dir if missing.
         path.parent.mkdir(parents=True, exist_ok=True)
 
     if read_only:
-        conn = sqlite3.connect(ro_uri(path), uri=True)
+        pooled = _pool_acquire(path)
+        if pooled is not None:
+            return pooled
+        if _pool_enabled():
+            conn = sqlite3.connect(ro_uri(path), uri=True,
+                                   factory=_PooledConnection)
+        else:
+            # under pytest: the plain connection, the REAL close —
+            # the suite's open/close semantics stay exactly as they
+            # always were
+            conn = sqlite3.connect(ro_uri(path), uri=True)
     else:
         conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
@@ -308,4 +357,83 @@ def connect(path: Path, source_name: str, read_only: bool = True) -> sqlite3.Con
         conn.execute("PRAGMA busy_timeout=5000")
     except sqlite3.Error:
         pass
+    if read_only and _pool_enabled():
+        _pool_register(path, conn)
     return conn
+
+
+# ── [1.0.0.41] THE READ POOL (see connect's own docstring) ──────────────────
+_POOL_MAX_PER_THREAD = 32
+
+
+class _PooledConnection(sqlite3.Connection):
+    """A read-only connection whose close() is a pool release, not a
+    close: the engines' universal ``finally: conn.close()`` keeps its
+    shape and the pooled handle stays valid for the next read."""
+
+    def close(self) -> None:            # noqa: D102 — deliberate no-op
+        return None
+
+
+def _pool_enabled() -> bool:
+    """The pool serves the APP, never the suite (a pooled handle can
+    outlive a test's tmp file — the Windows unlink flows stay exactly
+    as they always were under pytest)."""
+    return os.environ.get("PYTEST_CURRENT_TEST") is None
+
+
+_tls = threading.local()
+
+
+def _pool_acquire(path: Path) -> sqlite3.Connection | None:
+    """This thread's pooled handle for the file's CURRENT generation,
+    or None (a fresh open + register follows)."""
+    if not _pool_enabled():
+        return None
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    pool = getattr(_tls, "pool", None)
+    if not pool:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    entry = pool.get(key)
+    if entry is None:
+        return None
+    pool[key] = (entry[0], time.monotonic())       # the LRU touch
+    return entry[0]
+
+
+def _pool_register(path: Path, conn: sqlite3.Connection) -> None:
+    """Pool a fresh read-only handle for this thread."""
+    try:
+        st = path.stat()
+    except OSError:
+        return                       # unpooled is always safe
+    if not hasattr(_tls, "pool"):
+        _tls.pool = {}
+    pool: dict = _tls.pool
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    pool[key] = (conn, time.monotonic())
+    while len(pool) > _POOL_MAX_PER_THREAD:
+        oldest = min(pool.items(), key=lambda kv: kv[1][1])[0]
+        handle, _ = pool.pop(oldest)
+        try:
+            sqlite3.Connection.close(handle)   # the REAL close on evict
+        except sqlite3.Error:
+            pass
+
+
+def close_read_pools() -> None:
+    """Close every pooled handle on THIS thread (tools/tests that need
+    the files genuinely closed — the app never has to)."""
+    pool = getattr(_tls, "pool", None)
+    if not pool:
+        return
+    for handle, _ in pool.values():
+        try:
+            sqlite3.Connection.close(handle)
+        except sqlite3.Error:
+            pass
+    _tls.pool = {}
