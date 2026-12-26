@@ -161,13 +161,22 @@ def _normalize_comparison(s: str) -> str:
     return ""
 
 
-def _find_year_for_table(html: str, table_html: str, table_start: int) -> int | None:
+def _find_year_for_table(html: str, table_html: str, table_start: int,
+                         prev_table_end: int = 0) -> int | None:
     """Find the year a table belongs to.
 
     Args:
-        html:        The full page HTML.
-        table_html:  The table's own block (from "<table" to "</table>").
-        table_start: Character offset of the table's opening <table tag.
+        html:            The full page HTML.
+        table_html:      The table's own block (from "<table" to "</table>").
+        table_start:     Character offset of the table's opening <table tag.
+        prev_table_end:  [1.0.0.40] Character offset where the PREVIOUS
+                        table ends — the backwards scan never reads past
+                        it (deepseek P2-2: the scan used to cover the
+                        whole prefix, so a table with no year of its own
+                        inherited the PREVIOUS table's <th>2025</th> —
+                        thead years are table-local labels, not page
+                        globals; a bare table after a year-titled one
+                        parsed every row under the wrong year).
 
     Returns:
         The 4-digit year as int, or None if no year is found.
@@ -208,8 +217,12 @@ def _find_year_for_table(html: str, table_html: str, table_start: int) -> int | 
                 year = year_in_text(cell)
                 if year:
                     return year
-    # Source 2 — [1.0.0.38] the backwards any-element scan.
-    prefix = html[:table_start]
+    # Source 2 — [1.0.0.38] the backwards any-element scan, BOUNDED to
+    # the region between the previous table and this one [1.0.0.40]
+    # (deepseek P2-2 — the previous table's own thead year is a
+    # table-local label; scanning the whole prefix let it leak into
+    # the NEXT table).
+    prefix = html[max(0, prev_table_end):table_start]
     # any element that plausibly labels a table — the old
     # <h[23]>-only pattern is the exact shape the 1.0.0.38 redesign
     # broke.
@@ -279,10 +292,13 @@ def parse_focus_tables(html: str) -> list[dict]:
         ))
 
     rows: list[dict] = []
+    prev_table_end = 0
     for tm in table_matches:
         table_html = tm.group(0)
         table_start = tm.start()
-        year = _find_year_for_table(html, table_html, table_start)
+        year = _find_year_for_table(html, table_html, table_start,
+                                     prev_table_end)
+        prev_table_end = tm.end()
         if year is None:
             # [W2 fix] Warn when skipping a table due to missing year.
             # [1.0.0.38] THE WARNING NAMES WHAT IT SAW (the user's

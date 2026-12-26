@@ -677,6 +677,9 @@ function bootPageTabs() {
       indices: loadIndicesSubtab, inflacao: loadInflacaoSubtab,
       juros: loadJurosSubtab, poupanca: loadPoupancaSubtab,
       acoes: loadAcoesSubtab, dividendos: loadDividendosSubtab,
+      // [1.0.0.40] the two new families — same factory, same
+      // tab-<family>-<sub> pane contract.
+      cambial: loadCambialSubtab, curvas: loadCurvasSubtab,
       // [1.0.0.24] THE STANDALONE INVESTIDORES ENTRY RETIRED — the
       // family moved into Fluxo (the "Participação B3" fifth sub), and
       // fluxo's own loader map entry IS the family-keyed table above:

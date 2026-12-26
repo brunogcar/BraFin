@@ -46,7 +46,13 @@ def _safe_slug(slug: str) -> str:
 
 
 def prune_dumps(slug: str, keep: int = _MAX_PER_SLUG) -> None:
-    """Keep only the newest ``keep`` dumps for the slug (mtime order)."""
+    """Keep only the newest ``keep`` dumps for the slug (mtime order).
+
+    [1.0.0.40] The ``.reason.txt`` TWIN is pruned with its HTML
+    (z.ai P3-1 + deepseek P3-1, both RAN it: 5 dumps left 3 HTMLs
+    but all 5 twins — the reason file is one per zero-parse, so an
+    hourly failing sync grew the folder ~50 bytes/slug/hour forever,
+    the exact unbounded growth this pruner exists to cap)."""
     folder = _dump_dir()
     if folder is None:
         return
@@ -57,6 +63,11 @@ def prune_dumps(slug: str, keep: int = _MAX_PER_SLUG) -> None:
     for old in dumps[keep:]:
         try:
             old.unlink()
+        except OSError:
+            pass
+        try:
+            old.with_suffix("").with_suffix(".reason.txt").unlink(
+                missing_ok=True)
         except OSError:
             pass
 

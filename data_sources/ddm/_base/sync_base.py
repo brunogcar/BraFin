@@ -279,12 +279,18 @@ def _zero_parse_evidence(slug: str, html: str, reason: str) -> str:
         return ""
 
 
-def _poison_sync_state(conn, slug: str) -> None:
+def _poison_sync_state(conn, slug: str) -> bool:
     """[1.0.0.39] The zero-parse check-in: synced_at="" (freshness
     reads STALE now, not after the window), last_date and row_count
     preserved from the existing row when one exists (the table's own
     data did not change — only the CHECK-IN failed). Best-effort: a
-    poison failure never masks the honest error."""
+    poison failure never masks the honest error.
+
+    [1.0.0.40] Returns whether the poison row actually landed
+    (deepseek P3-2: the callers' log lines said "sync_state
+    envenenado" unconditionally — a locked DB at that moment made
+    the log claim a state that never happened; the message is now
+    conditional on this bool)."""
     try:
         old = conn.execute(
             "SELECT last_date, row_count FROM sync_state "
@@ -298,8 +304,9 @@ def _poison_sync_state(conn, slug: str) -> None:
             "(slug, last_date, synced_at, row_count) "
             "VALUES (?, ?, ?, ?)",
             (slug, str(last_date), "", int(row_count)))
+        return True
     except Exception:
-        pass
+        return False
 
 
 class BaseDDMSyncEngine:
@@ -709,17 +716,18 @@ class BaseDDMSyncEngine:
                 slug or cls.SOURCE_NAME or "page", html or "",
                 f"zero-parse: {len(html or '')} chars, título="
                 f"{title or '(sem título)'} classe={kind or 'página real'}")
+            poisoned = False
             if slug:
                 try:
                     pconn = connect_fn(read_only=False)
                     try:
                         ensure_schema_fn(pconn)
-                        _poison_sync_state(pconn, slug)
+                        poisoned = _poison_sync_state(pconn, slug)
                         pconn.commit()
                     finally:
                         pconn.close()
                 except Exception:
-                    pass
+                    poisoned = False
             cls._progress(
                 f"[ddm] zero-parse — {len(html or '')} chars, título "
                 f"{title or '(sem título)'!r}, http="
@@ -729,7 +737,10 @@ class BaseDDMSyncEngine:
                 + (f" — página despejada em {dump_path}"
                    if dump_path else "")
                 + ("; sync_state envenenado (synced_at vazio — a fonte "
-                   "lê desatualizada AGORA)" if slug else ""))
+                   "lê desatualizada AGORA)"
+                   if poisoned else
+                   "; sync_state NÃO envenenado (a gravação falhou — "
+                   "a frescura lê o último carimbo)"))
             if kind == "binary":
                 return {
                     "status": "error",
@@ -965,14 +976,29 @@ class BaseDDMSyncEngine:
                         slug, page_html.get(slug, ""),
                         f"zero-parse ({cls.SOURCE_NAME}): "
                         f"{len(page_html.get(slug) or '')} chars")
-                    _poison_sync_state(conn, slug)
+                    poisoned = _poison_sync_state(conn, slug)
+                    # [1.0.0.40] PER-SLUG COMMIT (deepseek P2-4): the
+                    # poison row is durable the moment it lands — the
+                    # old loop held ONE transaction for every slug, so
+                    # a LATER slug's write failure rolled the earlier
+                    # poison back and the dead slug kept its stale-
+                    # looking-fresh stamp (the "freshness reads stale
+                    # immediately" contract was order-dependent at
+                    # the crash level too, not only at the read level —
+                    # z.ai's P2-3 fixed the read half; this is the
+                    # write half).
+                    conn.commit()
                     per_index[slug] = {
                         "status": "error", "slug": slug,
                         "error": ("A página foi baixada porém o parser "
                                   "respondeu 0 observações (layout mudou? "
                                   "bloqueio?) — nada gravado; o sync_state "
                                   "carimba vazio (a fonte lê desatualizada "
-                                  "AGORA)."),
+                                  "AGORA)." if poisoned else
+                                  "A página foi baixada porém o parser "
+                                  "respondeu 0 observações — nada gravado, "
+                                  "e o carimbo vazio FALHOU (a frescura "
+                                  "lê o último carimbo)."),
                         "dump": dump_path,
                     }
                     index_failed += 1
@@ -993,6 +1019,11 @@ class BaseDDMSyncEngine:
                 cls._record_sync_state(
                     conn, slug, last_date, len(observations), now,
                 )
+                # [1.0.0.40] per-slug commit on the SUCCESS path too —
+                # each slug's outcome is its own transaction (an
+                # exception in slug N+1 must never unwind slug N's
+                # committed rows/stamp).
+                conn.commit()
                 index_synced += 1
                 rows_total += len(rows)
                 per_index[slug] = {"status": "ok", "slug": slug,

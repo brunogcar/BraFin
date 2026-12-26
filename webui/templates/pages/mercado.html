@@ -257,6 +257,17 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
        data-nav-family="fluxo"
        data-nav-sub="overview"
        href="/webui/mercado/fluxo">Fluxo</a>
+    {# [1.0.0.40] the two new families (the user's ask this round) —
+       Fluxo Cambial (DDM /fluxo-cambial) and Curvas (the OFFICIAL
+       ANBIMA ETTJ the DDM curvas page republishes). #}
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'cambial' else '' }}"
+       data-nav-family="cambial"
+       data-nav-sub="overview"
+       href="/webui/mercado/cambial">Câmbio</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'curvas' else '' }}"
+       data-nav-family="curvas"
+       data-nav-sub="prefixada"
+       href="/webui/mercado/curvas">Curvas</a>
     <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'indices' else '' }}"
        data-nav-family="indices"
        data-nav-sub="overview"
@@ -401,6 +412,71 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
        [1.0.0.24] moved into Fluxo; ?date= rides the pane's
        data-sec-date, the picker's own URL contract) ── #}
     <div x-show="subtab === 'investidores'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'investidores' else '' }} id="tab-fluxo-investidores" data-sec-date="{{ mercado_date or '' }}">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── [1.0.0.40] Cambial family panel — the /fluxo-cambial page
+     (the user's ask this round). The DDM chart's Total/Comercial/
+     Financeiro TABS are three bar series on one grid + the official
+     BCB PTAX month-end line; the Histórico's Semana/Mês/Ano tabs are
+     the subtabs. ── #}
+  <div x-show="family === 'cambial'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'cambial' else '' }} id="family-cambial">
+    <p class="fin-source-note">Fonte: DDM — fluxo cambial (US$ milhões). A linha do dólar é a PTAX oficial do BCB (fonte sgs). O gêmeo do DDM continua em <a href="/webui/macro/cambio">Macro → Câmbio</a> (a taxa à vista).</p>
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas do Câmbio">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
+       data-nav-sub="overview"
+       href="/webui/mercado/cambial">Visão Geral</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'semana' else '' }}"
+       data-nav-sub="semana"
+       href="/webui/mercado/cambial/semana">Semana</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'mes' else '' }}"
+       data-nav-sub="mes"
+       href="/webui/mercado/cambial/mes">Mês</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'ano' else '' }}"
+       data-nav-sub="ano"
+       href="/webui/mercado/cambial/ano">Ano</a>
+    </nav>
+
+    <div x-show="subtab === 'overview'" id="tab-cambial-overview">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+    <div x-show="subtab === 'semana'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'semana' else '' }} id="tab-cambial-semana">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+    <div x-show="subtab === 'mes'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'mes' else '' }} id="tab-cambial-mes">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+    <div x-show="subtab === 'ano'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'ano' else '' }} id="tab-cambial-ano">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+  </div>
+
+  {# ── [1.0.0.40] Curvas family panel — the /curvas-de-juros ask.
+     Read from the OFFICIAL ANBIMA ETTJ (the source the DDM page
+     itself credits — data_sources/anbima); a curva acumula uma data
+     por sincronização diária. ── #}
+  <div x-show="family === 'curvas'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'curvas' else '' }} id="family-curvas">
+    <p class="fin-source-note">Fonte: ANBIMA — ETTJ oficial (a mesma curva que a página do DDM republica). Cada sincronização diária adiciona uma data nova ao histórico.</p>
+    <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas das Curvas">
+      <a class="subtab-btn{{ ' active' if (mercado_sub or 'prefixada') == 'prefixada' else '' }}"
+       data-nav-sub="prefixada"
+       href="/webui/mercado/curvas">Prefixada</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'ipca_mais' else '' }}"
+       data-nav-sub="ipca_mais"
+       href="/webui/mercado/curvas/ipca-mais">IPCA+</a>
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'implicita' else '' }}"
+       data-nav-sub="implicita"
+       href="/webui/mercado/curvas/inflacao-implicita">Inflação Implícita</a>
+    </nav>
+
+    <div x-show="subtab === 'prefixada'" id="tab-curvas-prefixada">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+    <div x-show="subtab === 'ipca_mais'"{{ ' style="display: none;"' if (mercado_sub or 'prefixada') != 'ipca_mais' else '' }} id="tab-curvas-ipca_mais">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+    <div x-show="subtab === 'implicita'"{{ ' style="display: none;"' if (mercado_sub or 'prefixada') != 'implicita' else '' }} id="tab-curvas-implicita">
       {% include "partials/_pane_loading.html" %}
     </div>
   </div>

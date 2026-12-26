@@ -77,8 +77,17 @@ def row_cells(tr_html: str) -> list[str]:
 
 def row_cells_raw(tr_html: str) -> list[str]:
     """[1.0.0.39] The same cells, RAW (attribute-bearing HTML) — the
-    fluxo/focus value parsers read data-value attributes."""
-    return [m.group(2) for m in _CELL_RE.finditer(tr_html or "")]
+    fluxo/focus value parsers read data-value attributes.
+
+    [1.0.0.40] The cell's OWN opening tag rides along (z.ai P3-4,
+    RAN it): the walk used to yield the cell's INNER html only, so a
+    `<td data-value="7.77">0,41%</td>` never exposed its
+    data-value — the attribute rides the <td> tag itself. The tag
+    consumers are attribute readers (_parse_data_value greps the
+    string; strip_html/parse_br_* strip the tags first), so carrying
+    the opening tag changes nothing for them and makes the canonical
+    data-value form actually readable."""
+    return [m.group(0) for m in _CELL_RE.finditer(tr_html or "")]
 
 
 def _rows(table_html: str) -> list[str]:
@@ -99,7 +108,17 @@ def year_in_text(text: str) -> int | None:
     survives the strip ("Atualizado em 18/12/2025" has none)."""
     if not text:
         return None
-    cleaned = re.sub(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b", " ", text)
+    # [1.0.0.40] EVERY common date shape goes first, not just the
+    # slash form (z.ai P3-2 + deepseek P3-3, both RAN it: an ISO
+    # "Atualizado em 2025-12-18" or dotted "18.12.2025" survived
+    # the 1.0.0.39 strip and donated its own year as the label's).
+    cleaned = text
+    for _pat in (r"\b\d{1,2}/\d{1,2}/\d{2,4}\b",   # dd/mm/yyyy
+                 r"\b\d{4}/\d{2}/\d{2}\b",          # yyyy/mm/dd
+                 r"\b\d{4}-\d{2}-\d{2}\b",          # ISO
+                 r"\b\d{1,2}\.\d{1,2}\.\d{2,4}\b",  # dd.mm.yyyy
+                 ):
+        cleaned = re.sub(_pat, " ", cleaned)
     m = re.search(r"\b(20\d{2})\b", cleaned)
     try:
         return int(m.group(1)) if m else None

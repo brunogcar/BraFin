@@ -342,6 +342,26 @@ MERCADO_FAMILIES: list[dict] = [
          {"id": "investidores", "slug": "investidores",
           "label": "Participação B3"},
      ]},
+    # [1.0.0.40] THE TWO NEW FAMILIES (the user's ask this round —
+    # "now that ddm seems to be working again we can add more
+    # pages"): Fluxo Cambial (the /fluxo-cambial page) and Curvas
+    # (the /curvas-de-juros page, read from the OFFICIAL ANBIMA
+    # ETTJ — the page itself credits it). TEN families on the bar
+    # now.
+    {"id": "cambial", "slug": "cambial", "label": "Câmbio (fluxo)",
+     "subs": [
+         {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
+         {"id": "semana", "slug": "semana", "label": "Semana"},
+         {"id": "mes", "slug": "mes", "label": "Mês"},
+         {"id": "ano", "slug": "ano", "label": "Ano"},
+     ]},
+    {"id": "curvas", "slug": "curvas", "label": "Curvas",
+     "subs": [
+         {"id": "prefixada", "slug": "prefixada", "label": "Prefixada"},
+         {"id": "ipca_mais", "slug": "ipca-mais", "label": "IPCA+"},
+         {"id": "implicita", "slug": "inflacao-implicita",
+          "label": "Inflação Implícita"},
+     ]},
     {"id": "indices", "slug": "indices", "label": "Índices",
      "subs": [
          {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},

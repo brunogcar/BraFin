@@ -199,6 +199,20 @@ _SYNC_REGISTRY: dict[str, tuple[str, str, KwargsFn]] = {
     # fluxo.db before each dashboard run.
     "ddm-fluxo":     ("data_sources.ddm.fluxo.sync_engine", "sync_all",
                      lambda cy, py, co, ti: {"force": True}),
+    # [1.0.0.40] DDM Cambial — the user's ask (the /fluxo-cambial
+    # page): the FX flow's summary + Semana/Mês/Ano histórico tables.
+    # Same single-page shape as fluxo (sync_all(force=True) re-fetches
+    # the page + upserts the four tables' observations).
+    "ddm-cambial":    ("data_sources.ddm.cambial.sync_engine", "sync_all",
+                     lambda cy, py, co, ti: {"force": True}),
+    # [1.0.0.40] ANBIMA ETTJ — the user's ask ("ANBIMA might be the
+    # real source, check and possible add new data_source"): the
+    # OFFICIAL yield curve (the same ETTJ DDM's /curvas-de-juros
+    # republishes), served publicly by the classic CZ-down.asp form
+    # POST. One sync = one published business day's curve (the
+    # fetch's own ladder); the observations accumulate day by day.
+    "anbima-ettj":    ("data_sources.anbima.sync_engine", "sync_all",
+                     lambda cy, py, co, ti: {"force": True}),
     # [v2 fix B2] DDM Dividends sync - was silently removed from sync_map
     # during the 30fa822 rebase (focus commit). The dividends skill
     # declares REQUIRED_SOURCES=["ddm-dividends"], so without this

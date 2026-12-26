@@ -6669,6 +6669,10 @@ window.loadJurosSubtab = mercadoLoader('juros'); // [v1.16] taxas de juros
 window.loadPoupancaSubtab = mercadoLoader('poupanca'); // [v1.23] caderneta (× IPCA × CDI)
 window.loadAcoesSubtab = mercadoLoader('acoes'); // [v1.17] ações B3 + evolução
 window.loadDividendosSubtab = mercadoLoader('dividendos'); // [v1.18] proventos (BDR split)
+// [1.0.0.40] the two new families (the user's ask this round): the
+// FX flow (/fluxo-cambial) and the official ANBIMA yield curves.
+window.loadCambialSubtab = mercadoLoader('cambial');
+window.loadCurvasSubtab = mercadoLoader('curvas');
 
 // ── Ferramentas — Comparação [WebUI v1.27] ─────────────────────────────
 // The first tool of the new Ferramentas main tab: 2-4 companies side by

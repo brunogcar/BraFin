@@ -72,6 +72,26 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state",
         # Try common column names for the timestamp (mirrors cvm heuristic).
         for col in ("synced_at", "last_sync", "sync_at", "dt_sync"):
             try:
+                # [1.0.0.40] THE POISON-AWARE READ (z.ai P2-2/P2-3, both
+                # RAN their repros against 1.0.0.39): the DDM engines'
+                # zero-parse check-in poisons the FAILED slug's row with
+                # synced_at="" — but this probe read only the NEWEST row,
+                # so a healthy sibling synced AFTER the poison masked it
+                # (igp-m dead + ipca fresh ⇒ the source read FRESH with
+                # a dead slug, exactly the order-dependence the B3
+                # dividends marker fix killed in 1.0.0.12). ANY empty
+                # stamp in the table now reads STALE — the source is
+                # only as fresh as its worst slug.
+                poison_sql = (f"SELECT 1 FROM {table} WHERE {col} = ''")
+                if table_name:
+                    poison_sql += " AND table_name = ?"
+                    if conn.execute(poison_sql, (table_name,)).fetchone():
+                        conn.close()
+                        return ""
+                else:
+                    if conn.execute(poison_sql).fetchone():
+                        conn.close()
+                        return ""
                 if table_name:
                     row = conn.execute(
                         f"SELECT {col} as ts FROM {table}"
@@ -435,6 +455,14 @@ def get_freshness() -> dict[str, str]:
     except Exception:
         result["ddm-fluxo"] = ""
 
+    # [1.0.0.40] DDM Cambial (the /fluxo-cambial family — the user's
+    # ask this round). Same probe shape as the fluxo sibling.
+    try:
+        from data_sources.ddm.cambial.catalog import db_path as ddm_cambial_path
+        result["ddm-cambial"] = _check_db_freshness(ddm_cambial_path())
+    except Exception:
+        result["ddm-cambial"] = ""
+
     # DDM Dividends (sync_map key = "ddm-dividends").
     # [v2 fix B2] Added alongside the sync_map entry — was missing, causing
     # _source_last_sync("ddm-dividends") to return "" even when the DB
@@ -444,6 +472,15 @@ def get_freshness() -> dict[str, str]:
         result["ddm-dividends"] = _check_db_freshness(ddm_div_path())
     except Exception:
         result["ddm-dividends"] = ""
+
+    # [1.0.0.40] ANBIMA ETTJ (the OFFICIAL yield-curve source — the
+    # Curvas de Juros family reads it; DDM's page republishes the
+    # same ETTJ). Freshness reads the ettj.db stamp the sync wrote.
+    try:
+        from data_sources.anbima.catalog import db_path as anbima_path
+        result["anbima-ettj"] = _check_db_freshness(anbima_path())
+    except Exception:
+        result["anbima-ettj"] = ""
 
     return result
 

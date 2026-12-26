@@ -1,4 +1,86 @@
-"""core/version.py — [1.0.0.38] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.40] THE ONE VERSION STAMP.
+
+[1.0.0.40] THE MERCADO-FAMILIES ROUND — the user asked for mercado
+"in general" ("focusing on debuging, and improving also how it
+interacts with skills and data_sources, check if anything needs to be
+reorganized, lots of new dbs, docs, etc, find bugs, edge cases, things
+we missed") and the round answers with four fronts: (1) **THE
+CROSS-LLM REVIEWS EXECUTED** (deepseek · openai · z.ai reviewed the
+1.0.0.38 + 1.0.0.39 commits — two of them RAN adversarial batteries
+against the shipped parsers and the suite, and every converged
+finding landed pinned: the fluxo picker went TWO-SIDED — positive
+daily vocabulary vs aggregate vocabulary, dense-dates structural
+class under the titles, the feminine "acumulada" and the "Saldo…"
+aggregate and the untitled-10-row-aggregate-beats-2-row-daily shape
+all pinned; the focus backward year scan is BOUNDED to the region
+after the previous table (a bare table no longer inherits the year
+of the table before it); the freshness probe is POISON-AWARE (any
+empty synced_at reads stale — a healthy sibling synced after a
+poisoned slug no longer masks it); the multi-page sync COMMITS PER
+SLUG (a later slug's crash never unwinds an earlier poison or
+success); the dump pruner takes the .reason.txt twins with their
+HTML; year_in_text strips every common date shape (ISO, dotted);
+row_cells_raw carries the cell's own opening tag so a data-value on
+the <td> is actually readable; the b3 conftest re-pin covers every
+ORIGINALS name, not two tags; the zero-parse log says the truth
+about whether the poison landed; BOT_HEADERS docstrings tell the
+retired truth; pytest.ini states the slow-only tier contract).
+(2) **TWO NEW MERCADO FAMILIES**: Fluxo Cambial (the DDM
+/fluxo-cambial page — the summary + Semana/Mês/Ano histórico tables,
+the shape-classified parser, the cambial.db family, and the
+mercado page family with the monthly saldo chart + the PTAX
+month-end line the BCB layer already owns) and Curvas de Juros (the
+official ANBIMA ETTJ source — the public CZ-down.asp CSV, the
+business-day ladder, the ettj.db with vertices + Nelson-Siegel
+parameters per curve, and the mercado family with
+Prefixada/IPCA+/Inflação implícita subtabs; DDM's page is a
+republisher of the same ETTJ, the source note says so).
+(3) **THE DATABASE/POSTGRES READINESS**: the .env documents the
+file/postgres options honestly (WEBUI_DB_SOURCE=file today,
+WEBUI_DB_URL reserved + validated with a pointer to the migration
+doc), ``python -m core.pg_probe`` tests a PostgreSQL URL
+(connectivity, auth, the CREATE/INSERT/SELECT/DROP rights the
+migration needs) with zero new hard dependencies, and
+docs/webui/POSTGRES.md is the operator's runbook (the probe ·
+staging the URL · §9b's five steps). (4) **THE CARTEIRA SLOWNESS,
+CLOSED** (the user's own 40-second
+report on /webui/carteira + /webui/carteira/usuario): the page
+loads walked the b3-dividends SELF-HEAL network sync per data-less
+held ticker (sequentially, up to a 30s timeout each) — the ledger
+family's read paths (cash_ledger · the received-12m/adjusted-cost
+joins · the agenda) never said ``offline`` and inherited the
+network default. The v2.1.9 contract ("the grid waits on local
+SQLite only; the sync happens where the user asked for it — the
+Sincronização page / the company page") now covers every ledger
+walk by default, the deliberate 🪙 Proventos tab + the per-ticker
+drill keep the heal, and the carteira levels wear the spinner +
+elapsed loading card every other page already wore ("this page
+doesnt show carregando and time like most of the others"). A
+synthetic 16-ticker book: positions() 9.9s → 0.03s. Plus the
+repo-reorg inventory (docs/DATABASES.md maps every db file to its
+owner module — no file moves, the naming discipline holds) and
+run.py's sdnext-style dependency automation verified green (no
+requirements change this round — the pg probe is stdlib-first by
+design).
+
+[1.0.0.39] THE DDM-REDESIGN-RECOVERY ROUND (the retroactive stamp —
+z.ai's P2-1 caught that this round SHIPPED with the 1.0.0.38 stamp:
+the agreement pin checks that every reader agrees, not that the
+number moved, so /api/v1/health and the MCP handshake advertised
+1.0.0.38 for 1.0.0.39 code; the stamp discipline is back in-commit):
+the user's own machine zero-parsed every redesigned DDM page
+("página baixada porém parser respondeu 0 observações" on all
+indices + focus + fluxo) and the round rebuilt the whole parse
+floor: shared walks (table_blocks / row_cells / row_cells_raw — td
+AND th alike), signature table picks (header-shape selection, the
+year now read from the table's own thead cell-by-cell), the
+fluxo/focus title readers, the zero-parse EVIDENCE DUMP
+(<data_root>/ddm_dumps/, ``python -m data_sources.ddm.dump``), the
+poisoned sync_state check-in (synced_at="" so freshness reads
+stale immediately), parse_mes_ano's widened labels, the
+BROWSER_HEADERS widening to the full Chrome shape, the b3 conftest
+_ORIGINALS rebind fix, the CP1252-safe CLI stdio, and the suite's
+full-tier split — 1618 default / 60 full at the reviews' runs.
 
 [1.0.0.38] THE MERCADO/WAF ROUND — the user's own machine filed three
 reports at once and the round answers all three with the source open:
@@ -1457,4 +1539,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.38"
+__version__ = "1.0.0.40"

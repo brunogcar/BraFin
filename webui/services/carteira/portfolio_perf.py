@@ -545,13 +545,28 @@ def _brazil_today() -> "date":
     return now.date() if now is not None else date.today()
 
 
-def cash_ledger(scope: str, offline: bool = False,
+def cash_ledger(scope: str, offline: bool = True,
                 today: str | None = None,
                 _snap: dict | None = None,
                 _txs: list[dict] | None = None,
                 _funds: list[dict] | None = None) -> dict[str, Any]:
     """The caixa: ONE chronological walk over aportes/retiradas +
     proventos (payment-dated, net) + buys/sells, with IMPLICIT DEPOSITS
+
+    [1.0.0.40] ``offline=True`` BY DEFAULT (the user's 40-second
+    /webui/carteira + /webui/usuario report — the last network leg on
+    a pure read path): the ledger's dividend walk rides
+    ``events_for(offline=False)`` by inheritance, and EVERY read
+    surface that had never said the word (resumo_report's siblings —
+    the directory cards' recurrence tick · funds_report ·
+    performance_report · recurrence_preview) fired the b3-dividends
+    SELF-HEAL network sync per data-less held ticker — sequentially,
+    up to a 30s httpx timeout EACH, on the very page loads the user
+    timed. The v2.1.9/v2.1.13.1 contract ("the grid waits on local
+    SQLite only; the sync happens where the user asked for it —
+    the Sincronização page / the company page") now covers every
+    ledger walk by default; the deliberate 🪙 Proventos tab passes
+    ``offline=False`` explicitly where the heal is the point.
     filling every uncovered buy (the money must come from somewhere —
     a legacy book with no cash records is fully implicitly funded at
     each buy's own date, exactly the price model's old convention).

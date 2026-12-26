@@ -270,3 +270,142 @@ def test_the_anchored_legacy_shape_short_circuits():
     rows = parse_fluxo_table(html)
     assert len(rows) == 1, rows
     assert rows[0]["ref_date"] == "2026-12-21"
+
+
+# ── [1.0.0.40] THE ADVERSARIAL BATTERY ─────────────────────────────
+# (z.ai's fluxo_picker_repro + deepseek P2-1/P2-3, both RUN against
+# the 1.0.0.39 picker — every case below LOST then; the class-ranked
+# picker answers each one, pinned here so the next churn finds them).
+
+def _month_end_rows(n: int = 10) -> str:
+    """A realistic UNTITLED aggregate: 10 rows keyed by month-end
+    dates (the spacing is the structural tell — sparse, never
+    consecutive business days)."""
+    dates = ["31/12/2026", "30/11/2026", "31/10/2026", "30/09/2026",
+             "31/08/2026", "31/07/2026", "30/06/2026", "31/05/2026",
+             "30/04/2026", "31/03/2026"]
+    return "".join(_row(d) for d in dates[:n])
+
+
+def test_B_untitled_aggregate_never_beats_the_daily_table():
+    """[1.0.0.40] z.ai's B repro: an UNTITLED 10-row aggregate vs an
+    UNTITLED 2-row daily table — the 1.0.0.39 most-rows race picked
+    the AGGREGATE (first ref 2026-11-01, real numbers, wrong series).
+    The dense-dates class floor answers it: the 2-row daily table is
+    class 3 (dense), the 10-row aggregate class 4 (sparse month-ends),
+    and class 3 always wins regardless of row count."""
+    html = ("<html><body>"
+            "<table><tbody>" + _month_end_rows(10) + "</tbody></table>"
+            "<table><tbody>"
+            + _row("21/12/2026") + _row("18/12/2026")
+            + "</tbody></table>"
+            "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 2, rows
+    assert [r["ref_date"] for r in rows] == ["2026-12-21", "2026-12-18"]
+
+
+def test_C_saldo_titled_table_never_beats_a_daily_title():
+    """[1.0.0.40] z.ai's C repro: "Saldo da conta por dia" (10 rows,
+    DAILY dates) vs "Variação diária" (2 rows) — the SALDO table won on
+    count under 1.0.0.39 (its title carried no "acumulado"). Now the
+    saldo vocabulary is aggregate and the positive daily title is
+    class 1: the 2-row daily table wins."""
+    html = ("<html><body>"
+            "<h2>Saldo da conta por dia</h2><table><tbody>"
+            + "".join(_row(d) for d in
+                      ["21/12/2026", "18/12/2026", "17/12/2026",
+                       "16/12/2026", "15/12/2026", "14/12/2026",
+                       "11/12/2026", "10/12/2026", "09/12/2026",
+                       "08/12/2026"])
+            + "</tbody></table>"
+            "<h2>Variação diária</h2><table><tbody>"
+            + _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                   "183,26", "70,12")
+            + _row("18/12/2026", "2.556,44", "996,82", "451,57",
+                   "-4.187,22", "182,39")
+            + "</tbody></table>"
+            "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 2, rows
+    assert rows[0]["estrangeiro"] == -407.96
+    assert rows[1]["estrangeiro"] == 2556.44
+
+
+def test_D_a_good_daily_table_is_not_refused_by_its_own_title():
+    """[1.0.0.40] z.ai's D repro: a single daily table titled "Fluxo
+    diário e acumulado — variação" answered an HONEST 0 under 1.0.0.39
+    — the blacklist saw "acumulado" and refused a perfectly parseable
+    DAILY table. The two-sided read answers it: mixed title, the
+    positive side wins, class 2, the table is the pick."""
+    html = ("<html><body><h2>Fluxo diário e acumulado — variação</h2>"
+            "<table><tbody>"
+            + _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                   "183,26", "70,12")
+            + _row("18/12/2026", "2.556,44", "996,82", "451,57",
+                   "-4.187,22", "182,39")
+            + "</tbody></table></body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 2, rows
+    assert rows[0]["ref_date"] == "2026-12-21"
+
+
+def test_E_a_shared_heading_no_longer_poisons_the_daily_table():
+    """[1.0.0.40] z.ai's E repro: ONE section heading ("…variação
+    diária e acumulado no ano") precedes TWO tables — under 1.0.0.39
+    the heading titled BOTH tables, refused the (dense, daily) first
+    one and let an untitled second win. The mixed title is class 2
+    now; the untitled competitor ranks 3/4 — the daily table under
+    the shared heading wins."""
+    html = ("<html><body>"
+            "<h2>Fluxo — variação diária e acumulado no ano</h2>"
+            "<table><tbody>"
+            + _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                   "183,26", "70,12")
+            + _row("18/12/2026", "2.556,44", "996,82", "451,57",
+                   "-4.187,22", "182,39")
+            + "</tbody></table>"
+            "<table><tbody>" + _month_end_rows(10) + "</tbody></table>"
+            "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 2, rows
+    assert rows[0]["estrangeiro"] == -407.96
+
+
+def test_deepseek_the_feminine_acumulada_is_refused_too():
+    """[1.0.0.40] deepseek P2-1: PT-BR titles are commonly feminine —
+    "Variação acumulada" carried 30 date rows past the 1.0.0.39
+    masculine-only "acumulado" blacklist and poisoned the series as
+    the most-rows pick. acumulad[oa] closes it."""
+    html = ("<html><body>"
+            + _titled_table("Variação acumulada",
+                            _month_end_rows(10))
+            + _titled_table(
+                "Variação diária",
+                _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                     "183,26", "70,12")
+                + _row("18/12/2026", "2.556,44", "996,82", "451,57",
+                       "-4.187,22", "182,39"))
+            + "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 2, rows
+    assert rows[0]["estrangeiro"] == -407.96
+
+
+def test_deepseek_a_div_titled_ytd_table_is_read():
+    """[1.0.0.40] deepseek P2-3: the 1.0.0.39 title scan ignored
+    div/span/p/li — a redesign that renders the label as
+    <div class="table-title">Acumulado no ano</div> untitled its table
+    and the guard went blind. The scan element set now matches
+    focus's (the redesign already moved a year into a <th>)."""
+    html = ("<html><body>"
+            '<div class="table-title">Acumulado no ano</div>'
+            "<table><tbody>" + _month_end_rows(10) + "</tbody></table>"
+            + _titled_table(
+                "Variação diária",
+                _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                     "183,26", "70,12"))
+            + "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 1, rows
+    assert rows[0]["ref_date"] == "2026-12-21"

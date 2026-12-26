@@ -989,7 +989,13 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                     pass
                 # the PAID events (entitlement earned AND cash landed)
                 events = [
-                    ev for ev in _events(tk)
+                    # [1.0.0.40] OFFLINE by contract — the positions
+                    # page's join reads local SQLite only (the user's
+                    # 40s /webui/carteira report: this join fired the
+                    # b3-dividends self-heal per data-less ticker on
+                    # every page load; the heal belongs to the
+                    # deliberate surfaces — v2.1.9).
+                    ev for ev in _events(tk, offline=True)
                     if (ev.get("ex_date") and ev.get("pay_date")
                         and ev.get("rate") is not None
                         and str(ev.get("ex_date")) <= today
@@ -1156,7 +1162,10 @@ def _received_by_ticker(scope: str, cutoff: str) -> dict[str, float]:
                 if not rows:
                     continue
                 dates = [r["date"] for r in rows]
-                for ev in _events(tk):
+                # [1.0.0.40] OFFLINE by contract (the v2.1.9 rule —
+                # the positions page's received-12m join waits on
+                # local SQLite only; see adjusted_cost_by_ticker).
+                for ev in _events(tk, offline=True):
                     ex = ev.get("ex_date") or ""
                     pay = ev.get("pay_date") or ""
                     rate = ev.get("rate")
@@ -1254,7 +1263,11 @@ def agenda_report(scope: str) -> dict[str, Any]:
     any_db = False
     for tk in sorted(tickers):
         try:
-            events = _events(tk)
+            # [1.0.0.40] OFFLINE by contract — the 📅 Agenda view is
+            # a page read (the sync happens on the Sincronização page /
+            # the company page, the v2.1.9 rule the whole ledger family
+            # now follows).
+            events = _events(tk, offline=True)
         except Exception:
             continue
         if events:

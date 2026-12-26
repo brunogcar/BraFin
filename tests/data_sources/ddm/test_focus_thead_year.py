@@ -189,3 +189,62 @@ def test_the_div_year_label_pin_still_holds():
     assert len(rows) == 1, rows
     assert rows[0]["year"] == 2027
     assert rows[0]["today"] == 5.2
+
+
+# ── [1.0.0.40] deepseek P2-2 — the bounded backwards scan ──────────
+
+def test_a_bare_table_never_inherits_the_previous_tables_year():
+    """[1.0.0.40] deepseek P2-2, RAN its repro: two tables where the
+    first carries its year in the thead (<th>2025</th>) and the second
+    is BARE (no thead year, no heading between them) — the 1.0.0.39
+    backwards scan covered the whole page prefix, found the FIRST
+    table's thead year, and parsed every row of the second table as
+    2025 observations (a year is a table-local label; the previous
+    table's year must never label the next one). The scan is bounded
+    to html[prev_table_end:table_start] now: the bare table finds NO
+    year and skips with its honest warning."""
+    from data_sources.ddm.focus.fetcher import parse_focus_tables
+    html = (
+        "<html><body>"
+        "<table><thead><tr><th>2025</th><th>Há 4 semanas</th>"
+        "<th>1 sem</th><th>Hoje</th><th>Comp.</th><th>Resp.</th>"
+        "</tr></thead><tbody>"
+        "<tr><td>IPCA</td><td>5,151%</td><td>5,150%</td><td>5,200%</td>"
+        "<td>&#9650;</td><td>149</td></tr>"
+        "</tbody></table>"
+        # a bare 6-column table right after — no year anywhere near it
+        "<table><tbody>"
+        "<tr><td>IPCA</td><td>4,000%</td><td>4,100%</td><td>4,200%</td>"
+        "<td>&#9660;</td><td>120</td></tr>"
+        "</tbody></table>"
+        "</body></html>")
+    rows = parse_focus_tables(html)
+    # ONLY the year-titled table's rows land; the bare table is
+    # skipped (no year of its own), not mislabeled 2025.
+    assert len(rows) == 1, rows
+    assert rows[0]["year"] == 2025
+    assert rows[0]["today"] == 5.200
+
+
+def test_a_heading_between_tables_still_labels_the_next_one():
+    """[1.0.0.40] the boundary fix's own guard: a genuine year heading
+    BETWEEN the two tables still labels the second one (the scan is
+    bounded, not blinded)."""
+    from data_sources.ddm.focus.fetcher import parse_focus_tables
+    html = (
+        "<html><body>"
+        "<table><thead><tr><th>2025</th><th>Há 4 semanas</th>"
+        "<th>1 sem</th><th>Hoje</th><th>Comp.</th><th>Resp.</th>"
+        "</tr></thead><tbody>"
+        "<tr><td>IPCA</td><td>5,151%</td><td>5,150%</td><td>5,200%</td>"
+        "<td>&#9650;</td><td>149</td></tr>"
+        "</tbody></table>"
+        "<h3>2026</h3>"
+        "<table><tbody>"
+        "<tr><td>IPCA</td><td>4,000%</td><td>4,100%</td><td>4,200%</td>"
+        "<td>&#9660;</td><td>120</td></tr>"
+        "</tbody></table>"
+        "</body></html>")
+    rows = parse_focus_tables(html)
+    assert {(r["year"], r["today"]) for r in rows} == {
+        (2025, 5.200), (2026, 4.200)}

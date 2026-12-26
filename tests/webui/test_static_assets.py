@@ -111,7 +111,11 @@ def test_css_and_asset_versions():
     # live-quote walk off the reader's path — so the pins move on the
     # ALWAYS rule alone: a browser holding the old family must never
     # serve one file from the new round beside a cached mate).
-    assert "00-bootstrap.js?v=217" in _BASE
+    # [1.0.0.40] the JS family v=217 → v=218 (the carteira
+    # level loading card — the ALWAYS rule: a browser holding
+    # the old family must never serve one file from the new
+    # round beside a cached mate).
+    assert "00-bootstrap.js?v=218" in _BASE
     assert "app.css?v=206" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
@@ -122,13 +126,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=217" in _BASE
+        assert f"{name}.js?v=218" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=206" in base
-    assert "00-bootstrap.js?v=217" in base
+    assert "00-bootstrap.js?v=218" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -159,10 +163,10 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=217" in _BASE
+    assert "10-flight-charts.js?v=218" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=217" in _BASE
-    assert "30-ticker-tools.js?v=217" in _BASE
+    assert "20-company-charts.js?v=218" in _BASE
+    assert "30-ticker-tools.js?v=218" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

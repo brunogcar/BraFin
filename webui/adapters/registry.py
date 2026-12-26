@@ -528,6 +528,38 @@ def _register_builtins() -> None:
              family="fluxo",
              label="Mercado — Fluxo: Participação B3")
 
+    # [1.0.0.40] Mercado — Cambial family (the user's ask this
+    # round: dadosdemercado.com.br/fluxo-cambial). The DDM page's
+    # Total/Comercial/Financeiro chart TABS become three bar series
+    # on one grid + the official BCB PTAX month-end line; the
+    # Histórico's Semana/Mês/Ano tabs become the family's subtabs.
+    # Data: ddm cambial.db (the shape-classified parser) + sgs.db
+    # series 1 for the dollar line.
+    from webui.services.mercado.cambial import CambialService
+    register("cambial:overview", _bind(CambialService, "overview"),
+             family="cambial", label="Mercado — Cambial: Visão Geral")
+    register("cambial:semana", _bind(CambialService, "semana"),
+             family="cambial", label="Mercado — Cambial: Semana")
+    register("cambial:mes", _bind(CambialService, "mes"),
+             family="cambial", label="Mercado — Cambial: Mês")
+    register("cambial:ano", _bind(CambialService, "ano"),
+             family="cambial", label="Mercado — Cambial: Ano")
+
+    # [1.0.0.40] Mercado — Curvas family (the user's ask this round:
+    # dadosdemercado.com.br/curvas-de-juros + "ANBIMA might be the
+    # real source"). It IS — this family reads the OFFICIAL ANBIMA
+    # ETTJ directly (data_sources/anbima, the public CZ-down.asp
+    # CSV), not the DDM republishing. The page's chart tabs
+    # (Prefixada · IPCA+ · Inflação implícita) are the subtabs; the
+    # curve history accumulates one date per daily sync.
+    from webui.services.mercado.curvas import CurvasService
+    register("curvas:prefixada", _bind(CurvasService, "prefixada"),
+             family="curvas", label="Mercado — Curvas: Prefixada")
+    register("curvas:ipca_mais", _bind(CurvasService, "ipca_mais"),
+             family="curvas", label="Mercado — Curvas: IPCA+")
+    register("curvas:implicita", _bind(CurvasService, "implicita"),
+             family="curvas", label="Mercado — Curvas: Inflação Implícita")
+
     # [v1.14] Mercado — Índices family (B3 index compositions from the
     # indexProxy API; reference: skills/b3/index static report +
     # index_dashboard.html). The static's 6 flat tabs (Resumo + 5

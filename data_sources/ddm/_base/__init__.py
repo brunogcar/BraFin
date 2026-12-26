@@ -20,8 +20,11 @@ Public API (re-exported here for convenience):
 
   From fetcher_base:
     - CLOUDFRONT_HEADERS  (Chrome 127 + Accept-Encoding; focus variant)
-    - BROWSER_HEADERS     (Chrome 127, no Accept-Encoding; fluxo variant)
-    - BOT_HEADERS         (bare 2-header; acoes/dividends/inflation/juros/poupanca)
+    - BROWSER_HEADERS     (full Chrome set minus Accept-Encoding; every
+                           DDM fetcher but focus rides it since 1.0.0.39)
+    - BOT_HEADERS         (RETIRED bare 2-header; kept only for the
+                           pins — the site-wide CloudFront WAF answers
+                           it with 403s, nobody sends it since 1.0.0.38)
     - BaseDDMFetcher
 
   From sync_base:

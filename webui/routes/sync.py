@@ -166,7 +166,11 @@ _GROUPS: dict[str, str] = {
     "B3":  ("b3_dividends", "cotahist", "b3-index", "b3-isin"),
     "BCB": ("sgs", "focus"),
     "DDM": ("ddm-inflation", "ddm-juros", "ddm-poupanca", "ddm-acoes",
-            "ddm-focus", "ddm-fluxo", "ddm-dividends"),
+            "ddm-focus", "ddm-fluxo", "ddm-dividends", "ddm-cambial"),
+    # [1.0.0.40] the OFFICIAL yield-curve source — its own group (the
+    # Curvas de Juros family reads it; DDM's curvas page republishes
+    # the same ETTJ).
+    "ANBIMA": ("anbima-ettj",),
 }
 
 
@@ -217,10 +221,12 @@ def _status_rows() -> list[dict]:
         })
     # [1.0.0.6] the registry keys the freshness walk doesn't serve yet —
     # the never-synced sources get their row (and their button).
+    # [1.0.0.40] the group rides _group_of (the new sources' own
+    # groups — ANBIMA — instead of the catch-all tail).
     for source in sorted(syncable - set(fresh)):
         rows.append({
             "source": source,
-            "group": "Outras fontes",
+            "group": _group_of(source),
             "coverage": _coverage_of(source),
             "last_sync": "—",
             "stale": True,

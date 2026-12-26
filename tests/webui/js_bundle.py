@@ -35,7 +35,7 @@ execution check below fails at import the moment one appears).
 overstated — the guard scanned for UNIQUENESS but never asserted the
 count, and the regex didn't recognize `async function NAME`). The
 regex covers the async form now, and the UNIQUE count is PINNED
-(`EXPECTED_TOP_NAMES == 544`): a deliberate add/rename must update
+(`EXPECTED_TOP_NAMES` — 563 as of 1.0.0.40, the two new mercado family loaders): a deliberate add/rename must update
 the pin in the same breath — an accidental one fails here, at
 import, before any test reads WEBUI_JS. The two same-module var
 redeclarations (recalcFib · corrSetWindow) are legal JS and stay
@@ -133,7 +133,7 @@ for _p, _tag in zip(JS_MODULES, _JS_TAGS):
 # _finMedPolls + finMediansPoll (10-flight-charts.js — the pane-wide
 # fetch budget + the medians poller) and cmpMedPoll
 # (30-ticker-tools.js — the comparison column's own poll) join.
-EXPECTED_TOP_NAMES = 561
+EXPECTED_TOP_NAMES = 563
 assert len(_NAME_HOME) == EXPECTED_TOP_NAMES, (
     f"the nine modules declare {len(_NAME_HOME)} unique top-level names "
     f"— the pin says {EXPECTED_TOP_NAMES}. A deliberate add/rename "

@@ -17,11 +17,12 @@ NO local database writes - this module only fetches + parses.
 sync_engine.py stores parsed observations to fluxo.db.
 
 CloudFront protection note: the /fluxo page is fronted by CloudFront and
-will reject requests with a non-browser User-Agent header. We send the
-full Chrome 127 header set (User-Agent + Accept + Accept-Language +
-Connection + Upgrade-Insecure-Requests) to match a real browser as
-closely as possible. NOTE: this is the BROWSER_HEADERS variant (without
-Accept-Encoding), distinct from CLOUDFRONT_HEADERS used by focus.
+will reject requests with a non-browser User-Agent header. We send
+BROWSER_HEADERS — CLOUDFRONT_HEADERS minus Accept-Encoding (httpx
+negotiates compression itself; a hand-set Accept-Encoding only risks a
+body we cannot decode), so the full Sec-Fetch-*/sec-ch-ua Chrome set
+rides every request (see _base/fetcher_base.py — the ONE header
+contract this family shares).
 
 [Phase 3, Commit 1] Refactored to inherit from `data_sources/ddm/_base/`
 (BaseDDMFetcher). The shared _cache / _cache_lock / _concurrency_semaphore
@@ -58,12 +59,25 @@ def _warn(msg: str) -> None:
     print(f"[ddm.fluxo WARNING] {msg}", file=sys.stderr, flush=True)
 
 
-_YTD_TITLE_RE = re.compile(r"acumulado", re.I)
+# [1.0.0.40] THE TWO-SIDED TITLE VOCABULARY (deepseek P2-1/P2-3 +
+# z.ai P2-2, both RAN their batteries against the 1.0.0.39 picker).
+# The old guard was a one-word blacklist ("acumulado") and it lost
+# three ways: "Variação ACUMULADA" (feminine) sailed past it; a
+# "Saldo…" aggregate (a word the site itself served this round) beat
+# the daily table on count; and a GOOD daily table whose own title
+# mentions both ("Fluxo diário e acumulado — variação") was refused
+# BY ITS OWN TITLE — an honest 0 off a perfectly parseable table. A
+# title is now read against BOTH vocabularies and the POSITIVE side
+# wins ties (z.ai's D repro: "diário e acumulado" is a DAILY table).
+_YTD_TITLE_RE = re.compile(r"acumulad[oa]|saldo|ytd|year.?to.?date", re.I)
+_DAILY_TITLE_RE = re.compile(r"di[áa]ri|varia[çc]|hist[óo]ric", re.I)
 _HEADING_ELS_RE = re.compile(
-    r"<(h[1-6]|caption|strong|b)\b[^>]*>([\s\S]*?)</\1>", re.I)
+    r"<(h[1-6]|caption|strong|b|div|span|p|li|th)\b[^>]*>([\s\S]*?)</\1>",
+    re.I)
 _TR_ROW_RE = re.compile(r"<tr[^>]*>([\s\S]*?)</tr>")
 _TBODY_RE = re.compile(r"<tbody[^>]*>([\s\S]*?)</tbody>")
 _MAX_TITLE_LEN = 60
+_MAX_DAILY_GAP_DAYS = 10
 
 
 def _table_title(html: str, table_start: int, prev_table_end: int) -> str:
@@ -103,6 +117,57 @@ def _scored_tables(html: str) -> list[tuple[list[dict], str]]:
     return out
 
 
+def _dense_daily_dates(rows: list[dict]) -> bool:
+    """[1.0.0.40] The table's own dates say what it is: a DAILY table's
+    distinct dates are densely spaced (consecutive business days —
+    every gap ≤ _MAX_DAILY_GAP_DAYS) and there are at least two of
+    them. An aggregate keyed by month-ends/quarters is sparse — the
+    structural signal that separates an UNTITLED daily table from an
+    UNTITLED aggregate when the page gives both (z.ai's B repro: the
+    10-row aggregate beat the 2-row daily on count because nothing
+    else could tell them apart). A YTD table keyed per DAY stays
+    dense — that shape only the title can name (fixture 3b's
+    "Acumulado no ano" carries one dense daily row per date), which
+    is why the title classes below, not this check, remain the YTD
+    discriminator."""
+    dates = sorted({r["ref_date"] for r in rows if r.get("ref_date")})
+    if len(dates) < 2:
+        return False
+    try:
+        from datetime import date as _date
+        ys = [_date.fromisoformat(d) for d in dates]
+    except ValueError:
+        return False
+    return all((b - a).days <= _MAX_DAILY_GAP_DAYS
+               for a, b in zip(ys, ys[1:]))
+
+
+def _pick_class(rows: list[dict], title: str) -> int:
+    """[1.0.0.40] A candidate's rank (lower = stronger):
+      1 — a purely DAILY title ("Variação diária", "Histórico"):
+          the strongest signal there is;
+      2 — a MIXED title with both vocabularies ("Fluxo diário e
+          acumulado — variação"): the positive side wins the tie
+          (z.ai's D/E repros — the 1.0.0.39 blacklist refused a good
+          daily table because its own title mentioned the aggregate);
+      3 — untitled/neutral but STRUCTURALLY daily (dense distinct
+          dates) — z.ai's B repro's 2-row daily table;
+      4 — untitled/neutral, anything else (the B repro's 10-row
+          sparse aggregate — still a candidate, never above class 3);
+      5 — an aggregate title with no daily vocabulary ("Acumulado no
+          ano", "Saldo por período", "Variação acumulada") — REFUSED,
+          the honest 0 (poisoned rows are not a fallback)."""
+    daily = bool(_DAILY_TITLE_RE.search(title))
+    ytd = bool(_YTD_TITLE_RE.search(title))
+    if daily and not ytd:
+        return 1
+    if daily and ytd:
+        return 2
+    if ytd:
+        return 5
+    return 3 if _dense_daily_dates(rows) else 4
+
+
 def parse_fluxo_table(html: str) -> list[dict]:
     """Parse the fluxo observations table from the /fluxo page.
 
@@ -136,13 +201,21 @@ def parse_fluxo_table(html: str) -> list[dict]:
     own title):
       - cells read td AND th (`row_cells` — a <th> date cell is a
         cell, the redesign's own focus shape proved the pattern);
-      - a table titled "acumulado…" is NEVER the pick — it is the YTD
-        aggregate, and its rows are real numbers wearing the wrong
-        series (a bare most-rows picker coin-flips between "Variação
-        diária" and "Acumulado no ano" when both carry date rows);
-      - when every date-shaped table is YTD-titled the parse answers
-        an HONEST 0 (the zero-parse verdict names it) — poisoned rows
-        are not a fallback.
+      - an aggregate-titled table ("acumulado", "acumulada",
+        "saldo", "ytd") with no daily vocabulary is NEVER the pick;
+      - when every date-shaped table is aggregate-titled the parse
+        answers an HONEST 0 (the zero-parse verdict names it) —
+        poisoned rows are not a fallback.
+
+    [1.0.0.40] THE PICKER WENT TWO-SIDED (deepseek P2-1/P2-3 +
+    z.ai P2-2, both RAN adversarial batteries the 1.0.0.39 picker
+    lost): a title is read against a POSITIVE daily vocabulary too
+    ("diária", "variação", "histórico"), the positive side wins a
+    mixed title, an untitled table is ranked by its OWN DATES'
+    density (consecutive business days = a daily table; month-end
+    spacing = an aggregate), and the aggregate class stays refused.
+    See `_pick_class` for the five ranked classes and the review
+    repros each one answers.
 
     The site churned THREE layouts across this round alone (the old
     anchored shape; "Variação diária" + "Acumulado no ano"; and "Saldo
@@ -168,30 +241,35 @@ def parse_fluxo_table(html: str) -> list[dict]:
     if table_match:
         return _parse_rows(table_match.group(0))
 
-    # [1.0.0.38 → 1.0.0.39] the signature picker over every table on the
-    # page — now title-guarded (see the [1.0.0.39] block above).
-    scored = _scored_tables(html)
-    daily = [(rows, title) for rows, title in scored
-             if rows and not _YTD_TITLE_RE.search(title)]
-    if daily:
-        # Most date-shaped rows wins; ties keep document order (max
-        # returns the first maximum) — the historical table beats a
-        # summary table carrying one date row.
-        best_rows, _ = max(daily, key=lambda c: len(c[0]))
-        return best_rows
+    # [1.0.0.38 → 1.0.0.39 → 1.0.0.40] the signature picker over every
+    # table on the page — now CLASS-RANKED (title classes first, the
+    # dense-dates structural class under them, most rows inside a
+    # class, document order on ties). The 1.0.0.39 picker kept a
+    # most-rows race among non-YTD-titled tables — an UNTITLED
+    # aggregate (10 rows) beat an untitled daily table (2 rows) on
+    # count alone; the class floor ends that (see _pick_class).
 
-    # Nothing daily: either nothing parsed at all, or only YTD-titled
-    # tables did. The warning names every table the page carried so
-    # the next zero-parse report arrives with its own evidence.
+    # Nothing daily: either nothing parsed at all, or only
+    # aggregate-titled tables did (class 5). The warning names every
+    # table the page carried so the next zero-parse report arrives
+    # with its own evidence.
+    scored = _scored_tables(html)
+    candidates = [(c, _pick_class(*c)) for c in scored if c[0]]
+    if candidates:
+        best_class = min(cls for _, cls in candidates)
+        if best_class < 5:
+            # most rows inside the best class; ties keep document
+            # order (max returns the first maximum).
+            in_class = [c for c, cls in candidates if cls == best_class]
+            return max(in_class, key=lambda c: len(c[0]))[0]
     seen = ", ".join(
         f"{(title or '(sem título)')[:40]}={len(rows)}"
         for rows, title in scored) or "no <table> tags"
-    ytd_only = any(rows and _YTD_TITLE_RE.search(title)
-                   for rows, title in scored)
+    ytd_only = bool(candidates)
     _warn(
         f"no daily fluxo table on the page — tables seen: [{seen}]"
-        + (" — only YTD-titled (acumulado) tables carry date rows, "
-           "refused (aggregates are not daily observations)"
+        + (" — only aggregate-titled (acumulado/saldo) tables carry "
+           "date rows, refused (aggregates are not daily observations)"
            if ytd_only else
            f" — none with date-shaped rows ({len(table_blocks(html))} "
            "<table> tags, layout mudou?)"))

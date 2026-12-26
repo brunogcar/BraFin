@@ -3,14 +3,25 @@
 Common building blocks for all 7 DDM fetchers:
 
   - Three header constants:
-      * CLOUDFRONT_HEADERS  -- full Chrome 127 set (used by focus; includes
-                               Accept-Encoding).
-      * BROWSER_HEADERS     -- Chrome 127 set WITHOUT Accept-Encoding
-                               (used by fluxo; CloudFront accepts this
-                               variant and it avoids a br/gzip decode path).
-      * BOT_HEADERS         -- bare 2-header set (used by acoes, dividends,
-                               inflation, juros, poupanca -- endpoints with
-                               no CloudFront WAF).
+      * CLOUDFRONT_HEADERS  -- full Chrome 127 set including
+                               Accept-Encoding and the Sec-Fetch-*/
+                               Sec-CH-UA family (focus's variant).
+      * BROWSER_HEADERS     -- the SAME Chrome set minus
+                               Accept-Encoding (httpx negotiates
+                               compression itself; a hand-set
+                               Accept-Encoding only risks a body we
+                               cannot decode). [1.0.0.38] moved the
+                               five /indices/* riders here when the
+                               WAF went site-wide;
+                               [1.0.0.39] widened it to the full
+                               Chrome shape — every DDM fetcher rides
+                               one of the two now.
+      * BOT_HEADERS         -- the RETIRED bare 2-header set
+                               (kept only for the pins that assert
+                               its retired shape — nobody sends it;
+                               the site-wide CloudFront WAF answers
+                               it with 403s, see the [1.0.0.38]
+                               note above BOT_HEADERS below).
   - BaseDDMFetcher class with the shared HTTP scaffold:
       * _CACHE_TTL = 300 (5 min).
       * _cache / _cache_lock / _concurrency_semaphore (per-subclass via

@@ -394,23 +394,29 @@ function initCarteiraPage() {
   }
 
   function loadDirectory() {
+    cartLevelLoading();
     return api('GET', '/directory').then(function(res) {
       st.dir = res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' };
+      cartLevelLoaded();
       renderLevel();
     }).catch(function(err) {
       st.dir = { _error: 'Erro: ' + err.message };
+      cartLevelLoaded();
       renderLevel();
     });
   }
 
   function loadPositions() {
+    cartLevelLoading();
     return api('GET', '/positions?scope=' + encodeURIComponent(scopeStr()))
       .then(function(res) {
         st.pos = res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' };
+        cartLevelLoaded();
         renderLevel();
       })
       .catch(function(err) {
         st.pos = { _error: 'Erro: ' + err.message };
+        cartLevelLoaded();
         renderLevel();
       });
   }
@@ -418,6 +424,35 @@ function initCarteiraPage() {
   function loadLevel() {
     if (st.level.kind === 'account') loadPositions();
     else loadDirectory();
+  }
+
+  // ── [1.0.0.40] THE LEVEL LOADING CARD ─────────────────────────────
+  // The user's report: "/webui/carteira is taking about 40s … and this
+  // page doesnt show carregando and time like most of the others" —
+  // the carteira levels fetched silently (a slow directory/positions
+  // call showed a BLANK level; every other page already wore the
+  // toolLoadingHtml spinner + live elapsed counter). The card rides
+  // the same helper the tools/company pages wear; the 40s itself was
+  // the b3-dividends self-heal walking the network on every page
+  // load (fixed server-side this round — offline by contract); the
+  // card is the honest face for whatever the next slow leg is.
+  function cartLevelLoading() {
+    var box = $('cart-level');
+    if (!box || typeof toolLoadingHtml !== 'function') return;
+    var title = st.level.kind === 'account'
+      ? 'Carregando a conta…'
+      : st.level.kind === 'user' ? 'Carregando o usuário…'
+      : 'Carregando as carteiras…';
+    box.innerHTML = toolLoadingHtml('cart-level-load', title,
+      'Posições, cotações e resultados são lidos na hora — a primeira ' +
+      'abertura depois de uma sincronização pode demorar alguns segundos.');
+    toolLoadingStart('cart-level-load');
+  }
+
+  function cartLevelLoaded() {
+    if (typeof toolLoadingStop === 'function') {
+      toolLoadingStop('cart-level-load');
+    }
   }
 
   function reload() { st.sustMemo = null; loadState(); loadLevel(); }

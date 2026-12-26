@@ -3303,16 +3303,18 @@ def invest_client(tmp_path, monkeypatch):
 # ── 1. the nav registry pin (eight families; the fluxo fifth sub) ───────────
 
 def test_the_fluxo_fifth_sub_is_pinned_in_the_nav():
-    """[1.0.0.24] THE NAV REGISTRY PIN — EIGHT families on the Mercado
-    page (the Investidores family retired into Fluxo); the fluxo entry
-    carries the \"Participação B3\" fifth sub, the deep-link slug
-    resolves, and the OLD family slug no longer does (the page route
-    302s it instead — the redirects' own tests below)."""
+    """[1.0.0.24] THE NAV REGISTRY PIN — TEN families on the Mercado
+    page ([1.0.0.40] Câmbio + Curvas joined after Fluxo — the user's
+    ask this round; the Investidores family retired into Fluxo back in
+    1.0.0.24); the fluxo entry carries the \"Participação B3\" fifth
+    sub, the deep-link slug resolves, and the OLD family slug no
+    longer does (the page route 302s it instead — the redirects' own
+    tests below)."""
     from webui.nav import (MERCADO_FAMILIES, mercado_family_from_slug,
                            mercado_sub_from_slug)
     assert [f["id"] for f in MERCADO_FAMILIES] == [
-        "focus", "fluxo", "indices", "inflacao", "juros", "poupanca",
-        "acoes", "dividendos"]
+        "focus", "fluxo", "cambial", "curvas", "indices", "inflacao",
+        "juros", "poupanca", "acoes", "dividendos"]
     fluxo = MERCADO_FAMILIES[1]
     assert fluxo["id"] == "fluxo"
     assert [s["id"] for s in fluxo["subs"]] == [

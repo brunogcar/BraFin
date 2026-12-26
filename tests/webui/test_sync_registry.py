@@ -37,8 +37,10 @@ def test_every_registry_entry_dispatches_with_its_own_kwargs():
     # investor_volume · DerivativesMtM → derivatives_mtm ·
     # DailyAverageDerivatives2 → derivatives_daily_average) → 35;
     # [1.0.0.23] the extra families' per-date record (extra_catalog ·
-    # futures_catalog — the entries-by-date tables) → 37.
-    assert len(_SYNC_REGISTRY) == 37, sorted(_SYNC_REGISTRY)
+    # futures_catalog — the entries-by-date tables) → 37;
+    # [1.0.0.40] the two new mercado sources (ddm-cambial ·
+    # anbima-ettj — the user's ask this round) → 39.
+    assert len(_SYNC_REGISTRY) == 39, sorted(_SYNC_REGISTRY)
     for source, entry in sorted(_SYNC_REGISTRY.items()):
         module_path, fn_name, kwargs_fn = entry
         mod = importlib.import_module(module_path)          # imports clean
@@ -173,9 +175,11 @@ def test_the_status_table_carries_the_coverage_column_and_the_groups():
     cov = by_src["b3_dividends"]["coverage"]
     assert "semente BDRX" in cov or "BDRX indisponível" in cov
     # the groups: the story order bands, B3 owning the b3-api family
+    # [1.0.0.40] ANBIMA joins the story (the official ETTJ source)
+    _STORY = ["CVM", "B3", "BCB", "DDM", "ANBIMA"]
     groups = [r["group"] for r in rows]
-    assert set(groups) == {"CVM", "B3", "BCB", "DDM"}
-    assert groups == sorted(groups, key=["CVM", "B3", "BCB", "DDM"].index)
+    assert set(groups) == set(_STORY)
+    assert groups == sorted(groups, key=_STORY.index)
     # the placement: the catalog-history pair lands right after the
     # daily-average row (inside the B3 band)
     order = [r["source"] for r in rows]

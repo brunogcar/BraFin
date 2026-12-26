@@ -58,6 +58,7 @@ def main() -> int:
     )
     from data_sources.ddm.poupanca.fetcher import (
         clear_cache as clear_poupanca,
+        fetch_poupanca_page,
     )
     from data_sources.ddm.poupanca.fetcher import (
         parse_matrix_only as parse_matrix_only_poupanca,
@@ -95,8 +96,13 @@ def main() -> int:
          parse_matrix_only),
         (f"indices/cdi", lambda: fetch_index_page("cdi", force=True),
          parse_matrix_only),
+        # [1.0.0.40] deepseek P3-6: the poupanca row rides poupanca's
+        # OWN fetcher (the same URL/headers inflation's parameterized
+        # call would hit — f"{API_BASE}/indices/poupanca" — but the
+        # job now reads like the source it names; a future poupanca
+        # URL move lands here for free).
         (f"indices/poupanca",
-         lambda: fetch_index_page("poupanca", force=True),
+         lambda: fetch_poupanca_page("poupanca", force=True),
          parse_matrix_only_poupanca),
         ("boletim-focus", lambda: fetch_focus_page(force=True),
          parse_focus_tables),

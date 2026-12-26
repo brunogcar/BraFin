@@ -340,7 +340,12 @@ INVENTORY: dict[str, set[str]] = {
                                             "webui.services.macro.macro"},
     "data_sources.bcb.sgs.query_engine": {"webui.services.tools.correlacao",
                                           "webui.services.macro.macro",
-                                          "webui.services.carteira.portfolio_perf"},
+                                          "webui.services.carteira.portfolio_perf",
+                                          # [1.0.0.40] the Câmbio
+                                          # family's PTAX month-end
+                                          # line (the official BCB
+                                          # series 1)
+                                          "webui.services.mercado.cambial"},
     # [v2.2.0.5] the 🩺 sys:sgs check — transport_status() + the
     # migration calendar constants (read-only; no network at render).
     "data_sources.bcb.sgs.catalog": {"webui.services.preflight"},
@@ -381,6 +386,13 @@ INVENTORY: dict[str, set[str]] = {
                                           "webui.routes.pages"},
     "data_sources.ddm.dividends.query_engine": {"webui.services.mercado.dividendos"},
     "data_sources.ddm.fluxo.query_engine": {"webui.services.mercado.fluxo"},
+    # [1.0.0.40] the two new mercado families (the user's ask this
+    # round): the FX flow (DDM) and the official yield curves
+    # (ANBIMA — its own domain folder, the family's first member).
+    "data_sources.ddm.cambial.query_engine": {
+        "webui.services.mercado.cambial"},
+    "data_sources.anbima.query_engine": {
+        "webui.services.mercado.curvas"},
     "data_sources.ddm.focus.query_engine": {"webui.services.mercado.focus"},
     "data_sources.ddm.inflation.query_engine": {"webui.services.painel.home",
                                                 "webui.services.mercado.inflation",

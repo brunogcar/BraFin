@@ -87,9 +87,12 @@ from data_sources.b3.cotahist import sync_engine as _se
 import warnings as _warnings
 
 # the KNOWN by-value consumers — re-pinned unconditionally (a baked
-# mock's __module__ is the fixture's, so no scan can see it)
+# mock's __module__ is the fixture's, so no scan can see it).
+# [1.0.0.40] the re-pin covers EVERY _ORIGINALS name on the four
+# consumers (deepseek P3-4) — the old {"db_path", "connect"} tag
+# list was narrower than the "unconditionally" the docstring
+# promised.
 _COTAHIST_CONSUMERS = (_qe, _se, _sr, _dq)
-_CATALOG_TAGS = {"db_path", "connect"}
 
 # [1.0.0.39] THE ORIGINALS, CAPTURED AT THIS CONFTEST'S IMPORT
 # (claude 1's P1 on the 1.0.0.38 reviews, RAN its repro: the rebind
@@ -157,9 +160,24 @@ def _rebind_cotahist_catalog_names() -> None:
                     if live is not None and live is not fn:
                         setattr(mod, attr, live)
     for mod in _COTAHIST_CONSUMERS:
-        for attr in _CATALOG_TAGS:
-            if attr in _ORIGINALS and hasattr(mod, attr):
-                setattr(mod, attr, _ORIGINALS[attr])
+        # [1.0.0.40] EVERY captured catalog name, not just the two
+        # canonical tags (deepseek P3-4: the docstring promised
+        # "re-pinned UNCONDITIONALLY" but the loop walked only
+        # {"db_path", "connect"} — a mock baked under another catalog
+        # name (ensure_schema, ensure_derivatives_schema, …) on one of
+        # the four consumers was restored by NEITHER half). One guard:
+        # an attribute the consumer DEFINED ITSELF (its own
+        # __module__) is not a catalog pin and is left alone — the
+        # unconditional half rebinds imports and mocks, never the
+        # consumer's own functions.
+        for attr, original in _ORIGINALS.items():
+            if not hasattr(mod, attr):
+                continue
+            fn = getattr(mod, attr)
+            if getattr(fn, "__module__", "") == mod.__name__:
+                continue          # the consumer's OWN function of that name
+            if fn is not original:
+                setattr(mod, attr, original)
     _qe._INSTRUMENT_CACHE.clear()
 
 

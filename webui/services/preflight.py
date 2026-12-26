@@ -253,6 +253,17 @@ def _db_inventory() -> list[dict[str, Any]]:
              label="DDM — fluxo de investidores",
              tables=["fluxo_observations", "sync_state"],
              rows_table="fluxo_observations"),
+        # [1.0.0.40] the two new families (the user's ask this round)
+        dict(domain="ddm", file="cambial.db", source="ddm-cambial",
+             label="DDM — fluxo cambial",
+             tables=["cambial_observations", "cambial_summary",
+                     "sync_state"],
+             rows_table="cambial_observations"),
+        dict(domain="anbima", file="ettj.db", source="anbima-ettj",
+             label="ANBIMA — curvas de juros (ETTJ)",
+             tables=["ettj_observations", "ettj_ns_params",
+                     "sync_state"],
+             rows_table="ettj_observations"),
         dict(domain="ddm", file="dividends.db", source="ddm-dividends",
              label="DDM — dividendos",
              tables=["dividends", "sync_state"], rows_table="dividends"),
@@ -884,7 +895,9 @@ class PreflightService:
                     "(PostgreSQL) chega com a fase de migração "
                     "(SPINOFF.md §9b); hoje o WebUI lê os arquivos SQLite "
                     "e o launcher recusa iniciar",
-                    hint="use WEBUI_DB_SOURCE=file"))
+                    hint="use WEBUI_DB_SOURCE=file — e teste o servidor "
+                         "com python -m core.pg_probe (docs/webui/"
+                         "POSTGRES.md)"))
             else:
                 checks.append(self._check(
                     "cfg:dbsource", "Fonte de dados (DB)",
