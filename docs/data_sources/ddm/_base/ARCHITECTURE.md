@@ -178,8 +178,8 @@ route = make_ddm_route(
 | Constant              | Used by                                         | Accept-Encoding? | Bot UA? |
 | --------------------- | ----------------------------------------------- | ---------------- | ------- |
 | `CLOUDFRONT_HEADERS`  | `focus` (CloudFront WAF, strictest)             | Yes              | No (Chrome 127) |
-| `BROWSER_HEADERS`     | `fluxo` (CloudFront WAF, accepts leaner set)    | No               | No (Chrome 127) |
-| `BOT_HEADERS`         | `acoes`, `dividends`, `inflation`, `juros`, `poupanca` | N/A        | Yes (`ddm-fetcher/1.0`) |
+| `BROWSER_HEADERS`     | every DDM fetcher ([1.0.0.38] — see below)     | No               | No (Chrome 127) |
+| `BOT_HEADERS`         | RETIRED [1.0.0.38] — kept only as the pinned shape; no fetcher rides it | N/A | Yes (`ddm-fetcher/1.0`) |
 
 The `Accept-Encoding` divergence between `CLOUDFRONT_HEADERS` (focus) and
 `BROWSER_HEADERS` (fluxo) is intentional and preserved from the
@@ -187,6 +187,14 @@ pre-extraction code (verified by reading both files). The focus endpoint
 requires the full header set including `Accept-Encoding: gzip, deflate, br`;
 the fluxo endpoint accepts the leaner set without it (avoids the br/gzip
 decode path).
+
+[1.0.0.38] **The WAF went site-wide.** The user's own machine caught the
+split verdict: `/boletim-focus` (full Chrome set) and `/fluxo` (lean
+Chrome set) kept downloading while `/indices/*` answered 403 to the bare
+`ddm-fetcher/1.0` UA — the five former `BOT_HEADERS` riders (`acoes`,
+`dividends`, `inflation`, `juros`, `poupanca`) moved to `BROWSER_HEADERS`,
+the lean Chrome set the fluxo endpoint proves passes. Nothing about the
+endpoints changed; the WAF's tolerance for identifying bot UAs did.
 
 ## Sync patterns
 

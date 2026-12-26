@@ -188,7 +188,9 @@ keeps only the source-specific code:
 - **fetcher.py**: HTML parser functions (NOT shared — each source has its
   own table shape) + a thin `fetch_<src>_page()` wrapper that calls
   `BaseDDMFetcher.fetch_page()` with the right URL, cache_key, and
-  headers (`BOT_HEADERS` for acoes/dividends/inflation/juros/poupanca;
+  headers ([1.0.0.38] `BROWSER_HEADERS` for every DDM fetcher —
+  the WAF went site-wide and 403s the bare ddm-fetcher UA;
+  `BOT_HEADERS` is retired (kept only as the pinned shape):
   `BROWSER_HEADERS` for fluxo; `CLOUDFRONT_HEADERS` for focus).
 - **sync_engine.py**: per-source config (INSERT SQL, row mapper, B4
   full-refresh flag, last_date computation) + the `sync_index()` entry

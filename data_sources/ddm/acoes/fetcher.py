@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 
-from data_sources.ddm._base.fetcher_base import BOT_HEADERS, BaseDDMFetcher
+from data_sources.ddm._base.fetcher_base import BROWSER_HEADERS, BaseDDMFetcher
 from data_sources.ddm._parsers import (
     parse_br_int,
     parse_br_number,
@@ -135,7 +135,7 @@ def fetch_acoes_page(force: bool = False) -> dict:
     return _Fetcher.fetch_page(
         url=acoes_url(),
         cache_key="page:acoes",
-        headers=BOT_HEADERS,
+        headers=BROWSER_HEADERS,
         slug=None,
         force=force,
     )

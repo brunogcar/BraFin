@@ -524,13 +524,27 @@ class SyncService:
                                           f"{er_n} erros"
                                + (f" ({extra})" if extra else "")})
             else:
-                self._finish_job(job_id, source, "failed", f"Sync {source}: falhou")
-                syslog.log("error", "sync", f"{source}: sincronização FALHOU")
+                # [1.0.0.38] THE REASON RIDES THE VERDICT (the user's own
+                # machine: five DDM syncs answered a bare "sincronização
+                # FALHOU" while the real reason — the per-slug 403s, the
+                # focus zero-parse — sat in the engine's return dict the
+                # box never read). _trigger_sync's own error summary
+                # (capped) joins the toast, the syslog and the SSE event:
+                # a failure that names itself is half-fixed already.
+                _why = str(result.get("error") or "").strip()
+                _why = _why[:180] + ("…" if len(_why) > 180 else "")
+                _msg = f"Sync {source}: falhou"
+                if _why:
+                    _msg += f" — {_why}"
+                self._finish_job(job_id, source, "failed", _msg)
+                syslog.log("error", "sync", f"{source}: sincronização "
+                           f"FALHOU" + (f" — {_why}" if _why else ""))
                 self._publish({
                     "event": "sync.failed",
                     "job_id": job_id,
                     "source": source,
                     "status": "failed",
+                    "message": _why or "falhou",
                 })
         except Exception as e:
             # Log the real traceback server-side; UI gets a short PT-BR line.

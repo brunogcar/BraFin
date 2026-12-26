@@ -146,7 +146,17 @@ jobs:
         shell: cmd
         run: tzutil /s "E. South America Standard Time"
       - run: pip install -r requirements.txt
-      - run: python -m pytest -q
+      # [1.0.0.38] THE TWO TIERS, BOTH GREEN IN CI (the suite-bloat
+      # round: the default `python -m pytest -q` deselects the `full`
+      # marker's repo-hygiene/subprocess pins so the user's own dev
+      # loop is fast again — CI owns BOTH: the default tier first
+      # (exactly what the user runs), then the full tier (`-m full`)
+      # that guards the boundary sweeps, the lint gates, the launcher
+      # boots and the census legs.
+      - name: Default tier (what the user's python -m pytest -q runs)
+        run: python -m pytest -q
+      - name: Full tier (repo hygiene + machine shape - release gate)
+        run: python -m pytest -q -m full
       # ── the launchers' real-machine pins ──
       - name: run.ps1 parses on real Windows PowerShell 5.1
         shell: powershell   # 5.1 — the interpreter run.bat actually invokes
@@ -333,7 +343,10 @@ jobs:
           python-version: "3.11"
       - run: pip install -r requirements.txt
       - name: Full suite at TZ=UTC
-        run: python -m pytest -q
+        # [1.0.0.38] default+full together (the zone axis keeps its
+        # whole net: `-m "not slow"` selects every tier except the
+        # real-HTTP/DB integration pins the marker doc excludes).
+        run: python -m pytest -q -m "not slow"
 
   pytest-clock-shift:
     name: pytest — the shifted-clock legs (+8/+400 days)
@@ -373,4 +386,6 @@ jobs:
           python-version: "3.11"
       - run: pip install -r requirements.txt
       - name: Full suite with the clock shifted +${{ matrix.shift }} days
-        run: python -m pytest -q
+        # [1.0.0.38] default+full together (same `-m "not slow"` shape
+        # as the zone leg — the time-bomb net stays whole).
+        run: python -m pytest -q -m "not slow"

@@ -45,13 +45,23 @@ in 1.0.0.13, wired into fluxo's own flow).
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from data_sources.ddm._base.sync_base import BaseDDMSyncEngine
+from data_sources.ddm._parsers import strip_html as _strip_html_tags
 from data_sources.ddm.fluxo.catalog import (
     connect, ensure_schema,
 )
 from data_sources.ddm.fluxo.fetcher import fetch_fluxo_page, parse_fluxo_table
+
+
+def _html_title(html: str) -> str:
+    """[1.0.0.38] The <title> text for the zero-parse diagnostics (the
+    single-page family's own helper, inlined here — fluxo never rode
+    the ladder that owns it)."""
+    m = re.search(r"<title[^>]*>([\s\S]*?)</title>", html or "", re.I)
+    return _strip_html_tags(m.group(1)).strip() if m else ""
 
 class _SyncEngine(BaseDDMSyncEngine):
     """Fluxo-specific sync engine config (SOURCE_NAME for log prefix)."""
@@ -163,11 +173,41 @@ def sync_all(force: bool = False) -> dict:
     if page.get("status") != "ok":
         return page
 
-    observations = parse_fluxo_table(page.get("html", ""))
+    parsed = parse_fluxo_table(page.get("html", ""))
     now = _SyncEngine._now()
+
+    # [1.0.0.38] THE ZERO-PARSE HONESTY (the user's own machine: the
+    # page downloads fine, the parser answers 0 rows under the site
+    # redesign, and this engine called it "No new rows to sync" with
+    # status ok — the sync box said "concluída" while NOTHING was
+    # checked and the card stayed "desatualizado" forever, its real
+    # last stamp three days old). The verdict the single-page family
+    # (focus/acoes/dividends) has answered since 1.0.0.8 now rides
+    # here too: a fetched page that parses to ZERO rows is an ERROR
+    # — no sync_state write, the source stays honestly unsynced, the
+    # box says FALHOU with the diagnostics. "No new rows" is only
+    # said when the parse DID return rows and none are new.
+    if not parsed:
+        title = _html_title(page.get("html", ""))
+        snippet = re.sub(r"\s+", " ", (page.get("html", "") or "")[:200]).strip()
+        _SyncEngine._progress(
+            f"[ddm] zero-parse — {len(page.get('html') or '')} chars, "
+            f"título {title or '(sem título)'!r}, trecho: {snippet!r}")
+        return {
+            "status": "error",
+            "error": ("A página foi baixada porém o parser respondeu "
+                      "0 observações (layout mudou? bloqueio?) — nada "
+                      "gravado, o sync_state não foi escrito."),
+            "fetched_html_len": len(page.get("html") or ""),
+            "html_title": title,
+            "http_version": page.get("http_version", ""),
+            "content_encoding": page.get("content_encoding", ""),
+            "body_class": page.get("body_class", ""),
+        }
 
     # [I12] Filter to only new rows (ref_date > latest_in_db).
     # When force=True or DB is empty, latest_in_db="" so all rows pass.
+    observations = list(parsed)
     if latest_in_db:
         new_obs = [o for o in observations if o.get("ref_date", "") > latest_in_db]
         skipped = len(observations) - len(new_obs)
@@ -180,17 +220,38 @@ def sync_all(force: bool = False) -> dict:
 
     last_date = _compute_last_date(observations) or latest_in_db
 
-    # If no new rows, skip the DB write entirely.
+    # If no new rows, skip the data write — but STAMP THE CHECK-IN.
+    # [1.0.0.38] the "genuinely up to date" run writes sync_state too
+    # (the user's report: "ddm-fluxo … desatualizado" with the last
+    # stamp days old although every sync said "concluída" — the no-new-
+    # rows branch never touched sync_state, so freshness (synced_at
+    # vs sync.stale_hours) read the OLD stamp forever). The stamp
+    # carries the table's own COUNT(*) and the surviving last_date:
+    # "checked now, nothing new" is an atualizado answer, not a skip.
     if not observations:
         _SyncEngine._progress(
-            f"[ddm.fluxo] No new rows to sync (latest_in_db={latest_in_db})"
+            f"[ddm.fluxo] No new rows to sync (latest_in_db={latest_in_db}) "
+            f"— sync_state re-carimbado (a checagem é o frescor)"
         )
+        try:
+            conn = connect(read_only=False)
+            ensure_schema(conn)
+            try:
+                _SyncEngine._record_sync_state(
+                    conn, "fluxo", latest_in_db,
+                    _table_row_count(conn), now)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass      # the stamp is best-effort; the ok verdict stands
         return {
             "status": "ok",
             "rows": 0,
             "last_date": latest_in_db,
             "synced_at": now,
             "skipped": True,
+            "checked_in": True,
         }
 
     # Write to DB.

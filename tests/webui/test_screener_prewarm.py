@@ -33,6 +33,16 @@ These pins close it:
 """
 from __future__ import annotations
 
+# [1.0.0.38] THE FULL TIER (the suite-bloat round: "still over
+# 1700 tests and almost 5 minutes, thats outrageous") — this file
+# is repo-hygiene/machine-shape, not app logic, and it is the
+# heaviest per-item cost on Windows (subprocess boots, AST sweeps
+# of the whole tree). The default `python -m pytest -q` skips it;
+# CI runs it (`-m full`), and a pre-release run on your machine
+# should too: python -m pytest -q -m full
+import pytest as _pytest_full
+pytestmark = _pytest_full.mark.full
+
 import subprocess
 import sys
 from pathlib import Path

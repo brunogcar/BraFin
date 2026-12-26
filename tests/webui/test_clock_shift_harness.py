@@ -28,6 +28,16 @@ tests 1.0.0.37 anchored to the Brasília clock.
 """
 from __future__ import annotations
 
+# [1.0.0.38] THE FULL TIER (the suite-bloat round: "still over
+# 1700 tests and almost 5 minutes, thats outrageous") — this file
+# is repo-hygiene/machine-shape, not app logic, and it is the
+# heaviest per-item cost on Windows (subprocess boots, AST sweeps
+# of the whole tree). The default `python -m pytest -q` skips it;
+# CI runs it (`-m full`), and a pre-release run on your machine
+# should too: python -m pytest -q -m full
+import pytest as _pytest_full
+pytestmark = _pytest_full.mark.full
+
 import os
 from datetime import date, datetime
 

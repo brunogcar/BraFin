@@ -40,7 +40,7 @@ from __future__ import annotations
 import re
 from statistics import mean
 
-from data_sources.ddm._base.fetcher_base import BOT_HEADERS, BaseDDMFetcher
+from data_sources.ddm._base.fetcher_base import BROWSER_HEADERS, BaseDDMFetcher
 from data_sources.ddm._parsers import (
     consecutive_months,
     full_12m_window,
@@ -299,7 +299,7 @@ def fetch_juros_page(slug: str, force: bool = False) -> dict:
     return _Fetcher.fetch_page(
         url=index_url(slug),
         cache_key=f"page:{slug}",
-        headers=BOT_HEADERS,
+        headers=BROWSER_HEADERS,
         slug=slug,
         force=force,
     )

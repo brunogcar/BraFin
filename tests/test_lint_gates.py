@@ -19,6 +19,16 @@ Run:  python -m pytest tests/test_lint_gates.py -q
 """
 from __future__ import annotations
 
+# [1.0.0.38] THE FULL TIER (the suite-bloat round: "still over
+# 1700 tests and almost 5 minutes, thats outrageous") — this file
+# is repo-hygiene/machine-shape, not app logic, and it is the
+# heaviest per-item cost on Windows (subprocess boots, AST sweeps
+# of the whole tree). The default `python -m pytest -q` skips it;
+# CI runs it (`-m full`), and a pre-release run on your machine
+# should too: python -m pytest -q -m full
+import pytest as _pytest_full
+pytestmark = _pytest_full.mark.full
+
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -103,6 +113,22 @@ def test_ci_runs_both_gates():
     assert jobs["pytest-zone-utc"]["runs-on"] == "ubuntu-latest"
     assert jobs["pytest-zone-utc"]["env"]["TZ"] == "UTC"
     assert "Full suite at TZ=UTC" in wf
+    # [1.0.0.38] THE TWO-TIER CONTRACT (the suite-bloat round): the
+    # default `python -m pytest -q` deselects the `full` marker's
+    # repo-hygiene/subprocess pins — the Windows job runs BOTH tiers
+    # (the default first: exactly what the user's own machine runs;
+    # then `-m full`, the release gate that keeps the boundary sweeps,
+    # the lint gates, the launcher boots and the census legs guarded).
+    # A CI that only ran the fast tier would quietly lose every pin
+    # the dev loop just deselected — this is the pin that says it
+    # didn't.
+    assert "run: python -m pytest -q\n" in wf
+    assert "run: python -m pytest -q -m full" in wf
+    # the zone + clock-shift legs run default+full together (their
+    # nets stay whole: "-m not slow", never the bare default tier)
+    assert wf.count("python -m pytest -q -m \"not slow\"") == 2, (
+        "the TZ=UTC and clock-shift legs must keep running every "
+        "tier (only `slow` stays out)")
     # [1.0.0.36] THE MARKER, NOT THE SUBSTRING (openai's P3-6): the
     # UTC leg selects -m tz_sensitive (the marker rides each test —
     # a renamed test stays selected); the old -k substring selector

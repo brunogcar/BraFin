@@ -1,4 +1,53 @@
-"""core/version.py — [1.0.0.37] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.38] THE ONE VERSION STAMP.
+
+[1.0.0.38] THE MERCADO/WAF ROUND — the user's own machine filed three
+reports at once and the round answers all three with the source open:
+(1) **THE GARE12 WALK MYSTERY, CLOSED** ("why im trying to fetch that
+ticker, since its not on my carteiras, not in my favoritos?"): the book
+audit honestly said NÃO because the ask NEVER CAME FROM THE BOOK — the
+Painel's live re-pricing walk owns its own pools (📊 ticker_kpis cards ·
+⭐ carteiras · 📈 índices Top 10 · altas/baixas · negócios/volumes), and
+its failure line never named its requester. Now b3_quotes carries an
+``origin_by_ticker`` map and the negative log line answers itself
+("… · pedido por: 📊 cards de ticker do Painel (home.ticker_kpis)"),
+``explain_book`` answers ``painel_kpis`` (the 📊 setting is a walk
+source invisible to every book-shaped question), and
+``python -m webui.book_audit GARE12`` prints the ROOT IT READ (a
+wrong-root read is the #1 false "nada no book") + the Painel pools +
+the cotahist liquidity gate. The Windows red in the shipped CLI test
+was the same story one level down: the user's .env WEBUI_DATA_ROOT
+stomped the test's env var inside the subprocess
+(load_dotenv override=True) — the child now sets BRAFIN_NO_DOTENV.
+(2) **THE DDM OUTAGE, HONEST AND FIXED**: the WAF went site-wide —
+/indices/* now 403s the bare ddm-fetcher UA while the Chrome-UA
+endpoints keep passing, so the five BOT_HEADERS riders (acoes ·
+dividends · inflation · juros · poupanca) moved to BROWSER_HEADERS
+(the lean Chrome set /fluxo proves passes); the redesigned pages lost
+the normal-table class (focus) and the class/id anchors (fluxo) — the
+focus year scan now reads ANY preceding element (h1-h6/caption/
+strong/b/div/span/p/li/th — the four real tables the user's log
+showed were skipped by an <h[23]>-only pattern) and fluxo gained a
+signature fallback (every <table> parsed, the one with the most
+date-shaped rows wins) plus the single-page family's zero-parse
+honesty (a fetched page that parses to 0 rows is an ERROR, never "No
+new rows"); a genuinely up-to-date fluxo run RE-STAMPS sync_state
+(the user's card read "desatualizado" for days while every sync said
+"concluída" — the no-new-rows branch never touched the stamp
+freshness reads); sync_multi_page logs each per-slug fetch error and
+carries a top-level error summary, and the WebUI box/syslog line
+rides the reason (the bare "engine error: ?" / "sincronização FALHOU"
+with no why are dead). (3) **THE SUITE SLIMMED AND TIERED** ("still
+over 1700 tests and almost 5 minutes, thats outrageous"): the
+105-case inventory family and the carteira parametrize families are
+ONE loop + ONE fixture each (the same pins, a fraction of the boot
+cost), and the new ``full`` marker owns the repo-hygiene/machine-
+shape/subprocess tier (boundary sweeps · lint gates · launcher boots
+· census legs · the slowest race pins) — the default
+``python -m pytest -q`` deselects it (1594 items vs 1764, and the
+Windows-heavy subprocess/AST files are out of the dev loop entirely),
+CI runs BOTH tiers (the Windows job: default then ``-m full``; the
+zone/clock legs: ``-m "not slow"``), and the release run on the
+user's machine is documented: ``python -m pytest -q -m full``.
 
 [1.0.0.37] THE FRONTIER-REVIEWS-EXECUTED ROUND — four frontier models
 (minimax ×2 · mistral · deepseek · openai, three of them RAN their
@@ -1408,4 +1457,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.37"
+__version__ = "1.0.0.38"

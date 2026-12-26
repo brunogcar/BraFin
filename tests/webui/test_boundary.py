@@ -39,6 +39,16 @@ the paste is the human act.
 """
 from __future__ import annotations
 
+# [1.0.0.38] THE FULL TIER (the suite-bloat round: "still over
+# 1700 tests and almost 5 minutes, thats outrageous") — this file
+# is repo-hygiene/machine-shape, not app logic, and it is the
+# heaviest per-item cost on Windows (subprocess boots, AST sweeps
+# of the whole tree). The default `python -m pytest -q` skips it;
+# CI runs it (`-m full`), and a pre-release run on your machine
+# should too: python -m pytest -q -m full
+import pytest as _pytest_full
+pytestmark = _pytest_full.mark.full
+
 import ast
 import os
 from functools import lru_cache
@@ -131,7 +141,12 @@ INVENTORY: dict[str, set[str]] = {
                                     # [v2.2.0.9] the 🏷️ Ticker page's section
                                     # memo rides the same root key (the
                                     # root-isolation sweep's own contract).
-                                    "webui.services.mercado.tickers"},
+                                    "webui.services.mercado.tickers",
+                                    # [1.0.0.38] the book-audit CLI's own
+                                    # root line (resolve_data_root names
+                                    # the tree the audit read — a
+                                    # wrong-root read must be visible).
+                                    "webui.book_audit"},
     # [v2.2.1.16] NEW — the 📡 Radar de resultados card's ticker→CNPJ
     # resolution (resolve_cnpj: the engine-cache layer's own FCA/bridge
     # resolution, in-process cached). SPINOFF.md's table row needs the
@@ -250,6 +265,12 @@ INVENTORY: dict[str, set[str]] = {
                                               # copies retired.
                                               "webui.services.tools.comparison",
                                               "webui.services.tools.backtest",
+                                              # [1.0.0.38] the book-audit
+                                              # CLI's cotahist gate read
+                                              # (market_snapshot — the
+                                              # liquidity answer for the
+                                              # re-pricing pools).
+                                              "webui.book_audit",
                                               "webui.services.tools.screener"},
     # [v2.2.1.0] routes/pages joined — the company tab bar's own
     # capabilities probe (the honest-visibility rule: the Opções link
@@ -854,14 +875,22 @@ def test_external_imports_are_all_in_the_inventory():
           "webui/ports.py when it is core.*/tools.*.")
 
 
-@pytest.mark.parametrize("module", sorted(INVENTORY))
-def test_inventory_module_is_still_imported(module):
+def test_every_inventory_module_is_still_imported():
     """The reverse side: every INVENTORY row is live — deleted modules
-    leave the plan stale (the inventory mirrors reality both ways)."""
+    leave the plan stale (the inventory mirrors reality both ways).
+
+    [1.0.0.38] ONE LOOP, ONE WALK (the suite-bloat round): this was
+    105 parametrized cases, each re-running _external_imports() — a
+    fresh AST walk of every webui .py file per case, ~105 walks where
+    one answers. The same assertion, every violation collected before
+    the single fail (a stale inventory names ALL its dead rows, not
+    just the first)."""
     used = _external_imports()
-    assert module in used, (
-        f"{module} is in the spin-off inventory but nothing imports it "
-        f"anymore — update INVENTORY and docs/webui/SPINOFF.md.")
+    stale = [m for m in sorted(INVENTORY) if m not in used]
+    assert not stale, (
+        "Modules in the spin-off inventory that nothing imports "
+        "anymore:\n  " + "\n  ".join(stale)
+        + "\nUpdate INVENTORY and docs/webui/SPINOFF.md.")
 
 
 def test_inventory_consumers_match_reality():

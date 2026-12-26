@@ -1539,12 +1539,29 @@ class PortfolioService:
                  if str(w.get("ticker") or "").upper() == tk]
         alerts = [dict(a) for a in snap.get("alerts") or []
                   if str(a.get("ticker") or "").upper() == tk]
+        # [1.0.0.38] THE PAINEL'S OWN POOL JOINS THE ANSWER (the user's
+        # follow-up: "why im trying to fetch that ticker, since its not
+        # on my carteiras, not in my favoritos?" — the book honestly
+        # said NÃO because the ask came from the PAINEL's re-pricing
+        # pools, led by the 📊 ticker cards the layout setting owns).
+        # "painel_kpis" answers whether the ticker rides
+        # home.ticker_kpis — neither carteiras nor favoritos, and
+        # invisible to every book-shaped question until now. Lazy +
+        # never raises: the audit owns no failure modes of its own.
+        painel_kpis = False
+        try:
+            from webui.services.settings import settings_service
+            _kpis = settings_service().get("home.ticker_kpis") or []
+            painel_kpis = tk in {
+                str(k or "").strip().upper() for k in _kpis}
+        except Exception:
+            painel_kpis = False
         eligible = self._live_eligible()
         in_book = tk in eligible
         origins = list(self._live_origin_map().get(tk) or [])
         return {"ticker": tk, "in_book": in_book, "origins": origins,
                 "positions": positions, "watch": watch,
-                "alerts": alerts}
+                "alerts": alerts, "painel_kpis": painel_kpis}
 
     def _maybe_refresh_live(self, tickers: set[str],
                             wait: bool = False) -> None:

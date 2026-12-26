@@ -163,30 +163,36 @@ def _normalize_comparison(s: str) -> str:
 
 def _find_year_for_table(html: str, table_start: int) -> int | None:
     """Find the year for a table by scanning backwards for the nearest
-    preceding heading (<h2> or <h3>) containing a 4-digit year.
+    preceding heading containing a 4-digit year.
 
     Args:
         html:        The full page HTML.
         table_start: Character offset of the table's opening <table tag.
 
     Returns:
-        The 4-digit year as int, or None if no heading is found.
+        The 4-digit year as int, or None if no year is found.
+
+    [1.0.0.38] THE HEADING IS ANY ELEMENT NOW (the user's own machine:
+    four real tables, none with the normal-table class, none preceded
+    by an <h2>/<h3> carrying a year — the redesign re-labeled the year
+    in some other element and every table skipped with "no year heading
+    found"). The scan still walks BACKWARDS from the table (nearest
+    first), but reads a year from ANY heading-level tag — h1..h6,
+    caption, strong, b, div, span, p, li, th — so a layout that moves
+    the year from <h3> to a <div> or a <caption> still parses. The
+    nearest-wins rule keeps a footer "© 2026" from owning a table a
+    closer label names.
     """
-    # Search the slice of HTML *before* this table for any <h2>...</h2> or
-    # <h3>...</h3> containing a 4-digit year. Take the LAST one before
-    # the table (nearest preceding heading).
     prefix = html[:table_start]
-    # Match <h[23][^>]*>...YYYY...</h[23]> non-greedily.
+    # [1.0.0.38] any element that plausibly labels a table — the old
+    # <h[23]>-only pattern is the exact shape the redesign broke.
     matches = list(re.finditer(
-        r"<h[23][^>]*>([\s\S]*?)</h[23]>",
+        r"<(h[1-6]|caption|strong|b|div|span|p|li|th)\b[^>]*>([\s\S]*?)</\1>",
         prefix,
     ))
-    if not matches:
-        # Fallback: look at the page title / first heading anywhere.
-        return None
     # Walk matches in reverse (most recent first).
     for m in reversed(matches):
-        heading_text = strip_html(m.group(1))
+        heading_text = strip_html(m.group(2))
         year_match = re.search(r"(20\d{2})", heading_text)
         if year_match:
             try:
@@ -194,6 +200,14 @@ def _find_year_for_table(html: str, table_start: int) -> int | None:
             except ValueError:
                 continue
     return None
+
+
+def _table_tags(html: str) -> list[str]:
+    """[1.0.0.38] The page's <table …> opening tags (diagnostics — the
+    next zero-parse tells us exactly what classes/ids the layout wears
+    now; the warning names them instead of guessing)."""
+    return [m.group(0)[:120] for m in
+            re.finditer(r"<table[^>]*>", html)][:8]
 
 
 def parse_focus_tables(html: str) -> list[dict]:
@@ -229,7 +243,12 @@ def parse_focus_tables(html: str) -> list[dict]:
     # quotes or extra attributes), try a more permissive scan.
     if not table_matches:
         # [W2 fix] Warn when falling back — could grab the wrong table.
-        _warn("normal-table class not found, using fallback (first <table> on page)")
+        # [1.0.0.38] the warning carries the page's table tags (the
+        # user's machine proved the class is GONE on the redesigned
+        # page — the tags themselves are the evidence the next fix
+        # needs).
+        _warn("normal-table class not found, using fallback (all <table> "
+              f"on page) — tags: {_table_tags(html)!r}")
         table_matches = list(re.finditer(
             r"<table[^>]*>[\s\S]*?</table>",
             html,
@@ -242,7 +261,17 @@ def parse_focus_tables(html: str) -> list[dict]:
         year = _find_year_for_table(html, table_start)
         if year is None:
             # [W2 fix] Warn when skipping a table due to missing year.
-            _warn(f"table at offset {table_start} skipped — no year heading found")
+            # [1.0.0.38] THE WARNING NAMES WHAT IT SAW (the user's
+            # machine answered four bare "no year heading found" lines
+            # — true but useless; the next report needs the table's own
+            # tag and the year texts near it to pin the new layout).
+            _near = re.findall(
+                r">([^<>]{0,60}20\d{2}[^<>]{0,60})<",
+                html[max(0, table_start - 600):table_start])
+            _warn(f"table at offset {table_start} skipped — no year "
+                  f"found in any preceding element; tag: "
+                  f"{table_html[:80]!r}; year texts near it: "
+                  f"{[t.strip() for t in _near[:4]]!r}")
             continue
 
         # Extract <tbody> if present; otherwise parse the whole table body.

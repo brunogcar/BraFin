@@ -33,6 +33,7 @@ in _base/fetcher_base.py; this module keeps only the parser functions
 from __future__ import annotations
 
 import re
+import sys
 
 from data_sources.ddm._base.fetcher_base import BROWSER_HEADERS, BaseDDMFetcher
 from data_sources.ddm._parsers import (
@@ -47,6 +48,12 @@ class _Fetcher(BaseDDMFetcher):
     """Fluxo-specific fetcher config (SOURCE_NAME for log/error prefix)."""
 
     SOURCE_NAME = "fluxo"
+
+
+def _warn(msg: str) -> None:
+    """[1.0.0.38] The layout-drift warning (the focus fetcher's own W2
+    pattern — a silent 0-row parse is the bug the round answers)."""
+    print(f"[ddm.fluxo WARNING] {msg}", file=sys.stderr, flush=True)
 
 
 def parse_fluxo_table(html: str) -> list[dict]:
@@ -68,6 +75,18 @@ def parse_fluxo_table(html: str) -> list[dict]:
     ISO YYYY-MM-DD at parse time. Header rows and malformed rows are
     skipped (rows with fewer than 6 cells, or rows where the first cell
     is the literal "Data" header label).
+
+    [1.0.0.38] THE THIRD FALLBACK — ANY <table>, PICKED BY SIGNATURE (the
+    user's own machine: the page downloads fine but the parse answers
+    ZERO rows, and the sync masqueraded it as "No new rows to sync" —
+    the redesign that already took the normal-table class off the focus
+    page took the class/id markers off this page too). With no class and
+    no id to anchor on, every <table> on the page is parsed and the one
+    that yields the MOST rows whose first cell parses as a PT-BR date
+    wins — the fluxo table's own signature. A layout that renames every
+    attribute still parses; a layout that changes the date shape
+    zero-parses (and sync_all's [1.0.0.38] zero-parse verdict names it
+    honestly instead of "no new rows").
     """
     if not html:
         return []
@@ -86,10 +105,24 @@ def parse_fluxo_table(html: str) -> list[dict]:
             html,
         )
     if not table_match:
-        return []
+        # [1.0.0.38] the signature picker over EVERY table on the page.
+        best: list[dict] = []
+        for tm in re.finditer(
+                r"<table[^>]*>([\s\S]*?)</table>", html):
+            got = _parse_rows(tm.group(0))
+            if len(got) > len(best):
+                best = got
+        if not best:
+            _warn(f"no parseable table on the page — "
+                  f"{len(re.findall(r'<table', html))} <table> tags, "
+                  f"none with date-shaped rows (layout mudou?)")
+        return best
+    return _parse_rows(table_match.group(0))
 
-    table_html = table_match.group(0)
 
+def _parse_rows(table_html: str) -> list[dict]:
+    """The row walk (shared by the anchored pick and the [1.0.0.38]
+    signature fallback): <tr> → <td> cells → the 6-column observation."""
     # Extract <tbody> if present; otherwise parse the whole table body.
     body_match = re.search(r"<tbody[^>]*>([\s\S]*?)</tbody>", table_html)
     body_html = body_match.group(1) if body_match else table_html

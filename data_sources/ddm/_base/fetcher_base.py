@@ -154,10 +154,15 @@ BROWSER_HEADERS = {
     "Upgrade-Insecure-Requests": "1",
 }
 
-# Bare 2-header set (acoes, dividends, inflation, juros, poupanca). These
-# endpoints have no CloudFront WAF and accept a minimal identifying
-# User-Agent. The "compatible; ddm-fetcher/1.0" suffix lets the upstream
-# identify scraper traffic in their logs (polite bot disclosure).
+# [1.0.0.38] THE BOT VARIANT IS RETIRED — the user's own machine report
+# settled it: the same CloudFront that still serves /boletim-focus (full
+# Chrome set) and /fluxo (BROWSER_HEADERS) started answering the bare
+# "ddm-fetcher/1.0" UA on /indices/* with 403s (ddm-inflation, ddm-juros
+# and ddm-poupanca all failed their fetches while focus/fluxo downloaded
+# fine — the WAF now guards the whole site, not two endpoints). The five
+# remaining BOT_HEADERS riders (acoes · dividends · inflation · juros ·
+# poupanca) moved to BROWSER_HEADERS, the lean Chrome set /fluxo proves
+# passes. The constant stays for the pins that assert the retired shape.
 BOT_HEADERS = {
     "Accept": "text/html,application/xhtml+xml",
     "User-Agent": "Mozilla/5.0 (compatible; ddm-fetcher/1.0)",

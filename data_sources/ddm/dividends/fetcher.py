@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import re
 
-from data_sources.ddm._base.fetcher_base import BOT_HEADERS, BaseDDMFetcher
+from data_sources.ddm._base.fetcher_base import BROWSER_HEADERS, BaseDDMFetcher
 from data_sources.ddm._parsers import (
     parse_br_date_iso,
     parse_br_number,
@@ -150,7 +150,7 @@ def fetch_dividends_page(force: bool = False) -> dict:
     return _Fetcher.fetch_page(
         url=DIVIDENDS_URL,
         cache_key="page:dividends",
-        headers=BOT_HEADERS,
+        headers=BROWSER_HEADERS,
         slug=None,
         force=force,
     )

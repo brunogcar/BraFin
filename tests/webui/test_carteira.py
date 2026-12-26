@@ -172,25 +172,31 @@ def test_same_second_seq_order(svc):
     assert kpi_realizado["tone"] == "pos"       # [v2.2.0.8] unsigned + tone
 
 
-@pytest.mark.parametrize("field,bad", [
-    ("quantity", "nan"), ("quantity", "NaN"), ("quantity", float("nan")),
-    ("quantity", "inf"), ("quantity", float("inf")),
-    ("price", float("nan")), ("price", "-Infinity"),
-    ("fees", float("nan")),
-])
-def test_nan_infinity_rejected(svc, field, bad):
+_NAN_INF_CASES = [   # [1.0.0.38] one loop, one fixture — the suite
+    # slimming round: the same 8 pins, one service boot instead of 8
+    ("quantity", "nan"), ("quantity", "NaN"),
+    ("quantity", float("nan")), ("quantity", "inf"),
+    ("quantity", float("inf")), ("price", float("nan")),
+    ("price", "-Infinity"), ("fees", float("nan")),
+]
+
+
+def test_nan_infinity_rejected(svc):
     """NaN passed every range check (nan <= 0 is False), persisted as a
-    bare NaN token and poisoned the whole account. Rejected at _num()."""
+    bare NaN token and poisoned the whole account. Rejected at _num().
+    [1.0.0.38] the eight cases ride ONE loop + ONE fixture boot (the
+    suite-bloat round: the same pins, a fraction of the setup)."""
     _, aid = _seed(svc)
-    body = {"account_id": aid, "ticker": "PETR4", "type": "buy",
-            "quantity": 100, "price": 10.0, "fees": 0.0,
-            "date": "2026-01-05"}
-    body[field] = bad
-    r = svc.create_tx(body)
-    assert r["ok"] is False
-    assert field in r["errors"]
-    # All-or-nothing: nothing was persisted.
-    assert svc._snapshot()["txs"] == []
+    for field, bad in _NAN_INF_CASES:
+        body = {"account_id": aid, "ticker": "PETR4", "type": "buy",
+                "quantity": 100, "price": 10.0, "fees": 0.0,
+                "date": "2026-01-05"}
+        body[field] = bad
+        r = svc.create_tx(body)
+        assert r["ok"] is False, (field, bad, r)
+        assert field in r["errors"], (field, bad, r)
+        # All-or-nothing: nothing was persisted.
+        assert svc._snapshot()["txs"] == [], (field, bad)
 
 
 def test_corrupt_store_quarantine_and_selfheal(svc, tmp_path):
@@ -1583,16 +1589,20 @@ def test_corp_on_flat_position_is_noop(svc):
     assert raw["PETR4"]["qty"] == 0.0       # …but nothing to re-base
 
 
-@pytest.mark.parametrize("action,factor", [
+_CORP_INVALID = [      # [1.0.0.38] one loop, one fixture (same pins)
     ("split", 0.5), ("split", 1.0), ("group", 2.0), ("group", 1.0),
     ("bonus", 0.9), ("bonus", 1.0),
-])
-def test_corp_validation(svc, action, factor):
+]
+
+
+def test_corp_validation(svc):
     _, aid = _seed(svc)
-    r = svc.create_tx({"account_id": aid, "ticker": "PETR4", "type": "corp",
-                       "action": action, "factor": factor,
-                       "date": "2026-01-05"})
-    assert not r["ok"] and "factor" in r["errors"], (action, factor, r)
+    for action, factor in _CORP_INVALID:
+        r = svc.create_tx({"account_id": aid, "ticker": "PETR4",
+                           "type": "corp", "action": action,
+                           "factor": factor, "date": "2026-01-05"})
+        assert not r["ok"] and "factor" in r["errors"], \
+            (action, factor, r)
 
 
 def test_corp_bad_action_rejected(svc):
@@ -1739,25 +1749,28 @@ def test_inplit_same_day_target_trade(svc):
     assert raw["RAIZ55"]["realized"] == pytest.approx(0.0)
 
 
-@pytest.mark.parametrize("body,field", [
+_INPLIT_INVALID = [    # [1.0.0.38] one loop, one fixture (same pins)
     ({"action": "inplit", "factor": 0.01, "new_ticker": "RAIZ4"},
-     "new_ticker"),                       # same ticker
+     "new_ticker"),                     # same ticker
     ({"action": "inplit", "factor": 0.01, "new_ticker": "RAIZ"},
-     "new_ticker"),                       # invalid B3 ticker
+     "new_ticker"),                     # invalid B3 ticker
     ({"action": "inplit", "factor": 0.01}, "new_ticker"),   # missing
     ({"action": "inplit", "new_ticker": "RAIZ55"}, "factor"),  # missing
     ({"action": "inplit", "factor": 0.0001, "new_ticker": "RAIZ55"},
-     "factor"),                           # below 0,001
+     "factor"),                         # below 0,001
     ({"action": "inplit", "factor": 2000.0, "new_ticker": "RAIZ55"},
-     "factor"),                           # above 1.000
-])
-def test_inplit_validation(svc, body, field):
+     "factor"),                         # above 1.000
+]
+
+
+def test_inplit_validation(svc):
     _, aid = _seed(svc)
-    payload = {"account_id": aid, "ticker": "RAIZ4", "type": "corp",
-               "date": "2026-01-05"}
-    payload.update(body)
-    r = svc.create_tx(payload)
-    assert not r["ok"] and field in r["errors"], (body, r)
+    for body, field in _INPLIT_INVALID:
+        payload = {"account_id": aid, "ticker": "RAIZ4", "type": "corp",
+                   "date": "2026-01-05"}
+        payload.update(body)
+        r = svc.create_tx(payload)
+        assert not r["ok"] and field in r["errors"], (body, r)
 
 
 def test_inplit_edit_sanitation(svc):
@@ -3061,6 +3074,42 @@ class TestV2115LiveOverlay:
         livemod.b3_quotes(["NEW04"], ttl=0.0)
         assert "NEW04" not in livemod._B3_NEG
 
+    def test_the_walk_failure_line_names_its_requester(
+            self, monkeypatch, capsys):
+        """[1.0.0.38] THE REQUESTER RIDES THE LINE (the user's GARE12
+        report: "why im trying to fetch that ticker, since its not on
+        my carteiras, not in my favoritos?" — the book honestly said
+        NÃO; the ask came from the Painel's re-pricing pools and the
+        failure line never said so). A caller that knows its own pools
+        passes origin_by_ticker and the negative line answers itself:
+        "pedido por: 📊 cards de ticker do Painel…"."""
+        import data_sources.quotes.live as livemod
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(livemod, "_B3_LOGGED", {})
+        monkeypatch.setattr(
+            livemod, "_yahoo_b3",
+            lambda tk: (None, "nenhuma fonte respondeu"))
+        monkeypatch.setattr(livemod, "_tradingview_batch",
+                            lambda syms: ({}, None))
+        livemod.b3_quotes(
+            ["GARE12"], ttl=0.0,
+            origin_by_ticker={
+                "GARE12": "📊 cards de ticker do Painel "
+                          "(home.ticker_kpis)"})
+        out = capsys.readouterr().out
+        assert "GARE12 (B3) — todas as fontes falharam" in out, out
+        assert ("pedido por: 📊 cards de ticker do Painel "
+                "(home.ticker_kpis)") in out, out
+        # no map passed → the line stays exactly as it was (the book
+        # walk keeps its own "está no book via" echo)
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(livemod, "_B3_LOGGED", {})
+        livemod.b3_quotes(["GARE12"], ttl=0.0)
+        out2 = capsys.readouterr().out
+        assert "GARE12 (B3)" in out2 and "pedido por" not in out2, out2
+
     def test_a_straggler_failure_never_poisons_a_newer_success(
             self, monkeypatch):
         """[1.0.0.33] THE TWO-SIDED B3 PUBLICATION (openai's P2-1 on the
@@ -3097,6 +3146,9 @@ class TestV2115LiveOverlay:
         assert landed is True
         assert livemod._B3_NEG["PETR4"][2] == 1
 
+    @pytest.mark.full      # [1.0.0.38] the suite's slowest single pin
+    # (18s here, far worse on Windows) — a release-gate pin, not a
+    # dev-loop one; CI + `-m full` keep it.
     def test_an_older_requests_late_success_wins_over_a_newer_failure(
             self, monkeypatch):
         """[1.0.0.36] THE FLIPPED CONTRACT (claude 2's P2 + openai's

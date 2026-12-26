@@ -1121,7 +1121,8 @@ def _yahoo_b3(tk: str) -> tuple[dict[str, Any] | None, str | None]:
 
 
 def b3_quotes(tickers: list[str], ttl: float | None = None,
-              deadline: float | None = None) -> dict:
+              deadline: float | None = None,
+              origin_by_ticker: dict[str, str] | None = None) -> dict:
     """LIVE quotes for B3 tickers — quotes_for()'s own row shape.
 
     Chain: Yahoo ``{TK}.SA`` (parallel, cookie-bootstrapped) → the
@@ -1142,6 +1143,13 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
     Yahoo gate is a 0.25s floor, so BOTH providers get a real window on
     a short-budget call (v2.1.15.3's flat 5s reserve let the 8s Painel
     walk start ZERO Yahoo chunks — TV-only, silently).
+    [1.0.0.38] ``origin_by_ticker`` — the caller's own answer to "why
+    is the walk asking for this name?" (the user's GARE12 report: a
+    code that is in NO book still rides the Painel's re-pricing pool,
+    and the failure line never said which pool asked). A
+    ``{ticker: label}`` map rides the NEGATIVE log line — "pedido
+    por: {label}" — so the report names its own requester; the book
+    walk keeps its own "está no book via" echo and passes nothing.
     """
     wanted: list[str] = []
     seen: set[str] = set()
@@ -1572,6 +1580,15 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                          if _class == "sem-cotação" else None)
                 if _hint:
                     _why = f"{_why} · {_hint}"
+                # [1.0.0.38] THE REQUESTER RIDES THE LINE (the user's
+                # GARE12 report: "why im trying to fetch that ticker,
+                # since its not on my carteiras, not in my favoritos?" —
+                # the walk's failure line never named the pool that
+                # asked). A caller that knows its own pools passes the
+                # {ticker: label} map and the line answers itself.
+                _origin = ((origin_by_ticker or {}).get(_lt) or "").strip()
+                if _origin:
+                    _why = f"{_why} · pedido por: {_origin}"
                 _log(f"{_lt} (B3) — todas as fontes falharam (failed): "
                      f"{_why} · tenta de novo em {_wait}")
 

@@ -2026,7 +2026,9 @@ class HomeService:
                          star_ids: list[str] | None = None,
                          ) -> list[str]:
         """The bounded, PRIORITY-ordered tickers to fetch LIVE for the
-        Painel cards.
+        Painel cards (the public shape the payload + live reads share —
+        _live_candidate_map below returns the same walk plus its own
+        [1.0.0.38] origin map).
 
         The cotahist snapshot spans the whole market (~1k symbols) —
         fetching live for all is infeasible inside the chain budget.
@@ -2052,26 +2054,48 @@ class HomeService:
         ranking pools after them. ``_fetch_b3_live`` preserves this
         order into b3_quotes, whose chunk loop serves the head first.
         """
+        return cls._live_candidate_map(snap, ticker_ids, index_ids,
+                                       star_ids=star_ids)[0]
+
+    @classmethod
+    def _live_candidate_map(cls, snap: dict, ticker_ids: list[str],
+                            index_ids: list[str] | None = None,
+                            star_ids: list[str] | None = None,
+                            ) -> tuple[list[str], dict[str, str]]:
+        """[1.0.0.38] THE SAME WALK, PLUS ITS OWN ORIGIN MAP (the
+        user's GARE12 report: "why im trying to fetch that ticker,
+        since its not on my carteiras, not in my favoritos?" — the
+        book audit honestly answered NÃO because the ask never came
+        from the book: it came from THIS walk's pools, and the
+        failure line never said so). Returns (ordered list,
+        {ticker: pool label}); the label rides b3_quotes' negative
+        log line ("pedido por: …") so the next odd name answers
+        itself in the report. First pool wins (the head of the walk
+        owns the label — the 📊 cards beat the re-pricing pools).
+        """
         syms = snap.get("symbols", []) if snap.get("status") == "ok" else []
         ordered: list[str] = []
+        origins: dict[str, str] = {}
         seen: set[str] = set()
 
-        def _add(tk: str) -> None:
+        def _add(tk: str, pool: str = "") -> None:
             tk = str(tk or "").strip().upper()
             if tk and tk not in seen and _TICKER_RE.match(tk):
                 seen.add(tk)
                 ordered.append(tk)
+                if pool:
+                    origins[tk] = pool
 
         for tk in (ticker_ids or []):
-            _add(tk)
+            _add(tk, "📊 cards de ticker do Painel (home.ticker_kpis)")
         # [v2.1.15.5] THE ⭐ CARTEIRAS' OWN HELD TICKERS — the starred
         # accounts' positions ride right after the configured ticker
         # KPIs (the user's own money owns the head of the budget,
         # never behind the rank pools).
         for tk in (star_ids or []):
-            _add(tk)
+            _add(tk, "⭐ carteiras")
         for tk in (index_ids or []):
-            _add(tk)
+            _add(tk, "📈 índices Top 10 (Painel)")
         # the per-universe pools — movers (by |variation|), volumes,
         # negócios. [v2.1.15.4] MOVERS FIRST, ACROSS EVERY UNIVERSE
         # (the user's report: "not all tickers in Maiores Baixas and
@@ -2098,17 +2122,17 @@ class HomeService:
             for s in sorted(liquid,
                             key=lambda x: -abs(x["variation_pct"])
                             )[:cls._LIVE_MOVER_POOL]:
-                _add(s["ticker"])
+                _add(s["ticker"], "pool de re-preço: altas/baixas")
         for pool in universes:
             for s in sorted(pool,
                             key=lambda x: -x.get("trade_count", 0)
                             )[:cls._LIVE_RANK_POOL]:
-                _add(s["ticker"])
+                _add(s["ticker"], "pool de re-preço: negócios/volumes")
             for s in sorted(pool,
                             key=lambda x: -x.get("volume") or 0.0
                             )[:cls._LIVE_RANK_POOL]:
-                _add(s["ticker"])
-        return ordered
+                _add(s["ticker"], "pool de re-preço: negócios/volumes")
+        return ordered, origins
 
     @classmethod
     def _live_overlay_snap(cls, snap: dict,
@@ -2126,8 +2150,9 @@ class HomeService:
         return out
 
     @classmethod
-    def _fetch_b3_live(cls, tickers: list[str]
-                      ) -> dict[str, dict[str, Any]]:
+    def _fetch_b3_live(cls, tickers: list[str],
+                       origins: dict[str, str] | None = None,
+                       ) -> dict[str, dict[str, Any]]:
         """Live b3_quotes for the list (never raises; partial is honest).
 
         [v2.1.15.3] THE STALE-WHILE-REVALIDATE MEMO + the SHORT budget
@@ -2171,7 +2196,8 @@ class HomeService:
         if to_fetch:
             try:
                 res = _b3_live(list(to_fetch),
-                               deadline=cls._LIVE_WALK_BUDGET)
+                               deadline=cls._LIVE_WALK_BUDGET,
+                               origin_by_ticker=origins)
             except Exception:
                 res = {"symbols": []}
             served = {r.get("ticker"): r
@@ -2745,9 +2771,9 @@ class HomeService:
         if star_keys:
             try:
                 snap = _market_snapshot()
-                live_cands = self._live_candidates(
+                live_cands, _origins = self._live_candidate_map(
                     snap, [], [], star_ids=self._star_pool(star_keys))
-                live_map = self._fetch_b3_live(live_cands)
+                live_map = self._fetch_b3_live(live_cands, origins=_origins)
                 snap = self._live_overlay_snap(snap, live_map)
                 quotes = self._quotes(snap)
                 star_cards = self._star_cards(
@@ -6231,9 +6257,9 @@ class HomeService:
         star_keys = [e["id"][len("star:"):] for e in layout
                      if e["id"].startswith("star:")]
         star_pool = self._star_pool(star_keys)
-        live_cands = self._live_candidates(snap, ticker_ids, index_ids,
-                                           star_ids=star_pool)
-        live_map = self._fetch_b3_live(live_cands)
+        live_cands, _origins = self._live_candidate_map(
+            snap, ticker_ids, index_ids, star_ids=star_pool)
+        live_map = self._fetch_b3_live(live_cands, origins=_origins)
         snap = self._live_overlay_snap(snap, live_map)
         live_count = len(live_map)
         quotes = self._quotes(snap)

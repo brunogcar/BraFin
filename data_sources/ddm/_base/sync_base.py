@@ -814,11 +814,22 @@ class BaseDDMSyncEngine:
                     per_index[slug] = {"status": "error", "slug": slug,
                                        "error": str(e)}
                     index_failed += 1
+                    # [1.0.0.38] THE PER-SLUG FETCH ERROR IS LOGGED (the
+                    # user's own machine: ddm-inflation answered "0/3
+                    # indices (3 failed)" with NO reason anywhere — the
+                    # three per-slug errors sat silent in per_index while
+                    # the wrapper printed a bare "engine error: ?").
+                    cls._progress(
+                        f"[ddm.{cls.SOURCE_NAME}] {slug}: FALHOU na "
+                        f"busca — {str(e)[:160]}")
                     continue
                 if page.get("status") != "ok":
                     fetch_results[slug] = []
                     per_index[slug] = page
                     index_failed += 1
+                    cls._progress(
+                        f"[ddm.{cls.SOURCE_NAME}] {slug}: FALHOU na "
+                        f"busca — {str(page.get('error', '?'))[:160]}")
                     continue
                 fetch_results[slug] = parse_pipeline_fn(page.get("html", ""))
 
@@ -883,6 +894,13 @@ class BaseDDMSyncEngine:
         # [1.0.0.9] THE THREE-WAY OUTER VERDICT (the dividends style):
         # all indices failed → error (an all-zero-parse run never wears
         # the "ok/partial" face); some failed → partial; none → ok.
+        # [1.0.0.38] AN ERROR/PARTIAL VERDICT CARRIES ITS OWN "error"
+        # KEY (the skills' sync_guard reads result.get("error", "?") —
+        # a multi-page failure answered "engine error: ?" on the
+        # user's machine because the reason lived only inside
+        # results[slug].error; the top-level summary names the first
+        # failures now, capped, so the WebUI box and the syslog line
+        # say WHY, not just FALHOU).
         n_slugs = len(slugs)
         if index_failed == 0:
             status = "ok"
@@ -895,7 +913,7 @@ class BaseDDMSyncEngine:
             f"{label} sync_all: {index_synced}/{len(slugs)} indices, "
             f"{rows_total} total rows ({index_failed} failed)"
         )
-        return {
+        out: dict = {
             "status":         status,
             "indices_synced": index_synced,
             "indices_failed": index_failed,
@@ -903,3 +921,13 @@ class BaseDDMSyncEngine:
             "results":        per_index,
             "synced_at":      now,
         }
+        if index_failed:
+            _bits = [
+                f"{s}: {str((r or {}).get('error', '?'))[:120]}"
+                for s, r in sorted(per_index.items())
+                if (r or {}).get("status") == "error"][:3]
+            out["error"] = (
+                f"{index_failed}/{n_slugs} índices falharam — "
+                + " · ".join(_bits)
+                + (" · …" if index_failed > 3 else ""))
+        return out
