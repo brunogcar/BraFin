@@ -29,7 +29,10 @@ from data_sources.ddm._base.fetcher_base import BROWSER_HEADERS, BaseDDMFetcher
 from data_sources.ddm._parsers import (
     parse_br_number,
     parse_mes_ano,
+    row_cells,
+    row_cells_raw,
     strip_html,
+    table_blocks,
 )
 from data_sources.ddm.inflation.catalog import index_url
 
@@ -80,47 +83,52 @@ def _parse_data_value(td: str) -> float | None:
 
 
 def parse_historical_table(html: str) -> list[dict]:
-    """Parse the historical monthly table (2nd <table> on the page).
+    """Parse the historical monthly table ("Dados históricos").
 
-    DDM index pages have 2 tables:
+    DDM index pages have carried, across the redesign churn:
       1. Monthly matrix (id="index-values") - year x month grid
-      2. Historical monthly (class "normal-table") - DESC rows with
-         columns: Mes/Ano | Indice do mes (%) | Acumulado no ano (%) |
-                  Acumulado 12 meses (%)
+      2. Historical monthly - DESC rows with columns: Mes/Ano |
+         Indice do mes (%) | Acumulado no ano (%) | Acumulado 12 meses (%)
 
     Returns a list of dicts sorted ASCENDING by ref_date:
       [{"ref_date": "2026-07", "month_value": 0.41,
         "year_acumulado": 3.12, "acumulado_12m": 5.88}, ...]
+
+    [1.0.0.39] THE SIGNATURE PICK (the user's own machine: every
+    /indices/* page answered "página baixada porém o parser respondeu
+    0 observações" under the redesign). The old tables[1] positional
+    pick assumed the matrix comes first and the history second — a
+    layout that inserts, removes, or reorders tables (this round's
+    live reads saw an extra one-column "Acumulado do ano" variant)
+    grabs the WRONG table and the row guards silently drop
+    everything. The parser now scores EVERY table by its own
+    signature — rows whose first cell parses as a Mon/YYYY month
+    label (parse_mes_ano: "Nov/2026", "Novembro/2026", "11/2026",
+    "2026-11" alike) — and the table with the MOST month rows wins,
+    wherever the layout put it. The row walk reads cells td AND th
+    (row_cells — the redesign's <th scope="row"> month label is the
+    exact shape that zeroed the td-only walk on the user's pages).
     """
     if not html:
         return []
-    tables = re.findall(r"<table[^>]*>[\s\S]*?</table>", html)
-    if len(tables) < 2:
-        # [W2 fix] Warn when fewer tables than expected — HTML layout may have changed.
+    blocks = table_blocks(html)
+    if not blocks:
+        # [W2 fix] No tables at all — HTML layout may have changed.
         import sys
-        print(f"[ddm.inflation WARNING] Expected >=2 tables, found {len(tables)} — HTML layout may have changed", file=sys.stderr, flush=True)
+        print(f"[ddm.inflation WARNING] no <table> on the page — HTML "
+              f"layout may have changed", file=sys.stderr, flush=True)
         return []
-    # [W2 fix] Warn when picking tables[1] blindly — could grab the wrong table.
-    import sys
-    if len(tables) > 2:
-        print(f"[ddm.inflation WARNING] Found {len(tables)} tables, picking tables[1] — verify this is the historical data table", file=sys.stderr, flush=True)
-    table = tables[1]
-
-    rows: list[dict] = []
-    for tr in re.finditer(r"<tr[^>]*>([\s\S]*?)</tr>", table):
-        cells = re.findall(r"<td[^>]*>([\s\S]*?)</td>", tr.group(1))
-        if len(cells) < 4:
-            continue
-        cleaned = [strip_html(c) for c in cells[:4]]
-        ref_date = parse_mes_ano(cleaned[0])
-        if not ref_date:
-            continue
-        rows.append({
-            "ref_date":        ref_date,
-            "month_value":     parse_br_number(cleaned[1]),
-            "year_acumulado":  parse_br_number(cleaned[2]),
-            "acumulado_12m":   parse_br_number(cleaned[3]),
-        })
+    # [1.0.0.39] signature pick — most Mon/YYYY rows wins.
+    walked = [_historical_rows(b) for b in blocks]
+    best = max(walked, key=len)
+    if not best:
+        import sys
+        seen = len(blocks)
+        print(f"[ddm.inflation WARNING] {seen} <table> tags on the "
+              f"page, none with Mon/YYYY-shaped rows — layout mudou?",
+              file=sys.stderr, flush=True)
+        return []
+    rows = best
 
     # DDM rows are DESC (Jul/2026, Jun/2026, ...) - reverse to ASC.
     rows.reverse()
@@ -165,8 +173,32 @@ def parse_historical_table(html: str) -> list[dict]:
     return rows
 
 
+def _historical_rows(table_html: str) -> list[dict]:
+    """[1.0.0.39] One table's historical rows: cells read td AND th
+    (`row_cells` — the redesign's <th scope=\"row\"> month label
+    zeroed the td-only walk on the user's pages); a row is an
+    observation when its first cell parses as a Mon/YYYY label and it
+    carries the 4 historical columns."""
+    rows: list[dict] = []
+    for tr in re.finditer(r"<tr[^>]*>([\s\S]*?)</tr>", table_html):
+        cells = row_cells(tr.group(1))
+        if len(cells) < 4:
+            continue
+        cleaned = cells[:4]
+        ref_date = parse_mes_ano(cleaned[0])
+        if not ref_date:
+            continue
+        rows.append({
+            "ref_date":        ref_date,
+            "month_value":     parse_br_number(cleaned[1]),
+            "year_acumulado":  parse_br_number(cleaned[2]),
+            "acumulado_12m":   parse_br_number(cleaned[3]),
+        })
+    return rows
+
+
 def parse_monthly_matrix(html: str) -> dict:
-    """Parse the monthly matrix table (1st <table>, id="index-values").
+    """Parse the monthly matrix table (id="index-values" when present).
 
     Rows = years, Columns = Jan..Dez + "Ano" (year acumulado).
 
@@ -176,19 +208,30 @@ def parse_monthly_matrix(html: str) -> dict:
          "matrix": {<year_int>: {"Jan": <float|None>, ..., "Ano": <float|None>}}}
 
     Missing cells are stored as None.
+
+    [1.0.0.39] THE SIGNATURE PICK + THE th-TOLERANT WALK (the user's
+    own machine zero-parsed every /indices/* page under the redesign):
+    after the id anchor misses, the parser scores EVERY table by its
+    own signature — body rows whose first cell is a YEAR — instead of
+    trusting the first <table> in the document; the year label cell
+    reads td AND th (row_cells_raw — the redesign's <th scope="row">
+    year label is the exact shape that zeroed the td-only walk). The
+    header fallback's broken `<t[h|d]>` character-class regex is gone
+    (it matched "t|" alternates, never td).
     """
     if not html:
         return {"years": [], "months": [], "matrix": {}}
 
-    # Find the matrix table by id (fallback: first <table>).
+    # Find the matrix table by id (fallback: signature pick — the
+    # table with the most year-labeled body rows).
     m = re.search(r'<table[^>]*id="index-values"[^>]*>([\s\S]*?)</table>', html)
     if m:
         table = m.group(0)
     else:
-        tables = re.findall(r"<table[^>]*>[\s\S]*?</table>", html)
-        if not tables:
+        blocks = table_blocks(html)
+        if not blocks:
             return {"years": [], "months": [], "matrix": {}}
-        table = tables[0]
+        table = max(blocks, key=_year_row_count)
 
     # Parse header row.
     header_match = re.search(r"<thead[^>]*>([\s\S]*?)</thead>", table)
@@ -196,23 +239,24 @@ def parse_monthly_matrix(html: str) -> dict:
     if header_match:
         header_tr = re.search(r"<tr[^>]*>([\s\S]*?)</tr>", header_match.group(1))
         if header_tr:
-            for th in re.findall(r"<th[^>]*>([\s\S]*?)</th>", header_tr.group(1)):
-                months.append(strip_html(th))
+            months = row_cells(header_tr.group(1))
     if not months:
         # Fallback: take the first <tr> in the table as the header.
         first_tr = re.search(r"<tr[^>]*>([\s\S]*?)</tr>", table)
         if first_tr:
-            for cell in re.findall(r"<t[h|d][^>]*>([\s\S]*?)</t[h|d]>", first_tr.group(1)):
-                months.append(strip_html(cell))
+            months = row_cells(first_tr.group(1))
 
     # Parse body rows.
     body_match = re.search(r"<tbody[^>]*>([\s\S]*?)</tbody>", table)
-    body_html = body_match.group(1) if body_match else table
+    body_html = body_match.group(1) if body_match else re.sub(
+        r"<thead[^>]*>[\s\S]*?</thead>", "", table)
 
     years: list[int] = []
     matrix: dict[int, dict[str, float | None]] = {}
     for tr in re.finditer(r"<tr[^>]*>([\s\S]*?)</tr>", body_html):
-        cells = re.findall(r"<td[^>]*>([\s\S]*?)</td>", tr.group(1))
+        # [1.0.0.39] raw cells (td AND th): the values ride the
+        # data-value attribute, the year label may be a <th>.
+        cells = row_cells_raw(tr.group(1))
         if not cells:
             continue
         # First cell = year (string).
@@ -231,6 +275,25 @@ def parse_monthly_matrix(html: str) -> dict:
     # Sort years descending (DDM shows newest year first).
     years.sort(reverse=True)
     return {"years": years, "months": months, "matrix": matrix}
+
+
+def _year_row_count(table_html: str) -> int:
+    """[1.0.0.39] A table's own matrix signature — body rows whose
+    first cell is a plain YEAR (2026, 2025, …). The historical table's
+    rows are month labels, the one-column "Acumulado do ano" variant's
+    rows are month labels too — neither scores here."""
+    n = 0
+    for tr in re.finditer(r"<tr[^>]*>([\s\S]*?)</tr>", table_html):
+        cells = row_cells(tr.group(1))
+        if not cells:
+            continue
+        try:
+            year = int(cells[0])
+        except (ValueError, TypeError):
+            continue
+        if 1900 <= year <= 2100:
+            n += 1
+    return n
 
 
 def fetch_index_page(slug: str, force: bool = False) -> dict:

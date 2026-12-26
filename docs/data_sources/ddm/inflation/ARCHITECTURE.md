@@ -178,3 +178,20 @@ sub-domain MANIFEST.
 
 See [`docs/data_sources/ddm/_base/ARCHITECTURE.md`](../../_base/ARCHITECTURE.md)
 for the full `_base/` package reference.
+
+## [1.0.0.39] The signature pick + the th-tolerant walks
+
+- **`parse_historical_table`** — the `tables[1]` positional pick is
+  dead (a layout that inserts/removes/reorders tables grabs the
+  WRONG table and the row guards drop everything silently): every
+  table is walked by `_historical_rows` and the one with the MOST
+  Mon/YYYY-shaped rows wins, wherever the layout put it. Month
+  labels parse via the widened `parse_mes_ano` ("Novembro/2026",
+  "11/2026", "2026-11").
+- **`parse_monthly_matrix`** — after the `id="index-values"` anchor
+  misses, the signature pick (most year-labeled body rows, via
+  `_year_row_count`); the header and body walks read th AND td.
+- The sync side rides the `_base/` zero-parse contracts (the dump +
+  the poison stamp).
+
+Pins: `tests/data_sources/ddm/test_multipage_redesign_shapes.py`.

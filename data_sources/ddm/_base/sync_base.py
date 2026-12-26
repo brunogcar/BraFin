@@ -243,6 +243,65 @@ def _snapshot_age_note(meta: dict) -> str:
         return ""
 
 
+# ── [1.0.0.39] THE ZERO-PARSE EVIDENCE + THE POISONED CHECK-IN ────────
+# The user's own machine is the only ground truth for what the DDM
+# pages look like (the sandbox stays WAF-blocked), and every report
+# since the redesign arrived as a one-line verdict: "página baixada
+# porém o parser respondeu 0 observações". Two contracts now ride
+# that verdict:
+#
+#   1. THE EVIDENCE DUMP (dump_page): the exact HTML that failed is
+#      written under <data_root>/ddm_dumps/ — the next report
+#      carries the page itself, not a guess; the error dict names
+#      the dump path (BRAFIN_DDM_DUMP=0 off).
+#
+#   2. THE POISONED CHECK-IN (deepseek's own P1 from the 1.0.0.37
+#      frontier review, finally landed): the zero-parse used to
+#      leave sync_state UNTOUCHED — the last SUCCESS's stamp kept
+#      reading fresh until the stale-hours window expired, so a
+#      layout change at 09:00 kept the card green until midnight
+#      while every hourly sync answered the same error. The poison
+#      row re-stamps synced_at="" (the dividends marker pattern:
+#      freshness reads STALE immediately, the poller retries the
+#      live page) while PRESERVING the old row's last_date and
+#      row_count — the table still holds what the last success
+#      wrote, and the stamp says exactly that.
+
+
+def _zero_parse_evidence(slug: str, html: str, reason: str) -> str:
+    """[1.0.0.39] Best-effort dump of the page that zero-parsed.
+    Returns the written path ("" when disabled/unwritable) — never
+    raises, never gates the verdict."""
+    try:
+        from data_sources.ddm._base.dump import dump_page
+        return dump_page(slug, html, reason)
+    except Exception:
+        return ""
+
+
+def _poison_sync_state(conn, slug: str) -> None:
+    """[1.0.0.39] The zero-parse check-in: synced_at="" (freshness
+    reads STALE now, not after the window), last_date and row_count
+    preserved from the existing row when one exists (the table's own
+    data did not change — only the CHECK-IN failed). Best-effort: a
+    poison failure never masks the honest error."""
+    try:
+        old = conn.execute(
+            "SELECT last_date, row_count FROM sync_state "
+            "WHERE slug=?", (slug,)).fetchone()
+        last_date = (old["last_date"] if old and "last_date" in
+                     old.keys() else "") or ""
+        row_count = (old["row_count"] if old and "row_count" in
+                     old.keys() else 0) or 0
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_state "
+            "(slug, last_date, synced_at, row_count) "
+            "VALUES (?, ?, ?, ?)",
+            (slug, str(last_date), "", int(row_count)))
+    except Exception:
+        pass
+
+
 class BaseDDMSyncEngine:
     """Base class for DDM sync engines.
 
@@ -639,12 +698,38 @@ class BaseDDMSyncEngine:
             title = _html_title(html)
             kind = classify_html(html)
             snippet = re.sub(r"\s+", " ", (html or "")[:200]).strip()
+            # [1.0.0.39] THE EVIDENCE DUMP + THE POISONED CHECK-IN —
+            # the exact page that failed lands under <data_root>/ddm_dumps/
+            # (the next report carries the layout itself), and the
+            # sync_state row is POISONED (synced_at="" — freshness
+            # reads stale IMMEDIATELY, not after the stale-hours
+            # window; last_date/row_count preserved: the table's own
+            # data did not change, only the check-in failed).
+            dump_path = _zero_parse_evidence(
+                slug or cls.SOURCE_NAME or "page", html or "",
+                f"zero-parse: {len(html or '')} chars, título="
+                f"{title or '(sem título)'} classe={kind or 'página real'}")
+            if slug:
+                try:
+                    pconn = connect_fn(read_only=False)
+                    try:
+                        ensure_schema_fn(pconn)
+                        _poison_sync_state(pconn, slug)
+                        pconn.commit()
+                    finally:
+                        pconn.close()
+                except Exception:
+                    pass
             cls._progress(
                 f"[ddm] zero-parse — {len(html or '')} chars, título "
                 f"{title or '(sem título)'!r}, http="
                 f"{page.get('http_version', '?')}, encoding="
                 f"{page.get('content_encoding', '—')!r}, classe="
-                f"{kind or 'página real'}, trecho: {snippet!r}")
+                f"{kind or 'página real'}, trecho: {snippet!r}"
+                + (f" — página despejada em {dump_path}"
+                   if dump_path else "")
+                + ("; sync_state envenenado (synced_at vazio — a fonte "
+                   "lê desatualizada AGORA)" if slug else ""))
             if kind == "binary":
                 return {
                     "status": "error",
@@ -655,24 +740,27 @@ class BaseDDMSyncEngine:
                         ") — não decodificável (o Accept-Encoding "
                         "anuncia só o que o processo decodifica; "
                         "instale a dependência que decodifica o "
-                        "encoding acima). Nada gravado, o sync_state "
-                        "não foi escrito."),
+                        "encoding acima). Nada gravado; o sync_state "
+                        "carimba vazio (a fonte lê desatualizada)."),
                     "fetched_html_len": len(html or ""),
                     "html_title": title,
                     "http_version": page.get("http_version", ""),
                     "content_encoding": page.get("content_encoding", ""),
                     "body_class": "binary",
+                    "dump": dump_path,
                 }
             return {
                 "status": "error",
                 "error": ("A página foi baixada porém o parser respondeu "
                           "0 observações (layout mudou? bloqueio?) — nada "
-                          "gravado, o sync_state não foi escrito."),
+                          "gravado; o sync_state carimba vazio (a fonte "
+                          "lê desatualizada AGORA)."),
                 "fetched_html_len": len(html or ""),
                 "html_title": title,
                 "http_version": page.get("http_version", ""),
                 "content_encoding": page.get("content_encoding", ""),
                 "body_class": kind,
+                "dump": dump_path,
             }
 
         now = cls._now()
@@ -800,6 +888,10 @@ class BaseDDMSyncEngine:
 
         # Concurrent fetch + parse, then sequential DB writes (single connection).
         fetch_results: dict[str, list[dict]] = {}
+        # [1.0.0.39] the per-slug HTML rides along — a zero-parse
+        # slug's page is the EVIDENCE the dump writes (the old loop
+        # threw it away with the parse).
+        page_html: dict[str, str] = {}
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             future_to_slug = {
                 executor.submit(fetch_fn, slug, force): slug
@@ -831,7 +923,8 @@ class BaseDDMSyncEngine:
                         f"[ddm.{cls.SOURCE_NAME}] {slug}: FALHOU na "
                         f"busca — {str(page.get('error', '?'))[:160]}")
                     continue
-                fetch_results[slug] = parse_pipeline_fn(page.get("html", ""))
+                page_html[slug] = page.get("html", "")
+                fetch_results[slug] = parse_pipeline_fn(page_html[slug])
 
         conn = connect_fn(read_only=False)
         ensure_schema_fn(conn)
@@ -856,14 +949,31 @@ class BaseDDMSyncEngine:
                     # source stayed empty forever (the user's fresh-
                     # install report: focus.db "tabela principal vazia"
                     # while the DDM sync showed green). Now the honest
-                    # error entry + index_failed counts it, and no
-                    # sync_state is written.
+                    # error entry + index_failed counts it.
+                    #
+                    # [1.0.0.39] + THE EVIDENCE DUMP + THE POISON ROW:
+                    # the failed page lands under <data_root>/ddm_dumps/
+                    # (slug-stamped, pruned), and the slug's sync_state
+                    # row is POISONED — synced_at="" so freshness reads
+                    # stale IMMEDIATELY (the last success's stamp used to
+                    # keep the card green until the stale-hours window
+                    # expired while every hourly sync answered this same
+                    # error), last_date/row_count preserved (the
+                    # table's data did not change — only the check-in
+                    # failed).
+                    dump_path = _zero_parse_evidence(
+                        slug, page_html.get(slug, ""),
+                        f"zero-parse ({cls.SOURCE_NAME}): "
+                        f"{len(page_html.get(slug) or '')} chars")
+                    _poison_sync_state(conn, slug)
                     per_index[slug] = {
                         "status": "error", "slug": slug,
                         "error": ("A página foi baixada porém o parser "
                                   "respondeu 0 observações (layout mudou? "
-                                  "bloqueio?) — nada gravado, o "
-                                  "sync_state não foi escrito."),
+                                  "bloqueio?) — nada gravado; o sync_state "
+                                  "carimba vazio (a fonte lê desatualizada "
+                                  "AGORA)."),
+                        "dump": dump_path,
                     }
                     index_failed += 1
                     continue

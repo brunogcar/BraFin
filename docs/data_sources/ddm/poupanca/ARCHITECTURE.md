@@ -239,3 +239,15 @@ sub-domain MANIFEST.
 
 See [`docs/data_sources/ddm/_base/ARCHITECTURE.md`](../../_base/ARCHITECTURE.md)
 for the full `_base/` package reference.
+
+## [1.0.0.39] The signature pick + the th-tolerant walks
+
+- **`parse_matrix_only`** — the same contracts as juros (the same
+  twin, one bracket diverged between the two copies of the mangled
+  header regex — the duplication rotting in real time): the
+  signature pick after the id anchor misses, `row_cells`/`
+  `row_cells_raw` walks (th AND td), the data-value attributes kept.
+- The sync side rides the `_base/` zero-parse contracts (the dump +
+  the poison stamp).
+
+Pins: `tests/data_sources/ddm/test_multipage_redesign_shapes.py`.

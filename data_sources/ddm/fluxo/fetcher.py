@@ -39,7 +39,9 @@ from data_sources.ddm._base.fetcher_base import BROWSER_HEADERS, BaseDDMFetcher
 from data_sources.ddm._parsers import (
     parse_br_date_iso,
     parse_br_number,
+    row_cells,
     strip_html,
+    table_blocks,
 )
 from data_sources.ddm.fluxo.catalog import fluxo_url
 
@@ -56,10 +58,56 @@ def _warn(msg: str) -> None:
     print(f"[ddm.fluxo WARNING] {msg}", file=sys.stderr, flush=True)
 
 
-def parse_fluxo_table(html: str) -> list[dict]:
-    """Parse the single fluxo table from the /fluxo page.
+_YTD_TITLE_RE = re.compile(r"acumulado", re.I)
+_HEADING_ELS_RE = re.compile(
+    r"<(h[1-6]|caption|strong|b)\b[^>]*>([\s\S]*?)</\1>", re.I)
+_TR_ROW_RE = re.compile(r"<tr[^>]*>([\s\S]*?)</tr>")
+_TBODY_RE = re.compile(r"<tbody[^>]*>([\s\S]*?)</tbody>")
+_MAX_TITLE_LEN = 60
 
-    The table is `<table class="normal-table" id="flow">` with 6 columns:
+
+def _table_title(html: str, table_start: int, prev_table_end: int) -> str:
+    """[1.0.0.39] A table's own label: its <caption> when it carries
+    one, else the LAST short heading-like element (h1-h6 | caption |
+    strong | b) between the previous table and this one. Prose-length
+    texts (>60 chars stripped) are not labels — ignored, so a sentence
+    between tables cannot masquerade as a title. Returns "" when the
+    page gives the table no label at all."""
+    # The table's own caption wins — it is structurally the table's
+    # title, whatever precedes it.
+    cap = re.search(
+        r"<caption\b[^>]*>([\s\S]*?)</caption>",
+        html[table_start:table_start + 4000])
+    if cap:
+        text = strip_html(cap.group(1))
+        if text:
+            return text[:_MAX_TITLE_LEN]
+    region = html[max(0, prev_table_end):table_start]
+    best = ""
+    for m in _HEADING_ELS_RE.finditer(region):
+        text = strip_html(m.group(2))
+        if text and len(text) <= _MAX_TITLE_LEN:
+            best = text            # last one wins — nearest to the table
+    return best
+
+
+def _scored_tables(html: str) -> list[tuple[list[dict], str]]:
+    """[1.0.0.39] Every table as a (date-shaped rows, its title)
+    candidate, in document order."""
+    out: list[tuple[list[dict], str]] = []
+    prev_end = 0
+    for tm in re.finditer(r"<table[^>]*>[\s\S]*?</table>", html):
+        title = _table_title(html, tm.start(), prev_end)
+        prev_end = tm.end()
+        out.append((_parse_rows(tm.group(0)), title))
+    return out
+
+
+def parse_fluxo_table(html: str) -> list[dict]:
+    """Parse the fluxo observations table from the /fluxo page.
+
+    The historical shape is `<table class="normal-table" id="flow">`
+    with 6 columns:
         Data | Estrangeiro | Institucional | Pessoa fisica |
         Inst. Financeira | Outros
 
@@ -76,17 +124,30 @@ def parse_fluxo_table(html: str) -> list[dict]:
     skipped (rows with fewer than 6 cells, or rows where the first cell
     is the literal "Data" header label).
 
-    [1.0.0.38] THE THIRD FALLBACK — ANY <table>, PICKED BY SIGNATURE (the
-    user's own machine: the page downloads fine but the parse answers
-    ZERO rows, and the sync masqueraded it as "No new rows to sync" —
-    the redesign that already took the normal-table class off the focus
-    page took the class/id markers off this page too). With no class and
-    no id to anchor on, every <table> on the page is parsed and the one
-    that yields the MOST rows whose first cell parses as a PT-BR date
-    wins — the fluxo table's own signature. A layout that renames every
-    attribute still parses; a layout that changes the date shape
-    zero-parses (and sync_all's [1.0.0.38] zero-parse verdict names it
-    honestly instead of "no new rows").
+    [1.0.0.38] THE SIGNATURE FALLBACK (kept, tightened this round):
+    with no class and no id to anchor on, every <table> is parsed and
+    the one that yields the most date-shaped rows wins — a layout that
+    renames every attribute still parses.
+
+    [1.0.0.39] THE PICKER GREW EYES (the user's own machine zero-parsed
+    a page that HAS date rows: the [1.0.0.38] walk read <td> cells
+    only, and the redesign's date cell rides <th scope="row"> — and
+    the picker now knows WHICH table it is picking, via the table's
+    own title):
+      - cells read td AND th (`row_cells` — a <th> date cell is a
+        cell, the redesign's own focus shape proved the pattern);
+      - a table titled "acumulado…" is NEVER the pick — it is the YTD
+        aggregate, and its rows are real numbers wearing the wrong
+        series (a bare most-rows picker coin-flips between "Variação
+        diária" and "Acumulado no ano" when both carry date rows);
+      - when every date-shaped table is YTD-titled the parse answers
+        an HONEST 0 (the zero-parse verdict names it) — poisoned rows
+        are not a fallback.
+
+    The site churned THREE layouts across this round alone (the old
+    anchored shape; "Variação diária" + "Acumulado no ano"; and "Saldo
+    por período" + "Histórico") — the picker reads all three without
+    a single anchor.
     """
     if not html:
         return []
@@ -99,41 +160,64 @@ def parse_fluxo_table(html: str) -> list[dict]:
         html,
     )
     if not table_match:
-        # Fallback: any <table> with id="flow" or any <table> at all.
+        # Fallback: any <table> with id="flow".
         table_match = re.search(
             r'<table[^>]*id="flow"[^>]*>([\s\S]*?)</table>',
             html,
         )
-    if not table_match:
-        # [1.0.0.38] the signature picker over EVERY table on the page.
-        best: list[dict] = []
-        for tm in re.finditer(
-                r"<table[^>]*>([\s\S]*?)</table>", html):
-            got = _parse_rows(tm.group(0))
-            if len(got) > len(best):
-                best = got
-        if not best:
-            _warn(f"no parseable table on the page — "
-                  f"{len(re.findall(r'<table', html))} <table> tags, "
-                  f"none with date-shaped rows (layout mudou?)")
-        return best
-    return _parse_rows(table_match.group(0))
+    if table_match:
+        return _parse_rows(table_match.group(0))
+
+    # [1.0.0.38 → 1.0.0.39] the signature picker over every table on the
+    # page — now title-guarded (see the [1.0.0.39] block above).
+    scored = _scored_tables(html)
+    daily = [(rows, title) for rows, title in scored
+             if rows and not _YTD_TITLE_RE.search(title)]
+    if daily:
+        # Most date-shaped rows wins; ties keep document order (max
+        # returns the first maximum) — the historical table beats a
+        # summary table carrying one date row.
+        best_rows, _ = max(daily, key=lambda c: len(c[0]))
+        return best_rows
+
+    # Nothing daily: either nothing parsed at all, or only YTD-titled
+    # tables did. The warning names every table the page carried so
+    # the next zero-parse report arrives with its own evidence.
+    seen = ", ".join(
+        f"{(title or '(sem título)')[:40]}={len(rows)}"
+        for rows, title in scored) or "no <table> tags"
+    ytd_only = any(rows and _YTD_TITLE_RE.search(title)
+                   for rows, title in scored)
+    _warn(
+        f"no daily fluxo table on the page — tables seen: [{seen}]"
+        + (" — only YTD-titled (acumulado) tables carry date rows, "
+           "refused (aggregates are not daily observations)"
+           if ytd_only else
+           f" — none with date-shaped rows ({len(table_blocks(html))} "
+           "<table> tags, layout mudou?)"))
+    return []
 
 
 def _parse_rows(table_html: str) -> list[dict]:
-    """The row walk (shared by the anchored pick and the [1.0.0.38]
-    signature fallback): <tr> → <td> cells → the 6-column observation."""
+    """The row walk (shared by the anchored pick and the signature
+    picker): <tr> → cells → the 6-column observation.
+
+    [1.0.0.39] cells are read td AND th (`row_cells` — the redesign
+    serves the date cell as <th scope="row"> on layouts the td-only
+    walk read as zero rows; the thead's own <th>Data</th> header row
+    still skips on the label guard below, and a <th> year label never
+    parses as a date)."""
     # Extract <tbody> if present; otherwise parse the whole table body.
     body_match = re.search(r"<tbody[^>]*>([\s\S]*?)</tbody>", table_html)
     body_html = body_match.group(1) if body_match else table_html
 
     rows: list[dict] = []
     for tr in re.finditer(r"<tr[^>]*>([\s\S]*?)</tr>", body_html):
-        cells = re.findall(r"<td[^>]*>([\s\S]*?)</td>", tr.group(1))
+        cells = row_cells(tr.group(1))
         if len(cells) < 6:
             # Header rows, malformed rows, or repeat-header rows.
             continue
-        date_str = strip_html(cells[0])
+        date_str = cells[0]
         if not date_str:
             continue
         # Skip the header row (first cell == "Data").

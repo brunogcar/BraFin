@@ -233,3 +233,34 @@ sub-domain MANIFEST.
 
 See [`docs/data_sources/ddm/_base/ARCHITECTURE.md`](../../_base/ARCHITECTURE.md)
 for the full `_base/` package reference.
+
+## [1.0.0.39] The redesign-tolerance round (the heading-guarded picker)
+
+The site churned THREE /fluxo layouts across the round (the old
+anchored `normal-table`/`id="flow"` shape; "Variação diária" +
+"Acumulado no ano"; "Saldo por período" + "Histórico"). The parser
+now reads all three without a single anchor:
+
+- **`parse_fluxo_table`** — the legacy class/id anchors first; then
+  the **heading-guarded signature pick**: every `<table>` is walked,
+  the one with the most date-shaped rows wins, and a table whose own
+  title (its `<caption>`, else the nearest short heading before it)
+  says "acumulado" is NEVER the pick — it is the YTD aggregate, and
+  storing it as daily observations is silent poisoning (a bare
+  most-rows picker coin-flips "Variação diária" vs "Acumulado no
+  ano"). A page whose ONLY date-shaped table is YTD-titled answers
+  an honest 0.
+- **`_parse_rows`** — cells read td AND th (`row_cells` from
+  `_parsers`): the redesign's `<th scope="row">` date cell is the
+  exact shape that zeroed the td-only walk on the user's machine.
+- **The zero-parse warning names every table it saw** (title + row
+  count) — the next report carries its own evidence.
+- **`sync_engine.sync_all`** — the zero-parse verdict now writes the
+  page to `<data_root>/ddm_dumps/` (the evidence dump, pruned to 3
+  per slug, `BRAFIN_DDM_DUMP=0` off) and POISONS the sync_state row
+  (`synced_at=""` — the source reads stale immediately, not after
+  the stale-hours window; last_date/row_count preserved).
+
+Pins: `tests/data_sources/ddm/test_fluxo_picker_shapes.py` (the
+three real layouts + the poisoning guard + the honest refusal),
+`test_fluxo_zero_parse_and_stamp.py` (the poison stamp).

@@ -101,11 +101,40 @@ def _isolate_database_root_env(monkeypatch):
 # contract: the session root imports the cotahist family BEFORE the
 # first test runs, so no fixture in ANY tree can bake a mock into a
 # consumer's module-level name.
-from data_sources.b3.cotahist import catalog as _catalog  # noqa: F401
-from data_sources.b3.cotahist import query_engine as _query_engine  # noqa: F401
-from data_sources.b3.cotahist import sync_engine as _sync_engine  # noqa: F401
-from data_sources.b3.cotahist import status_reporter as _status_reporter  # noqa: F401
-from data_sources.b3.cotahist import derivatives_query as _derivatives_query  # noqa: F401
+
+# [1.0.0.39] THE TRAVEL STARTS ABOVE THE PRE-IMPORT (deepseek's P2
+# on the 1.0.0.38 reviews): the [1.0.0.37] claim — "the shift owns
+# import-time constants" — was textually false for exactly these
+# five imports: the pre-import sat ABOVE the travel block at the
+# file's tail, so any module-level clock constant in the cotahist
+# family baked at the REAL clock even on the shifted legs. The
+# travel now starts before them (a 1.0.0.37 walk verified the five
+# date('now') SQL sites already bind at call time — this closes the
+# ordering hole for any FUTURE module-level constant the same
+# guard owes the legs).
+_CLOCK_SHIFT_DAYS = os.environ.get("BRAFIN_TEST_CLOCK_SHIFT_DAYS", "").strip()
+
+if _CLOCK_SHIFT_DAYS:
+    import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZoneInfo
+
+    import time_machine as _time_machine
+
+    try:
+        _zone = _ZoneInfo("America/Sao_Paulo")
+    except Exception:                     # pragma: no cover — no tzdata
+        _zone = _dt.timezone.utc
+    _SHIFT_TARGET = _dt.datetime.now(_zone) + _dt.timedelta(
+        days=float(_CLOCK_SHIFT_DAYS))
+    _time_machine.travel(_SHIFT_TARGET, tick=True).start()
+    # no .stop(): the leg is a terminal CI process — the shift owns
+    # the whole session, import-time constants included.
+
+from data_sources.b3.cotahist import catalog as _catalog  # noqa: F401, E402
+from data_sources.b3.cotahist import query_engine as _query_engine  # noqa: F401, E402
+from data_sources.b3.cotahist import sync_engine as _sync_engine  # noqa: F401, E402
+from data_sources.b3.cotahist import status_reporter as _status_reporter  # noqa: F401, E402
+from data_sources.b3.cotahist import derivatives_query as _derivatives_query  # noqa: F401, E402
 
 @pytest.fixture(autouse=True)
 def _reset_b3_quote_state():
@@ -138,7 +167,14 @@ def _reset_b3_quote_state():
     for _d in (_live._B3_CACHE, _live._B3_NEG, _live._B3_REQ,
                _live._B3_OK, _live._B3_FAIL, _live._B3_LOGGED,
                _live._B3_CATALOG_HINT, _live._cache, _live._neg,
-               _live._INTRADAY_CACHE):
+               _live._INTRADAY_CACHE,
+               # [1.0.0.39] the two new containers (openai's P2-1 /
+               # P3-1): a leftover terminal-phase stamp would refuse
+               # the NEXT test's straggler publications, and a leftover
+               # requester label would silence the parked-requester
+               # line — both belong to the same "every module dict"
+               # contract the pin below holds.
+               _live._B3_TERM, _live._B3_REQ_ORIGIN):
         _d.clear()
     _live._yahoo_state["opener"] = None
     _live._yahoo_state["boot"] = 0.0
@@ -146,7 +182,8 @@ def _reset_b3_quote_state():
     for _d in (_live._B3_CACHE, _live._B3_NEG, _live._B3_REQ,
                _live._B3_OK, _live._B3_FAIL, _live._B3_LOGGED,
                _live._B3_CATALOG_HINT, _live._cache, _live._neg,
-               _live._INTRADAY_CACHE):
+               _live._INTRADAY_CACHE,
+               _live._B3_TERM, _live._B3_REQ_ORIGIN):
         _d.clear()
     _live._yahoo_state["opener"] = None
     _live._yahoo_state["boot"] = 0.0
@@ -174,12 +211,14 @@ def _reset_b3_quote_state():
 # ``from datetime import datetime`` binding — BEFORE any session
 # fixture runs, so the +8/+400 legs could never see import-time
 # clock reads. The conftest itself imports before all of them: the
-# travel now starts HERE, guarded by the env var, and covers
-# collection too. (minimax's 1.0.0.36-updated P1-5 claimed a
-# by-value ``from datetime import datetime`` binding stays UNshifted
-# under travel — EXECUTED here against time-machine 2.16.0, it does
-# not reproduce: the C extension patches the class methods in place,
-# so every by-value binding sees the shifted clock. The harness's own
+# travel now starts HERE (see the block above the cotahist pre-import
+# — [1.0.0.39] moved it there so the pre-imported family bakes under
+# the shift too), guarded by the env var, and covers collection too.
+# (minimax's 1.0.0.36-updated P1-5 claimed a by-value
+# ``from datetime import datetime`` binding stays UNshifted under
+# travel — EXECUTED here against time-machine 2.16.0, it does not
+# reproduce: the C extension patches the class methods in place, so
+# every by-value binding sees the shifted clock. The harness's own
 # pin (test_the_travel_covers_import_time_and_by_value_bindings in
 # tests/webui/test_clock_shift_harness.py) holds that executed fact
 # green; if a future time-machine changes the mechanism, that pin —
@@ -188,20 +227,3 @@ def _reset_b3_quote_state():
 # under a leg whose TZ differs from the build machine's reads a
 # different instant than intended; the shift target carries Brasília
 # explicitly.
-_CLOCK_SHIFT_DAYS = os.environ.get("BRAFIN_TEST_CLOCK_SHIFT_DAYS", "").strip()
-
-if _CLOCK_SHIFT_DAYS:
-    import datetime as _dt
-    from zoneinfo import ZoneInfo as _ZoneInfo
-
-    import time_machine as _time_machine
-
-    try:
-        _zone = _ZoneInfo("America/Sao_Paulo")
-    except Exception:                     # pragma: no cover — no tzdata
-        _zone = _dt.timezone.utc
-    _SHIFT_TARGET = _dt.datetime.now(_zone) + _dt.timedelta(
-        days=float(_CLOCK_SHIFT_DAYS))
-    _time_machine.travel(_SHIFT_TARGET, tick=True).start()
-    # no .stop(): the leg is a terminal CI process — the shift owns
-    # the whole session, import-time constants included.

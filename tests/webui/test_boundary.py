@@ -265,12 +265,15 @@ INVENTORY: dict[str, set[str]] = {
                                               # copies retired.
                                               "webui.services.tools.comparison",
                                               "webui.services.tools.backtest",
-                                              # [1.0.0.38] the book-audit
-                                              # CLI's cotahist gate read
-                                              # (market_snapshot — the
-                                              # liquidity answer for the
-                                              # re-pricing pools).
-                                              "webui.book_audit",
+                                              # [1.0.0.39] book_audit LEFT
+                                              # the direct-consumer set:
+                                              # the CLI's re-pricing gate
+                                              # now rides HomeService.
+                                              # reprice_pool_report (the
+                                              # [1.0.0.39] consolidated
+                                              # pool report — one walk,
+                                              # one story); home.py owns
+                                              # the query_engine import.
                                               "webui.services.tools.screener"},
     # [v2.2.1.0] routes/pages joined — the company tab bar's own
     # capabilities probe (the honest-visibility rule: the Opções link

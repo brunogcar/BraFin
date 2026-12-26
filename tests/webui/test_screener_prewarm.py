@@ -43,6 +43,7 @@ from __future__ import annotations
 import pytest as _pytest_full
 pytestmark = _pytest_full.mark.full
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -121,16 +122,26 @@ print("WARM: " + str(len(_PREWARM_MODULES)) + " pre-warmed, every "
 '''
 
 
+@_pytest_full.mark.full        # [1.0.0.39] the subprocess-boot tier
 def test_the_worker_path_census_after_prewarm():
     """THE CENSUS (the three reviews' shared repro, made permanent):
     after ``prewarm_request_imports()`` in a FRESH process, every
     external module the worker-path files lazily import is already
     in sys.modules — the request path only reads sys.modules, and
-    this pin is the machine that keeps the sentence true."""
+    this pin is the machine that keeps the sentence true.
+
+    [1.0.0.39] THE CHILD IS HERMETIC (the book_audit/mcp children's
+    own rule): BRAFIN_NO_DOTENV=1 — the census imports
+    webui.services.tools.screener → core.config, which loads the
+    repo's .env with override=True; the user's own machine carries
+    DATABASE_ROOT/WEBUI_DATA_ROOT lines there, and the census child
+    must never ride them (a non-hermetic census can even open the
+    machine's real data root through a prewarmed import)."""
     code = _CENSUS_CODE.replace("__FILES__", repr(WORKER_PATH_FILES))
+    env = {**os.environ, "BRAFIN_NO_DOTENV": "1"}
     proc = subprocess.run(
         [sys.executable, "-c", code], cwd=REPO, capture_output=True,
-        text=True, timeout=300)
+        text=True, timeout=300, env=env)
     assert proc.returncode == 0, (
         "worker-path modules stay COLD after the boot pre-warm — "
         "add them to _PREWARM_MODULES in webui/services/tools/"

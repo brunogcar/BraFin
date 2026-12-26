@@ -1,0 +1,272 @@
+"""tests/data_sources/ddm/test_fluxo_picker_shapes.py — [1.0.0.39]
+THE HEADING-GUARDED TABLE PICKER's own pins.
+
+The round's ground truth, three layouts in three days on the SAME url
+(the user's own 1.0.0.38 machine report + this round's live reads):
+
+  1. THE OLD ANCHORED SHAPE — <table class="normal-table" id="flow">,
+     the layout every fixture before 1.0.0.38 assumed;
+  2. THE USER'S ZERO-PARSE VARIANT — bare <table> tags, no class, no
+     id, "2 <table> tags, none with date-shaped rows": the rows WERE
+     date-shaped, but the [1.0.0.38] walk read <td> cells only and the
+     date rode <th scope="row"> (the same redesign pattern that took
+     focus's year into a <th scope="col">);
+  3. THE DOUBLE-DATE-TABLE CHURN — the live page served "Variação
+     diária" + "Acumulado no ano" one day and "Saldo por período" +
+     "Histórico" the next: BOTH variants carry MORE THAN ONE table
+     with date-shaped rows, and one of them is the YTD aggregate. A
+     bare most-rows picker coin-flips between them (and can LOSE to
+     the bigger YTD table): real numbers, wrong series, silent
+     poisoning — fluxo_observations keyed by ref_date would carry the
+     year-to-date AGGREGATE as if it were the day's flow.
+
+Pinned here against the three real shapes:
+
+  - the "Saldo por período" + "Histórico" page: Histórico's 3 date
+    rows beat the summary table's 1 (most-rows-wins, ties keep
+    document order);
+  - THE POISONING GUARD — "Variação diária" (3 rows) vs "Acumulado no
+    ano" (5 rows): the DAILY table wins although the YTD table is
+    BIGGER; the picker reads the table's own title;
+  - THE HONEST REFUSAL — a page whose ONLY date-shaped table is
+    YTD-titled answers ZERO rows (an honest error verdict downstream,
+    never poisoned rows);
+  - <th scope="row"> date cells parse (row_cells — the user's
+    zero-parse variant, reproduced);
+  - the title reader: a table's own <caption> beats any heading; a
+    heading between tables is read; prose (>60 chars) is not a title;
+  - the zero-parse warning names every table it saw (heading + row
+    count) so the next report carries its own evidence;
+  - the anchored legacy shape still short-circuits before the picker.
+"""
+from __future__ import annotations
+
+import pytest
+
+from data_sources.ddm.fluxo.fetcher import (
+    _table_title,
+    parse_fluxo_table,
+)
+
+
+def _row(date: str, e: str = "-1.582,35", i: str = "1.029,81",
+         pf: str = "42,36", inf: str = "519,49", o: str = "-9,31",
+         date_tag: str = "td") -> str:
+    """One 6-cell observation row; the date cell's tag is caller's
+    choice (the redesign's <th scope="row"> shape vs the classic td)."""
+    date_cell = (f'<{date_tag} scope="row">{date}</{date_tag}>'
+                 if date_tag == "th"
+                 else f"<td>{date}</td>")
+    return (f"<tr>{date_cell}<td>{e}</td><td>{i}</td><td>{pf}</td>"
+            f"<td>{inf}</td><td>{o}</td></tr>")
+
+
+_HEAD_6 = ("<tr><th>Saldo por período</th><th>Estrangeiro</th>"
+           "<th>Institucional</th><th>Pessoa física</th>"
+           "<th>Inst. Financeira</th><th>Outros</th></tr>")
+
+
+# ── shape 3a: today's live page — summary + historical ─────────────
+
+_HTML_SALDO_E_HISTORICO = (
+    "<html><body>"
+    "<h2>Fluxo de investimento na B3</h2>"
+    "<table>"
+    "<thead>"
+    + _HEAD_6 +
+    "</thead><tbody>"
+    + _row("21/12/2026", "-407,96", "172,50", "-17,91", "183,26",
+           "70,12")
+    + "<tr><td>Últimos 5 pregões</td><td>-1.869,62</td>"
+      "<td>4.231,14</td><td>987,90</td><td>-3.869,60</td>"
+      "<td>520,17</td></tr>"
+    + "<tr><td>Últimos 30 pregões</td><td>-2.000,00</td>"
+      "<td>4.000,00</td><td>900,00</td><td>-3.000,00</td>"
+      "<td>500,00</td></tr>"
+    + "</tbody></table>"
+    "<h2>Histórico</h2>"
+    "<table>"
+    "<thead><tr><th>Data</th><th>Estrangeiro</th><th>Institucional</th>"
+    "<th>Pessoa física</th><th>Inst. Financeira</th><th>Outros</th>"
+    "</tr></thead><tbody>"
+    + _row("21/12/2026", "-407,96", "172,50", "-17,91", "183,26",
+           "70,12")
+    + _row("18/12/2026", "2.556,44", "996,82", "451,57", "-4.187,22",
+           "182,39")
+    + _row("17/12/2026", "-1.000,00", "500,00", "100,00", "-800,00",
+           "90,00")
+    + "</tbody></table>"
+    "</body></html>")
+
+
+def test_the_historico_table_wins_over_the_summary():
+    """[1.0.0.39] TODAY'S LIVE SHAPE: the page carries a summary table
+    (ONE date row + period aggregates the date-guard correctly skips)
+    and the "Histórico" table (three date rows) — the picker takes the
+    most-rows candidate, and the period rows ("Últimos 5 pregões")
+    never become observations."""
+    rows = parse_fluxo_table(_HTML_SALDO_E_HISTORICO)
+    assert len(rows) == 3, rows
+    assert [r["ref_date"] for r in rows] == [
+        "2026-12-21", "2026-12-18", "2026-12-17"]
+    assert rows[0]["estrangeiro"] == -407.96
+    assert rows[0]["institucional"] == 172.50
+
+
+# ── shape 3b: the double-date-table churn, the poisoning guard ─────
+
+def _titled_table(title: str, rows_html: str) -> str:
+    return (f"<h2>{title}</h2><table><tbody>{rows_html}</tbody></table>")
+
+
+_HTML_VARIACAO_E_ACUMULADO = (
+    "<html><body>"
+    + _titled_table(
+        "Variação diária",
+        _row("21/12/2026", "-407,96", "172,50", "-17,91", "183,26",
+             "70,12")
+        + _row("18/12/2026", "2.556,44", "996,82", "451,57",
+               "-4.187,22", "182,39")
+        + _row("17/12/2026", "-1.000,00", "500,00", "100,00",
+               "-800,00", "90,00"))
+    + _titled_table(
+        "Acumulado no ano",
+        _row("21/12/2026", "-52.000,00", "31.000,00", "8.000,00",
+             "-12.000,00", "9.000,00")
+        + _row("18/12/2026", "-51.500,00", "30.800,00", "8.100,00",
+             "-12.200,00", "8.900,00")
+        + _row("17/12/2026", "-54.000,00", "29.900,00", "7.650,00",
+               "-11.800,00", "8.720,00")
+        + _row("16/12/2026", "-55.100,00", "29.500,00", "7.400,00",
+               "-11.300,00", "8.400,00")
+        + _row("15/12/2026", "-56.200,00", "29.100,00", "7.200,00",
+               "-10.900,00", "8.100,00"))
+    + "</body></html>")
+
+
+def test_the_ytd_table_never_wins_even_when_bigger():
+    """[1.0.0.39] THE POISONING GUARD — both tables carry date-shaped
+    rows and the YTD one is BIGGER (5 vs 3): the bare [1.0.0.38]
+    most-rows picker would store the year-to-date AGGREGATE as the
+    day's flow (real numbers, wrong series, keyed by ref_date so the
+    poison is invisible downstream). The title-guarded picker refuses
+    the "Acumulado no ano" table and answers the DAILY rows."""
+    rows = parse_fluxo_table(_HTML_VARIACAO_E_ACUMULADO)
+    assert len(rows) == 3, rows
+    # the daily values, NOT the YTD aggregates
+    assert rows[0]["estrangeiro"] == -407.96
+    assert rows[1]["estrangeiro"] == 2556.44
+    assert rows[2]["estrangeiro"] == -1000.00
+
+
+def test_a_ytd_only_page_is_an_honest_zero(capsys):
+    """[1.0.0.39] THE HONEST REFUSAL — a page whose ONLY date-shaped
+    table is the YTD aggregate answers ZERO rows (the sync's zero-parse
+    error verdict names it): poisoned rows are not a fallback, and the
+    warning says WHY it refused."""
+    html = ("<html><body>" + _titled_table(
+        "Acumulado no ano", _row("21/12/2026") + _row("18/12/2026"))
+            + "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert rows == []
+    err = capsys.readouterr().err
+    assert "acumulado" in err.lower()
+    assert "refused" in err.lower() or "aggregates" in err.lower()
+
+
+# ── shape 2: the user's zero-parse variant — th dates ─────────────
+
+def test_th_date_cells_parse():
+    """[1.0.0.39] THE USER'S ZERO-PARSE VARIANT REPRODUCED — the page
+    downloads fine, the rows are date-shaped, but the date rides
+    <th scope="row"> (the [1.0.0.38] td-only walk read ZERO rows off
+    exactly this shape). row_cells reads td AND th; the thead's own
+    <th>Data</th> header row still skips on the label guard."""
+    html = ("<html><body><table><thead>"
+            "<tr><th>Data</th><th>Estrangeiro</th><th>Institucional</th>"
+            "<th>Pessoa física</th><th>Inst. Financeira</th>"
+            "<th>Outros</th></tr></thead><tbody>"
+            + _row("21/12/2026", date_tag="th")
+            + _row("18/12/2026", "2.556,44", "996,82", "451,57",
+                   "-4.187,22", "182,39", date_tag="th")
+            + "</tbody></table></body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 2, rows
+    assert rows[0]["ref_date"] == "2026-12-21"
+    assert rows[0]["estrangeiro"] == -1582.35
+    assert rows[1]["institucional"] == 996.82
+
+
+# ── the title reader's own contracts ──────────────────────────────
+
+def test_the_caption_beats_any_heading():
+    """A table's own <caption> is structurally its title — it wins
+    over whatever heading element precedes the table (an "Acumulado no
+    ano" caption on a table under an unrelated h2 still marks the
+    table YTD)."""
+    html = ("<html><body><h2>Fluxo de investimento</h2>"
+            "<table><caption>Acumulado no ano</caption><tbody>"
+            + _row("21/12/2026") + "</tbody></table>"
+            "</body></html>")
+    assert parse_fluxo_table(html) == []
+
+
+def test_prose_between_tables_is_not_a_title():
+    """[1.0.0.39] >60 chars of prose between tables is not a label —
+    an intro sentence that happens to contain the word "acumulado"
+    cannot disqualify the good daily table under it (the guard is
+    title-shaped, not keyword-anywhere)."""
+    prose = ("<p>O fluxo acumulado de investimento na B3 reflete o "
+             "saldo por período de cada investidor institucional e "
+             "pessoa física ao longo do ano inteiro.</p>")
+    html = ("<html><body>" + prose + "<table><tbody>"
+            + _row("21/12/2026") + _row("18/12/2026")
+            + "</tbody></table></body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 2, rows
+
+
+def test_the_title_reader_reads_between_tables():
+    """The nearest SHORT heading between the previous table and this
+    one is the title; the LAST one wins (nearest to the table)."""
+    html = ("<h2>Fluxo de investimento na B3</h2>texto solto"
+            "<h3>Histórico</h3><table><tbody></tbody></table>")
+    assert _table_title(html, html.index("<table"), 0) == "Histórico"
+
+
+# ── the diagnostics ───────────────────────────────────────────────
+
+def test_the_zero_parse_warning_names_every_table(capsys):
+    """[1.0.0.39] THE SELF-EVIDENCING WARNING — nothing date-shaped
+    anywhere: the warning names every table the page carried (title +
+    row count) so the user's next paste answers the layout question by
+    itself."""
+    html = ("<html><body><h2>Sobre o fluxo</h2>"
+            "<table><tbody><tr><td>x</td><td>1</td></tr></tbody></table>"
+            "<h2>Notas</h2>"
+            "<table><tbody><tr><td>y</td><td>2</td></tr></tbody></table>"
+            "</body></html>")
+    assert parse_fluxo_table(html) == []
+    err = capsys.readouterr().err
+    assert "Sobre o fluxo=0" in err
+    assert "Notas=0" in err
+    assert "layout mudou" in err
+
+
+def test_the_anchored_legacy_shape_short_circuits():
+    """[1.0.0.38 REGRESSION] The historical anchored shape
+    (class="normal-table") still parses without ever reaching the
+    picker — a nav table with MORE date rows cannot beat the anchored
+    fluxo table (the anchor is the strongest signal there is)."""
+    html = ("<html><body>"
+            "<table><tbody>"
+            + _row("20/12/2026") + _row("19/12/2026")
+            + _row("16/12/2026") + _row("15/12/2026")
+            + "</tbody></table>"
+            '<table class="normal-table" id="flow"><tbody>'
+            + _row("21/12/2026")
+            + "</tbody></table>"
+            "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 1, rows
+    assert rows[0]["ref_date"] == "2026-12-21"

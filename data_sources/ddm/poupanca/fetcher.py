@@ -50,7 +50,10 @@ from data_sources.ddm._parsers import (
     full_12m_window,
     ytd_months,
     parse_br_number,
+    row_cells,
+    row_cells_raw,
     strip_html,
+    table_blocks,
 )
 from data_sources.ddm.poupanca.catalog import index_url
 
@@ -97,6 +100,24 @@ def _parse_data_value(td: str) -> float | None:
     return parse_br_number(text)
 
 
+def _year_row_count(table_html: str) -> int:
+    """[1.0.0.39] A table's own matrix signature — body rows whose
+    first cell is a plain YEAR (2026, 2025, …). A nav table or a
+    one-column "Acumulado do ano" variant scores zero here."""
+    n = 0
+    for tr in re.finditer(r"<tr[^>]*>([\s\S]*?)</tr>", table_html):
+        cells = row_cells(tr.group(1))
+        if not cells:
+            continue
+        try:
+            year = int(cells[0])
+        except (ValueError, TypeError):
+            continue
+        if 1900 <= year <= 2100:
+            n += 1
+    return n
+
+
 def parse_matrix_only(html: str) -> dict:
     """Parse the monthly matrix table (the ONLY table on a DDM poupanca page).
 
@@ -118,10 +139,14 @@ def parse_matrix_only(html: str) -> dict:
     if m:
         table = m.group(0)
     else:
-        tables = re.findall(r"<table[^>]*>[\s\S]*?</table>", html)
-        if not tables:
+        # [1.0.0.39] after the id anchor misses, the SIGNATURE pick —
+        # the table with the most year-labeled body rows (the redesign
+        # dropped the id on some variants; "the first <table> in the
+        # document" is not a promise a churning layout keeps).
+        blocks = table_blocks(html)
+        if not blocks:
             return {"years": [], "months": [], "matrix": {}}
-        table = tables[0]
+        table = max(blocks, key=_year_row_count)
 
     # Parse header row.
     header_match = re.search(r"<thead[^>]*>([\s\S]*?)</thead>", table)
@@ -129,14 +154,17 @@ def parse_matrix_only(html: str) -> dict:
     if header_match:
         header_tr = re.search(r"<tr[^>]*>([\s\S]*?)</tr>", header_match.group(1))
         if header_tr:
-            for th in re.findall(r"<th[^>]*>([\s\S]*?)</th>", header_tr.group(1)):
-                months.append(strip_html(th))
+            # [1.0.0.39] row_cells reads th AND td alike.
+            months = row_cells(header_tr.group(1))
     if not months:
         # Fallback: take the first <tr> in the table as the header.
+        # [1.0.0.39] row_cells replaces the mangled `<t[h|d]>` character
+        # class (it matched <th and <td but also a literal "<t|" — the
+        # same typo'd alternation juros carried, diverged by one
+        # bracket between the two copies) and reads th AND td alike.
         first_tr = re.search(r"<tr[^>]*>([\s\S]*?)</tr>", table)
         if first_tr:
-            for cell in re.findall(r"<t[h|d][^>]*>([\s\S]*?)</t[h|d]>", first_tr.group(1)):
-                months.append(strip_html(cell))
+            months = row_cells(first_tr.group(1))
 
     # Strip the leading year-label column (DDM uses an empty <th></th> corner
     # OR a labeled "Ano" header for the year column). Keep ONLY the 12
@@ -151,13 +179,20 @@ def parse_matrix_only(html: str) -> dict:
         cleaned_months = list(_MONTH_ORDER)
 
     # Parse body rows.
+    # [1.0.0.39] strip the thead when there is no tbody — a
+    # th-tolerant walk that keeps it would read the header row as a
+    # body row (the explicit strip is the honest boundary).
     body_match = re.search(r"<tbody[^>]*>([\s\S]*?)</tbody>", table)
-    body_html = body_match.group(1) if body_match else table
+    body_html = body_match.group(1) if body_match else re.sub(
+        r"<thead[^>]*>[\s\S]*?</thead>", "", table)
 
     years: list[int] = []
     matrix: dict[int, dict[str, float | None]] = {}
     for tr in re.finditer(r"<tr[^>]*>([\s\S]*?)</tr>", body_html):
-        cells = re.findall(r"<td[^>]*>([\s\S]*?)</td>", tr.group(1))
+        # [1.0.0.39] raw cells, td AND th (the values ride the
+        # data-value attribute; the year label may be a <th scope
+        # ="row"> on the redesigned pages).
+        cells = row_cells_raw(tr.group(1))
         if not cells:
             continue
         # First cell = year (string).

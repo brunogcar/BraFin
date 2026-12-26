@@ -91,12 +91,30 @@ import warnings as _warnings
 _COTAHIST_CONSUMERS = (_qe, _se, _sr, _dq)
 _CATALOG_TAGS = {"db_path", "connect"}
 
+# [1.0.0.39] THE ORIGINALS, CAPTURED AT THIS CONFTEST'S IMPORT
+# (claude 1's P1 on the 1.0.0.38 reviews, RAN its repro: the rebind
+# used to read the catalog's CURRENT attribute at teardown — when a
+# fixture's monkeypatch was still applied at that moment (fixture
+# finalization order is not a contract), the rebind re-pinned THE
+# MOCK into every consumer for the rest of the process, and the
+# next b3 test opened another test's cotahist.db ("no such table:
+# cotahist" bursts in test_carteira). The originals are captured
+# HERE, before any fixture can patch anything: the rebind converges
+# to the TRUE functions no matter what order the patches close in —
+# a mock can never ride the rebind, and a properly-closed patch
+# makes the rebind a no-op (the catalog already holds the original).
+_ORIGINALS = {k: v for k, v in vars(_cat).items()
+              if callable(v)
+              and getattr(v, "__module__", "") == _cat.__name__}
+
 
 def _rebind_cotahist_catalog_names() -> None:
     """After every test in this tree, every by-value holder of the
-    catalog's names points at the catalog module's LIVE functions
-    again (whatever a fixture patched — restored or not — the next
-    test starts from the truth). Two halves:
+    catalog's names points at the catalog's ORIGINAL functions again
+    (captured at this conftest's import — see _ORIGINALS above: the
+    LIVE attribute was the 1.0.0.36–38 rule and it re-pinned whatever
+    a still-open patch window happened to hold, the intermittent
+    cross-test db bleed the reviews caught). Two halves:
     · the DERIVED scan: every module attribute whose function was
       DEFINED in the catalog module (the __module__ tag survives a
       by-value import — future consumers and aliased names are
@@ -131,14 +149,17 @@ def _rebind_cotahist_catalog_names() -> None:
                     # rebind by the FUNCTION'S OWN name, not the holder's
                     # alias (``from ... import ensure_derivatives_schema
                     # as _ensure_deriv_schema`` — the alias is exactly the
-                    # by-value shape the scan exists to follow)
-                    live = getattr(_cat, fn.__name__, None)
+                    # by-value shape the scan exists to follow); the
+                    # target is the CAPTURED ORIGINAL, never the
+                    # catalog's current attribute (a mock must never
+                    # ride this sweep)
+                    live = _ORIGINALS.get(fn.__name__)
                     if live is not None and live is not fn:
                         setattr(mod, attr, live)
     for mod in _COTAHIST_CONSUMERS:
         for attr in _CATALOG_TAGS:
-            if hasattr(mod, attr):
-                setattr(mod, attr, getattr(_cat, attr))
+            if attr in _ORIGINALS and hasattr(mod, attr):
+                setattr(mod, attr, _ORIGINALS[attr])
     _qe._INSTRUMENT_CACHE.clear()
 
 

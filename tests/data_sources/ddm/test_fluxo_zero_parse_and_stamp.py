@@ -76,8 +76,12 @@ def _sync_state() -> dict:
 def test_zero_parse_is_an_error_not_an_ok_zero(monkeypatch):
     """[1.0.0.38] A fetched page that parses to ZERO rows is an ERROR
     (layout change, WAF shape) — never "No new rows to sync" with an
-    ok face: nothing is checked, nothing is stamped, the box says
-    FALHOU with the diagnostics."""
+    ok face: nothing is checked, the box says FALHOU with the
+    diagnostics. [1.0.0.39] the stamp the failure leaves is the
+    POISON row — synced_at="" (freshness reads stale IMMEDIATELY, not
+    after the stale-hours window the old success's stamp rode),
+    last_date/row_count preserved from the prior row when one
+    exists: never a fake "synced"."""
     monkeypatch.setattr(fse, "fetch_fluxo_page",
                         lambda force=False: dict(_PAGE_OK))
     monkeypatch.setattr(fse, "parse_fluxo_table", lambda html: [])
@@ -85,7 +89,14 @@ def test_zero_parse_is_an_error_not_an_ok_zero(monkeypatch):
     assert out["status"] == "error", out
     assert "0 observações" in out["error"]
     assert "nada gravado" in out["error"]
-    assert _sync_state() == {}          # no fake "synced" ever written
+    st = _sync_state()
+    # THE POISON — the row exists, its synced_at is EMPTY (a source
+    # that cannot be refreshed reads stale now), never a stamp that
+    # fakes a check-in
+    assert st.get("slug") == "fluxo", st
+    assert st.get("synced_at") == "", st
+    # fresh DB: nothing to preserve, the poison says so honestly
+    assert st.get("row_count") == 0 and st.get("last_date") == "", st
 
 
 def test_no_new_rows_re_stamps_the_check_in(monkeypatch):

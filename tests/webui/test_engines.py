@@ -82,6 +82,7 @@ def test_the_config_default_is_the_repo_database(monkeypatch):
     assert root == REPO / "database"
 
 
+@pytest.mark.full            # [1.0.0.39] the subprocess-boot tier
 def test_a_machine_wide_database_root_does_not_poison_the_run():
     """[1.0.0.4] THE USER'S OWN FAILURE, PINNED AT THE PROCESS LEVEL:
     the Windows run broke the pin above with a poison riding the

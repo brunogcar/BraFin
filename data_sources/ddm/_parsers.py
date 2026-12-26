@@ -20,6 +20,10 @@ Functions:
   - parse_br_percentage(value)    -> float | None
   - parse_br_date_iso(value)      -> str  (YYYY-MM-DD or "")
   - parse_mes_ano(value)          -> str  (YYYY-MM or "")
+  - table_blocks(html)            -> list[str]  ([1.0.0.39])
+  - row_cells(tr_html)            -> list[str]  ([1.0.0.39])
+  - row_cells_raw(tr_html)        -> list[str]  ([1.0.0.39])
+  - year_in_text(text)            -> int | None ([1.0.0.39])
 """
 from __future__ import annotations
 
@@ -37,6 +41,70 @@ _MONTHS_PT = {
     "Mai": "05", "Jun": "06", "Jul": "07", "Ago": "08",
     "Set": "09", "Out": "10", "Nov": "11", "Dez": "12",
 }
+
+# ── [1.0.0.39] THE REDESIGN-TOLERANT TABLE SCAN ─────────────────────
+# The DDM redesign (the user's own 1.0.0.38 reports + the live pages
+# re-read this round) served the year as a <th scope="col"> INSIDE the
+# table's own thead and bare <table> tags with no class/id anchors.
+# The three helpers below are the shared floor every DDM parser rides
+# now: table extraction independent of attributes, row cells that
+# accept td AND th (a <th scope="row"> date cell zeroed the old
+# td-only scans on real pages), and a year reader that never mistakes
+# a dd/mm/yyyy date for a year label.
+_TABLE_BLOCK_RE = re.compile(r"<table[^>]*>[\s\S]*?</table>")
+_TR_RE = re.compile(r"<tr[^>]*>([\s\S]*?)</tr>")
+_CELL_RE = re.compile(r"<(td|th)\b[^>]*>([\s\S]*?)</\1>")
+
+
+def table_blocks(html: str) -> list[str]:
+    """[1.0.0.39] Every <table>…</table> block on the page, in
+    document order (the anchor-free floor the redesigned pages need —
+    normal-table/id anchors are gone, the fetchers scan and score)."""
+    if not html:
+        return []
+    return [m.group(0) for m in _TABLE_BLOCK_RE.finditer(html)]
+
+
+def row_cells(tr_html: str) -> list[str]:
+    """[1.0.0.39] A row's cells, strip_html'd, td AND th alike (the
+    redesign's <th scope="row"> dates and the thead's <th scope="col">
+    years both parse — the td-only scans read ZERO rows on the real
+    pages). Mixed rows keep document order; the caller's own header
+    guards still apply."""
+    return [strip_html(m.group(2))
+            for m in _CELL_RE.finditer(tr_html or "")]
+
+
+def row_cells_raw(tr_html: str) -> list[str]:
+    """[1.0.0.39] The same cells, RAW (attribute-bearing HTML) — the
+    fluxo/focus value parsers read data-value attributes."""
+    return [m.group(2) for m in _CELL_RE.finditer(tr_html or "")]
+
+
+def _rows(table_html: str) -> list[str]:
+    """The table's <tr> blocks (tbody first when present)."""
+    if not table_html:
+        return []
+    body = re.search(r"<tbody[^>]*>([\s\S]*?)</tbody>", table_html)
+    return [m.group(1) for m in
+            _TR_RE.finditer(body.group(1) if body else table_html)]
+
+
+def year_in_text(text: str) -> int | None:
+    """[1.0.0.39] The first plausible YEAR in a text — with every
+    dd/mm/yyyy (and dd/mm/yy) DATE stripped first (claude 1's and
+    claude 2's finding on the 1.0.0.38 scan: '<h2>2026</h2><p>
+    Atualizado em 18/12/2025</p>' answered 2025 — the date's own
+    year masquerading as the label's). Returns None when no year
+    survives the strip ("Atualizado em 18/12/2025" has none)."""
+    if not text:
+        return None
+    cleaned = re.sub(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b", " ", text)
+    m = re.search(r"\b(20\d{2})\b", cleaned)
+    try:
+        return int(m.group(1)) if m else None
+    except ValueError:                     # pragma: no cover
+        return None
 
 
 def strip_html(s: str) -> str:
@@ -174,34 +242,66 @@ def parse_br_date_iso(value) -> str:
 
 
 def parse_mes_ano(value) -> str:
-    """Convert 'Jul/2026' -> '2026-07'. Returns "" for unparseable.
+    """Convert a DDM month label to 'YYYY-MM'. Returns "" for unparseable.
 
     DDM historical rows use PT-BR month abbreviations (Mon/YYYY).
     Uses strict lookup: returns "" if the month abbreviation is not
     recognized (no silent fallback to January — fixes review B8 at the
     Python boundary).
 
-    Handles:
-      "Jul/2026"      -> "2026-07"
+    Handles (the first two predate [1.0.0.39]; the rest are the
+    redesign tolerance — the real /indices pages were re-read live
+    this round and the historical rows' labels are the shape that
+    decides whether the whole multi-page family parses):
+      "Jul/2026"      -> "2026-07"  (Mon/YYYY, case-insensitive)
       "jul/2026"      -> "2026-07"  (case-insensitive)
+      "Julho/2026"    -> "2026-07"  ([1.0.0.39] full month names —
+                                   every PT month's first 3 letters
+                                   ARE the canonical abbreviation)
+      "Julho de 2026" -> "2026-07"  ([1.0.0.39] the "de" join)
+      "07/2026"       -> "2026-07"  ([1.0.0.39] MM/YYYY — one slash,
+                                   never a dd/mm/yyyy date)
+      "2026-07"       -> "2026-07"  ([1.0.0.39] ISO month passthrough)
       "XXX/2026"      -> ""         (unknown month, NOT January)
-      "2026-07"       -> ""         (not Mon/YYYY format)
       "" / None       -> ""
     """
     if not value:
         return ""
-    s = str(value).strip()
-    m = re.match(r"^([A-Za-z]{3})/(\d{4})$", s)
+    s = strip_html(str(value)).strip()
+    if not s or s == "--":
+        return ""
+    mon = ""
+    year = ""
+    # Mon/YYYY and Full-month/YYYY ("Jul/2026", "Julho/2026")
+    m = re.match(r"^([A-Za-zÀ-ÿ]{3,12})\s*/\s*(\d{4})$", s)
     if not m:
+        # "Julho de 2026"
+        m = re.match(r"^([A-Za-zÀ-ÿ]{3,12})\s+de\s+(\d{4})$", s, re.I)
+    if m:
+        # every full PT month name's first 3 letters are the
+        # canonical abbreviation — one lookup covers both shapes
+        mon = m.group(1)[:3].capitalize()
+        year = m.group(2)
+        month_num = _MONTHS_PT.get(mon)
+        if not month_num:
+            return ""
+        return f"{year}-{month_num}"
+    # [1.0.0.39] MM/YYYY ("07/2026" — one slash, a month, never a
+    # dd/mm/yyyy date: those carry two)
+    m = re.match(r"^(\d{1,2})\s*/\s*(\d{4})$", s)
+    if m:
+        mo = int(m.group(1))
+        if 1 <= mo <= 12:
+            return f"{m.group(2)}-{mo:02d}"
         return ""
-    mon, year = m.group(1), m.group(2)
-    # Strict lookup: try exact match, then title-case (for lowercase input).
-    month_num = _MONTHS_PT.get(mon)
-    if not month_num:
-        month_num = _MONTHS_PT.get(mon.capitalize())
-    if not month_num:
+    # [1.0.0.39] ISO month passthrough ("2026-07")
+    m = re.match(r"^(\d{4})-(\d{2})$", s)
+    if m:
+        mo = int(m.group(2))
+        if 1 <= mo <= 12:
+            return f"{m.group(1)}-{mo:02d}"
         return ""
-    return f"{year}-{month_num}"
+    return ""
 
 
 def months_apart(a: str, b: str) -> int | None:

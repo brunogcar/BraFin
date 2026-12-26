@@ -3110,6 +3110,96 @@ class TestV2115LiveOverlay:
         out2 = capsys.readouterr().out
         assert "GARE12 (B3)" in out2 and "pedido por" not in out2, out2
 
+    def test_a_terminal_verdict_refuses_same_generation_stragglers(
+            self, monkeypatch):
+        """[1.0.0.39] THE PHASE ORDER (openai's P2-1, RAN against the
+        1.0.0.38 module): once a generation publishes its TERMINAL
+        "nenhuma fonte cota" verdict, a later same-generation
+        non-terminal straggler (the Yahoo leg's transient text, its
+        future outliving the chunk budget) is a REGRESSION, not a
+        refinement — it must not re-park the negative row nor
+        downgrade the story class. A strictly NEWER request still
+        starts its own chain freely, and the terminal verdicts keep
+        refining their own rung."""
+        import data_sources.quotes.live as livemod
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        monkeypatch.setattr(livemod, "_B3_NEG", {})
+        monkeypatch.setattr(livemod, "_B3_FAIL", {})
+        monkeypatch.setattr(livemod, "_B3_TERM", {})
+        # gen 3 walks to its terminal verdict — published, stamped
+        assert livemod._b3_neg_publish_locked(
+            "DEAD1", ["nenhuma fonte cota este código"], gen=3)
+        assert livemod._B3_TERM["DEAD1"] == 3
+        terminal_row = livemod._B3_NEG["DEAD1"]
+        # the same generation's late transient straggler: REFUSED —
+        # the park row keeps the terminal diag (the newer story class)
+        assert not livemod._b3_neg_publish_locked(
+            "DEAD1", ["yahoo: TimeoutError"], gen=3)
+        assert livemod._B3_NEG["DEAD1"] == terminal_row
+        # a strictly NEWER request publishes freely (its own chain)
+        assert livemod._b3_neg_publish_locked(
+            "DEAD1", ["yahoo: HTTP 429"], gen=4)
+        assert "429" in livemod._B3_NEG["DEAD1"][1]
+        # a terminal verdict from that newer generation: published AND
+        # the terminal stamp moves forward
+        assert livemod._b3_neg_publish_locked(
+            "DEAD1", ["nenhuma fonte cota este código"], gen=4)
+        assert livemod._B3_TERM["DEAD1"] == 4
+        # the gen=None public twin still publishes unconditionally
+        # (the test seam + any non-b3_quotes caller — the contract
+        # since 1.0.0.37)
+        assert livemod._b3_neg_publish("DEAD1", ["directo"])
+
+    def test_a_parked_ticker_names_each_new_requester_without_refetching(
+            self, monkeypatch, capsys):
+        """[1.0.0.39] THE PARKED REQUESTER LINE (openai's P3-1): a
+        ticker inside its _B3_NEG park window never joins to_fetch,
+        so the log pass never saw it — a NEW pool asking for an
+        already-parked name stayed silent and "pedido por" answered
+        only the FIRST requester. A walk that carries an origin map now
+        gets one requester-change line per NEW label, WITHOUT
+        re-fetching a single provider (the park window is untouched —
+        this is a diagnostic, not a re-ask)."""
+        import time as _time
+        import data_sources.quotes.live as livemod
+        asked: list[str] = []
+        now = _time.monotonic()
+        monkeypatch.setattr(livemod, "_B3_CACHE", {})
+        # parked 5 minutes ago on strike 3 (the 30-min window): a
+        # walk inside the window must NOT re-fetch it
+        monkeypatch.setattr(livemod, "_B3_NEG", {
+            "GARE12": (now - 300.0, "nenhuma fonte cota este código", 3)})
+        monkeypatch.setattr(livemod, "_B3_LOGGED", {})
+        monkeypatch.setattr(livemod, "_B3_REQ_ORIGIN", {})
+        monkeypatch.setattr(
+            livemod, "_yahoo_b3",
+            lambda tk: (asked.append(tk), (None, "offline"))[1])
+        monkeypatch.setattr(livemod, "_tradingview_batch",
+                            lambda syms: ({}, None))
+        # pool A asks first: its label owns the origin stamp
+        livemod.b3_quotes(
+            ["GARE12"], ttl=0.0,
+            origin_by_ticker={"GARE12": "🅰️ pool A"})
+        out = capsys.readouterr().out
+        assert "ainda sem cotação" in out and "pedido por: 🅰️ pool A" in out, out
+        assert asked == [], "a parked name must never be re-fetched"
+        # pool B asks next, same window: ONE new line for the new
+        # requester — still no fetch
+        livemod.b3_quotes(
+            ["GARE12"], ttl=0.0,
+            origin_by_ticker={"GARE12": "🅱️ pool B"})
+        out2 = capsys.readouterr().out
+        assert "pedido por: 🅱️ pool B" in out2, out2
+        assert asked == []
+        # the SAME pool asking again inside the window: quiet (one
+        # line per label, not one per poll)
+        livemod.b3_quotes(
+            ["GARE12"], ttl=0.0,
+            origin_by_ticker={"GARE12": "🅱️ pool B"})
+        out3 = capsys.readouterr().out
+        assert "GARE12" not in out3, out3
+        assert asked == []
+
     def test_a_straggler_failure_never_poisons_a_newer_success(
             self, monkeypatch):
         """[1.0.0.33] THE TWO-SIDED B3 PUBLICATION (openai's P2-1 on the

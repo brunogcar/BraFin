@@ -270,3 +270,32 @@ sub-domain MANIFEST.
 
 See [`docs/data_sources/ddm/_base/ARCHITECTURE.md`](../../_base/ARCHITECTURE.md)
 for the full `_base/` package reference.
+
+## [1.0.0.39] The year-in-the-thead round
+
+The redesign moved the year from a preceding `<h3>` heading INTO the
+table's own thead first cell (`<th scope="col">2026</th>`) — the
+[1.0.0.38] backwards any-element scan can never see a year that
+lives inside the table it scans backwards from, and every table
+skipped with "no year heading found".
+
+- **`_find_year_for_table(html, table_html, table_start)`** — two
+  sources, nearest-binding first: (1) the table's OWN thead, read
+  cell by cell through `year_in_text` (a whole-thead strip glues
+  "2026" onto the next label with no whitespace between `</th><th>`
+  and the year regex's word boundary never matches the glued text;
+  the same strip takes dd/mm/yyyy DATES out first, so an "Atualizado
+  em 18/12/2025" note cannot masquerade as the year); (2) the
+  [1.0.0.38] backwards any-element scan.
+- **The row walk** — cells read td AND th (`row_cells`), the thead is
+  stripped from the body (a th-tolerant walk would otherwise read
+  the year row as data), and the all-three-windows-None guard drops
+  header repeats (the "IPCA | Há 4 semanas | 1 sem | Hoje" row is
+  never an indicator).
+- The sync side rides the `_base/` zero-parse contracts (the
+  evidence dump + the poisoned sync_state row — see the `_base/`
+  doc).
+
+Pins: `tests/data_sources/ddm/test_focus_thead_year.py` (the live
+four-table shape, the date masquerade, the poison-row guard, the
+old-shape regressions).

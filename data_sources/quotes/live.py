@@ -236,12 +236,16 @@ def _br_today() -> str:
     host's local date — a UTC host would flip the day between
     21:00-03:00 UTC), the same arithmetic home.py's agenda fallback
     owns; data_sources never imports webui's clock seam. Never
-    raises."""
-    try:
-        return ((datetime.now(timezone.utc) - timedelta(hours=3))
-                .date().isoformat())
-    except Exception:
-        return date.today().isoformat()
+    raises.
+
+    [1.0.0.39] THE ARITHMETIC MOVED — the same fixed −3 clock lived
+    here AND in data_sources/b3/_br_date.br_today (the [1.0.0.37]
+    SQL-bounds anchor); two copies of a calendar rule is exactly the
+    duplication deepseek's 1.0.0.35 honest-note killed for the BDI
+    ladder. This name now delegates to the one anchor (same
+    data_sources layer, no webui seam crossed)."""
+    from data_sources.b3._br_date import br_today as _anchor
+    return _anchor()
 
 
 def _br_session_date() -> str:
@@ -834,6 +838,26 @@ _B3_OK: dict[str, int] = {}
 # FAILURE too, and a success pops the stamp (a fresh chain starts from
 # rung 1, same as the ladder itself).
 _B3_FAIL: dict[str, int] = {}
+# [1.0.0.39] THE TERMINAL-PHASE STAMP (openai's P2-1 on the 1.0.0.38
+# reviews, RAN against the module): the failure-vs-failure gate
+# suppresses STRICTLY OLDER generations only — so a late SAME-
+# generation Yahoo straggler (its future outlived the chunk budget,
+# TV missed, the walk already published the terminal "nenhuma fonte
+# cota este código" verdict) publishes over the terminal verdict,
+# refreshes the negative stamp and downgrades the log's story class.
+# The walk's own verdicts are a PHASE ORDER now: once a generation
+# publishes its terminal verdict, later non-terminal callbacks of
+# the same (or older) generation are refused — a strictly NEWER
+# request always starts its own chain and re-publishes freely.
+_B3_TERM: dict[str, int] = {}
+# [1.0.0.39] THE LAST REQUESTER (openai's P3-1): a ticker parked in
+# _B3_NEG is never in to_fetch, so the log pass never sees it — a NEW
+# pool asking for an already-parked name stayed silent (the "pedido
+# por" line answered only the FIRST requester). The last label each
+# ticker's failure line carried rides here; a walk that asks for a
+# parked ticker under a NEW label gets its own requester-change
+# line without re-fetching any provider.
+_B3_REQ_ORIGIN: dict[str, str] = {}
 # [1.0.0.36] THE LOG DEDUP KEY (the user's "GARE12 is being logged
 # everytime" report): a persistently dead code logged its failure
 # line on every park-window expiry — 5 lines per session is the
@@ -936,6 +960,17 @@ def _b3_neg_publish_locked(tk: str, diag: list[str],
     if gen is not None and gen < _B3_FAIL.get(tk, 0):
         return False    # a NEWER request's failure already published —
         # an older straggler's story must not replace it
+    # [1.0.0.39] THE PHASE ORDER (openai's P2-1): a terminal verdict
+    # ("nenhuma fonte cota este código…") is the END of its
+    # generation's story — a later same-generation straggler (the
+    # Yahoo leg's own transient text) is a REGRESSION, not a
+    # refinement, and is refused. Terminal verdicts themselves keep
+    # publishing (a newer terminal refines its own story freely).
+    _terminal = any(str(d).startswith("nenhuma fonte cota")
+                    for d in diag)
+    if (gen is not None and not _terminal
+            and gen <= _B3_TERM.get(tk, 0)):
+        return False
     hit = _B3_CACHE.get(tk)
     if hit and time.monotonic() - hit[0] < _B3_TTL:
         return False    # a fresh row already won this key's chain
@@ -949,6 +984,8 @@ def _b3_neg_publish_locked(tk: str, diag: list[str],
                    "; ".join(diag) or "sem fonte", _fails)
     if gen is not None:
         _B3_FAIL[tk] = max(gen, _B3_FAIL.get(tk, 0))
+        if _terminal:
+            _B3_TERM[tk] = max(gen, _B3_TERM.get(tk, 0))
     return True
 
 
@@ -1165,6 +1202,7 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
     now = time.monotonic()
     fresh: dict[str, dict[str, Any]] = {}
     to_fetch: list[str] = []
+    parked: list[tuple[str, tuple]] = []
     with _lock:
         for tk in wanted:
             hit = _B3_CACHE.get(tk)
@@ -1174,6 +1212,7 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
             neg = _B3_NEG.get(tk)
             if neg and now - neg[0] < _b3_neg_window(
                     neg[2] if len(neg) > 2 else 1):
+                parked.append((tk, neg))
                 continue
             to_fetch.append(tk)
     if to_fetch:
@@ -1223,6 +1262,11 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     # chain's verdict, never a straggler the gate owes an
                     # answer to.
                     _B3_FAIL.pop(tk, None)
+                    # [1.0.0.39] a SUCCESS also retires the terminal
+                    # phase stamp (the phase order rides the failure
+                    # chain — a fresh chain starts unconstrained).
+                    _B3_TERM.pop(tk, None)
+                    _B3_REQ_ORIGIN.pop(tk, None)
                     # [v2.1.15.3] F1 (openai F1/mistral F1) — a SUCCESS
                     # also clears the ticker's negative-cache entry: the
                     # old flow left a stale _B3_NEG alive under the
@@ -1557,15 +1601,30 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                           if why.startswith("nenhuma fonte cota")
                           else "falha")
                 _key = (_class, _fails)
+                # [1.0.0.39] THE REQUESTER IS PART OF THE STORY NOW
+                # (claude 2's P2-2 on the 1.0.0.38 reviews: the Carteira
+                # walk passes no origin map, and a line logged by the
+                # unlabeled walk SILENCED the Painel's labeled line for
+                # the same rung — the dedup answered "who asked" with
+                # "the first one who spoke"). A NEW non-empty label
+                # re-logs the rung (labeled beats unlabeled, a new pool
+                # beats the old one); an unlabeled walk never re-logs
+                # over a labeled line (no flapping between walks).
+                _origin = ((origin_by_ticker or {}).get(tk) or "").strip()
                 # [1.0.0.37] THE DEDUP READS/WITES UNDER _lock (mistral's
                 # F5): a straggler SUCCESS pops _B3_LOGGED under the
                 # lock while this loop wrote it bare — one stale line
                 # for a code that just answered. The check-and-set is a
                 # single locked section now; the hint/print stay out.
                 with _lock:
-                    if _B3_LOGGED.get(tk) == _key:
-                        continue      # same rung, same story — quiet
+                    if (_B3_LOGGED.get(tk) == _key
+                            and not (_origin
+                                     and _origin != _B3_REQ_ORIGIN.get(tk, ""))):
+                        continue      # same rung, same story, same
+                        # requester (or the quiet unlabeled walk) — quiet
                     _B3_LOGGED[tk] = _key
+                    if _origin:
+                        _B3_REQ_ORIGIN[tk] = _origin
                 _to_log_tk.append(tk)
                 _to_log_why.append((why, _wait, _class))
         if _to_log_tk:
@@ -1591,6 +1650,39 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     _why = f"{_why} · pedido por: {_origin}"
                 _log(f"{_lt} (B3) — todas as fontes falharam (failed): "
                      f"{_why} · tenta de novo em {_wait}")
+
+        # [1.0.0.39] THE PARKED REQUESTER LINE (openai's P3-1 on the
+        # 1.0.0.38 reviews): a ticker inside its _B3_NEG park window
+        # never joins to_fetch, so the log pass above never saw it — a
+        # NEW pool asking for an already-parked name stayed silent and
+        # "pedido por" answered only whoever asked FIRST. A walk that
+        # carries an origin map now gets one requester-change line per
+        # NEW label, without re-fetching a single provider (the park
+        # window itself is untouched — this is a diagnostic, not a
+        # re-ask). [1.0.0.39-b] THE PASS MOVED OUT OF ``if to_fetch:``
+        # (the pin's own catch): a walk asking ONLY for parked names —
+        # the Painel's single-ticker re-pricing pool, the user's own
+        # GARE12 shape — has to_fetch EMPTY, and the pass sat inside
+        # the fetch block: the one requester the feature was built for
+        # was the one shape it never ran on.
+
+    for _ptk, _pneg in parked:
+        _porigin = ((origin_by_ticker or {}).get(_ptk) or "").strip()
+        if not _porigin:
+            continue      # the unlabeled walks stay quiet, as ever
+        with _lock:
+            if _B3_REQ_ORIGIN.get(_ptk, "") == _porigin:
+                continue
+            _B3_REQ_ORIGIN[_ptk] = _porigin
+        _pwhy = (_pneg[1] if _pneg and len(_pneg) > 1
+                 else "sem cotação")
+        _pw = _b3_neg_window(
+            _pneg[2] if _pneg and len(_pneg) > 2 else 1)
+        _pwait = (f"{_pw / 60.0:.0f} min" if _pw < 3600.0
+                  else f"{_pw / 3600.0:.0f} h")
+        _log(f"{_ptk} (B3) — ainda sem cotação (cache negativa — "
+             f"os provedores não são re-perguntados): {_pwhy} · "
+             f"pedido por: {_porigin} · tenta de novo em {_pwait}")
 
     def _var(row: dict[str, Any]) -> dict[str, Any]:
         v, p = row.get("close"), row.get("prev_close")

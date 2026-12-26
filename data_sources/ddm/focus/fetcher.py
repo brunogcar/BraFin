@@ -40,7 +40,7 @@ import re
 import sys
 
 from data_sources.ddm._base.fetcher_base import CLOUDFRONT_HEADERS, BaseDDMFetcher
-from data_sources.ddm._parsers import strip_html
+from data_sources.ddm._parsers import row_cells, strip_html, year_in_text
 from data_sources.ddm.focus.catalog import focus_url
 
 
@@ -161,31 +161,58 @@ def _normalize_comparison(s: str) -> str:
     return ""
 
 
-def _find_year_for_table(html: str, table_start: int) -> int | None:
-    """Find the year for a table by scanning backwards for the nearest
-    preceding heading containing a 4-digit year.
+def _find_year_for_table(html: str, table_html: str, table_start: int) -> int | None:
+    """Find the year a table belongs to.
 
     Args:
         html:        The full page HTML.
+        table_html:  The table's own block (from "<table" to "</table>").
         table_start: Character offset of the table's opening <table tag.
 
     Returns:
         The 4-digit year as int, or None if no year is found.
 
-    [1.0.0.38] THE HEADING IS ANY ELEMENT NOW (the user's own machine:
-    four real tables, none with the normal-table class, none preceded
-    by an <h2>/<h3> carrying a year — the redesign re-labeled the year
-    in some other element and every table skipped with "no year heading
-    found"). The scan still walks BACKWARDS from the table (nearest
-    first), but reads a year from ANY heading-level tag — h1..h6,
-    caption, strong, b, div, span, p, li, th — so a layout that moves
-    the year from <h3> to a <div> or a <caption> still parses. The
-    nearest-wins rule keeps a footer "© 2026" from owning a table a
-    closer label names.
+    [1.0.0.39] THE YEAR MOVED INSIDE THE TABLE (the user's own
+    machine: four real tables, "no year heading found" on every one,
+    because the redesign stopped preceding the tables with a year
+    heading and started serving the year as the table's own FIRST
+    THEAD CELL — `<th scope="col">2026</th>`). The reader now walks
+    two sources, nearest-binding first:
+
+      1. the table's OWN <thead> — the tightest binding there is (the
+         year cell is part of the table); read through year_in_text,
+         which strips dd/mm/yyyy dates FIRST (an "Atualizado em
+         18/12/2025" note inside the thead cannot masquerade its
+         date's year as the table's label year);
+      2. [1.0.0.38] the backwards scan over ANY heading-level element
+         (h1..h6, caption, strong, b, div, span, p, li, th) — the
+         old layout's "<h3>2026</h3> <table>…" shape and the
+         any-element tolerance the last redesign forced.
+
+    The nearest-wins rule inside each source keeps a footer
+    "© 2026" from owning a table a closer label names.
     """
+    # [1.0.0.39] Source 1 — the table's own thead (the redesign's
+    # shape; also the strongest signal: the year cell is structurally
+    # part of the table it labels). The thead is read CELL BY CELL:
+    # a whole-thead strip_html glues "2026" straight onto the next
+    # label ("2026Há 4 semanas…" — no whitespace survives between
+    # </th><th>), and the year regex's word boundary never matches
+    # the glued text. One cell at a time, "2026" is a cell and it
+    # reads clean.
+    thead = re.search(r"<thead[^>]*>([\s\S]*?)</thead>", table_html)
+    if thead:
+        for tr in re.finditer(r"<tr[^>]*>([\s\S]*?)</tr>",
+                              thead.group(1)):
+            for cell in row_cells(tr.group(1)):
+                year = year_in_text(cell)
+                if year:
+                    return year
+    # Source 2 — [1.0.0.38] the backwards any-element scan.
     prefix = html[:table_start]
-    # [1.0.0.38] any element that plausibly labels a table — the old
-    # <h[23]>-only pattern is the exact shape the redesign broke.
+    # any element that plausibly labels a table — the old
+    # <h[23]>-only pattern is the exact shape the 1.0.0.38 redesign
+    # broke.
     matches = list(re.finditer(
         r"<(h[1-6]|caption|strong|b|div|span|p|li|th)\b[^>]*>([\s\S]*?)</\1>",
         prefix,
@@ -193,12 +220,9 @@ def _find_year_for_table(html: str, table_start: int) -> int | None:
     # Walk matches in reverse (most recent first).
     for m in reversed(matches):
         heading_text = strip_html(m.group(2))
-        year_match = re.search(r"(20\d{2})", heading_text)
-        if year_match:
-            try:
-                return int(year_match.group(1))
-            except ValueError:
-                continue
+        year = year_in_text(heading_text)
+        if year:
+            return year
     return None
 
 
@@ -258,7 +282,7 @@ def parse_focus_tables(html: str) -> list[dict]:
     for tm in table_matches:
         table_html = tm.group(0)
         table_start = tm.start()
-        year = _find_year_for_table(html, table_start)
+        year = _find_year_for_table(html, table_html, table_start)
         if year is None:
             # [W2 fix] Warn when skipping a table due to missing year.
             # [1.0.0.38] THE WARNING NAMES WHAT IT SAW (the user's
@@ -274,16 +298,28 @@ def parse_focus_tables(html: str) -> list[dict]:
                   f"{[t.strip() for t in _near[:4]]!r}")
             continue
 
-        # Extract <tbody> if present; otherwise parse the whole table body.
+        # Extract <tbody> if present; otherwise parse the table body
+        # with the <thead> block REMOVED ([1.0.0.39] the redesign's
+        # year cell lives there — `<th scope="col">2026</th>` — and a
+        # th-tolerant walk that keeps the thead would read it as a
+        # 6-cell data row: indicator="2026", every value window None,
+        # a POISON row wearing the year as an indicator name).
         body_match = re.search(r"<tbody[^>]*>([\s\S]*?)</tbody>", table_html)
-        body_html = body_match.group(1) if body_match else table_html
+        if body_match:
+            body_html = body_match.group(1)
+        else:
+            body_html = re.sub(
+                r"<thead[^>]*>[\s\S]*?</thead>", "", table_html)
 
         for tr in re.finditer(r"<tr[^>]*>([\s\S]*?)</tr>", body_html):
-            cells = re.findall(r"<td[^>]*>([\s\S]*?)</td>", tr.group(1))
+            # [1.0.0.39] cells read td AND th (`row_cells`) — the
+            # redesign's header repeats ride <th>, and a <th> date or
+            # label cell is still a cell.
+            cells = row_cells(tr.group(1))
             if len(cells) < 6:
                 # Header rows, malformed rows, or repeat-header rows.
                 continue
-            indicator = strip_html(cells[0])
+            indicator = cells[0]
             if not indicator:
                 continue
             # Skip rows that look like header repeats (the first cell may
@@ -293,12 +329,23 @@ def parse_focus_tables(html: str) -> list[dict]:
             row = {
                 "year":           year,
                 "indicator":      indicator,
-                "four_weeks_ago": _parse_numeric(strip_html(cells[1])),
-                "one_week_ago":   _parse_numeric(strip_html(cells[2])),
-                "today":          _parse_numeric(strip_html(cells[3])),
+                "four_weeks_ago": _parse_numeric(cells[1]),
+                "one_week_ago":   _parse_numeric(cells[2]),
+                "today":          _parse_numeric(cells[3]),
                 "comparison":     _normalize_comparison(cells[4]),
-                "respondents":    _parse_int(strip_html(cells[5])),
+                "respondents":    _parse_int(cells[5]),
             }
+            # [1.0.0.39] THE HEADER-REPEAT POISON GUARD — a real
+            # indicator row carries at least ONE parseable value
+            # across its three windows; a header repeat ("IPCA | Há 4
+            # semanas | 1 sem | Hoje | Comp. | Resp.") or a bare
+            # year row answers all-None. Without the guard, a
+            # th-tolerant walk ships those as indicator rows with
+            # every value NULL.
+            if (row["four_weeks_ago"] is None
+                    and row["one_week_ago"] is None
+                    and row["today"] is None):
+                continue
             rows.append(row)
 
     return rows

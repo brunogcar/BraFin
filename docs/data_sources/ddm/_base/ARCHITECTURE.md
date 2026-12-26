@@ -235,3 +235,32 @@ the scan did pick it up, it would be filtered out by the MANIFEST check.
 - `worklog.md` → `phase3-investigate-ddm-base` (the duplication analysis
   that motivated this extraction).
 - `worklog.md` → `phase3-commit1-ddm-base` (this commit's work record).
+
+## [1.0.0.39] The zero-parse evidence + the poisoned check-in
+
+- **`_zero_parse_evidence(slug, html, reason)`** — the exact HTML
+  that zero-parsed lands under `<data_root>/ddm_dumps/`
+  (`data_sources/ddm/_base/dump.py`: per-slug stamped, pruned to
+  the newest 3, `BRAFIN_DDM_DUMP=0` off, never raises). The error
+  dict carries the dump path (`dump` key).
+- **`_poison_sync_state(conn, slug)`** — deepseek's P1 landed: a
+  zero-parse re-stamps `synced_at=""` (the dividends marker
+  pattern — freshness reads stale IMMEDIATELY, not after the
+  stale-hours window the last success's stamp used to ride through),
+  preserving the prior row's last_date/row_count (the table's own
+  data did not change — only the check-in failed).
+- Both contracts ride `sync_single_page` (focus/acoes/dividends),
+  `sync_multi_page` (the per-slug HTML now rides the TPE loop, the
+  failed page is dumped + poisoned inside the write loop) and
+  fluxo's own flow (it never rode `sync_single_page`).
+- **`BROWSER_HEADERS`** now carries the full Chrome shape minus
+  `Accept-Encoding` (the Sec-Fetch family + sec-ch-ua rode only on
+  `CLOUDFRONT_HEADERS`; their absence is its own bot tell after the
+  site-wide WAF tightening).
+- **`python -m data_sources.ddm.dump`** — the CLI: fresh-fetches
+  every page, runs the REAL parser on each, prints the verdict
+  table, dumps everything (the offline triage tool for the next
+  "página baixada porém o parser respondeu 0 observações" report).
+
+Pins: the poison stamps live in `test_fluxo_zero_parse_and_stamp.py`,
+`test_focus_zero_obs.py`, `test_multipage_zero_obs.py`.

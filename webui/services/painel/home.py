@@ -2021,43 +2021,6 @@ class HomeService:
         return out
 
     @classmethod
-    def _live_candidates(cls, snap: dict, ticker_ids: list[str],
-                         index_ids: list[str] | None = None,
-                         star_ids: list[str] | None = None,
-                         ) -> list[str]:
-        """The bounded, PRIORITY-ordered tickers to fetch LIVE for the
-        Painel cards (the public shape the payload + live reads share —
-        _live_candidate_map below returns the same walk plus its own
-        [1.0.0.38] origin map).
-
-        The cotahist snapshot spans the whole market (~1k symbols) —
-        fetching live for all is infeasible inside the chain budget.
-        Instead the candidates are the tickers the cards actually DISPLAY
-        + a pool wide enough to re-rank the movers by live variation:
-
-          - the user's 📊 ticker_kpis list (always live-priced);
-          - [v2.1.15.3] the 📈 IBOV/SMLL Top 10 constituents (the user's
-            ask: the card's PESO ranking stays cotahist, but the shown
-            price/variation goes live — the same treatment every other
-            card's rows carry);
-          - [v2.1.15.4] the top EOD movers of ALL FOUR universes FIRST
-            (the altas/baixas pool — re-sorted by live variation after
-            the overlay; the cards the user reads own the budget's
-            head, never behind a rank pool);
-          - the top volumes + negócios per universe (price-only overlay
-            — the ranking stays cotahist, the shown price goes live).
-
-        [v2.1.15.3] F2 (openai P2) — the result is an ORDERED LIST, not a
-        set: the ticker KPIs and the index constituents ride FIRST (the
-        explicitly displayed cards own the head of the walk's budget;
-        an alphabetical sort could starve them on a big book), the
-        ranking pools after them. ``_fetch_b3_live`` preserves this
-        order into b3_quotes, whose chunk loop serves the head first.
-        """
-        return cls._live_candidate_map(snap, ticker_ids, index_ids,
-                                       star_ids=star_ids)[0]
-
-    @classmethod
     def _live_candidate_map(cls, snap: dict, ticker_ids: list[str],
                             index_ids: list[str] | None = None,
                             star_ids: list[str] | None = None,
@@ -2094,8 +2057,13 @@ class HomeService:
         # never behind the rank pools).
         for tk in (star_ids or []):
             _add(tk, "⭐ carteiras")
+        # [1.0.0.39] THE LABEL READS THE SETTING (z.ai's P3-5 on the
+        # 1.0.0.38 reviews): the pool size rides home.card_rows (clamped
+        # 5-25) — a diagnostic that hard-codes "Top 10" lies every time
+        # the user moves the slider, and a lie in the "pedido por:" line
+        # is the one place a report must never have.
         for tk in (index_ids or []):
-            _add(tk, "📈 índices Top 10 (Painel)")
+            _add(tk, f"📈 índices Top {_card_rows()} (Painel)")
         # the per-universe pools — movers (by |variation|), volumes,
         # negócios. [v2.1.15.4] MOVERS FIRST, ACROSS EVERY UNIVERSE
         # (the user's report: "not all tickers in Maiores Baixas and
@@ -2129,10 +2097,115 @@ class HomeService:
                             )[:cls._LIVE_RANK_POOL]:
                 _add(s["ticker"], "pool de re-preço: negócios/volumes")
             for s in sorted(pool,
-                            key=lambda x: -x.get("volume") or 0.0
+                            # [1.0.0.39] THE NONE CRASH (claude 2's P3
+                            # on the 1.0.0.38 reviews): `-x.get("volume")
+                            # or 0.0` binds the unary minus FIRST, so a
+                            # snapshot row with volume=None raises
+                            # TypeError and takes the whole walk down —
+                            # the `or` guard never runs. The parenthesized
+                            # form defaults INSIDE the minus: None → 0.0.
+                            key=lambda x: -(x.get("volume") or 0.0)
                             )[:cls._LIVE_RANK_POOL]:
                 _add(s["ticker"], "pool de re-preço: negócios/volumes")
         return ordered, origins
+
+    @classmethod
+    def reprice_pool_report(cls, tk: str) -> dict:
+        """[1.0.0.39] THE RE-PRICE POOL'S OWN ANSWER, FOR ONE NAME (the
+        user's GARE12 follow-up: "its not in the cards in the painel,
+        next round give query, etc to check that"). The same snapshot
+        walk ``_live_candidate_map`` reads, answered per-ticker: which
+        universe the name sits in, the liquidity gate's verdict, the
+        name's rank by |variation| / negócios / volume inside its own
+        universe, and the three pool cuts with their constants named.
+
+        THE SHAPE THE QUERY EXISTS FOR: a name inside the movers cut
+        (top ``_LIVE_MOVER_POOL`` by |variation| among the universe's
+        liquid names) that NO quote provider covers is asked for
+        quotes on every walk while never appearing on a displayed card
+        — the pool is deliberately wider than the cards (it exists to
+        RE-RANK the movers by live variation), so "the walk asks for
+        it" and "it is in no card" are both true at once. The report
+        names the rank, the cut and the constants so the next odd name
+        answers itself in one command (``python -m webui.book_audit``
+        prints it — never raises, reads the same resolver chain)."""
+        tk = str(tk or "").strip().upper()
+        out: dict = {
+            "ticker": tk, "in_snapshot": False, "universe": "",
+            "universe_size": 0, "trade_count": None,
+            "variation_pct": None, "liquid": False,
+            "mover_rank": None, "in_movers_pool": False,
+            "negocios_rank": None, "in_negocios_pool": False,
+            "volume_rank": None, "in_volumes_pool": False,
+            "min_trades": _MIN_TRADES,
+            "mover_pool": cls._LIVE_MOVER_POOL,
+            "rank_pool": cls._LIVE_RANK_POOL,
+        }
+        if not tk:
+            return out
+        try:
+            snap = _market_snapshot()
+        except Exception:
+            return out                      # a pool the report cannot
+            # read answers nothing — never raises, never blocks the
+            # book's own rows (the _painel_pools contract)
+        if snap.get("status") != "ok":
+            return out
+        syms = snap.get("symbols") or []
+        row = next((s for s in syms
+                    if str(s.get("ticker") or "").upper() == tk), None)
+        if row is None:
+            return out
+        out["in_snapshot"] = True
+        out["trade_count"] = row.get("trade_count")
+        out["variation_pct"] = row.get("variation_pct")
+        # the SAME universe predicates the walk reads (2=ação, 14=ETF,
+        # 12=FII, BDR por sufixo) — the report and the walk can never
+        # disagree about which cut a name sits in.
+        slices = {2: [s for s in syms if s.get("bdi_code") == 2],
+                  14: [s for s in syms if s.get("bdi_code") == 14],
+                  12: [s for s in syms if s.get("bdi_code") == 12]}
+        bdrs = [s for s in syms if _is_bdr(s.get("ticker", ""))]
+        families = (("ações (BDI 2)", slices[2]),
+                    ("ETF (BDI 14)", slices[14]),
+                    ("FII (BDI 12)", slices[12]),
+                    ("BDR", bdrs))
+        for label, pool in families:
+            if any(str(s.get("ticker") or "").upper() == tk
+                   for s in pool):
+                out["universe"] = label
+                out["universe_size"] = len(pool)
+                break
+        out["liquid"] = (row.get("variation_pct") is not None
+                         and (row.get("trade_count") or 0) >= _MIN_TRADES)
+        if out["universe"]:
+            # `pool` is the family the break above found — the ticker's
+            # OWN universe, the same cut the walk ranks inside.
+            liquid = [s for s in pool
+                      if s.get("variation_pct") is not None
+                      and s.get("trade_count", 0) >= _MIN_TRADES]
+            by_var = sorted(liquid, key=lambda s: -abs(s["variation_pct"]))
+            out["mover_rank"] = (
+                next((i + 1 for i, s in enumerate(by_var)
+                      if str(s.get("ticker") or "").upper() == tk), None))
+            out["in_movers_pool"] = bool(
+                out["mover_rank"] and out["mover_rank"] <= cls._LIVE_MOVER_POOL)
+            by_trades = sorted(pool, key=lambda s: -s.get("trade_count", 0))
+            out["negocios_rank"] = (
+                next((i + 1 for i, s in enumerate(by_trades)
+                      if str(s.get("ticker") or "").upper() == tk), None))
+            out["in_negocios_pool"] = bool(
+                out["negocios_rank"]
+                and out["negocios_rank"] <= cls._LIVE_RANK_POOL)
+            by_vol = sorted(pool,
+                            key=lambda s: -(s.get("volume") or 0.0))
+            out["volume_rank"] = (
+                next((i + 1 for i, s in enumerate(by_vol)
+                      if str(s.get("ticker") or "").upper() == tk), None))
+            out["in_volumes_pool"] = bool(
+                out["volume_rank"]
+                and out["volume_rank"] <= cls._LIVE_RANK_POOL)
+        return out
 
     @classmethod
     def _live_overlay_snap(cls, snap: dict,
@@ -2926,8 +2999,11 @@ class HomeService:
             # Maiores volumes — financial volume (quantidade × preço);
             # the row STANDARDIZED with every other card: the VOLUME
             # rides the info slot, the COTAÇÃO is the main value (pill).
+            # [1.0.0.39] THE None CRASH, second site (claude 2's P3 —
+            # same shape as the walk's own sort: the minus binds before
+            # the `or`, so volume=None raises TypeError mid-payload).
             data = sorted(universe,
-                          key=lambda s: -s.get("volume") or 0.0)[:top]
+                          key=lambda s: -(s.get("volume") or 0.0))[:top]
             items = [row(s, {"label": "volume",
                              "text": fmt_brl(s.get("volume") or 0.0)})
                      for s in data]

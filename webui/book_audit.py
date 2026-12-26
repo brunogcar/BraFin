@@ -30,6 +30,31 @@ from __future__ import annotations
 import sys
 
 
+def _safe_stdio() -> None:
+    """[1.0.0.39] THE CP1252 LEGACY-CONSOLE FIX (openai's P1 — the
+    Windows CI red the user's own run also caught): the audit prints
+    pool labels that carry emoji (📊 · ⭐ · 📈 — the same labels the
+    WebUI renders), and a Windows child whose stdout rides a legacy
+    code page (CP1252 — the pytest subprocess on the actions runner,
+    and any `python -m webui.book_audit` from a stock cmd/PowerShell)
+    dies mid-report with UnicodeEncodeError: 'charmap' codec can't
+    encode '\U0001f4ca'. The CLI reconfigures its OWN streams to
+    keep the terminal's encoding but REPLACE the unencodable glyph
+    (📊 → ?) — the diagnostics are the ASCII words around it, and a
+    diagnostic that crashes the report it was printing is worse
+    than one with a '?' in a decorative icon. UTF-8 terminals
+    (PYTHONUTF8, modern Windows Terminal, the app's own env) keep
+    everything, byte for byte."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")   # type: ignore[attr-defined]
+        except Exception:
+            pass               # a non-TextIOWrapper stream (a captured
+            # pipe with no reconfigure) keeps its own discipline — the
+            # emoji then ride whatever the parent's encoding does, the
+            # same as before this fix.
+
+
 def _fmt_price(v) -> str:
     try:
         return f"R$ {float(v):,.2f}".replace(",", "X").replace(
@@ -56,31 +81,59 @@ def _painel_pools(tk: str) -> list[str]:
                          else f" ({len(kpis)} configurados)")))
     except Exception:
         pass
-    # the cotahist re-pricing gates — the snapshot's own row for the
-    # name answers WHY it is (or is not) in the movers/rank pools.
+    # the cotahist re-pricing gates — [1.0.0.39] THE POOL'S OWN
+    # REPORT (the user's follow-up: "its not in the cards in the
+    # painel, next round give query, etc to check that"): the same
+    # walk HomeService._live_candidate_map reads, answered for THIS
+    # name — the universe, the liquidity gate, the rank by
+    # |variação| and the three pool cuts, with the constants named.
     try:
-        from data_sources.b3.cotahist.query_engine import (
-            market_snapshot,
-        )
-        snap = market_snapshot()
-        row = next((s for s in (snap.get("symbols") or [])
-                    if str(s.get("ticker") or "").upper() == tk), None)
-        if row is None:
+        from webui.services.painel.home import HomeService
+        r = HomeService.reprice_pool_report(tk)
+        if not r.get("in_snapshot"):
             lines.append("pool de re-preço (altas/baixas · negócios/"
                          "volumes): não — o código NÃO consta no "
                          "snapshot cotahist (nem os pools o pedem)")
         else:
-            trades = int(row.get("trade_count") or 0)
-            if trades >= 100:
-                lines.append(f"pool de re-preço (altas/baixas): PODE "
-                             f"entrar ({trades} negócios ≥ 100 — o "
-                             f"recorte por |variação| decide)")
+            _var = r.get("variation_pct")
+            _var_txt = (f"{_var:+.2f}%" if isinstance(_var, (int, float))
+                        else "sem variação")
+            lines.append(
+                f"pool de re-preço — universo: {r.get('universe')} · "
+                f"{r.get('trade_count')} negócios · variação {_var_txt} "
+                f"(corte de liquidez: {r.get('min_trades')} negócios)")
+            if r.get("in_movers_pool"):
+                lines.append(
+                    f"  altas/baixas: DENTRO do corte — rank "
+                    f"#{r.get('mover_rank')} por |variação| entre os "
+                    f"{r.get('universe_size')} nomes do universo; o pool "
+                    f"de re-preço pega os {r.get('mover_pool')} maiores "
+                    f"(re-ranquear por variação LIVE exige um pool MAIS "
+                    f"largo que os cards — um nome pode ser pedido a cada "
+                    f"walk sem nunca aparecer num card)")
+            elif r.get("mover_rank"):
+                lines.append(
+                    f"  altas/baixas: fora do corte — rank "
+                    f"#{r.get('mover_rank')} por |variação| > "
+                    f"{r.get('mover_pool')} (o pool não o pede hoje)")
             else:
-                lines.append(f"pool de re-preço (altas/baixas): não — "
-                             f"{trades} negócios < 100 (fora do corte "
-                             f"de liquidez)")
-            lines.append("pool de re-preço (negócios/volumes): só entre "
-                         "os 12 maiores por universo (o snapshot decide)")
+                lines.append(
+                    "  altas/baixas: fora — sem variação ou abaixo do "
+                    "corte de liquidez")
+            if r.get("in_negocios_pool") or r.get("in_volumes_pool"):
+                lines.append(
+                    f"  negócios/volumes: "
+                    + (f"rank #{r.get('negocios_rank')} por negócios"
+                       if r.get("in_negocios_pool") else "")
+                    + (" · " if (r.get("in_negocios_pool")
+                                 and r.get("in_volumes_pool")) else "")
+                    + (f"rank #{r.get('volume_rank')} por volume"
+                       if r.get("in_volumes_pool") else "")
+                    + f" — dentro do corte de {r.get('rank_pool')}")
+            else:
+                lines.append(
+                    f"  negócios/volumes: fora — o corte é os "
+                    f"{r.get('rank_pool')} maiores por universo")
     except Exception:
         pass
     return lines
@@ -88,6 +141,8 @@ def _painel_pools(tk: str) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    _safe_stdio()          # [1.0.0.39] before ANY print — a legacy
+    # console must never kill the report over a decorative glyph
     if len(argv) != 1 or not str(argv[0]).strip():
         print("uso: python -m webui.book_audit <TICKER>")
         print("     every store row that puts the ticker in a "

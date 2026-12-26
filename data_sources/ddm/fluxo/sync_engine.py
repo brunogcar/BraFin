@@ -48,7 +48,11 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from data_sources.ddm._base.sync_base import BaseDDMSyncEngine
+from data_sources.ddm._base.sync_base import (
+    BaseDDMSyncEngine,
+    _poison_sync_state,
+    _zero_parse_evidence,
+)
 from data_sources.ddm._parsers import strip_html as _strip_html_tags
 from data_sources.ddm.fluxo.catalog import (
     connect, ensure_schema,
@@ -184,25 +188,55 @@ def sync_all(force: bool = False) -> dict:
     # last stamp three days old). The verdict the single-page family
     # (focus/acoes/dividends) has answered since 1.0.0.8 now rides
     # here too: a fetched page that parses to ZERO rows is an ERROR
-    # — no sync_state write, the source stays honestly unsynced, the
-    # box says FALHOU with the diagnostics. "No new rows" is only
-    # said when the parse DID return rows and none are new.
+    # — the source stays honestly unsynced, the box says FALHOU with
+    # the diagnostics. "No new rows" is only said when the parse
+    # DID return rows and none are new.
+    #
+    # [1.0.0.39] + THE EVIDENCE DUMP + THE POISONED CHECK-IN (the
+    # base family's own contracts, wired into fluxo's own flow — it
+    # never rode sync_single_page): the exact page that failed
+    # lands under <data_root>/ddm_dumps/fluxo_*.html (the next
+    # report carries the layout itself), and the sync_state row is
+    # POISONED — synced_at="" so freshness reads stale IMMEDIATELY
+    # (the last success's stamp used to keep the card green until
+    # the stale-hours window expired), last_date/row_count preserved
+    # (the table still holds what the last success wrote).
     if not parsed:
         title = _html_title(page.get("html", ""))
         snippet = re.sub(r"\s+", " ", (page.get("html", "") or "")[:200]).strip()
+        dump_path = _zero_parse_evidence(
+            "fluxo", page.get("html", "") or "",
+            f"zero-parse (fluxo): {len(page.get('html') or '')} chars, "
+            f"título={title or '(sem título)'}")
+        try:
+            conn = connect(read_only=False)
+            ensure_schema(conn)
+            try:
+                _poison_sync_state(conn, "fluxo")
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
         _SyncEngine._progress(
             f"[ddm] zero-parse — {len(page.get('html') or '')} chars, "
-            f"título {title or '(sem título)'!r}, trecho: {snippet!r}")
+            f"título {title or '(sem título)'!r}, trecho: {snippet!r}"
+            + (f" — página despejada em {dump_path}" if dump_path
+               else "")
+            + "; sync_state envenenado (synced_at vazio — a fonte lê "
+              "desatualizada AGORA)")
         return {
             "status": "error",
             "error": ("A página foi baixada porém o parser respondeu "
                       "0 observações (layout mudou? bloqueio?) — nada "
-                      "gravado, o sync_state não foi escrito."),
+                      "gravado; o sync_state carimba vazio (a fonte lê "
+                      "desatualizada AGORA)."),
             "fetched_html_len": len(page.get("html") or ""),
             "html_title": title,
             "http_version": page.get("http_version", ""),
             "content_encoding": page.get("content_encoding", ""),
             "body_class": page.get("body_class", ""),
+            "dump": dump_path,
         }
 
     # [I12] Filter to only new rows (ref_date > latest_in_db).

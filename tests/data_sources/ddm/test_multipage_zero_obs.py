@@ -65,9 +65,14 @@ def test_one_zero_parse_slug_is_an_error_entry_not_a_silent_skip(
     """[1.0.0.9] THE PIN — the ipca page FETCHES (html present) but its
     parse answers ZERO rows: the results dict carries an ERROR entry
     naming "0 observações", indices_failed counts it, the outer status
-    is partial — and NO sync_state row lands for the slug (the old
-    code vanished it silently with the outer ok). The healthy slug
-    still lands its rows and its own sync_state."""
+    is partial — and the slug's sync_state row is POISONED, not
+    silently absent ([1.0.0.39]: the old "no row" contract kept the
+    LAST SUCCESS's stamp reading fresh until the stale-hours window
+    expired while every hourly sync answered this same error; the
+    poison row writes synced_at="" — freshness reads stale IMMEDIATELY
+    — and preserves last_date/row_count: the table's own data did
+    not change, only the check-in failed). The healthy slug still
+    lands its rows and its own real sync_state."""
     bad = list(INDEX_CATALOG.keys())[0]
     good = list(INDEX_CATALOG.keys())[1]
     others = [s for s in INDEX_CATALOG if s not in (good, bad)]
@@ -100,19 +105,32 @@ def test_one_zero_parse_slug_is_an_error_entry_not_a_silent_skip(
     assert "0 observações" in err["error"]
     ok = res["results"][good]
     assert ok["status"] == "ok" and ok["rows"] == 1
-    # every healthy slug landed its row; the zero-parse slug wrote NOTHING
+    # every healthy slug landed its row; the zero-parse slug landed NO
+    # observation and a POISONED stamp (empty synced_at — the freshness
+    # truth about a source that cannot be refreshed)
     obs, n_state, state_slugs = _counts()
     assert obs == len(INDEX_CATALOG) - 1
-    assert n_state == len(INDEX_CATALOG) - 1
-    assert bad not in state_slugs
+    assert n_state == len(INDEX_CATALOG)      # every slug, one stamp each
+    assert bad in state_slugs                  # …the poisoned one included
     assert good in state_slugs
+    conn = connect(read_only=False)
+    try:
+        ensure_schema(conn)
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state WHERE slug=?",
+            (bad,)).fetchone()
+        assert row and row["synced_at"] == ""   # THE poison
+    finally:
+        conn.close()
 
 
 def test_the_all_zero_parse_run_is_an_error_never_ok(monkeypatch):
     """The whole-catalog zero-parse (the WAF/layout-change outage): the
     run is an HONEST error — indices_failed counts every slug, the
-    outer status is error, and NOTHING is written (no observations, no
-    sync_state — the sources keep their unsynced face)."""
+    outer status is error, NO observation is written, and every slug's
+    sync_state row is POISONED ([1.0.0.39]: synced_at="" — the whole
+    source reads stale immediately, the last success's stamp cannot
+    keep the cards green through the window)."""
     monkeypatch.setattr(
         ise, "fetch_index_page",
         lambda slug, force=False: {"status": "ok", "html": "<html>x</html>"})
@@ -127,7 +145,16 @@ def test_the_all_zero_parse_run_is_an_error_never_ok(monkeypatch):
     assert all(r["status"] == "error" and "0 observações" in r["error"]
                for r in res["results"].values())
     obs, n_state, _ = _counts()
-    assert (obs, n_state) == (0, 0)
+    assert obs == 0                            # no observation anywhere
+    assert n_state == len(INDEX_CATALOG)       # a poison stamp per slug
+    conn = connect(read_only=False)
+    try:
+        ensure_schema(conn)
+        rows = conn.execute(
+            "SELECT synced_at FROM sync_state").fetchall()
+        assert rows and all(r["synced_at"] == "" for r in rows)
+    finally:
+        conn.close()
 
 
 # ── [1.0.0.11] THE CHALLENGE LADDER — classify, backoff, snapshot ────────────

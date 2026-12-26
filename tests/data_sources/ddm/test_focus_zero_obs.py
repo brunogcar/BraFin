@@ -17,8 +17,10 @@ downstream, the catalog, the row mapper, the sync_state write, is the
 production path), against an isolated data root:
 
   - fetch ok + html present + parse → []: an ERROR verdict naming "0
-    observações", and NOTHING written — focus_observations 0 rows,
-    sync_state 0 rows (no row, the table never wears a fake "synced");
+    observações", NOTHING in focus_observations — and a POISONED
+    sync_state row ([1.0.0.39]: synced_at="" — the source reads stale
+    immediately; the old "no row" contract let the last success's
+    stamp keep the card green through the stale-hours window);
   - a fetch error page: the upstream error dict returns untouched
     (the pre-existing behavior, preserved);
   - the happy path (2 observations): ok + 2 rows + the sync_state row
@@ -61,15 +63,24 @@ def _table_counts() -> tuple[int, int]:
 
 def test_zero_parse_is_an_error_not_an_ok_zero(monkeypatch):
     """[1.0.0.8] THE PIN — the page fetches (html present), the parser
-    answers ZERO rows: the verdict is ERROR naming "0 observações", no
-    sync_state row is written, the table stays at 0 — the source keeps
-    its honest "unsynced" face instead of a fake "synced" one."""
+    answers ZERO rows: the verdict is ERROR naming "0 observações",
+    focus_observations stays at 0, and the sync_state row is the
+    [1.0.0.39] POISON — synced_at="" (never a fake "synced"; the
+    source reads stale the moment the check-in fails)."""
     monkeypatch.setattr(
         fse, "fetch_focus_page",
         lambda force=False: {"status": "ok", "html": "<html>um documento"
                                                   " que o parser nao "
                                                   "reconhece</html>"})
     monkeypatch.setattr(fse, "parse_focus_tables", lambda html: [])
+    # [1.0.0.39] THE QUICK-RETRY LADDER'S 2s×2 SLEEPS ARE PATCHED OUT
+    # (the durations round: this pin was the default tier's slowest at
+    # 4.00s of PURE wall-clock sleep — the ladder's contract is the
+    # CALL PATTERN, not the clock; the ladder pin itself already
+    # asserts the sleep schedule against a patched time.sleep)
+    import time as _time
+    slept: list[float] = []
+    monkeypatch.setattr(_time, "sleep", lambda s: slept.append(s))
     # the schema exists (the migration pre-flight would create it too —
     # this keeps the pin independent of that ordering)
     conn = connect(read_only=False)
@@ -83,7 +94,18 @@ def test_zero_parse_is_an_error_not_an_ok_zero(monkeypatch):
     assert res["status"] == "error"
     assert "0 observações" in res["error"]
     assert res["fetched_html_len"] > 0          # the page WAS downloaded
-    assert _table_counts() == (0, 0)            # nada gravado
+    # focus_observations 0 rows; the poison stamp — synced_at EMPTY
+    conn = connect(read_only=False)
+    try:
+        ensure_schema(conn)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM focus_observations").fetchone()[0] == 0
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state WHERE slug='focus'"
+        ).fetchone()
+        assert row and row["synced_at"] == ""   # THE poison
+    finally:
+        conn.close()
 
 
 def test_upstream_fetch_error_returns_untouched(monkeypatch):

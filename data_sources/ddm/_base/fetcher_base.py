@@ -142,17 +142,25 @@ CLOUDFRONT_HEADERS = {
 # for years — the user's fresh-install report is the WAF tightening:
 # the same machine got the challenge on every request).
 
-# Chrome 127 set WITHOUT Accept-Encoding (fluxo variant). The /fluxo
-# endpoint is also CloudFront-protected but accepts this slightly leaner
-# header set. Avoiding Accept-Encoding skips the gzip/br decode path,
-# which keeps the response handling identical to the bare-UA fetchers.
-BROWSER_HEADERS = {
-    "User-Agent": CLOUDFRONT_HEADERS["User-Agent"],
-    "Accept": CLOUDFRONT_HEADERS["Accept"],
-    "Accept-Language": CLOUDFRONT_HEADERS["Accept-Language"],
-    "Connection": "keep-alive",
-    "Upgrade-Insecure-Requests": "1",
-}
+# Chrome 127 set WITHOUT Accept-Encoding (the fluxo/indices variant).
+# The /fluxo endpoint is also CloudFront-protected but accepts this
+# slightly leaner header set. Avoiding Accept-Encoding skips the
+# gzip/br decode path, which keeps the response handling identical
+# to the bare-UA fetchers.
+#
+# [1.0.0.39] THE Sec-Fetch FAMILY RIDES HERE TOO — the [1.0.0.38]
+# move put the five /indices/* riders (acoes · dividends · inflation
+# · juros · poupanca) on this lean set (UA + Accept +
+# Accept-Language + Connection + Upgrade only), and the user's own
+# machine proved that shape passes the WAF — but a real Chrome
+# ALWAYS sends the Sec-Fetch-* + Sec-CH-UA headers on a top-level
+# navigation, and their absence is its own bot tell (the same tell
+# [1.0.0.11] closed on CLOUDFRONT_HEADERS when the WAF tightened the
+# first time). The set now carries the full Chrome shape minus the
+# encoding negotiation: everything CLOUDFRONT_HEADERS sends except
+# Accept-Encoding.
+BROWSER_HEADERS = {k: v for k, v in CLOUDFRONT_HEADERS.items()
+                   if k != "Accept-Encoding"}
 
 # [1.0.0.38] THE BOT VARIANT IS RETIRED — the user's own machine report
 # settled it: the same CloudFront that still serves /boletim-focus (full

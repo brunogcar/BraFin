@@ -211,3 +211,18 @@ sub-domain MANIFEST.
 
 See [`docs/data_sources/ddm/_base/ARCHITECTURE.md`](../../_base/ARCHITECTURE.md)
 for the full `_base/` package reference.
+
+## [1.0.0.39] The signature pick + the th-tolerant walks
+
+- **`parse_matrix_only`** — after the `id="index-values"` anchor
+  misses, the SIGNATURE pick: the table with the most year-labeled
+  body rows (`_year_row_count`), not the first `<table>` in the
+  document. The year label may ride `<th scope="row">` (`row_cells_raw`
+  keeps the data-value attributes the values parse from). The header
+  fallback's mangled `<t[h|d]>` character-class regex (a typo'd
+  alternation that matched `<th`, `<td` and a literal `<t|`) is
+  replaced by `row_cells`.
+- The sync side rides the `_base/` zero-parse contracts (the dump +
+  the poison stamp).
+
+Pins: `tests/data_sources/ddm/test_multipage_redesign_shapes.py`.
