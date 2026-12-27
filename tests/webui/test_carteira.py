@@ -5495,3 +5495,73 @@ class TestTheB3StateResetParity:
         # test body: the state must be the reset one)
         assert livemod._yahoo_state["opener"] is None
         assert livemod._yahoo_state["boot"] == 0.0
+
+
+def test_the_directory_and_positions_timing_legs_are_named(
+        tmp_path, monkeypatch):
+    """[1.0.0.42] THE HONEST TIMING MAP (openai's P2 on the 41
+    reviews): the 41 shape left the expensive halves unnamed —
+    directory()'s users_rows timer started AFTER the account/user
+    rows were built, and positions() never named the snapshot, the
+    per-account replay+merge or the rows build. Every leg is named
+    now (the 20M-row rig: everything but resumo_batch is sub-10ms —
+    the map proves it per leg, not per page)."""
+    # a self-contained book (pytest 9 forbids calling another
+    # module's fixture directly): one user, one account, two tickers
+    import json as _json
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    from data_sources._base.catalog import data_file
+    sp = data_file("webui_portfolio.json")
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(_json.dumps({
+        "users": [{"id": "u1", "name": "U",
+                   "created_at": "2024-01-01T00:00:00"}],
+        "accounts": [{"id": "a1", "user_id": "u1", "name": "C",
+                      "broker": "XP", "created_at": "2024-01-01"}],
+        "txs": [
+            {"id": "t1", "account_id": "a1", "ticker": "PETR4",
+             "type": "buy", "date": "2025-01-10", "quantity": 100.0,
+             "price": 35.0, "fees": 0.5, "note": ""},
+            {"id": "t2", "account_id": "a1", "ticker": "VALE3",
+             "type": "buy", "date": "2025-02-10", "quantity": 200.0,
+             "price": 60.0, "fees": 0.5, "note": ""}],
+        "watchlist": [], "notas": [], "alerts": [],
+        "recurrences": []}), encoding="utf-8")
+    from webui.services.carteira import portfolio as pfmod
+    svc = pfmod.PortfolioService()
+    d = svc.directory()
+    legs = (d.get("_timings") or {})
+    for leg in ("recurrence", "snapshot", "held_tickers", "quotes",
+                "tx_grouping", "resumo_batch", "account_user_rows"):
+        assert leg in legs, (f"directory() lost its {leg} leg",
+                             sorted(legs))
+    p = svc.positions("user:u1")
+    plegs = (p.get("_timings") or {})
+    for leg in ("recurrence", "snapshot", "scope", "replay_merge",
+                "quotes", "recv12", "adjcost", "rows_build"):
+        assert leg in plegs, (f"positions() lost its {leg} leg",
+                              sorted(plegs))
+
+def test_the_settings_store_keeps_a_bak(tmp_path, monkeypatch):
+    """[1.0.0.42] THE .BAK DISCIPLINE, the settings store's own half
+    (the portfolio store owned it since v1.22 — the never-again
+    promise now covers BOTH user files): a save keeps a best-effort
+    copy of the previous good file beside the new one."""
+    import json as _json
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    root = tmp_path
+    import json as _j
+    (root / "webui_settings.json").write_text(
+        _j.dumps({"ui.theme": "dark"}), encoding="utf-8")
+    from webui.services import settings as st
+    svc = st.settings_service()
+    res = svc.update({"ui.theme": "midnight"})
+    assert res.get("ok") is True, res
+    assert (root / "webui_settings.json.bak").exists()
+    bak = _json.loads((root / "webui_settings.json.bak")
+                      .read_text(encoding="utf-8"))
+    assert bak["ui.theme"] == "dark"   # the PREVIOUS good file

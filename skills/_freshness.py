@@ -38,7 +38,20 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
+
+
+def _open_ro(path) -> sqlite3.Connection:
+    """[1.0.0.42] THE ONE READ SEAM for every freshness probe (z.ai's
+    P2-6, both halves RAN: 41's probes opened every db with a direct
+    ``sqlite3.connect`` — in external mode the freshness lines kept
+    reading the FILES while the read path served the server copy, and
+    a stale copy answered "synced today"; the "probes read the
+    server" pin passed only because the rig's files carried the same
+    stamps the migration had copied). ``catalog.connect`` answers the
+    files today and the PostgreSQL layer when WEBUI_DB_SOURCE=external
+    — the probes now read exactly what the readers read."""
+    from data_sources._base.catalog import connect as _catalog_connect
+    return _catalog_connect(Path(path), "freshness", read_only=True)
 
 
 def _check_db_freshness(db_path: Path, table: str = "sync_state",
@@ -67,8 +80,7 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state",
     if not db_path.exists():
         return ""
     try:
-        conn = sqlite3.connect(ro_uri(db_path), uri=True)
-        conn.row_factory = sqlite3.Row
+        conn = _open_ro(db_path)
         # Try common column names for the timestamp (mirrors cvm heuristic).
         for col in ("synced_at", "last_sync", "sync_at", "dt_sync"):
             try:
@@ -82,6 +94,10 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state",
                 # dividends marker fix killed in 1.0.0.12). ANY empty
                 # stamp in the table now reads STALE — the source is
                 # only as fresh as its worst slug.
+                # [1.0.0.42] the per-column probe catches EVERY error
+                # shape: in external mode a missing column raises the
+                # psycopg family, not sqlite3.OperationalError — the
+                # try-next-name walk is the probe's own semantics
                 poison_sql = (f"SELECT 1 FROM {table} WHERE {col} = ''")
                 if table_name:
                     poison_sql += " AND table_name = ?"
@@ -107,7 +123,7 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state",
                 if row and row["ts"]:
                     conn.close()
                     return str(row["ts"])
-            except sqlite3.OperationalError:
+            except Exception:
                 continue
         conn.close()
     except Exception:
@@ -136,8 +152,7 @@ def _check_b3_dividends_freshness() -> str:
     if not p.exists():
         return ""
     try:
-        conn = sqlite3.connect(ro_uri(p), uri=True)
-        conn.row_factory = sqlite3.Row
+        conn = _open_ro(p)
         try:
             # the NEWEST marker row decides, whenever one exists at
             # all (the marker IS the source-level verdict — the bulk
@@ -219,8 +234,7 @@ def get_freshness() -> dict[str, str]:
         try:
             bp = bridge_path()
             if bp.exists():
-                conn = sqlite3.connect(ro_uri(bp), uri=True)
-                conn.row_factory = sqlite3.Row
+                conn = _open_ro(bp)
                 try:
                     row = conn.execute(
                         "SELECT synced_at FROM sync_log"
@@ -269,8 +283,7 @@ def get_freshness() -> dict[str, str]:
         from data_sources.b3.cotahist.catalog import db_path as cotahist_path
         cp = cotahist_path()
         if cp.exists():
-            conn = sqlite3.connect(ro_uri(cp), uri=True)
-            conn.row_factory = sqlite3.Row
+            conn = _open_ro(cp)
             try:
                 row = conn.execute(
                     "SELECT synced_at FROM sync_state ORDER BY rowid DESC LIMIT 1"
@@ -514,14 +527,16 @@ def get_last_synced_period() -> dict[str, str]:
             if not p.exists():
                 result[name] = ""
                 continue
-            conn = sqlite3.connect(ro_uri(p), uri=True)
-            conn.row_factory = sqlite3.Row
+            conn = _open_ro(p)
             try:
                 row = conn.execute(
                     "SELECT MAX(data_fim_exerc) as max_date FROM contas"
                 ).fetchone()
                 result[name] = str(row["max_date"]) if row and row["max_date"] else ""
-            except sqlite3.OperationalError:
+            except Exception:
+                # the per-name probe (a missing contas/table raises
+                # the psycopg family in external mode — try next name
+                # is the probe's own semantics, [1.0.0.42])
                 result[name] = ""
             conn.close()
         except Exception:

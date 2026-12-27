@@ -55,9 +55,9 @@ all rows. Idempotent via PK on `ref_date`.
 ### `sync_index`
 
 Alias for `sync_all` (kept for parity with the other DDM sub-domains;
+the fluxo page is single-page, not per-index).
 
 > **[Phase 4 C2]** The `sync_index` function was deleted from `sync_engine.py`. The `sync_index` mode is now a route-level alias that dispatches directly to `sync_all` (mode-folding in `_MODE_MAP`). The `slug` parameter is silently ignored.
-the fluxo page is single-page, not per-index).
 
 - **Params**: `slug` (str, optional — only `fluxo` is supported, ignored),
   `force` (bool, default `false`).
@@ -174,4 +174,6 @@ protected and require full browser-like headers.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — file map + DB schema.
 - [`CHANGELOG.md`](CHANGELOG.md) — version history.
 - [`INSTRUCTIONS.md`](INSTRUCTIONS.md) — NEVER DO + ALWAYS DO rules.
-- [`../DDM.md`](../../DDM.md) — DDM domain landing page (covers all 6 sub-domains).
+- [`../DDM.md`](../../DDM.md) — DDM domain landing page (covers all
+  8 sub-domains — [1.0.0.42] the count follows the folder: dividends
+  + cambial joined the family after this line said "6").

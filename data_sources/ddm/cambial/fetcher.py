@@ -249,7 +249,12 @@ def _summary_key(label: str) -> str:
         return "mes"
     if text.startswith("ano"):
         return "ano"
+    # [1.0.0.42] z.ai's P3-5 (repro'd on 41): ANY "Últimos N" row
+    # hijacked doze_meses — "Últimos 30 dias" won the twelve-month
+    # seat. The row must carry its own number (or its name)
     if text.startswith(("últimos", "ultimos")):
+        return "doze_meses" if "12" in text else ""
+    if text.startswith("doze"):
         return "doze_meses"
     return ""
 

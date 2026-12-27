@@ -57,39 +57,94 @@ def test_the_pool_reuses_the_same_handle(tmp_path):
 
 
 def test_a_rebuilt_file_reopens_not_serves_stale(tmp_path):
-    """The pool key carries (path, mtime_ns, size): a sync rewriting
-    the file (the mtime bump) is a MISS — the next read sees the NEW
-    generation, never the old inode's stale data. (A same-inode
-    external write needs no miss at all: SQLite's own change counter
-    makes the pooled handle read the fresh data — verified by this
-    same walk below.)"""
+    """The rebuild contract, three legs — Windows-safe (the 41 shape
+    died on the user's own machine: ``p.unlink()`` under an OPEN
+    pooled handle → ``WinError 32``; a pooled handle never releases
+    the file until the pool is cleared, so the delete+recreate
+    half of the pin must FIRST release it via close_read_pools()):
+    (a) a same-inode external write reads FRESH through the pool
+    (SQLite's change counter owns that, not the pool);
+    (b) the KEY-MISS contract with NO unlink at all — a stamp bump
+    alone (os.utime — the exact signal a rebuild produces) must
+    serve a NEW handle, never the old one;
+    (c) the real rebuild (delete+recreate, after the pool released
+    the old handle) reads the NEW generation."""
     import os
-    import time as _t
     from data_sources._base import catalog
     p = _db(tmp_path)
     h1 = catalog.connect(p, "X", True)
-    # a same-inode external write: the pooled handle must read the
-    # FRESH data (SQLite's change counter owns this — not the pool)
+    # (a) a same-inode external write: the pooled handle must read
+    # the FRESH data (SQLite's change counter owns this — not the
+    # pool)
     c = sqlite3.connect(p)
     c.execute("INSERT INTO t VALUES (2)")
     c.commit()
     c.close()
     assert h1.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 2
-    # a REBUILT file (a new inode — the delete+recreate a hand edit
-    # can do): the mtime key must miss and force a fresh open
+    # (b) the mtime-key MISS, isolated: bump ONLY the stamp (no
+    # unlink — nothing to hold) and the pool must open fresh
     m = p.stat().st_mtime_ns
+    os.utime(p, ns=(m + 1_000_000, m + 1_000_000))
+    h1b = catalog.connect(p, "X", True)
+    assert h1b is not h1, ("a stamp bump must miss the pool key and "
+                           "open a fresh handle")
+    assert h1b.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 2
+    # (c) the real rebuild: release the old handle FIRST (Windows:
+    # an open pooled handle blocks the delete — the user's own
+    # WinError 32), then delete+recreate and read the new generation
+    catalog.close_read_pools()
     p.unlink()
     c = sqlite3.connect(p)
     c.execute("CREATE TABLE t (v INTEGER)")
     c.execute("INSERT INTO t VALUES (9)")
     c.commit()
     c.close()
-    # force a DISTICT mtime (tmpfs can stamp two writes inside one
-    # clock tick — os.utime makes the rebuild deterministic)
-    os.utime(p, ns=(m + 1_000_000, m + 1_000_000))
+    os.utime(p, ns=(m + 2_000_000, m + 2_000_000))
     h2 = catalog.connect(p, "X", True)
-    assert h2 is not h1, "a rebuilt file must open fresh, not serve the old inode"
+    assert h2 is not h1, ("a rebuilt file must open fresh, not "
+                          "serve the old inode")
     assert h2.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 1
+
+
+def test_a_stale_inode_never_serves_a_preserving_restore(tmp_path):
+    """[1.0.0.42] The inode half of the key (z.ai's P3, repro'd on
+    41): a restore that PRESERVES mtime + size (``cp -p``, rsync
+    ``-a``, a backup tool that keeps stamps) rebuilt the file at
+    the same path — the (path, mtime, size) key MATCHED and the
+    pool kept serving the OLD inode's handle. The key now carries
+    (st_ino, st_dev) so the preserved-stamp restore MISSES. POSIX
+    only: the atomic replace-under-open-handle is the Linux/macOS
+    restore class; on Windows the restore tool itself fails on
+    the open handle, so the pin skips there honestly."""
+    import os
+    import sys
+    import sqlite3 as sq
+    from data_sources._base import catalog
+    if sys.platform == "win32":
+        pytest.skip("the replace-under-open-handle flow is the POSIX "
+                    "restore class — on Windows the tool fails on "
+                    "the open handle, never serving stale data")
+    p = _db(tmp_path)
+    h1 = catalog.connect(p, "X", True)
+    st1 = p.stat()
+    # the replacement: same path, same SIZE, same stamps — different
+    # content (the 3-row generation), written aside and atomically
+    # renamed over (what rsync -a / a restoring backup does)
+    alt = tmp_path / "alt.db"
+    c = sq.connect(alt)
+    c.execute("CREATE TABLE t (v INTEGER)")
+    for _ in range(3):
+        c.execute("INSERT INTO t VALUES (5)")
+    c.commit()
+    c.close()
+    os.utime(alt, ns=(st1.st_mtime_ns, st1.st_mtime_ns))
+    os.replace(alt, p)
+    os.utime(p, ns=(st1.st_mtime_ns, st1.st_mtime_ns))
+    assert p.stat().st_size == st1.st_size
+    h2 = catalog.connect(p, "X", True)
+    assert h2 is not h1, ("a same-(path, mtime, size) rebuild is a "
+                          "DIFFERENT inode — the pool must miss")
+    assert h2.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 3
 
 
 def test_a_missing_file_still_raises_the_honest_error(tmp_path):

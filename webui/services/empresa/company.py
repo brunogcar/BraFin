@@ -33,7 +33,6 @@ from datetime import date
 from typing import Any
 
 from skills.cvm._shared_report.company_header import build_company_header
-from data_sources._sqlite_uri import ro_uri  # [1.0.0.35]
 
 
 # ── [WebUI v2.0.2] The header's 60s in-process memo ──────────────────────
@@ -139,7 +138,9 @@ class CompanyService:
             # Escape LIKE wildcards so a literal "%"/"_" in the query can't
             # match every row (ESCAPE '\' declares the escape character).
             esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            with contextlib.closing(sqlite3.connect(ro_uri(db), uri=True)) as conn:
+            from data_sources._base.catalog import connect as _catalog_connect
+            with contextlib.closing(_catalog_connect(
+                    db, "bridge", read_only=True)) as conn:
                 conn.row_factory = sqlite3.Row
                 # The bridge table is "ticker_map" with columns:
                 # ticker, cd_cvm, trading_name, cnpj.

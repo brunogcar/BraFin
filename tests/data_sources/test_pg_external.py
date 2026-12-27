@@ -1,12 +1,27 @@
-"""tests/data_sources/test_pg_external.py — [1.0.0.41] the external
-read layer's own pins, over a REAL embedded PostgreSQL.
+"""tests/data_sources/test_pg_external.py — [1.0.0.41 → 1.0.0.42] the
+external read layer's own pins, over a REAL embedded PostgreSQL.
 
 The rig (`pgserver` + `psycopg`) boots an actual server per session
 (the same PostgreSQL the user runs, minus the port); when either
 package is missing the module SKIPS cleanly (the suite stays
-hermetic; the CI full tier carries the rig). What is proven here is
+hermetic; the CI ubuntu legs carry the rig). What is proven here is
 the chain the user flips on: migrate → verify → dual-read through
-the REAL query engines → the write refusal.
+the REAL query engines → the write refusals.
+
+[1.0.0.42] the frontier reviews' executed P1/P2 set, pinned:
+  · the migration SURVIVES two files in one domain that both own a
+    sync_state with DIFFERENT columns (the user's own 41 run died
+    on exactly that — per-FILE schemas now);
+  · the b3 CamelCase family READS (the DDL folds to lowercase, the
+    rows answer any case, PRAGMA table_info answers the original
+    case);
+  · one failed statement never poisons the pooled handle (the 41
+    autocommit P1);
+  · the CTE write shape refuses loudly;
+  · the freshness probes read the SERVER when the file diverges —
+    the 41 pin was vacuous (z.ai proved both halves);
+  · the migration is idempotent WITHOUT the 41 hang (idle-in-
+    transaction TRUNCATE deadlock).
 """
 from __future__ import annotations
 
@@ -26,8 +41,10 @@ from pathlib import Path  # noqa: E402
 
 @pytest.fixture(scope="module")
 def rig(tmp_path_factory):
-    """A data root with fluxo.db + ettj.db + the portfolio store, an
-    embedded PostgreSQL, and the migrated copy."""
+    """A data root with fluxo.db + ettj.db + a SECOND ddm file whose
+    sync_state carries DIFFERENT columns (the 41 collision) + a
+    CamelCase b3/after_hours.db, an embedded PostgreSQL, and the
+    migrated copy."""
     import os
 
     root = Path(
@@ -54,6 +71,25 @@ def rig(tmp_path_factory):
     c.commit()
     c.close()
 
+    # [1.0.0.42] the COLLISION file: same domain folder, same
+    # sync_state NAME, a DIFFERENT column set — 41's per-folder
+    # schema had after_hours-shaped and brapi-shaped sync_state
+    # overwrite each other (the user's migration died on `column
+    # "key" of relation "sync_state" does not exist`)
+    c = sqlite3.connect(ddm / "cambial.db")
+    c.executescript(
+        "CREATE TABLE cambial_observations ("
+        "ref_date TEXT PRIMARY KEY, comercial REAL, ptax REAL,"
+        "synced_at TEXT);"
+        "CREATE TABLE sync_state (key TEXT PRIMARY KEY,"
+        "value TEXT, synced_at TEXT);")
+    c.execute("INSERT INTO cambial_observations VALUES "
+              "('2026-12-24', 5.43, 5.41, 'x')")
+    c.execute("INSERT INTO sync_state VALUES "
+              "('cambial','2026-12-24','2026-12-26T10:00:00+00:00')")
+    c.commit()
+    c.close()
+
     anb = root / "anbima"
     anb.mkdir(parents=True)
     c = sqlite3.connect(anb / "ettj.db")
@@ -71,6 +107,28 @@ def rig(tmp_path_factory):
               "('ettj','2026-12-24','2026-12-26T10:00:00+00:00',3)")
     c.commit()
     c.close()
+
+    # [1.0.0.42] the CamelCase b3 family file — the whole b3 domain
+    # was UNREADABLE in 41 external mode (z.ai's P1-3: the DDL kept
+    # "TckrSymb" quoted while unquoted engine SQL folded to
+    # tckrsymb → UndefinedColumn; the PRAGMA no-op crashed the
+    # column probes)
+    b3 = root / "b3"
+    b3.mkdir(parents=True)
+    c = sqlite3.connect(b3 / "after_hours.db")
+    c.executescript(
+        'CREATE TABLE after_hours (TckrSymb TEXT, RptdVolTrdd00 REAL,'
+        ' LastPric REAL, TradAvrgPric REAL, NtryTme TEXT);'
+        "CREATE TABLE sync_state (table_name TEXT PRIMARY KEY,"
+        "synced_at TEXT);")
+    c.execute("INSERT INTO after_hours VALUES "
+              "('PETR4', 123.0, 38.10, 38.05, '17:00')")
+    c.execute("INSERT INTO after_hours VALUES "
+              "('VALE3', 456.0, 66.20, 66.15, '17:01')")
+    c.execute("INSERT INTO sync_state VALUES "
+              "('after_hours','2026-12-26T10:00:00+00:00')")
+    c.commit()
+    c.close()
     (root / "webui_portfolio.json").write_text(
         json.dumps({"users": []}), encoding="utf-8")
 
@@ -80,7 +138,7 @@ def rig(tmp_path_factory):
 
     from database import migrate_pg
     assert migrate_pg.main([url, "--json-stores"]) == 0
-    assert migrate_pg.main([url, "--verify"]) == 0
+    assert migrate_pg.main([url, "--verify", "--json-stores"]) == 0
 
     # flip external for the module's tests (the tests run in the
     # main thread — the per-thread pool rides it)
@@ -102,7 +160,18 @@ def rig(tmp_path_factory):
     os.environ.pop("WEBUI_DATA_ROOT", None)
 
 
-def test_the_real_engines_read_the_server(rig):
+@pytest.fixture()
+def rig_env(rig, monkeypatch):
+    """The rig root + external knobs, pinned for THIS test (the root
+    conftest's env isolation deletes WEBUI_DATA_ROOT per-test)."""
+    monkeypatch.setenv("WEBUI_DATA_ROOT", str(rig["root"]))
+    monkeypatch.setenv("WEBUI_DB_SOURCE", "external")
+    monkeypatch.setenv("WEBUI_DB_URL", rig["url"])
+    return rig
+
+
+def test_the_real_engines_read_the_server(rig_env):
+    rig = rig_env
     from data_sources.ddm.fluxo.query_engine import fluxo_data
     res = fluxo_data()
     assert res["status"] == "ok"
@@ -117,19 +186,43 @@ def test_the_real_engines_read_the_server(rig):
     assert len(snap["curves"][0]["observations"]) == 3
 
 
-def test_the_freshness_probes_read_the_server(rig, monkeypatch):
-    # the root conftest's env isolation deletes WEBUI_DATA_ROOT
-    # per-test — pin the rig root for THIS walk
-    monkeypatch.setenv("WEBUI_DATA_ROOT", str(rig["root"]))
-    monkeypatch.setenv("WEBUI_DB_SOURCE", "external")
-    monkeypatch.setenv("WEBUI_DB_URL", rig["url"])
+def test_the_freshness_probes_read_the_server(rig_env, monkeypatch):
+    rig = rig_env
     from skills._freshness import get_freshness
     fr = get_freshness()
     assert fr.get("ddm-fluxo", "").startswith("2026-12-26"), fr.get("ddm-fluxo")
     assert fr.get("anbima-ettj", "").startswith("2026-12-26"), fr.get("anbima-ettj")
 
 
-def test_writes_refuse_loudly(rig):
+def test_the_freshness_pin_diverges_file_from_server(rig_env):
+    """[1.0.0.42] THE NON-VACUOUS HALF (z.ai's P2-6: 41's probe pin
+    could not distinguish file from server — the rig's files carried
+    the same stamps the migration copied). The FILE is re-synced
+    AFTER the copy: the freshness read must answer the SERVER's
+    older stamp, never the file's fresh one (a stale copy must never
+    read "synced today")."""
+    rig = rig_env
+    p = rig["root"] / "ddm" / "fluxo.db"
+    c = sqlite3.connect(p)
+    c.execute("UPDATE sync_state SET synced_at = "
+              "'2026-12-27T09:00:00+00:00'")
+    c.commit()
+    c.close()
+    try:
+        from skills._freshness import get_freshness
+        fr = get_freshness()
+        assert fr.get("ddm-fluxo", "").startswith("2026-12-26"), (
+            f"the probe must read the SERVER copy, not the file — "
+            f"got {fr.get('ddm-fluxo')!r}")
+    finally:
+        c = sqlite3.connect(p)
+        c.execute("UPDATE sync_state SET synced_at = "
+                  "'2026-12-26T10:00:00+00:00'")
+        c.commit()
+        c.close()
+
+
+def test_writes_refuse_loudly(rig_env):
     from data_sources._base.pg import WriteNotSupported
     from data_sources.ddm.fluxo.catalog import connect
     c = connect(read_only=True)
@@ -138,6 +231,11 @@ def test_writes_refuse_loudly(rig):
                   "VALUES ('x', 1, 1, 1, 1, 1, 'x')")
     with pytest.raises(WriteNotSupported):
         c.execute("DELETE FROM fluxo_observations")
+    # [1.0.0.42] openai's CTE door: a WITH-prefixed write bypassed
+    # the leading-keyword guard and reached the server
+    with pytest.raises(WriteNotSupported):
+        c.execute("WITH target AS (SELECT 1) "
+                  "DELETE FROM fluxo_observations WHERE ref_date = 'x'")
 
 
 def test_the_translate_layer():
@@ -155,11 +253,154 @@ def test_the_translate_layer():
     out = _translate("PRAGMA busy_timeout=5000")
     assert "PRAGMA" in out            # swallowed by the cursor, not
     # here — the translate layer keeps PRAGMA for the cursor's own
-    # no-op branch
+    # branch
+    # [1.0.0.42] the literal-safe placeholder pass (deepseek's P3):
+    # a ``?`` inside a string literal is NOT a placeholder, and a
+    # bare ``%`` doubles ONLY when params ride (psycopg formats the
+    # whole statement then — literals included)
+    out = _translate("SELECT * FROM t WHERE name LIKE '?%'")
+    assert "LIKE '?%%'" in out and "%s" not in out
+    out = _translate("SELECT * FROM t WHERE x LIKE '%a%'", True)
+    assert "LIKE '%%a%%'" in out
+    out = _translate("SELECT * FROM t WHERE x LIKE '%a%'", False)
+    assert "LIKE '%a%'" in out
+    # the strftime literal survives the escape pass (the rewrite
+    # order: dialect first, placeholders LAST)
+    out = _translate(
+        "SELECT strftime('%Y-%m', ref_date) AS m FROM t WHERE k = ?")
+    assert "to_char((ref_date)::date, 'YYYY-MM')" in out
+    assert out.count("%s") == 1 and "%%Y" not in out
 
 
 def test_the_migration_is_idempotent(rig, monkeypatch):
+    """[1.0.0.41 → 1.0.0.42] The re-import completes at all: 41's
+    pooled readers sat idle-in-transaction holding ACCESS SHARE
+    locks and the second import's TRUNCATE hung FOREVER (z.ai's
+    executed hang, >400s, killed). The 1.0.0.42 read layer is
+    autocommit — the re-import lands in seconds and the verify
+    walk is green (no sqlite_master duplicates either)."""
     monkeypatch.setenv("WEBUI_DATA_ROOT", str(rig["root"]))
+    from data_sources._base.catalog import connect as _cc
+    # a WARM reader through the pool (the exact shape that hung 41:
+    # the app serving pages while --refresh runs)
+    conn = _cc(rig["root"] / "ddm" / "fluxo.db", "fluxo", True)
+    assert conn.execute("SELECT COUNT(*) FROM fluxo_observations"
+                         ).fetchone()[0] == 2
     from database import migrate_pg
     assert migrate_pg.main([rig["url"], "--json-stores"]) == 0
     assert migrate_pg.main([rig["url"], "--verify"]) == 0
+    # the compat master list did not double (41 appended it on every
+    # re-import; --verify filtered sqlite_% so it never flagged it)
+    import psycopg
+    with psycopg.connect(rig["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM ddm_fluxo.sqlite_master")
+            assert cur.fetchone()[0] == 2, (
+                "the per-FILE schema owns fluxo_observations + "
+                "sync_state — and a re-import must not append the "
+                "master list again")
+
+
+def test_two_files_one_domain_never_collide(rig, monkeypatch):
+    """[1.0.0.42] THE USER'S OWN 41 FAILURE, pinned: ddm/fluxo.db and
+    ddm/cambial.db both own a ``sync_state`` — with DIFFERENT column
+    sets. 41 mapped both to ONE ``ddm`` schema: the second import
+    TRUNCATEd the first's sync_state and died on the column
+    mismatch (`column "key" of relation "sync_state" does not
+    exist`). Per-FILE schemas keep both readable side by side."""
+    monkeypatch.setenv("WEBUI_DATA_ROOT", str(rig["root"]))
+    monkeypatch.setenv("WEBUI_DB_SOURCE", "external")
+    monkeypatch.setenv("WEBUI_DB_URL", rig["url"])
+    from data_sources._base.pg import schema_for
+    assert schema_for(rig["root"] / "ddm" / "fluxo.db") == "ddm_fluxo"
+    assert schema_for(rig["root"] / "ddm" / "cambial.db") == \
+        "ddm_cambial"
+    from data_sources._base.catalog import connect as _cc
+    f = _cc(rig["root"] / "ddm" / "fluxo.db", "fluxo", True)
+    assert f.execute("SELECT COUNT(*) FROM sync_state"
+                     ).fetchone()[0] == 1
+    k = _cc(rig["root"] / "ddm" / "cambial.db", "cambial", True)
+    row = k.execute("SELECT key, value FROM sync_state").fetchone()
+    assert row["key"] == "cambial"
+    assert row["value"] == "2026-12-24"
+
+
+def test_the_b3_camelcase_family_reads(rig, monkeypatch):
+    """[1.0.0.42] THE WHOLE-DOMAIN P1 (z.ai's P1-3, executed on 41:
+    UndefinedColumn + the PRAGMA no-op crash): the after-hours
+    table's CamelCase columns, its unquoted SELECT, its PRAGMA
+    table_info probe (the gate `_ah_read_columns` runs before every
+    after-hours read) and the positional/case-insensitive row
+    access — the whole b3 read chain, through the server."""
+    monkeypatch.setenv("WEBUI_DATA_ROOT", str(rig["root"]))
+    monkeypatch.setenv("WEBUI_DB_SOURCE", "external")
+    monkeypatch.setenv("WEBUI_DB_URL", rig["url"])
+    from data_sources._base.catalog import connect as _cc
+    c = _cc(rig["root"] / "b3" / "after_hours.db", "after_hours", True)
+    # the PRAGMA probe answers the ORIGINAL case (the
+    # `"LastPric" in cols` gates the readers run)
+    cols = [r["name"] for r in
+            c.execute("PRAGMA table_info(after_hours)").fetchall()]
+    assert "LastPric" in cols and "TradAvrgPric" in cols, cols
+    # the unquoted CamelCase SELECT answers
+    rows = c.execute(
+        "SELECT TckrSymb, LastPric, TradAvrgPric FROM after_hours "
+        "ORDER BY TckrSymb").fetchall()
+    assert rows[0]["TckrSymb"] == "PETR4"
+    assert rows[0]["LastPric"] == pytest.approx(38.10)
+    # case-insensitive AND positional — the sqlite3.Row twin
+    assert rows[0]["lastpric"] == pytest.approx(38.10)
+    assert rows[0][2] == pytest.approx(38.05)
+    assert "TckrSymb" in rows[0]
+    # the probe the extra tab actually runs (the shape the 41 no-op
+    # PRAGMA emptied → the after-hours subtab rendered its honest
+    # empty over data the server had)
+    from webui.services.extra import extra
+    ah_cols = extra._ah_read_columns(c)
+    assert ah_cols and "LastPric" in ah_cols, ah_cols
+
+
+def test_one_failed_read_never_poisons_the_handle(rig_env):
+    """[1.0.0.42] The autocommit P1 (z.ai/openai, both executed on
+    41): after ANY failed statement, the very next read on the SAME
+    (thread, schema) handle answers — never the
+    `current transaction is aborted` brick-until-restart."""
+    from data_sources.ddm.fluxo.catalog import connect
+    c = connect(read_only=True)
+    with pytest.raises(Exception):
+        c.execute("SELECT nope FROM fluxo_observations")
+    c2 = connect(read_only=True)
+    n = c2.execute("SELECT COUNT(*) FROM fluxo_observations"
+                   ).fetchone()[0]
+    assert n == 2
+
+
+def test_the_import_log_answers(rig):
+    from data_sources._base.pg import external_import_state
+    state = external_import_state(rig["url"])
+    assert state.get("ddm_fluxo"), state
+    assert state.get("ddm_cambial"), state
+    assert state.get("b3_after_hours"), state
+    assert state.get("anbima_ettj"), state
+
+
+def test_the_second_thread_reads_too(rig, monkeypatch):
+    """[1.0.0.42] The per-thread pool's other half (the reviews
+    noted the 41 rig only ever exercised the main thread): a worker
+    thread gets its own handle and answers the same reads."""
+    import threading
+    monkeypatch.setenv("WEBUI_DATA_ROOT", str(rig["root"]))
+    monkeypatch.setenv("WEBUI_DB_SOURCE", "external")
+    monkeypatch.setenv("WEBUI_DB_URL", rig["url"])
+    out = {}
+
+    def _read():
+        from data_sources.ddm.fluxo.catalog import connect
+        c = connect(read_only=True)
+        out["n"] = c.execute(
+            "SELECT COUNT(*) FROM fluxo_observations").fetchone()[0]
+
+    t = threading.Thread(target=_read)
+    t.start()
+    t.join(timeout=30)
+    assert out.get("n") == 2

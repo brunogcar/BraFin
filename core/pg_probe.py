@@ -34,10 +34,18 @@ import re
 import socket
 import sys
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
-_URL_RE = re.compile(
-    r"^postgresql(\+[a-z0-9]+)?://([^:/@]+)(?::([^@/]*))?@"
-    r"([^:/@]+)(?::(\d+))?/([^?\s]+)$")
+
+# [1.0.0.42] THE URL DOOR IS THE REAL PARSER NOW (openai's P2 +
+# z.ai's P3-7, both on the 41 probe): the hand-rolled regex rejected
+# query strings (``?sslmode=require``), IPv6 hosts, and a password
+# carrying ``@`` — a VALID URL answered the misleading "URL
+# inválida". ``urlsplit`` parses all three; the scheme verdict keeps
+# the same fail-loud PT-BR message, and an ``@`` in the password now
+# reads the honest hint instead (libpq wants it percent-encoded —
+# %40).
+_URL_SCHEMES = ("postgresql", "postgres")
 
 
 def _mask(url: str) -> str:
@@ -46,20 +54,46 @@ def _mask(url: str) -> str:
 
 
 def _parse_url(url: str) -> dict:
-    m = _URL_RE.match(url or "")
-    if not m:
+    try:
+        s = urlsplit(url or "")
+    except ValueError as e:
         raise ValueError(
-            "URL inválida — use postgresql://usuário:senha@host:porta/banco")
-    return {"user": m.group(2), "host": m.group(4),
-            "port": int(m.group(5) or 5432), "db": m.group(6)}
+            f"URL inválida ({e}) — use postgresql://usuário:senha@"
+            "host:porta/banco") from None
+    if (s.scheme not in _URL_SCHEMES
+            and not s.scheme.startswith("postgresql+")):
+        raise ValueError(
+            "URL inválida — use postgresql://usuário:senha@host:porta/"
+            "banco (o driver é PostgreSQL, §9b)")
+    if not s.hostname:
+        raise ValueError(
+            "URL inválida — falta o host (postgresql://usuário:senha@"
+            "host:porta/banco)")
+    try:
+        port = s.port or 5432
+    except ValueError as e:
+        raise ValueError(f"URL inválida — porta ilegal ({e})") from None
+    if not s.path.lstrip("/"):
+        raise ValueError(
+            "URL inválida — falta o banco (postgresql://usuário:senha@"
+            "host:porta/banco)")
+    return {"user": s.username or "", "host": s.hostname,
+            "port": port, "db": s.path.lstrip("/")}
 
 
 def _scrub(e: BaseException) -> str:
-    """[1.0.0.41] A driver message for stdout, with any credential
-    fragment masked (deepseek P3-5 — psycopg errors normally omit the
-    password, but a driver can echo host/user/db; the DSN itself is
-    never printed)."""
-    return re.sub(r"password=\S+", "password=…", str(e))
+    """[1.0.0.41 → 1.0.0.42] A driver message for stdout, with ANY
+    credential fragment masked (deepseek P3-5 — psycopg errors
+    normally omit the password, but a driver can echo host/user/db;
+    the DSN itself is never printed). [1.0.0.42] z.ai P3-7/openai
+    P2: URL-shaped credentials are masked too — a traceback echoing
+    ``postgresql://user:pass@host/db`` never reaches stdout, and
+    pg8000's raw dict reprs ride the same mask."""
+    out = re.sub(r"password=\S+", "password=…", str(e))
+    out = re.sub(
+        r"(postgres(?:ql)?(?:\+[a-z0-9]+)?://)[^:/@\s]+(?::[^@\s/]+)?@",
+        r"\1…@", out)
+    return out
 
 
 def _driver():
@@ -139,8 +173,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if driver == "pg8000.native":
             import pg8000.native as pg
-            # pg8000 wants its own kwargs, not a URL
-            pw = _URL_RE.match(url).group(3) or ""
+            # pg8000 wants its own kwargs, not a URL ([1.0.0.42] the
+            # password reads through the same real parser)
+            pw = urlsplit(url).password or ""
             conn = pg.Connection(
                 parts["user"], host=parts["host"], port=parts["port"],
                 database=parts["db"], password=pw)

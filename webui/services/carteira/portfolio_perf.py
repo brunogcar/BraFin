@@ -5260,7 +5260,14 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
         # gain): the gêmeas' arrays left the year payload (they ride
         # the month series + the mensal KPIs, where the three-series
         # family lives — "the other 2 are ok").
-        "year_series": {"labels": labels, "gain": gains, "cum": cums},
+        "year_series": {"labels": labels, "gain": gains, "cum": cums,
+                        # [1.0.0.42] the book's value at each pregão
+                        # — the yellow PATRIMÔNIO ACUMULADO line the
+                        # Anual pane draws (the user's ask; None before
+                        # the first valuation date — the line starts
+                        # where the book's history does)
+                        "equity": [(_val_at(d) if d else None)
+                                   for d in labels]},
         "month_series": {"labels": m_labels, "gain": m_gains, "cum": m_cum,
                          "ibov_gain": m_ibov if ibov_ok else None,
                          "ibov_cum": m_ibov_cum if ibov_ok else None,

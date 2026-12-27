@@ -86,7 +86,9 @@ _CAMBIAL_PAGE = (
     "<td>-8.164</td></tr></tbody></table>"
     "<table><tbody>"
     "<tr><td>2026</td><td>22.437</td><td>61.082</td>"
-    "<td>-38.646</td></tr></tbody></table>"
+    "<td>-38.646</td></tr>"
+    "<tr><td>2025</td><td>10.000</td><td>20.000</td>"
+    "<td>-10.000</td></tr></tbody></table>"
     "</body></html>")
 
 
@@ -178,6 +180,32 @@ def test_the_cambial_family_payloads(_families_data):
         # one chart + one table per subtab
         kinds = [s["type"] for s in payload["sections"]]
         assert kinds == ["chart", "table"], method
+
+
+def test_the_ano_chart_reads_oldest_first_with_the_year_end_ptax(
+        _families_data):
+    """[1.0.0.42] The user's /ano round, both halves: (a) the chart
+    reads OLDEST-FIRST like every other family chart (the by_scope
+    rows are newest-first — the /ano chart served the years
+    backwards); (b) the dólar line anchors the YEAR-END PTAX — the
+    ano rows carry a BARE year as ref, and the old ``ref[:7]``
+    lookup never matched a month key, so the line never displayed."""
+    from webui.services.mercado.cambial import CambialService
+    p = CambialService().ano()
+    assert p["status"] == "ok"
+    chart = p["sections"][0]["chart_data"]
+    labels = chart["data"]["labels"]
+    assert labels == ["2025", "2026"], labels
+    dol = next(d for d in chart["data"]["datasets"]
+               if d["type"] == "line")
+    # 2025: no PTAX month in the series → None; 2026: the year-end
+    # month the series carries (December's 5,45)
+    assert dol["data"] == [None, 5.45], dol["data"]
+    # the semana chart reads oldest-first too (the family convention)
+    s = CambialService().semana()
+    slabels = s["sections"][0]["chart_data"]["data"]["labels"]
+    assert slabels == ["07/12 a 11/12/2026", "14/12 a 18/12/2026"], \
+        slabels
 
 
 def test_the_cambial_family_degrades_without_the_source(tmp_path,

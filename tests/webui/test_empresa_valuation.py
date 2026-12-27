@@ -872,12 +872,19 @@ def test_bank_payload_fences_the_corporate_multiples(database_root,
     na = next(r for r in rf["sections"][0]["rows"]
               if r[0] == "EV/EBITDA · Dívida Líq./EBITDA")
     assert na[2] == "ℹ Não aplicável"
-    assert "não separa a dívida operacional" in na[3]
+    # [1.0.0.42] the "O que significa" cell rides the {left: true}
+    # prose contract — the text unwraps
+    assert na[3]["left"] is True
+    assert "não separa a dívida operacional" in na[3]["text"]
 
     intr = svc._build_intrinsic("ITUB4")
     summary = next(s for s in intr["sections"]
                    if "DCF + TIR" in s.get("title", ""))
-    sum_labels = [r[0]["text"] for r in summary["rows"]]
+    # [1.0.0.42] the summary is THREE groups now — the label cells sit
+    # on the even columns (0 · 2 · 4); EV/EBITDA blanks in place, the
+    # bank-safe anchors stay
+    sum_labels = [r[i]["text"] for r in summary["rows"]
+                  for i in (0, 2, 4)]
     assert "EV/EBITDA" not in sum_labels and "P/L" in sum_labels
 
     fund = svc._build_fundamentals("ITUB4")
@@ -1062,3 +1069,71 @@ def test_the_policy_wiring_contracts():
     # the honest FNET empty + the never-runs promise
     assert "ainda não sincronizada no BraFin" in pol
     assert "fórmulas brasileiras" in pol or "DFP/ITR) nunca rodam" in pol
+
+
+def test_the_valuation_heatmap_sits_in_four_groups():
+    """[1.0.0.42] The user's ask — the Valuation overview's heatmap
+    used to be an eleven-row stacked Métrica|Valor ladder; it is FOUR
+    métrica+valor groups side by side now (Múltiplos ·
+    Rentabilidade · Margens · Solvência e Renda), with MARGEM BRUTA
+    joining the Margens group (the group's missing member)."""
+    from skills.cvm.valuation.report.overview import (
+        build_valuation_heatmap)
+    r = build_valuation_heatmap({
+        "p_l": 8.0, "p_vpa": 1.2, "ev_ebitda": 6.0,
+        "roe": 0.22, "roa": 0.09, "roic": 0.13,
+        "net_margin": 0.16, "gross_margin": 0.41,
+        "ebitda_margin": 0.26,
+        "debt_equity": 0.4, "current_ratio": 1.6,
+        "dividend_yield": 0.06,
+    })
+    assert r and r["type"] == "heatmap"
+    # four métrica+valor pairs across, three rows down
+    assert len(r["columns"]) == 8
+    assert r["columns"][0::2] == ["Múltiplos", "Rentabilidade",
+                                  "Margens", "Solvência · Renda"]
+    assert len(r["rows"]) == 3
+    # every row: metric-flagged label cells on the EVEN columns,
+    # heat cells on the odd ones
+    for row in r["rows"]:
+        assert len(row) == 8
+        for i in (0, 2, 4, 6):
+            assert row[i].get("metric") is True, row[i]
+        for i in (1, 3, 5, 7):
+            assert "bg" in row[i], row[i]
+    # the user's exact grouping, row by row
+    g = [[row[i]["text"] for i in (0, 2, 4, 6)]
+         for row in r["rows"]]
+    assert g[0] == ["P/L", "ROE", "Margem Líquida", "D/E"]
+    assert g[1] == ["P/VPA", "ROA", "Margem Bruta",
+                   "Liquidez Corrente"]
+    assert g[2] == ["EV/EBITDA", "ROIC", "Margem EBITDA",
+                    "Dividend Yield"]
+    # Margem Bruta is really there, colored by its own thresholds
+    row2 = r["rows"][1]
+    assert row2[4]["text"] == "Margem Bruta"
+    assert row2[5]["text"] == "41.0%"       # green band at 41%
+
+
+def test_the_grouped_heatmap_fence_blanks_the_pair_not_the_row():
+    """[1.0.0.42] The bank fence over the grouped heatmap: EV/EBITDA
+    blanks ITS OWN pair in place — the row's other three groups (ROIC,
+    Margem EBITDA, Dividend Yield on the same row) keep their
+    cards."""
+    from skills.cvm.valuation.report.overview import (
+        build_valuation_heatmap)
+    from webui.services.empresa.valuation import ValuationService
+    hm = build_valuation_heatmap({
+        "p_l": 8.0, "ev_ebitda": 6.0, "roic": 0.13,
+        "ebitda_margin": 0.26, "dividend_yield": 0.06,
+    })
+    fenced = ValuationService._fence_sections(
+        [hm], frozenset({"EV/EBITDA"}))
+    rows = fenced[0]["rows"]
+    assert len(rows) == 3
+    # row 3: the EV/EBITDA PAIR (group 1, columns 0+1) blanked in
+    # place — the sibling groups on the same row keep their cards
+    assert rows[2][0]["text"] == "—" and rows[2][1]["text"] == "—"
+    assert rows[2][2]["text"] == "ROIC"
+    assert rows[2][4]["text"] == "Margem EBITDA"
+    assert rows[2][6]["text"] == "Dividend Yield"

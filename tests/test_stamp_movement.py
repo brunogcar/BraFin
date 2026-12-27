@@ -45,7 +45,11 @@ def test_the_stamp_moved_with_the_round():
         pytest.skip(f"working tree has tracked changes mid-round "
                     f"({len(dirty.splitlines())} files) — commit first")
 
-    m = re.match(r"^(\d+\.\d+\.\d+)", subject)
+    # [1.0.0.42] the FOURTH component is optional-but-captured: the
+    # repo's own stamp convention is 1.0.0.N ("1.0.0.41 — …"), and
+    # the 41 pin's three-component regex read "1.0.0" out of it —
+    # CI's full tier went red on the pushed commit (z.ai's P2-3)
+    m = re.match(r"^(\d+\.\d+\.\d+(?:\.\d+)?)", subject)
     if not m:
         pytest.skip(f"the HEAD subject carries no version token: "
                     f"{subject[:60]!r}")

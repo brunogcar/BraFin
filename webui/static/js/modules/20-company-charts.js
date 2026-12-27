@@ -2485,11 +2485,14 @@ function valSectionHtml(sec) {
     (sec.rows || []).forEach(function(row) {
       h += '<tr>';
       row.forEach(function(cell, ci) {
-        if (ci === 0) {
+        if (ci === 0 || (cell && typeof cell === 'object' && cell.metric)) {
           // [v1.24] Column 0 accepts {text, tooltip} cells too (the
           // table branch precedent) — the Histórico heatmap puts the
           // formula tooltip on the metric name. Plain strings pass
           // through untouched (the Valuation heatmap's shape).
+          // [1.0.0.42] a `metric`-flagged cell renders as a metric
+          // cell on ANY column — the Valuation heatmap's four-group
+          // layout puts label cells on the even columns too.
           if (cell && typeof cell === 'object') {
             var tip0 = cell.tooltip || '';
             h += '<td class="val-metric"' + (tip0 ? ' title="' + valEsc(tip0) + '"' : '') + '>' +
@@ -2587,6 +2590,31 @@ function valSectionHtml(sec) {
         if (cell && typeof cell === 'object' && cell.center) ctrCols[ci] = true;
       });
     });
+    // [1.0.0.42] METRIC columns — the grouped tables (the Valor
+    // Intrínseco DCF summary's three métrica+valor sets): the label
+    // cells carry {metric: true}; their headers read left-aligned
+    // (no th-num) so a label column never reads diagonally off its
+    // right-aligned header.
+    var metricCols = {};
+    (sec.rows || []).forEach(function(row) {
+      (row || []).forEach(function(cell, ci) {
+        if (cell && typeof cell === 'object' && cell.metric) metricCols[ci] = true;
+      });
+    });
+    // [1.0.0.42] LEFT columns — the user's round ("O que significa /
+    // Detalhe e análise / Leitura are aligned right, making it
+    // difficult to read on a large screen — align both left"): the
+    // server marks the cells {left: true}; the header skips th-num,
+    // the data keeps the table's natural left. A detail cell
+    // (lines/analysis — already left-wrapped) marks its column too,
+    // so its header stops reading diagonally off its left data.
+    var leftCols = {};
+    (sec.rows || []).forEach(function(row) {
+      (row || []).forEach(function(cell, ci) {
+        if (cell && typeof cell === 'object' &&
+            (cell.left || cell.lines || cell.analysis)) leftCols[ci] = true;
+      });
+    });
     h += '<table class="val-table"><thead><tr>';
     // [v1.6 fix1] Numeric columns get th-num so the header aligns with the
     // right-aligned val-val data below it (all-left headers over right
@@ -2601,7 +2629,8 @@ function valSectionHtml(sec) {
     // sort arrow lives in its OWN span (.th-arrow) so reordering never
     // clobbers the box (initValTableSort's textContent rewrite would).
     (sec.columns || []).forEach(function(c, ci) {
-      var cls = (ci > 0 && !pillCols[ci] && !ctrCols[ci]
+      var cls = (ci > 0 && !pillCols[ci] && !ctrCols[ci] && !metricCols[ci]
+                 && !leftCols[ci]
                  ? 'th-num' : (ctrCols[ci] ? 'th-ctr' : ''));
       if (sec.sortable) cls += ' val-sortable';
       // [v2.2.0.2] the pill column's header joins the shrink-to-fit
@@ -2638,7 +2667,16 @@ function valSectionHtml(sec) {
     (sec.rows || []).forEach(function(row) {
       h += '<tr>';
       (row || []).forEach(function(cell, ci) {
-        if (cell && typeof cell === 'object' && cell.price) {
+        if (cell && typeof cell === 'object' && cell.metric) {
+          // [1.0.0.42] GROUPED-TABLE LABEL CELLS — the métrica columns
+          // of a grouped table (the DCF summary's three sets): same
+          // treatment as column 0 — left-aligned label, tooltip, ⓘ.
+          var gtip = cell.tooltip || '';
+          h += '<td class="val-metric"' +
+               (gtip ? ' title="' + valEsc(gtip) + '"' : '') + '>' +
+               valEsc(cell.text || '—') +
+               (gtip ? ' <span class="val-info">ⓘ</span>' : '') + '</td>';
+        } else if (cell && typeof cell === 'object' && cell.price) {
           // [v1.28.3] PRICE-BAND cells — the Ações 22-range
           // palette chip on a table's MAIN price (contract.price_pill's
           // {pill, text, range} riding the cell; acoes.py's Última
@@ -2919,7 +2957,8 @@ function valSectionHtml(sec) {
             // {center: true} (the user's "centralize nº calls/nº
             // puts" ask), val-val (right, mono) otherwise.
             var tdCls = ci > 0
-              ? (cell.center ? 'val-ctr' : 'val-val') : '';
+              ? (leftCols[ci] || cell.left ? 'val-left'
+                 : (cell.center ? 'val-ctr' : 'val-val')) : '';
             h += '<td' + (tdCls ? ' class="' + tdCls + '"' : '') +
                  (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
                  inner +
@@ -2929,7 +2968,12 @@ function valSectionHtml(sec) {
           // [v2.0.9] Null cells render "—" (the external review round's
           // finding: the contract ACCEPTS None as a cell, but String(null)
           // became the literal text "null" — valNumHtml can't fix that).
-          h += '<td' + (ci > 0 ? ' class="val-val"' : '') + '>' +
+          // [1.0.0.42] a LEFT column's plain-string cells keep the
+          // table's natural left (the O que significa / Leitura texts —
+          // right-aligned prose is the user's exact complaint).
+          h += '<td' + (ci > 0
+               ? (leftCols[ci] ? ' class="val-left"'
+                  : ' class="val-val"') : '') + '>' +
                valNumHtml(cell == null ? '—' : String(cell)) + '</td>';
         }
       });

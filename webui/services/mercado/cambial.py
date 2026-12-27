@@ -187,7 +187,15 @@ def _series_bar_chart(labels: list[str], rows: list[dict],
     SAME three buckets + the PTAX line the Visão Geral/Mês chart
     wears ("add to Semana and Ano charts, comercial financeiro and
     ptax like you did to Visão Geral and Mês") — one builder, the
-    PTAX line best-effort per period anchor."""
+    PTAX line best-effort per period anchor.
+
+    [1.0.0.42] THE YEAR-SHAPED ANCHOR (the user's report: "line with
+    dolar ptax isnt displaying" on /ano): the ano histórico's rows
+    carry a BARE year as ref ("2026") and no period_end — the
+    month-keyed lookup (``ref[:7]``) never matched anything. A
+    year-shaped ref now anchors the YEAR-END dólar: December's PTAX
+    when the year closed, else the LATEST month the series carries
+    (the current year never has a December yet)."""
     datasets = [
         {"label": "Total", "type": "bar", "data": [r.get("total") for r in rows],
          "backgroundColor": _C_TOTAL, "yAxisID": "y"},
@@ -202,13 +210,20 @@ def _series_bar_chart(labels: list[str], rows: list[dict],
     ptax = _ptax_month_ends()
     if ptax and rows:
         # the PTAX read per row's anchor month (semana: the end
-        # month; ano: the January of the year)
+        # month; ano: the year-end month — see the docstring)
         line = []
         for r in rows:
             ref = (r.get("period_end") or r.get("ref") or "")
-            line.append(ptax.get(ref[:7]))
+            if len(ref) == 4 and ref.isdigit():
+                months = [k for k in ptax if k.startswith(ref + "-")]
+                if months:
+                    line.append(ptax[max(months)])
+                else:
+                    line.append(None)
+            else:
+                line.append(ptax.get(ref[:7]))
         datasets.append({
-            "label": "Dólar (PTAX fim do mês)", "type": "line",
+            "label": "Dólar (PTAX)", "type": "line",
             "data": line, "borderColor": _C_DOLAR,
             "backgroundColor": _C_DOLAR, "borderWidth": 2,
             "pointRadius": 0, "pointHoverRadius": 4, "tension": 0.25,
@@ -272,9 +287,13 @@ class CambialService:
         if "_error" in snap:
             return snap
         rows = ((snap.get("semanas") or {}).get("observations") or [])
+        # [1.0.0.42] OLDEST-FIRST, the family's chart convention (the
+        # /ano round: the by_scope rows read newest-first; the mês
+        # chart always reversed — the semana chart now reverses too)
+        asc = list(reversed(rows))[-52:]
         chart = _series_bar_chart(
-            [(r.get("period_label") or "")[:20] for r in rows[:52]],
-            rows[:52],
+            [(r.get("period_label") or "")[:20] for r in asc],
+            asc,
             "Saldo semanal — Total · Comercial · Financeiro · Dólar",
             "As últimas 52 semanas — a semana corrente está incompleta. "
             "Fonte: DDM.")
@@ -320,11 +339,20 @@ class CambialService:
         if "_error" in snap:
             return snap
         rows = ((snap.get("anos") or {}).get("observations") or [])
+        # [1.0.0.42] THE ANO CHART READS OLDEST-FIRST (the user's
+        # report: "newest date is on the left and oldest is on the
+        # right, unlike all other charts, invert that") — the anos
+        # histórico serves newest-first; every other family chart
+        # reads oldest-first, so the /ano chart walks the rows in
+        # REVERSE for the chart (the TABLE keeps the newest-first
+        # read it always had)
+        asc = list(reversed(rows))
         chart = _series_bar_chart(
-            [r.get("period_label") or r.get("ref") or "" for r in rows],
-            rows,
+            [r.get("period_label") or r.get("ref") or "" for r in asc],
+            asc,
             "Saldo por ano — Total · Comercial · Financeiro · Dólar",
-            "2008 → hoje. O ano corrente está incompleto. Fonte: DDM.")
+            "2008 → hoje. O ano corrente está incompleto. Linha: dólar "
+            "no fim do ano (PTAX oficial BCB). Fonte: DDM.")
         sections = [
             chart,
             table_section(

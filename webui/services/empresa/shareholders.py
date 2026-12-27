@@ -449,10 +449,14 @@ class ShareholdersService:
                     "🟢 Entrou",
                     _pct(pct_now),
                     "—",
-                    "novo na lista declarada do FRE nesta data de "
-                    "referência (antes abaixo do limite de declaração "
-                    "ou ausente) — não significa que comprou tudo de "
-                    "uma vez.",
+                    # [1.0.0.42] the Leitura cells ride the {left:
+                    # true} contract (the user's ask — right-aligned
+                    # prose on a wide screen)
+                    {"text": "novo na lista declarada do FRE nesta data "
+                             "de referência (antes abaixo do limite de "
+                             "declaração ou ausente) — não significa "
+                             "que comprou tudo de uma vez.",
+                     "left": True},
                 ]))
                 continue
             pct_was = p["pct"] if p["any_pct"] else None
@@ -477,10 +481,11 @@ class ShareholdersService:
                 ("🟢 Aumentou" if d > 0 else "🔴 Reduziu"),
                 _pct(pct_now),
                 ("+" if d > 0 else "−") + _fmt_pp(d),
-                f"% Total: {_pct(pct_was)} → {_pct(pct_now)} "
-                "(variação em pontos percentuais do total de ações "
-                "ON+PN — nunca quantidades absolutas entre "
-                "formulários" + cls_tip + ").",
+                {"text": f"% Total: {_pct(pct_was)} → {_pct(pct_now)} "
+                         "(variação em pontos percentuais do total de "
+                         "ações ON+PN — nunca quantidades absolutas "
+                         "entre formulários" + cls_tip + ").",
+                 "left": True},
             ]))
         for k, s in pmap.items():
             if k in lmap:
@@ -495,10 +500,11 @@ class ShareholdersService:
                 "—",
                 (("−" + _fmt_pp(float(pct_was)))
                  if pct_was is not None else "—"),
-                "saiu da LISTA DECLARADA — o FRE só lista quem está "
-                "acima do próprio limite de declaração: pode ter "
-                "reduzido abaixo do limite, não necessariamente "
-                "vendido tudo.",
+                {"text": "saiu da LISTA DECLARADA — o FRE só lista quem "
+                         "está acima do próprio limite de declaração: "
+                         "pode ter reduzido abaixo do limite, não "
+                         "necessariamente vendido tudo.",
+                 "left": True},
             ]))
         if not packed:
             return None

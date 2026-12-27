@@ -295,10 +295,13 @@ def connect(path: Path, source_name: str, read_only: bool = True) -> sqlite3.Con
     asymmetry: the users/user pages = many opens = 30s; the conta
     page, riding the warm events cache = 3s). A read-only connect now
     serves a PER-THREAD pooled connection keyed on
-    (path, mtime_ns, size): the first open per thread pays, every
-    later read rides the same handle; a rebuilt file (mtime bump)
-    misses the key and reopens; a missing file still raises the
-    honest FileNotFoundError. The pool is OFF under pytest
+    (path, mtime_ns, size, inode) — [1.0.0.42] the inode joined the
+    key (z.ai's P3, repro'd): a rebuild that PRESERVES the mtime
+    and size (a copy2/rsync -a restore) served the old inode's
+    handle forever; (st_ino, st_dev) close that door. The first
+    open per thread pays, every later read rides the same handle;
+    a rebuilt file (mtime bump) misses the key and reopens; a
+    missing file still raises the honest FileNotFoundError. The pool is OFF under pytest
     (PYTEST_CURRENT_TEST is read per-call): the suite keeps
     exercising exactly the open/close semantics it always did — the
     Windows unlink flows included — while the user's app gets the
@@ -308,9 +311,10 @@ def connect(path: Path, source_name: str, read_only: bool = True) -> sqlite3.Con
     """
     # [1.0.0.41] THE EXTERNAL READ BRANCH — WEBUI_DB_SOURCE=external
     # routes every READ through the PostgreSQL layer (schema per
-    # domain; the SQL translated on the fly). Writes keep going to
-    # the files below (the syncs own them) and REFUSE loudly on the
-    # external layer (the migration command owns the copy).
+    # FILE — [1.0.0.42]; the SQL translated on the fly). Writes
+    # keep going to the files below (the syncs own them) and REFUSE
+    # loudly on the external layer (the migration command owns the
+    # copy).
     if read_only and os.environ.get("WEBUI_DB_SOURCE", "").strip().lower() \
             == DB_SOURCE_EXTERNAL:
         from data_sources._base.pg import external_connect
@@ -397,7 +401,8 @@ def _pool_acquire(path: Path) -> sqlite3.Connection | None:
     pool = getattr(_tls, "pool", None)
     if not pool:
         return None
-    key = (str(path), st.st_mtime_ns, st.st_size)
+    key = (str(path), st.st_mtime_ns, st.st_size,
+           st.st_ino, st.st_dev)
     entry = pool.get(key)
     if entry is None:
         return None
@@ -414,7 +419,8 @@ def _pool_register(path: Path, conn: sqlite3.Connection) -> None:
     if not hasattr(_tls, "pool"):
         _tls.pool = {}
     pool: dict = _tls.pool
-    key = (str(path), st.st_mtime_ns, st.st_size)
+    key = (str(path), st.st_mtime_ns, st.st_size,
+           st.st_ino, st.st_dev)
     pool[key] = (conn, time.monotonic())
     while len(pool) > _POOL_MAX_PER_THREAD:
         oldest = min(pool.items(), key=lambda kv: kv[1][1])[0]

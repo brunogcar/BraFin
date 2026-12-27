@@ -98,9 +98,12 @@ def row_cells_raw(tr_html: str) -> list[str]:
 # the table"); the helper is shared so the NEXT parser in the family
 # is born with it.
 _HEADER_VOCAB = {
-    "per\u00edodo", "periodo", "total", "comercial", "financeiro",
-    "data", "m\u00eas", "mes", "ano", "sem ana", "semana",
-    "varia\u00e7\u00e3o", "variacao", "indicador", "ticker",
+    "período", "periodo", "total", "comercial", "financeiro",
+    "data", "mês", "mes", "ano", "semana",
+    # [1.0.0.42] z.ai's P3-6: the dead "sem ana" token (a
+    # space-typo'd "semana"; "semana" itself is present) never
+    # matched anything — removed
+    "variação", "variacao", "indicador", "ticker",
 }
 
 

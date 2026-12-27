@@ -1330,6 +1330,54 @@ def compute_quarterly_returns(dates: list[str], closes: list[float | None]) -> l
     return results
 
 
+def compute_monthly_returns(dates: list[str],
+                            closes: list[float | None]) -> list[dict]:
+    """[WebUI v1.0.0.42] Per-month Início + Fim prices + % return.
+
+    The monthly sibling of compute_quarterly_returns (the user's ask
+    — the Preço tab's "Início vs Fim" card gains Mensal beside Anual
+    | Trimestral): groups the daily closes by calendar month. For
+    each month:
+
+      - label = "jan/2025" (mês abreviado + ano)
+      - Início = first non-None close of the month
+      - Fim = last non-None close of the month
+      - % = (Fim − Início) / Início
+
+    Returns the list oldest-first. The current (incomplete) month is
+    included with Fim = latest close.
+    """
+    if not dates:
+        return []
+    _MESES = ("jan", "fev", "mar", "abr", "mai", "jun",
+              "jul", "ago", "set", "out", "nov", "dez")
+    by_m: dict[tuple[int, int], list[float]] = {}
+    for d, c in zip(dates, closes):
+        try:
+            y = int(d[:4])
+            m = int(d[5:7])
+        except (ValueError, IndexError):
+            continue
+        if c is None:
+            continue
+        by_m.setdefault((y, m), []).append(c)
+    results: list[dict] = []
+    for (y, m) in sorted(by_m.keys()):
+        prices = by_m[(y, m)]
+        inicio = prices[0]
+        fim = prices[-1]
+        ret = (fim - inicio) / inicio if inicio else None
+        results.append({
+            "year": y,
+            "month": m,
+            "label": f"{_MESES[m - 1]}/{y}",
+            "inicio": inicio,
+            "fim": fim,
+            "return_pct": ret,
+        })
+    return results
+
+
 def compute_price_histogram(closes: list[float | None], n_bins: int = 30) -> dict:
     """[v1.4] Compute a price histogram (distribution of daily closes).
 

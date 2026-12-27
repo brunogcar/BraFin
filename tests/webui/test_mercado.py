@@ -4150,3 +4150,22 @@ def test_http_the_page_renders_the_class_picker(tmp_path, monkeypatch):
                     follow_redirects=False)
     assert r3.status_code == 302
     assert r3.headers["location"] == "/webui/mercado/proventos/b3"
+
+
+def test_the_nav_catalog_default_is_the_family_own_first_sub():
+    """[1.0.0.42] The user's report: clicking the Curvas tab left the
+    pane BLANK until F5. The client-side nav resolves the bare family
+    URL (/webui/mercado/curvas) through the catalog's ``default`` —
+    and every mercado family's default was a hardcoded "overview",
+    a sub curvas does not carry (the server route redirects to
+    prefixada; the client-side navResolve now answers the same)."""
+    from webui.nav import nav_catalog, MERCADO_FAMILIES
+    cat = nav_catalog()
+    assert cat["mercado"]["curvas"]["default"] == "prefixada"
+    # the catalog's default is ALWAYS a sub the family really owns
+    for fam in MERCADO_FAMILIES:
+        entry = cat["mercado"][fam["slug"]]
+        assert entry["default"] in entry["subs"].values(), (
+            f"{fam['slug']}'s default ({entry['default']}) is not one "
+            "of its own subs — the bare family URL boots a pane that "
+            "does not exist (the blank-until-F5 class)")

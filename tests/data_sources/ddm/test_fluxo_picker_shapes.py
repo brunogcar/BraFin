@@ -544,3 +544,98 @@ def test_deepseek_a_single_date_daily_table_is_dense():
     rows = parse_fluxo_table(html)
     assert len(rows) == 1, rows
     assert rows[0]["ref_date"] == "2026-12-21"
+
+
+# ── [1.0.0.42] z.ai's P2-5 three poison doors + openai's caption
+#    inheritance — the density signal ranks but never refuses on 41 ──
+
+def test_zai_an_untitled_month_end_only_page_is_an_honest_zero(capsys):
+    """[1.0.0.42] z.ai's P2-5 door 1 (RAN on 41): an UNTITLED
+    month-end aggregate as the ONLY candidate served 10 poisoned rows
+    — the density signal ranked it class 4 but `best_class < 5` still
+    PICKED it. Class 4 alone is the honest 0 now."""
+    html = ("<html><body>"
+            "<table><tbody>" + _month_end_rows(10) + "</tbody></table>"
+            "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert rows == [], rows
+    out = capsys.readouterr().err
+    assert "no daily fluxo table" in out
+
+
+def test_zai_the_vocabulary_dodging_weekly_title_is_refused(capsys):
+    """[1.0.0.42] z.ai's P2-5 door 2 (RAN on 41): "Fluxo por semana"
+    dodges both vocabularies ("di[áa]ri" and "semanal" — no -l
+    suffix), so the 41 title guard never fired; the 7-day spacing is
+    sparse at the 6-day bound, and class-4-alone is the honest 0."""
+    weekly = "".join(_row(d) for d in
+                     ["21/12/2026", "14/12/2026", "07/12/2026",
+                      "30/11/2026", "23/11/2026", "16/11/2026"])
+    html = ("<html><body>" + _titled_table(
+        "Fluxo por semana", weekly) + "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert rows == [], rows
+    out = capsys.readouterr().err
+    assert "no daily fluxo table" in out
+
+
+def test_zai_an_untitled_anchored_aggregate_is_refused(capsys):
+    """[1.0.0.42] z.ai's P2-5 door 3 (RAN on 41): an UNTITLED
+    month-end table keeping the legacy class="normal-table" anchor —
+    the 41 anchored guard refused only class 5, so class 4 rode the
+    anchor. The anchored table now needs class ≤ 3."""
+    html = ("<html><body>"
+            '<table class="normal-table" id="flow"><tbody>'
+            + _month_end_rows(10)
+            + "</tbody></table>"
+            "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert rows == [], rows
+    out = capsys.readouterr().err
+    assert "no daily fluxo table" in out
+
+
+def test_zai_a_media_diaria_monthly_table_is_demoted():
+    """[1.0.0.42] z.ai's P2-5 tail (RAN on 41): "Média diária" — a
+    monthly table wearing the daily vocabulary — won class 1 over a
+    real daily table. The title is CORROBORATED by the dates now: a
+    sparse class-1/2 candidate demotes to class 4 and any real class
+    3 wins; alone it is the honest 0."""
+    monthly = "".join(_row(d) for d in
+                      ["21/12/2026", "30/11/2026", "31/10/2026",
+                       "30/09/2026"])
+    html = ("<html><body>"
+            + _titled_table("Média diária", monthly)
+            + "<table><tbody>"
+            + _row("21/12/2026", "-407,96", "172,50", "-17,91",
+                   "183,26", "70,12")
+            + _row("18/12/2026", "2.556,44", "996,82", "451,57",
+                   "-4.187,22", "182,39")
+            + "</tbody></table>"
+            "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert len(rows) == 2, rows
+    assert [r["ref_date"] for r in rows] == ["2026-12-21", "2026-12-18"]
+    assert rows[0]["estrangeiro"] == -407.96
+
+
+def test_openai_a_previous_caption_never_promotes_the_anchored_table():
+    """[1.0.0.42] openai's P1 (RAN its isolated repro on 41): the
+    anchored path passed prev_table_end=0, so the heading scan read
+    the WHOLE page prefix — a PRECEDING table's <caption> rode in as
+    the anchored table's title. Here the preceding table wears the
+    daily caption over month-end rows (the adversarial bait), and the
+    anchored table is the same aggregate the 41 shape poisoned: with
+    the inherited caption the anchor won class 1 and served the
+    month-ends. The region now starts at the previous table's end —
+    the anchored aggregate is untitled, class 4, refused."""
+    html = ("<html><body>"
+            "<table><caption>Variação diária</caption><tbody>"
+            + _month_end_rows(10)
+            + "</tbody></table>"
+            '<table class="normal-table" id="flow"><tbody>'
+            + _month_end_rows(10)
+            + "</tbody></table>"
+            "</body></html>")
+    rows = parse_fluxo_table(html)
+    assert rows == [], rows

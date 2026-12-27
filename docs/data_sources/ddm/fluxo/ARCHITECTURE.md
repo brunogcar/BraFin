@@ -30,11 +30,16 @@ data_sources/ddm/fluxo/
 `database/ddm/fluxo.db` (SQLite, per-subdomain DB pattern).
 
 Lives in the **same parent folder** as `inflation.db` + `juros.db` +
-`poupanca.db` + `acoes.db` + `focus.db` (`database/ddm/`) - all 6 are
+`poupanca.db` + `acoes.db` + `focus.db` (`database/ddm/`) - all 8 are
 per-subdomain DBs under the ddm domain folder, NOT under their own
 subdomain folder. This keeps the ddm folder tidy (`inflation.db` +
-`juros.db` + `poupanca.db` + `acoes.db` + `focus.db` + `fluxo.db`
-side-by-side).
+`juros.db` + `poupanca.db` + `acoes.db` + `focus.db` + `fluxo.db` +
+`dividends.db` + `cambial.db` side-by-side).
+
+<!-- [1.0.0.42] the count follows the folder: dividends.db and
+     cambial.db joined the set after this line was written — the old
+     "all 6" was stale, eight side by side now (the DATABASES.md
+     inventory's own count). -->
 
 ### Schema
 

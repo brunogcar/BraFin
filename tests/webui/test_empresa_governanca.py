@@ -1041,7 +1041,11 @@ class TestChangesBlock:
         # Saiu — "saiu da lista", never "vendeu tudo"
         assert "Saiu do Rank" in sit
         assert "Saiu" in sit["Saiu do Rank"][1]
-        assert "não necessariamente" in sit["Saiu do Rank"][4]
+        # [1.0.0.42] the Leitura cell rides the {left: true} prose
+        # contract — the text unwraps, the marker rides beside it
+        _saiu = sit["Saiu do Rank"][4]
+        assert _saiu["left"] is True
+        assert "não necessariamente" in _saiu["text"]
         # the description carries the inplit guard + threshold caveat
         assert "nunca quantidades absolutas" in sec["description"]
         assert "não significa que vendeu tudo" in sec["description"]

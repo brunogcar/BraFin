@@ -3343,6 +3343,20 @@ function initCarteiraPage() {
       });
   }
 
+  // [1.0.0.42] A SIGNED BRL read — green when positive, red when
+  // negative (the user's ask on the Proventos → Sustentabilidade
+  // table's Lucro 12m column). The sign reads the FORMATTED string
+  // (both the ASCII "-" and the typographic "−"); the value itself
+  // keeps valNumHtml's own treatment.
+  function signedBrHtml(s) {
+    var t = String(s === null || s === undefined ? '' : s).trim();
+    if (!t || t === '—') return valNumHtml(t);
+    var neg = t.charAt(0) === '-' || t.charAt(0) === '−' ||
+              t.indexOf('-R$') === 0 || t.indexOf('−R$') === 0;
+    return '<span class="' + (neg ? 'val-neg' : 'val-pos') + '">' +
+           valNumHtml(t) + '</span>';
+  }
+
   function renderProvSust(j) {
     var pane = $('cart-prov-sust');
     if (!pane) return;
@@ -3397,7 +3411,10 @@ function initCarteiraPage() {
               : '<span class="muted">—</span>') + '</td>' +
             '<td class="val-val">' + (r.cobertura_fco_br ? esc(r.cobertura_fco_br)
               : '<span class="muted">—</span>') + '</td>' +
-            '<td class="val-val">' + (r.lucro_liquido_br ? valNumHtml(r.lucro_liquido_br)
+            // [1.0.0.42] THE LUCRO 12M READS ITS SIGN (the user's ask:
+            // "set font green if positive and red if negative") — a
+            // losing payer's 12m profit jumps out of the row now
+            '<td class="val-val">' + (r.lucro_liquido_br ? signedBrHtml(r.lucro_liquido_br)
               : '<span class="muted">—</span>') + '</td>' +
             '<td class="val-val">' + (r.distribuicao_est_br ? valNumHtml(r.distribuicao_est_br)
               : '<span class="muted">—</span>') + '</td>' +
@@ -5625,6 +5642,22 @@ function initCarteiraPage() {
         borderWidth: 1, borderRadius: 2, maxBarThickness: 14,
         yAxisID: 'y', order: 0, spanGaps: true,
       }];
+      // [1.0.0.42] THE YELLOW PATRIMÔNIO LINE (the user's ask: "add a
+      // yellow line with patrimonio acumulado") — the book's value at
+      // each pregão, on its OWN right axis (the equity scale would
+      // dwarf the daily-gain bars on the shared one). Rides only when
+      // the payload carries at least one real value.
+      var eq = series.equity || [];
+      var eqHas = eq.some(function(v) { return v !== null && v !== undefined; });
+      if (eqHas) {
+        ds.push({
+          label: 'Patrimônio acumulado (R$)', data: eq,
+          type: 'line', borderColor: '#eab308',
+          backgroundColor: '#eab308', borderWidth: 2,
+          pointRadius: 0, pointHoverRadius: 4, tension: 0.25,
+          fill: false, spanGaps: true, yAxisID: 'y1', order: -1,
+        });
+      }
     } else {
       // [v2.1.15.5] THE THREE-SERIES FAMILY (the user's ask: "Mensal
       // ... with all 3 Carteira, IBOV and SP500") — the carteira in
@@ -5662,10 +5695,11 @@ function initCarteiraPage() {
         plugins: {
           // [v2.2.0.10] THE ANUAL LEGEND RETIRED (the user's ask: the
           // Ganho por pregão chart carries ONE item — "ganho do dia" —
-          // so the legend names nothing a bar color doesn't); the
-          // Mensal chart KEEPS its legend (the three-series family
-          // needs the color key).
-          legend: { display: which !== 'anual',
+          // so the legend names nothing a bar color doesn't);
+          // [1.0.0.42] the yellow PATRIMÔNIO line brings it back —
+          // two series need the color key. The Mensal chart KEEPS its
+          // legend (the three-series family needs it).
+          legend: { display: which !== 'anual' || ds.length > 1,
                     labels: { color: th.text } },
           tooltip: {
             callbacks: {
@@ -5687,6 +5721,14 @@ function initCarteiraPage() {
           y: { ticks: { color: th.text,
                         callback: function(v) { return fmtCompact(v); } },
                grid: { color: th.grid } },
+          // [1.0.0.42] the anual patrimônio line's own right axis
+          // (position: 'right' only when the line rides — a lone
+          // yearly chart keeps its clean single axis)
+          y1: { display: which === 'anual' && ds.length > 1,
+                position: 'right',
+                ticks: { color: '#eab308',
+                         callback: function(v) { return fmtCompact(v); } },
+                grid: { drawOnChartArea: false } },
         },
       },
     });

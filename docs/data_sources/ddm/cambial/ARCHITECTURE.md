@@ -44,7 +44,10 @@ data_sources/ddm/cambial/
 
 ## Database
 
-`database/ddm/cambial.db`, beside the other six DDM DBs.
+`database/ddm/cambial.db`, beside the other seven DDM DBs
+([1.0.0.42] the count follows the folder — the 1.0.0.40 birth
+said "six" before ddm-dividends' own db joined the set; eight side
+by side now, the DATABASES.md inventory's own count).
 
 - `cambial_observations` — PK `(scope, ref)`; `scope` ∈
   `semana|mes|ano`; `ref` = the week's period_start ISO · `YYYY-MM` ·
@@ -71,3 +74,27 @@ NOT this source's: the DDM page renders it as chart-only JavaScript
 with no table behind it — the WebUI reads the official BCB PTAX
 month-end instead (`data_sources/bcb/sgs` series 1, best-effort: no
 sgs.db → the line rides off with an honest note).
+
+## [1.0.0.42] The review tail + the docs round
+
+Two z.ai findings on the family's WebUI half, both RAN on 41
+(pinned in `tests/webui/test_mercado_new_families.py`):
+
+- **THE YEAR-SHAPED PTAX ANCHOR** — the /ano chart's dólar line
+  never displayed: the ano histórico's rows carry a BARE year as
+  `ref` ("2026") and no `period_end`, so the month-keyed PTAX
+  lookup (`ref[:7]`) never matched anything. A year-shaped ref now
+  anchors the YEAR-END dólar — December's PTAX when the year
+  closed, else the LATEST month the series carries (the current
+  year never has a December yet).
+- **THE OLDEST-FIRST CHART CONVENTION** — the /semana and /ano
+  charts walk the rows in REVERSE for the chart (the histórico
+  serves newest-first; every other family chart reads oldest-first,
+  and the user's own report: "newest date is on the left and oldest
+  is on the right, unlike all other charts, invert that"). The
+  tables keep the newest-first read they always had.
+
+And the docs round itself: this subfolder had shipped with
+ARCHITECTURE.md only — [INSTRUCTIONS.md](INSTRUCTIONS.md),
+[API.md](API.md) and [CHANGELOG.md](CHANGELOG.md) join now, the
+fluxo convention's full set.

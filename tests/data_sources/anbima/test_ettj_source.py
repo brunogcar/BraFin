@@ -265,6 +265,47 @@ def test_the_circular_section_reset_on_a_reordered_layout():
     assert by_curve["implicita"][126] == 9.576
 
 
+def test_the_circular_heading_with_no_blank_line_arms():
+    """[1.0.0.42] z.ai's P2-1 residual, RAN on the 41 tree: the flag
+    could only arm OUTSIDE a vertices section, so a circular heading
+    landing DIRECTLY after a main-table row (no blank line) ended
+    the section WITHOUT arming — the following Vertices header
+    classified MAIN and the circular pref rates landed on the IPCA
+    curve (ipca@126 = 99.9999 replacing 3.6079, pref@21 vanishing).
+    The section-ending branch arms the flag too now."""
+    from data_sources.anbima.fetcher import parse_ettj_csv
+    csv = (
+        "24/12/2026;Beta 1;Beta 2;Beta 3;Beta 4;Lambda 1;Lambda 2\r\n"
+        "PREFIXADOS;0,12;0,01;-0,02;0,05;0,71;0,24\r\n"
+        "IPCA;0,07;-0,07;0,07;0,01;1,59;0,25\r\n"
+        "\r\n"
+        "Vertices;ETTJ IPCA;ETTJ PREF;Infla\xe7\xe3o Impl\xedcita\r\n"
+        "126;3,6079;13,5294;9,5760\r\n"
+        # NO blank line — the circular heading lands right on the
+        # main table's last row (the 42-shape z.ai repro'd)
+        "PREFIXADOS (CIRCULAR 3.361)\r\n"
+        "Vertices;Taxa (%a.a.)\r\n"
+        "21;13,7412\r\n"
+        "126;99,9999\r\n")
+    p = parse_ettj_csv(csv, "2026-12-24")
+    by_curve: dict[str, dict[int, float]] = {}
+    for o in p["observations"]:
+        by_curve.setdefault(o["curve"], {})[o["vertex_days"]] = o["rate"]
+    # the circular table stays PREF (from_circular rows — the sync's
+    # OR IGNORE only fills short vertices): 21 lands on PREF, and
+    # the corrupted shape (ipca@126 = 99.9999) is gone
+    assert by_curve["pref"][21] == 13.7412
+    assert by_curve["ipca"][126] == 3.6079
+    assert by_curve["ipca"].get(21) is None
+    # the shared vertex carries BOTH rows, the circular one MARKED —
+    # the sync's OR IGNORE keeps the main table's 13.5294
+    both = [o for o in p["observations"]
+            if o["curve"] == "pref" and o["vertex_days"] == 126]
+    assert {o["rate"] for o in both} == {13.5294, 99.9999}
+    assert (all(o.get("from_circular") for o in both
+                if o["rate"] == 99.9999)), both
+
+
 def test_the_scientific_dot_mantissa_parses():
     """[1.0.0.41] deepseek P3-1: a dot-mantissa scientific form
     ('1.2E-03') used to lose its dot ('12E-03' = 0.012 — 10× high).

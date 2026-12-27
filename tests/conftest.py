@@ -36,13 +36,51 @@ import os
 
 import pytest
 
-# ── [1.0.0.4] THE IMPORT-TIME PURGE ──────────────────────────────────────────
-# Runs the moment pytest loads this conftest — BEFORE any test module
-# (and therefore before the first import of core.config) — so the
-# config singleton bakes from the documented defaults, whatever the
-# shell carries. Tests that deliberately exercise the knobs set them in
-# their own bodies; the autouse fixture below keeps the runtime reads
-# clean per test.
+# ── [1.0.0.42] THE TRIPWIRE'S RAW VIEW — captured BEFORE the purge ─
+# openai's P1 on the 41 reviews: the tripwire below resolved its
+# root AFTER this purge + the .env neutralization, so a user whose
+# real root came from the repo's own .env (a DATABASE_ROOT=… line)
+# had the wire snapshot the DEFAULT <repo>/database instead — the
+# WRONG tree, exactly the guard-misses-the-book class the wire
+# exists to close. The raw view is captured HERE (the same
+# precedence the app itself reads: the repo-root .env loaded with
+# override=True BEATS the process env; WEBUI_DATA_ROOT beats
+# DATABASE_ROOT; a relative value absolutizes against the repo
+# root) — before anything below touches the environment.
+_TRIPWIRE_RAW_ROOT = None
+try:
+    from pathlib import Path as _RawP
+    _trip_repo = _RawP(__file__).resolve().parent.parent
+    _trip_envfile: dict[str, str] = {}
+    _trip_env_path = _trip_repo / ".env"
+    if _trip_env_path.exists():
+        for _tline in _trip_env_path.read_text(
+                encoding="utf-8", errors="replace").splitlines():
+            _tline = _tline.strip()
+            if (not _tline or _tline.startswith("#")
+                    or "=" not in _tline):
+                continue
+            _tk, _tv = _tline.split("=", 1)
+            _trip_envfile[_tk.strip()] = _tv.strip().strip('"').strip("'")
+
+    def _trip_raw(key: str) -> str | None:
+        v = _trip_envfile.get(key)          # .env beats the process env
+        if not v:
+            v = os.environ.get(key)
+        return (v or "").strip() or None
+
+    _trip_rawval = (_trip_raw("WEBUI_DATA_ROOT")
+                    or _trip_raw("DATABASE_ROOT"))
+    if _trip_rawval:
+        _tp = _RawP(_trip_rawval)
+        _TRIPWIRE_RAW_ROOT = (_tp if _tp.is_absolute()
+                               else _trip_repo / _tp)
+except Exception:                       # pragma: no cover — no root
+    _TRIPWIRE_RAW_ROOT = None
+
+# ── [1.0.0.4] THE IMPORT-TIME PURGE (see the raw-view capture above
+# — the tripwire reads the world BEFORE this runs; the suite's own
+# hermeticity starts here) ─────────────────────────────────────────────
 for _var in ("DATABASE_ROOT", "WEBUI_DATA_ROOT"):
     os.environ.pop(_var, None)
 
@@ -107,13 +145,19 @@ def _isolate_database_root_env(monkeypatch):
 # so the real stores never change during a suite run.
 from pathlib import Path as _TripPath
 
-try:
-    from data_sources._base.catalog import (
-        resolve_data_root as _trip_resolve,
-    )
-    _TRIPWIRE_ROOT = _TripPath(_trip_resolve()[0])
-except Exception:                       # pragma: no cover — no root
-    _TRIPWIRE_ROOT = None
+# [1.0.0.42] the RAW view wins (openai's P1 — see the capture above
+# the purge); the resolver chain is the fallback (no env, no .env:
+# the default <repo>/database, the same answer the app reads)
+if _TRIPWIRE_RAW_ROOT is not None:
+    _TRIPWIRE_ROOT = _TripPath(_TRIPWIRE_RAW_ROOT)
+else:
+    try:
+        from data_sources._base.catalog import (
+            resolve_data_root as _trip_resolve,
+        )
+        _TRIPWIRE_ROOT = _TripPath(_trip_resolve()[0])
+    except Exception:                   # pragma: no cover — no root
+        _TRIPWIRE_ROOT = None
 _TRIPWIRE_FILES = tuple(
     _TRIPWIRE_ROOT / name for name in
     ("webui_portfolio.json", "webui_settings.json")
@@ -123,6 +167,31 @@ _TRIPWIRE_SNAPSHOT = {
     _TRIPWIRE_FILES
 }
 
+# [1.0.0.42] z.ai's P3-2: webui_receipts/ — the user's uploaded DARF
+# receipts — joins the watched surface (the 1.0.0.40 deletion class
+# through add_darf_payment escaped BOTH the runtime wire and the
+# static audit). Receipts are few, small and BINARY — the wire keeps
+# a shadow COPY (the whole tree's bytes) so a dirty run restores
+# them, not just reports.
+_TRIPWIRE_RECEIPTS = ((_TRIPWIRE_ROOT / "webui_receipts")
+                     if _TRIPWIRE_ROOT is not None else None)
+
+
+def _tripwire_receipts_snapshot() -> dict[str, bytes]:
+    out: dict[str, bytes] = {}
+    if _TRIPWIRE_RECEIPTS is None or not _TRIPWIRE_RECEIPTS.is_dir():
+        return out
+    for _rf in sorted(_TRIPWIRE_RECEIPTS.iterdir()):
+        if _rf.is_file():
+            try:
+                out[_rf.name] = _rf.read_bytes()
+            except OSError:
+                out[_rf.name] = b""          # unreadable — watch the NAME
+    return out
+
+
+_TRIPWIRE_RECEIPTS_SNAPSHOT = _tripwire_receipts_snapshot()
+
 
 @pytest.fixture(autouse=True)
 def _user_data_tripwire(request):
@@ -131,7 +200,13 @@ def _user_data_tripwire(request):
     class can never ship silently again). The ORIGINAL bytes are
     RESTORED before the failure raises: even a buggy test can never
     leave the user's file damaged behind it (a dirty tripwire that
-    survives the suite would just be the deletion, one run later)."""
+    survives the suite would just be the deletion, one run later).
+
+    [1.0.0.42] THE CONCURRENT-WRITER CAVEAT (z.ai's P3-3, demonstrated
+    on 41): a write made by anything OTHER than the suite mid-run
+    (the app itself, a sync worker) is silently rolled back and an
+    innocent test fails by name. Close the app while the suite runs
+    — the wire pins the run's own authorship of every change."""
     yield
     dirty: list = []
     for p in _TRIPWIRE_FILES:
@@ -148,6 +223,29 @@ def _user_data_tripwire(request):
         except OSError:
             pass               # best-effort — the failure below still fires
         dirty.append(p.name)
+    # [1.0.0.42] the receipts half: names + BYTES compared against
+    # the shadow copy, restored from it, then the by-name failure
+    if _TRIPWIRE_RECEIPTS is not None:
+        now_receipts = _tripwire_receipts_snapshot()
+        if now_receipts != _TRIPWIRE_RECEIPTS_SNAPSHOT:
+            try:
+                if _TRIPWIRE_RECEIPTS.is_dir():
+                    for _rf in _TRIPWIRE_RECEIPTS.iterdir():
+                        if _rf.is_file():
+                            _rf.unlink()
+                if _TRIPWIRE_RECEIPTS_SNAPSHOT:
+                    _TRIPWIRE_RECEIPTS.mkdir(parents=True,
+                                             exist_ok=True)
+                    for _name, _bytes in (
+                            _TRIPWIRE_RECEIPTS_SNAPSHOT.items()):
+                        (_TRIPWIRE_RECEIPTS / _name).write_bytes(_bytes)
+                else:
+                    # the dir was absent at snapshot time — a test
+                    # that created it loses it back to absence
+                    _TRIPWIRE_RECEIPTS.rmdir()   # empty now, or OSError
+            except OSError:
+                pass
+            dirty.append("webui_receipts/")
     if dirty:
         raise AssertionError(
             f"TRIPWIRE: {request.node.nodeid} modificou o(s) arquivo(s) "

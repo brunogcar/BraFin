@@ -994,6 +994,18 @@ class SettingsService:
             # stamping root B as the loaded identity, then keep serving
             # A's values as if B were current.
             path = _settings_path()
+            # [1.0.0.42] THE .BAK DISCIPLINE (the portfolio store's own
+            # v1.22 rule, adopted here — the never-again promise): a
+            # best-effort copy of the previous good file rides every
+            # save; a locked .bak logs and never blocks the save.
+            try:
+                import shutil as _shutil
+                if path.exists():
+                    _shutil.copy2(path,
+                                  path.with_name(path.name + ".bak"))
+            except OSError as e:      # pragma: no cover — best-effort
+                print(f"[settings] AVISO: backup .bak falhou: {e}",
+                      flush=True)
             atomic_write(path, json.dumps(merged, indent=2, ensure_ascii=False))
             # [1.0.0.7] the marker rides the FILE, never the in-memory
             # values map (get()/values() read _values — the marker would

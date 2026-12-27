@@ -29,6 +29,15 @@ openpyxl
 # ── The compat chain's own needs ──────────────────────────────────────────
 python-dotenv                # core.config (the slim compat package) loads .env
 pydantic>=2.0               # core.br_validator (moves as-is, §4.7)
+psycopg                      # [1.0.0.42] the external READ layer's driver
+                             # (WEBUI_DB_SOURCE=external — data_sources/
+                             # _base/pg.py; the migration + the probe answer
+                             # the same package). An optional feature's
+                             # driver ships as a hard line anyway: run.py's
+                             # dependency check (core/dep_check.py, the
+                             # sdnext-style automation) installs it on the
+                             # next boot, so flipping the .env knob never
+                             # greets the user with a traceback.
 
 # ── Platform shims ─────────────────────────────────────────────────────────
 tzdata; sys_platform == "win32"   # zoneinfo's Windows backing store

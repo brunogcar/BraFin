@@ -179,21 +179,59 @@ class ValuationService:
         return sec
 
     @classmethod
+    def _blank_fenced_pairs(cls, row: list, fence: frozenset[str]) -> list:
+        """[1.0.0.42] The grouped-heatmap fence: a fenced metric cell
+        (metric-flagged, on any column) blanks its label + value PAIR
+        in place — the row's other groups keep their cards."""
+        out: list = []
+        skip_value = False
+        for cell in row:
+            if skip_value:
+                skip_value = False
+                continue                    # the fenced pair's value
+            if (isinstance(cell, dict) and cell.get("metric")
+                    and cls._cell_label(cell) in fence):
+                out.append({"text": "—", "metric": True})
+                out.append({"text": "—", "bg": "", "color": ""})
+                skip_value = True
+                continue
+            out.append(cell)
+        return out
+
+    @classmethod
     def _fence_sections(cls, sections: list[dict],
                         fence: frozenset[str]) -> list[dict]:
         """The generic fence pass over one section list — table rows,
         heatmap rows, ratio_grid items, two_column rows and chart
         labels/datasets each drop their fenced entries (a fenced
-        section that empties out disappears whole)."""
+        section that empties out disappears whole).
+
+        [1.0.0.42] THE GROUPED-HEATMAP HALF: the Valuation overview's
+        heatmap is now FOUR métrica+valor groups side by side
+        (metric-flagged label cells on the even columns) — a fenced
+        label there blanks its OWN pair in place instead of dropping
+        the row (the old drop took ROIC, Margem EBITDA and Dividend
+        Yield down with a bank's EV/EBITDA)."""
         out: list[dict] = []
         for sec in sections:
             t = sec.get("type")
             if t in ("table", "heatmap") and isinstance(
                     sec.get("rows"), list):
-                rows = [r for r in sec["rows"]
-                        if not (isinstance(r, list) and r
-                                and cls._cell_label(r[0]) in fence)]
-                if len(rows) != len(sec["rows"]):
+                rows = []
+                for r in sec["rows"]:
+                    if not (isinstance(r, list) and r):
+                        rows.append(r)
+                        continue
+                    grouped = any(isinstance(c, dict) and c.get("metric")
+                                  for c in r)
+                    if grouped:
+                        rows.append(cls._blank_fenced_pairs(r, fence))
+                    elif cls._cell_label(r[0]) in fence:
+                        continue        # the classic shape — drop row
+                    else:
+                        rows.append(r)
+                if len(rows) != len(sec["rows"]) or any(
+                        a is not b for a, b in zip(rows, sec["rows"])):
                     sec = {**sec, "rows": rows}
             elif t == "ratio_grid" and isinstance(
                     sec.get("categories"), list):
@@ -904,37 +942,68 @@ class ValuationService:
                 "issuer_policy": pol}
 
     def _intrinsic_summary(self, r: dict[str, Any]) -> dict | None:
-        """DCF + TIR summary table from the registry's intrinsic metrics."""
+        """DCF + TIR summary table from the registry's intrinsic metrics.
+
+        [1.0.0.42] THREE GROUPS, SIDE BY SIDE (the user's ask — the
+        nine-metric ladder became three métrica+valor sets across the
+        card's width):
+          Intrínseco vs Preço  DCF · Preço Atual · Margem de Segurança
+          Retorno              TIR · Earnings Yield · WACC
+          Âncoras              Graham Number · P/L · EV/EBITDA
+        """
         from skills.cvm._shared_report.tooltips import get_tooltip as _gt
         from skills.cvm.valuation.report._helpers import _fmt, _safe_get
 
         # (label, ratio key, fmt spec, tooltip key or literal text)
-        rows_spec = [
-            ("DCF Valor Intrínseco", "dcf_intrinsic_value", "brl_full", ("k", "dcf_intrinsic_value")),
-            ("Preço Atual", "price", "brl_full", ("t", "Preço da ação — último fechamento disponível.")),
-            ("Margem de Segurança", "dcf_margin_of_safety", "pct", ("k", "dcf_margin_of_safety")),
-            ("WACC", "wacc", "pct", ("k", "wacc")),
-            ("TIR (ao preço atual)", "irr", "pct", ("k", "irr")),
-            ("Graham Number", "graham_number", "brl_full", ("k", "graham_number")),
-            ("Earnings Yield", "earnings_yield", "pct", ("t", "Earnings Yield = LPA / Preço = 1/(P/L). Retorno anual teórico ao preço atual.")),
-            ("P/L", "p_l", "num", ("k", "lpa")),
-            ("EV/EBITDA", "ev_ebitda", "num", ("k", "ev_ebitda")),
+        groups: list[tuple[str, list[tuple]]] = [
+            ("Intrínseco vs Preço", [
+                ("DCF Valor Intrínseco", "dcf_intrinsic_value",
+                 "brl_full", ("k", "dcf_intrinsic_value")),
+                ("Preço Atual", "price", "brl_full",
+                 ("t", "Preço da ação — último fechamento disponível.")),
+                ("Margem de Segurança", "dcf_margin_of_safety",
+                 "pct", ("k", "dcf_margin_of_safety")),
+            ]),
+            ("Retorno", [
+                ("TIR (ao preço atual)", "irr", "pct", ("k", "irr")),
+                ("Earnings Yield", "earnings_yield", "pct",
+                 ("t", "Earnings Yield = LPA / Preço = 1/(P/L). "
+                       "Retorno anual teórico ao preço atual.")),
+                ("WACC", "wacc", "pct", ("k", "wacc")),
+            ]),
+            ("Âncoras", [
+                ("Graham Number", "graham_number", "brl_full",
+                 ("k", "graham_number")),
+                ("P/L", "p_l", "num", ("k", "lpa")),
+                ("EV/EBITDA", "ev_ebitda", "num", ("k", "ev_ebitda")),
+            ]),
         ]
-        rows: list[list] = []
         any_val = False
-        for label, key, spec, (tip_kind, tip_src) in rows_spec:
-            v = _safe_get(r, key)
-            if v is not None:
-                any_val = True
-            tip = _gt(tip_src) if tip_kind == "k" else tip_src
-            # [WebUI 2.0.3] The P/L · EV/EBITDA rows wear their ladders
-            # (the same chips every multiples view wears).
-            cell: Any = _fmt(v, spec)
-            if v is not None:
-                chip = self._multiples_chip_for(key, v)
-                if chip:
-                    cell = {"text": _fmt(v, spec), "chip": chip}
-            rows.append([{"text": label, "tooltip": tip}, cell])
+        rows: list[list] = []
+        n_rows = max(len(specs) for _, specs in groups)
+        for i in range(n_rows):
+            row: list = []
+            for _, specs in groups:
+                if i >= len(specs):
+                    row.append({"text": "—", "metric": True})
+                    row.append("—")
+                    continue
+                label, key, spec, (tip_kind, tip_src) = specs[i]
+                v = _safe_get(r, key)
+                if v is not None:
+                    any_val = True
+                tip = _gt(tip_src) if tip_kind == "k" else tip_src
+                # [WebUI 2.0.3] The P/L · EV/EBITDA rows wear their
+                # ladders (the same chips every multiples view wears).
+                cell: Any = _fmt(v, spec)
+                if v is not None:
+                    chip = self._multiples_chip_for(key, v)
+                    if chip:
+                        cell = {"text": _fmt(v, spec), "chip": chip}
+                row.append({"text": label, "tooltip": tip,
+                            "metric": True})
+                row.append(cell)
+            rows.append(row)
         if not any_val:
             return None
         return {
@@ -945,7 +1014,8 @@ class ValuationService:
                 "preço atual."
             ),
             "type": "table",
-            "columns": ["Métrica", "Valor"],
+            "columns": ["Intrínseco vs Preço", "Valor", "Retorno",
+                        "Valor", "Âncoras", "Valor"],
             "rows": rows,
         }
 
@@ -1635,13 +1705,17 @@ class ValuationService:
                  detail: str) -> list[Any]:
             """One check row — the chip paints ``raw`` (the ladder
             reads the number), the cell shows ``value`` (the formatted
-            read)."""
+            read). [1.0.0.42] the "O que significa" cell rides the
+            {left: true} contract — prose reads left-aligned now (the
+            user's ask: right-aligned prose on a wide screen is a
+            squint)."""
             cell = value
             if raw is not None and value != "—":
                 c = _chip(key, raw)
                 if c:
                     cell = {"text": value, "chip": c}
-            return [label, cell, status, detail]
+            return [label, cell, status,
+                    {"text": detail, "left": True}]
 
         rows: list[list[Any]] = []
 
@@ -2013,10 +2087,12 @@ class ValuationService:
             if fenced_rows:
                 rows.append([
                     "EV/EBITDA · Dívida Líq./EBITDA", "—", "ℹ Não aplicável",
-                    "Não se aplica a bancos — o balanço bancário não separa "
-                    "a dívida operacional (o depósito é matéria-prima do "
-                    "negócio, não dívida corporativa). A leitura de um "
-                    "banco: P/VP, ROE, NIM e eficiência.",
+                    {"text": "Não se aplica a bancos — o balanço bancário "
+                             "não separa a dívida operacional (o depósito "
+                             "é matéria-prima do negócio, não dívida "
+                             "corporativa). A leitura de um banco: P/VP, "
+                             "ROE, NIM e eficiência.",
+                     "left": True},
                 ])
             _pol_desc = (" Política de avaliação — banco: " + pol["note"])
 

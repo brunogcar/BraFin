@@ -167,7 +167,7 @@ def _dense_daily_dates(rows: list[dict]) -> bool:
 
 
 def _pick_class(rows: list[dict], title: str) -> int:
-    """[1.0.0.40] A candidate's rank (lower = stronger):
+    """[1.0.0.40 → 1.0.0.42] A candidate's rank (lower = stronger):
       1 — a purely DAILY title ("Variação diária", "Histórico"):
           the strongest signal there is;
       2 — a MIXED title with both vocabularies ("Fluxo diário e
@@ -177,16 +177,29 @@ def _pick_class(rows: list[dict], title: str) -> int:
       3 — untitled/neutral but STRUCTURALLY daily (dense distinct
           dates) — z.ai's B repro's 2-row daily table;
       4 — untitled/neutral, anything else (the B repro's 10-row
-          sparse aggregate — still a candidate, never above class 3);
+          sparse aggregate). [1.0.0.42] z.ai's P2-5 (three executed
+          poison doors on 41): a class-4 candidate is NEVER the pick
+          anymore — the density signal ranks but never refuses, so an
+          untitled month-end table (or a vocabulary-dodging weekly
+          "Fluxo por semana" — 7-day spacing is sparse at the 6-day
+          gap bound) served 10 poisoned rows as the ONLY candidate.
+          Class 4 alone now answers the honest 0;
       5 — an aggregate title with no daily vocabulary ("Acumulado no
           ano", "Saldo por período", "Variação acumulada") — REFUSED,
-          the honest 0 (poisoned rows are not a fallback)."""
+          the honest 0 (poisoned rows are not a fallback).
+    [1.0.0.42] THE TITLE IS CORROBORATED BY THE DATES (z.ai's P2-5
+    tail, executed): a class-1/2 daily title over SPARSE dates is a
+    "Média diária" monthly table wearing the vocabulary — demoted to
+    class 4 (refused alone, loses to any real class 3). A real daily
+    table's dates are dense by the 6-day bound — the worst real
+    closure gap — so the corroboration never bites the genuine shape
+    (a single distinct date stays dense, the 41 rule)."""
     daily = bool(_DAILY_TITLE_RE.search(title))
     ytd = bool(_YTD_TITLE_RE.search(title))
     if daily and not ytd:
-        return 1
+        return 1 if _dense_daily_dates(rows) else 4
     if daily and ytd:
-        return 2
+        return 2 if _dense_daily_dates(rows) else 4
     if ytd:
         return 5
     return 3 if _dense_daily_dates(rows) else 4
@@ -264,20 +277,28 @@ def parse_fluxo_table(html: str) -> list[dict]:
         )
     if table_match:
         rows = _parse_rows(table_match.group(0))
-        # [1.0.0.41] THE ANCHORED PATH JOINS THE GUARD (openai's P1 on
-        # the 1.0.0.39 commit + deepseek P2-1 + z.ai P3-2, all three
-        # found it independently): the 1.0.0.39/40 anchored shortcut
-        # returned BEFORE any title check, so an aggregate table that
-        # kept the legacy class="normal-table" or id="flow" bypassed
-        # the two-sided picker entirely — the exact poisoning the
-        # picker exists to refuse, served through the door nobody
-        # guarded. The anchor still wins every NON-refused shape (a
-        # confidence boost, not an override of semantics).
-        title = _table_title(html, table_match.start(), 0)
-        if _pick_class(rows, title) != 5:
+        # [1.0.0.41 → 1.0.0.42] THE ANCHORED PATH JOINS THE GUARD —
+        # TWICE OVER (openai's P1 on the 39 commit + deepseek P2-1 +
+        # z.ai P3-2 found the bypass; z.ai's 41 battery + openai's
+        # 42 adversarial shape found the two residuals):
+        #   1. the anchored table only wins at class ≤ 3 now (41
+        #      refused only class 5 — an untitled month-end ANCHORED
+        #      aggregate served 10 poisoned rows through the anchor);
+        #   2. the title's heading region starts at the PREVIOUS
+        #      table's end — 41 passed 0, so a previous table's
+        #      <caption> rode in as this table's title (a preceding
+        #      "Variação diária" caption promoted the anchored
+        #      aggregate to class 1, openai's executed repro).
+        # The anchor still wins every NON-refused shape (a confidence
+        # boost, not an override of semantics).
+        prev_end = html.rfind("</table>", 0, table_match.start())
+        prev_table_end = (prev_end + len("</table>")
+                           if prev_end != -1 else 0)
+        title = _table_title(html, table_match.start(), prev_table_end)
+        if _pick_class(rows, title) <= 3:
             return rows
-        # an aggregate-titled ANCHORED table: fall through to the
-        # picker — maybe an unanchored daily table exists on the page
+        # an anchored aggregate/untitled-sparse table: fall through
+        # to the picker — maybe an unanchored daily table exists
 
 
     # [1.0.0.38 → 1.0.0.39 → 1.0.0.40] the signature picker over every
@@ -296,7 +317,11 @@ def parse_fluxo_table(html: str) -> list[dict]:
     candidates = [(c, _pick_class(*c)) for c in scored if c[0]]
     if candidates:
         best_class = min(cls for _, cls in candidates)
-        if best_class < 5:
+        if best_class <= 3:
+            # [1.0.0.42] class 4 is not a pick (z.ai's P2-5: the
+            # density signal ranks but never refuses — an untitled
+            # sparse aggregate was served whenever it was the best
+            # candidate; the honest 0 owns that page now)
             # most rows inside the best class; ties keep document
             # order (max returns the first maximum).
             in_class = [c for c, cls in candidates if cls == best_class]
@@ -304,12 +329,17 @@ def parse_fluxo_table(html: str) -> list[dict]:
     seen = ", ".join(
         f"{(title or '(sem título)')[:40]}={len(rows)}"
         for rows, title in scored) or "no <table> tags"
-    ytd_only = bool(candidates)
+    refused_only = bool(candidates)
     _warn(
         f"no daily fluxo table on the page — tables seen: [{seen}]"
-        + (" — only aggregate-titled (acumulado/saldo) tables carry "
-           "date rows, refused (aggregates are not daily observations)"
-           if ytd_only else
+        # [1.0.0.42] the refusal tail covers class 4 too (z.ai's P2-5:
+        # an untitled month-end or weekly table is not aggregate-TITLED
+        # — the old tail mislabeled it); the two refusal classes share
+        # one honest verdict
+        + (" — only aggregate-titled (class 5) or untitled sparse "
+           "(class 4, month-end/weekly spacing) tables carry date "
+           "rows, refused (aggregates are not daily observations)"
+           if refused_only else
            f" — none with date-shaped rows ({len(table_blocks(html))} "
            "<table> tags, layout mudou?)"))
     return []

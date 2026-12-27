@@ -3321,14 +3321,15 @@ class HomeService:
                 return None
             tkey = str(ev.get("type_key") or "")
             tlabel = HomeService._PROV_SHORT_TYPE.get(tkey, "OUTROS")
-            # [1.0.0.33] THE DPA READS ONE DECIMAL (the user's ask on
-            # both cards: "DPA, just display 1 decimal case"): the chip
-            # is a GLANCE read whose color already bucketed the
-            # magnitude (the dpa ladder) and whose tooltip carries the
-            # full-precision rate — the old 4-decimals-under-R$-1 read
-            # ("R$ 0,0600") was wider than the chip's own track and
-            # ellipsized to exactly the "R$ 0,0…" the user reported.
-            dpa = fmt_num(rate, decimals=1)
+            # [1.0.0.42] TWO DECIMALS AGAIN (the user's new ask — "the
+            # useful info is with 2 decimal cases, 0,14 — there is
+            # space to display that on those cards"): the 1.0.0.33
+            # one-decimal read lost the sub-R$-0,10 signal ("0,1"
+            # covers R$ 0,10-0,19 — two rates in ten collide); the
+            # chip track holds "R$ 0,14" fine (the 33 round's
+            # ellipsis fear was the 4-decimal shape, not 2). The
+            # full-precision rate stays in the tooltip.
+            dpa = fmt_num(rate, decimals=2)
             dpa_full = fmt_num(rate, decimals=4 if rate < 1 else 2)
             # [v2.2.2.4-fix1] the DUE CELL reads the DATE ALONE (the
             # user's ask: "the data doesnt need to have text paga,
@@ -3742,10 +3743,10 @@ class HomeService:
                 "href": f"/webui/company/{tk}/proventos",
                 "type_key": tkey,
                 "type_label": tlabel,
-                # [1.0.0.33] ONE DECIMAL + the full read in the tooltip
-                # (the user's ask, the 💰 twin of the 📅 card's change —
-                # the 4-decimal read ellipsized in the chip track)
-                "value_br": "R$ " + fmt_num(rate, decimals=1),
+                # [1.0.0.42] TWO DECIMALS + the full read in the
+                # tooltip (the user's new ask — the 💰 twin of the 📅
+                # card's change; "R$ 0,14" fits the chip track)
+                "value_br": "R$ " + fmt_num(rate, decimals=2),
                 "dpa_full_br": "R$ " + fmt_num(
                     rate, decimals=4 if rate < 1 else 2),
                 # [v2.1.11] the DPA chip payload (the same scheme every

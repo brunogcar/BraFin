@@ -197,7 +197,18 @@ def parse_ettj_csv(csv: str, ref_date: str) -> dict:
                 _in_circular = True
             continue
         if not days_raw.isdigit():
-            # the section ended (bond-error tables follow)
+            # the section ended (bond-error tables follow).
+            # [1.0.0.42] z.ai's P2-1 (RAN on 41): a
+            # `PREFIXADOS (CIRCULAR …)` heading can land DIRECTLY
+            # after a main-table row (no blank line — the layout
+            # churn the state machine exists for) — the
+            # section-ending branch must ARM the flag too, or the
+            # following Vertices header classifies MAIN and the
+            # circular table's pref rates land on the IPCA curve
+            # (repro'd: ipca@126 = 99.9999 replacing 3.6079, with
+            # duplicate keys and pref@21 vanishing).
+            if "circular" in head and "prefix" in head:
+                _in_circular = True
             in_vertices = ""
             continue
         days = int(days_raw)

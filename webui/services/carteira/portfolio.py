@@ -5290,13 +5290,23 @@ class PortfolioService:
 
     def positions(self, scope: str) -> dict:
         _t0 = time.monotonic()
+        # [1.0.0.42] THE HONEST TIMING MAP, the positions half
+        # (openai's P2 on the 41 reviews): the 41 shape named
+        # quotes/recv12/adjcost but left the recurrence, the snapshot,
+        # the per-account replay+merge and the rows/valuation build
+        # unnamed — the exact spans a slow /conta report needs named.
         _legs: dict[str, Any] = {}
+        _t = time.monotonic()
         self._recurrence_tick()
-        """The Carteira page payload: KPIs + position rows + totals + txs."""
+        _legs["recurrence"] = round(time.monotonic() - _t, 3)
+        _t = time.monotonic()
         snap = self._snapshot()
+        _legs["snapshot"] = round(time.monotonic() - _t, 3)
+        _t = time.monotonic()
         accounts = self._scope_accounts(snap, scope)
         account_ids = {a["id"] for a in accounts}
         user_by_id = {u["id"]: u for u in snap["users"]}
+        _legs["scope"] = round(time.monotonic() - _t, 3)
 
         # Empty-state guidance (the client renders the setup steps).
         if not snap["users"]:
@@ -5320,6 +5330,7 @@ class PortfolioService:
         merged: dict[str, dict[str, Any]] = {}
         by_account: dict[str, dict[str, dict[str, float]]] = {}
         short_ids: set[str] = set()
+        _t = time.monotonic()
         for acc in accounts:
             acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
             if not acc_txs:
@@ -5339,6 +5350,7 @@ class PortfolioService:
                     m["long"] += pos["qty"]
                 elif pos["qty"] < -1e-9:
                     m["short"] += -pos["qty"]
+        _legs["replay_merge"] = round(time.monotonic() - _t, 3)
 
         # Quotes for the union of held tickers (shorts included — a
         # negative position still needs its Valor Hoje).
@@ -5384,6 +5396,7 @@ class PortfolioService:
         except Exception:
             _adjcost = {}
         rows: list[dict[str, Any]] = []
+        _t = time.monotonic()
         for tk in sorted(held):
             m = merged[tk]
             meta = snap["tickers"].get(tk) or {}
@@ -5554,6 +5567,7 @@ class PortfolioService:
             rows.append(row)
         rows.sort(key=lambda r: -(r["_v"] if r["_v"] is not None
                                   else float("-inf")))
+        _legs["rows_build"] = round(time.monotonic() - _t, 3)
 
         # Totals + KPIs — "—" whenever ANY held ticker lacks a quote (a
         # partial patrimônio would read as a fake loss). Shorts enter
@@ -6353,11 +6367,19 @@ class PortfolioService:
     # ── the Carteira landing/user pages payload ──────────────────────────────
 
     def directory(self) -> dict:
+        # [1.0.0.42] THE HONEST TIMING MAP (openai's P2 on the 41
+        # reviews): the 41 shape started the users_rows timer AFTER the
+        # account/user rows were already built — the expensive half of
+        # the page answered under "recurrence"+gap. Every leg is named
+        # now (the held-ticker walk · the quotes refresh · the resumo
+        # batch · the tx grouping · the account+user rows) — the next
+        # slow-page report names its own leg.
         _t0 = time.monotonic()
         _t = _t0
         self._recurrence_tick()
+        _t_prev = time.monotonic()
         _legs: dict[str, Any] = {
-            "recurrence": round(time.monotonic() - _t, 3)}
+            "recurrence": round(_t_prev - _t, 3)}
         """[v1.21 fix 1] Users → accounts tree with live KPIs.
 
         Powers the Carteira landing page (the USERS cards — totals of
@@ -6366,7 +6388,8 @@ class PortfolioService:
         """
         _t = time.monotonic()
         snap = self._snapshot()
-        _legs["snapshot"] = round(time.monotonic() - _t, 3)
+        _legs["snapshot"] = round(_t - _t_prev, 3)
+        _t_prev = _t
         if not snap["users"]:
             return self._timings_finish(
                 {"status": "ok", "empty": "no_users", "users": [],
@@ -6374,9 +6397,13 @@ class PortfolioService:
 
         held = self._held_tickers(snap)
         _t = time.monotonic()
+        _legs["held_tickers"] = round(_t - _t_prev, 3)
+        _t_prev = _t
         if held:
             self._refresh_quotes(held)
-        _legs["quotes"] = round(time.monotonic() - _t, 3)
+        _t = time.monotonic()
+        _legs["quotes"] = round(_t - _t_prev, 3)
+        _t_prev = _t
         quotes_ok = bool(self._quotes_ok)
 
         tx_count: dict[str, int] = {}
@@ -6385,6 +6412,9 @@ class PortfolioService:
             aid = t.get("account_id") or ""
             txs_by_acc.setdefault(aid, []).append(t)
             tx_count[aid] = tx_count.get(aid, 0) + 1
+        _t = time.monotonic()
+        _legs["tx_grouping"] = round(_t - _t_prev, 3)
+        _t_prev = _t
 
         # [v2.2.1.17] F6/U2 — THE ONE-WALK BATCH: the .16 helper called
         # resumo_report(scope) PER ACCOUNT and PER USER — A+U full
@@ -6401,6 +6431,7 @@ class PortfolioService:
             _t = time.monotonic()
             _batch = resumo_batch(_scopes)
             _legs["resumo_batch"] = round(time.monotonic() - _t, 3)
+            _t_prev = time.monotonic()
             # the user's own order — dia · mês · ano · total, the
             # caixa cell closing the band (the ask's list, not the
             # resumo grid's own patrimônio-first order)
@@ -6476,6 +6507,7 @@ class PortfolioService:
             }
 
         users_out: list[dict[str, Any]] = []
+        _t_rows = time.monotonic()
         for user in sorted(snap["users"], key=lambda u: u.get("created_at") or ""):
             accs = sorted((a for a in snap["accounts"]
                            if a.get("user_id") == user["id"]),
@@ -6535,6 +6567,7 @@ class PortfolioService:
             })
 
         _t = time.monotonic()
+        _legs["account_user_rows"] = round(_t - _t_rows, 3)
         payload: dict[str, Any] = {
             "status": "ok",
             "empty": None,
@@ -6543,7 +6576,7 @@ class PortfolioService:
             if quotes_ok and self._session_date else None,
             "quotes_ok": quotes_ok,
         }
-        _legs["users_rows"] = round(time.monotonic() - _t, 3)
+        _legs["payload"] = round(time.monotonic() - _t, 3)
         if not quotes_ok:
             payload["quotes_note"] = _COTAHIST_ERR
         return self._timings_finish(payload, "directory", _t0,

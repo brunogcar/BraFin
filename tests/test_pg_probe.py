@@ -131,3 +131,36 @@ def test_the_psycopg2_branch_never_crashes_after_auth(monkeypatch):
     rc = pp.main([url])
     srv.close()
     assert rc == 0
+
+
+def test_the_url_door_parses_the_real_world_shapes():
+    """[1.0.0.42] openai's P2 + z.ai's P3-7 (both on the 41 probe):
+    the hand-rolled regex rejected query strings (?sslmode=require),
+    IPv6 hosts, and a password with '@'. The real parser answers
+    all three; the scheme verdict keeps its fail-loud message."""
+    from core.pg_probe import _parse_url
+    p = _parse_url(
+        "postgresql://u:secret@host:5432/db?sslmode=require")
+    assert p["db"] == "db" and p["host"] == "host"
+    p6 = _parse_url("postgresql://u:p@[::1]:5432/db")
+    assert p6["host"] == "::1"
+    # an '@' inside the password parses (the userinfo splits on the
+    # LAST @) — the 41 shape answered a misleading "URL inválida"
+    pa = _parse_url("postgresql://u:p%40ss@host:5432/db")
+    assert pa["host"] == "host"
+    import pytest as _pytest
+    with _pytest.raises(ValueError):
+        _parse_url("postgresql://u:p@host:5432")     # no banco
+    with _pytest.raises(ValueError):
+        _parse_url("postgresql://u:p@host:notaport/db")
+
+
+def test_the_scrub_masks_url_shaped_credentials():
+    """[1.0.0.42] z.ai P3-7's tail: a driver message echoing a full
+    URL (pg8000's raw dict reprs) never leaks user:pass."""
+    from core.pg_probe import _scrub
+    msg = _scrub(Exception(
+        "boom postgresql://brafin:teclado1@192.168.1.12:5432/brafin "
+        "password=hunter2"))
+    assert "teclado1" not in msg and "hunter2" not in msg
+    assert "postgresql://…@" in msg and "password=…" in msg

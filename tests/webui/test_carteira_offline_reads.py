@@ -76,6 +76,13 @@ def test_directory_and_positions_never_fire_the_self_heal(
 
     svc = pfmod.portfolio_service()
 
+    # [1.0.0.42] z.ai's P3-9: the FIRED COUNTER — without it, a
+    # refactor that silently stops calling events_for at all left
+    # the pin vacuously green (the stub never fired, nothing proved
+    # the joins ran). The counter proves the walk actually reached
+    # every offline join.
+    fired = {"n": 0}
+
     def _no_network(self, ticker, offline=False, with_prices=True):
         """[1.0.0.41] THE STUB TAKES SELF — the class-level patch
         binds it as a method; the 1.0.0.40 shape (no self) raised
@@ -86,6 +93,7 @@ def test_directory_and_positions_never_fire_the_self_heal(
             "events_for fired with offline=False on a carteira read "
             f"path ({ticker}) — the b3-dividends self-heal network "
             "sync is the user's 40-second page load")
+        fired["n"] += 1
         return []
 
     monkeypatch.setattr(
@@ -104,6 +112,11 @@ def test_directory_and_positions_never_fire_the_self_heal(
     assert perf.performance_report("user:u1").get("ok") is True
     assert prov.agenda_report("user:u1").get("ok") is True
     assert perf.attribution_report("user:u1").get("ok") is True
+    # the walk really rode the offline joins — a silent call-removal
+    # fails HERE now (the 41 pin could not see it)
+    assert fired["n"] > 0, (
+        "events_for never fired — the read paths stopped joining the "
+        "provents ledger at all (the pin was vacuous)")
 
 
 def test_the_ledger_default_is_offline():

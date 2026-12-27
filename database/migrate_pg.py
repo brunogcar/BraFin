@@ -1,27 +1,52 @@
-"""database/migrate_pg.py — [1.0.0.41] THE ONE-SHOT SQLite →
-PostgreSQL IMPORT (the user's ask: "dont autorun migration to copy
-files to db, but tell me commands, create script").
+"""database/migrate_pg.py — [1.0.0.41 → 1.0.0.42] THE ONE-SHOT
+SQLite → PostgreSQL IMPORT (the user's ask: "dont autorun migration
+to copy files to db, but tell me commands, create script").
 
     python -m database.migrate_pg <url> [--dry-run] [--domain ddm]
                                     [--verify] [--refresh]
+                                    [--json-stores]
 
 What it does, one command per step — nothing ever autoruns:
 
   1. INVENTORY — walks the data root the app itself reads (the same
      resolver chain: WEBUI_DATA_ROOT → DATABASE_ROOT → default),
      one SQLite file per domain folder + the two JSON stores.
-  2. DDL — per domain folder, ONE PG SCHEMA named after the folder;
-     every table keeps its SQLite name; the type map is the honest
-     three (INTEGER→bigint, REAL→double precision, TEXT→text, BLOB
-     →bytea) + a ``sqlite_master`` compat table per schema (the
-     probes that read it keep answering). The two JSON stores
+  2. DDL — ONE PG SCHEMA PER FILE (``<domain>_<file>`` — the
+     [1.0.0.42] fix for the sync_state collision that killed the
+     user's own 41 run: b3/after_hours.db and b3/brapi.db both own
+     a ``sync_state`` with DIFFERENT columns, and 41's per-folder
+     schema had them overwrite each other); every table keeps its
+     SQLite name and its columns LOWERCASED (unquoted engine SQL
+     folds to lowercase in PostgreSQL — with the DDL folded to
+     match, the b3 family's CamelCase columns answer through the
+     case-insensitive row layer). The type map is the honest three
+     (INTEGER→bigint, REAL→double precision, TEXT→text, BLOB→bytea)
+     + a ``sqlite_master`` compat table per schema (the probes that
+     read it keep answering — including the ORIGINAL-case DDL the
+     ``PRAGMA table_info`` translation parses). The two JSON stores
      become JSONB tables (§9b's own call).
-  3. COPY — SELECT * → COPY-free executemany INSERTs, chunked;
-     ``--refresh`` TRUNCATEs each table first (the re-sync of the
-     read-only copy after the app's syncs move the files).
-  4. VERIFY — per table: row count on both sides + a sampled
-     checksum (md5 over the first N ordered rows); the report is
-     the dual-read verification §9b asks before any switch.
+  3. COPY — SELECT * → chunked executemany INSERTs, all inside ONE
+     transaction PER FILE (an import either lands whole or rolls
+     back — a failed file is reported and the walk continues; the
+     server never keeps a half-truncated table the way 41's
+     TRUNCATE-then-fail could). ``--refresh`` DROPs the file's
+     schema CASCADE first (the re-sync of the read-only copy after
+     the app's syncs move the files).
+  4. VERIFY — per table: row count on both sides (the honest COUNT
+     contract — no checksum is claimed; 41's docstring promised a
+     sampled md5 it never ran); ``--verify --json-stores`` also
+     checks the JSONB copies. The walk survives a missing table
+     (autocommit — one bad table never aborts the rest the way the
+     user's 41 run showed).
+
+Every import also stamps ``public.brafin_import_log`` (schema,
+imported_at, tables, rows) — the server copy's own age, the signal
+the sync surfaces read.
+
+A ``lock_timeout`` of 15s fails the walk LOUDLY instead of hanging
+(the 41 shape: a pooled reader idle-in-transaction blocked the
+TRUNCATE forever; the [1.0.0.42] read layer is autocommit so the
+lock class is gone — the timeout is the belt).
 
 Exit 0 only when every step it ran answered green; the report is
 PT-BR, credentials masked everywhere (the probe's own discipline).
@@ -37,7 +62,6 @@ import sys
 from pathlib import Path
 
 _CHUNK = 500
-_SAMPLE_N = 50
 
 
 def _mask(url: str) -> str:
@@ -77,106 +101,156 @@ def _pg_type(decl: str) -> str:
 
 
 def _clean_ident(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_]+", "_", name)
+    # [1.0.0.42] LOWERCASED (the CamelCase half of the b3 fix — see
+    # the module docstring): the DDL and the INSERT column lists both
+    # pass through here, so the server's names are the ones unquoted
+    # engine SQL folds to.
+    return re.sub(r"[^A-Za-z0-9_]+", "_", name).lower()
+
+
+def _open_pg(url: str):
+    """The migration's own connection: autocommit + explicit
+    ``transaction()`` blocks per import (the atomic per-file shape),
+    a 15s lock_timeout (fail loud, never hang)."""
+    import psycopg
+    pg = psycopg.connect(url, autocommit=True)
+    pg.execute("SET lock_timeout = '15s'")
+    return pg
 
 
 def _import_file(pg, path: Path, refresh: bool,
                  dry: bool) -> tuple[int, int]:
-    """One file → one schema. Returns (tables, rows)."""
-    schema = _clean_ident(path.parent.name)
+    """One file → one schema, ONE transaction (atomic: whole-file or
+    nothing). Returns (tables, rows)."""
+    from data_sources._base.pg import schema_for
+    schema = schema_for(path)
     src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     src.row_factory = sqlite3.Row
     tables = [r["name"] for r in src.execute(
         "SELECT name FROM sqlite_master WHERE type='table' "
         "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
     n_rows = 0
-    if not dry:
-        with pg.cursor() as c:
-            c.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
-            if refresh:
-                for t in tables:
-                    t2 = _clean_ident(t)
-                    c.execute(f'DROP TABLE IF EXISTS '
-                              f'"{schema}"."{t2}" CASCADE')
-                c.execute(f'DROP TABLE IF EXISTS '
-                          f'"{schema}"."sqlite_master"')
-            # the sqlite_master compat table (the probes read it)
-            c.execute(f'CREATE TABLE IF NOT EXISTS '
-                      f'"{schema}"."sqlite_master" '
-                      "(type text, name text, tbl_name text, "
-                      "rootpage bigint, sql text)")
-        pg.commit()
-
-    for table in tables:
-        t = _clean_ident(table)
-        cols = list(src.execute(f'PRAGMA table_info("{table}")'))
-        if not cols:
-            continue
-        # composite PKs need a TABLE-level constraint (SQLite's pk
-        # flag is per-column; two flags ≠ two inline PRIMARY KEYs)
-        pk_cols = [_clean_ident(c["name"]) for c in cols if c["pk"]]
-        ddl_cols = ", ".join(
-            f'"{_clean_ident(c["name"])}" {_pg_type(c["type"])}'
-            for c in cols)
-        if len(pk_cols) == 1:
-            ddl_cols += f', PRIMARY KEY ("{pk_cols[0]}")'
-        elif pk_cols:
-            ddl_cols += ", PRIMARY KEY (" + ", ".join(
-                f'"{c}"' for c in pk_cols) + ")"
+    try:
         if dry:
-            print(f"  [ddl] {schema}.{t} ({ddl_cols[:60]}…)")
-            continue
-        with pg.cursor() as c:
-            c.execute(f'CREATE TABLE IF NOT EXISTS "{schema}"."{t}" '
-                      f"({ddl_cols})")
-            # the import is a FULL copy: a re-run clears the table
-            # first (idempotent — a partial import never accumulates
-            # duplicates; --refresh is the stronger DROP for schema
-            # changes)
-            c.execute(f'TRUNCATE "{schema}"."{t}"')
-        pg.commit()
-        col_names = [_clean_ident(c["name"]) for c in cols]
-        insert = (f'INSERT INTO "{schema}"."{t}" '
-                  f"({', '.join(chr(34) + c + chr(34) for c in col_names)}) "
-                  f"VALUES ({', '.join(['%s'] * len(col_names))})")
-        # ONE select, chunked fetches (the fetchmany cursor advances —
-        # re-executing per chunk would restart the result set and
-        # re-insert the first chunk forever)
-        sel_cols = ", ".join(
-            chr(34) + c["name"] + chr(34) for c in cols)
-        cur = src.execute(f'SELECT {sel_cols} FROM "{table}"')
-        while True:
-            rows = cur.fetchmany(_CHUNK)
-            if not rows:
-                break
-            with pg.cursor() as c:
-                c.executemany(insert, [tuple(r) for r in rows])
-            pg.commit()
-            n_rows += len(rows)
+            for table in tables:
+                cols = list(src.execute(
+                    f'PRAGMA table_info("{table}")'))
+                if not cols:
+                    continue
+                print(f"  [ddl] {schema}.{_clean_ident(table)} ("
+                      + ", ".join(
+                          f"{_clean_ident(c['name'])} "
+                          f"{_pg_type(c['type'])}" for c in cols)
+                      + "…)")
+            return len(tables), 0
 
-    # sqlite_master itself (compat view data)
-    if not dry:
-        master = [(r["type"], r["name"], r["tbl_name"],
-                   r["rootpage"] or 0, r["sql"] or "")
-                  for r in src.execute(
-                      "SELECT type, name, tbl_name, rootpage, sql "
-                      "FROM sqlite_master WHERE name NOT LIKE "
-                      "'sqlite_%'")]
-        with pg.cursor() as c:
-            c.executemany(
-                f'INSERT INTO "{schema}"."sqlite_master" '
-                "(type, name, tbl_name, rootpage, sql) "
-                "VALUES (%s,%s,%s,%s,%s)", master)
+        # ── ONE transaction: DDL + TRUNCATE + every INSERT + the
+        #    compat master — commit once at the end (an import
+        #    either lands whole or rolls back whole)
+        with pg.transaction():
+            with pg.cursor() as c:
+                if refresh:
+                    c.execute(f'DROP SCHEMA IF EXISTS "{schema}" '
+                              f"CASCADE")
+                c.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+                c.execute(f'CREATE TABLE IF NOT EXISTS '
+                          f'"{schema}"."sqlite_master" '
+                          "(type text, name text, tbl_name text, "
+                          "rootpage bigint, sql text)")
+            for table in tables:
+                cols = list(src.execute(
+                    f'PRAGMA table_info("{table}")'))
+                if not cols:
+                    continue
+                t = _clean_ident(table)
+                # composite PKs need a TABLE-level constraint
+                # (SQLite's pk flag is per-column; two flags ≠ two
+                # inline PRIMARY KEYs)
+                pk_cols = [_clean_ident(c["name"]) for c in cols
+                           if c["pk"]]
+                ddl_cols = ", ".join(
+                    f'"{_clean_ident(c["name"])}" '
+                    f"{_pg_type(c['type'])}" for c in cols)
+                if len(pk_cols) == 1:
+                    ddl_cols += f', PRIMARY KEY ("{pk_cols[0]}")'
+                elif pk_cols:
+                    ddl_cols += ", PRIMARY KEY (" + ", ".join(
+                        f'"{p}"' for p in pk_cols) + ")"
+                with pg.cursor() as c:
+                    c.execute(f'CREATE TABLE IF NOT EXISTS '
+                              f'"{schema}"."{t}" ({ddl_cols})')
+                    # the import is a FULL copy: a re-run clears the
+                    # table first (idempotent — a partial import
+                    # never accumulates duplicates; --refresh is the
+                    # stronger DROP for schema changes)
+                    c.execute(f'TRUNCATE "{schema}"."{t}"')
+                col_names = [_clean_ident(c["name"]) for c in cols]
+                col_list = ", ".join(
+                    chr(34) + cn + chr(34) for cn in col_names)
+                insert = (f'INSERT INTO "{schema}"."{t}" '
+                          f"({col_list}) "
+                          f"VALUES ({', '.join(['%s'] * len(col_names))})")
+                # ONE select, chunked fetches (the fetchmany cursor
+                # advances — re-executing per chunk would restart the
+                # result set and re-insert the first chunk forever)
+                sel_cols = ", ".join(
+                    chr(34) + c["name"] + chr(34) for c in cols)
+                cur = src.execute(
+                    f'SELECT {sel_cols} FROM "{table}"')
+                while True:
+                    rows = cur.fetchmany(_CHUNK)
+                    if not rows:
+                        break
+                    with pg.cursor() as c:
+                        c.executemany(
+                            insert, [tuple(r) for r in rows])
+                    n_rows += len(rows)
+            # sqlite_master itself (compat data — TRUNCATEd too: 41
+            # let a re-import append the master list again, and the
+            # verify walk filtered sqlite_% so it never flagged it)
+            master = [(r["type"], r["name"], r["tbl_name"],
+                       r["rootpage"] or 0, r["sql"] or "")
+                      for r in src.execute(
+                          "SELECT type, name, tbl_name, rootpage, "
+                          "sql FROM sqlite_master WHERE name NOT "
+                          "LIKE 'sqlite_%'")]
+            with pg.cursor() as c:
+                c.execute(f'TRUNCATE "{schema}"."sqlite_master"')
+                if master:
+                    c.executemany(
+                        f'INSERT INTO "{schema}"."sqlite_master" '
+                        "(type, name, tbl_name, rootpage, sql) "
+                        "VALUES (%s,%s,%s,%s,%s)", master)
+            # the import log — the server copy's own age (the sync
+            # surfaces read it; see external_import_state)
+            with pg.cursor() as c:
+                c.execute(
+                    "CREATE TABLE IF NOT EXISTS "
+                    "public.brafin_import_log (schema_name text "
+                    "PRIMARY KEY, imported_at timestamptz NOT NULL "
+                    "DEFAULT now(), tables bigint, rows bigint)")
+                c.execute(
+                    "INSERT INTO public.brafin_import_log "
+                    "(schema_name, imported_at, tables, rows) "
+                    "VALUES (%s, now(), %s, %s) "
+                    "ON CONFLICT (schema_name) DO UPDATE SET "
+                    "imported_at = now(), tables = EXCLUDED.tables, "
+                    "rows = EXCLUDED.rows",
+                    (schema, len(tables), n_rows))
         pg.commit()
-        # refresh note: only when NOT refresh (a refresh drops it)
-    src.close()
+    finally:
+        src.close()
     return len(tables), n_rows
 
 
 def _verify_file(pg, path: Path) -> list[str]:
-    """Per-table counts + a sampled checksum, both sides."""
+    """Per-table counts, both sides (the honest COUNT contract — the
+    docstring promises no checksum; [1.0.0.42] the walk is per-table
+    independent: a missing table reports itself without aborting
+    everything after it the way the user's 41 run did)."""
+    from data_sources._base.pg import schema_for
     problems: list[str] = []
-    schema = _clean_ident(path.parent.name)
+    schema = schema_for(path)
     src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     src.row_factory = sqlite3.Row
     tables = [r["name"] for r in src.execute(
@@ -186,17 +260,41 @@ def _verify_file(pg, path: Path) -> list[str]:
         t = _clean_ident(table)
         n_src = src.execute(
             f'SELECT COUNT(*) AS n FROM "{table}"').fetchone()["n"]
-        with pg.cursor() as c:
-            try:
+        try:
+            with pg.cursor() as c:
                 c.execute(f'SELECT COUNT(*) FROM "{schema}"."{t}"')
                 n_pg = c.fetchone()[0]
-            except Exception as e:
-                problems.append(f"{schema}.{t}: {e}")
-                continue
+        except Exception as e:
+            problems.append(f"{schema}.{t}: {e}")
+            continue
         if n_src != n_pg:
             problems.append(f"{schema}.{t}: {n_src} linhas no arquivo "
                             f"× {n_pg} no servidor")
     src.close()
+    return problems
+
+
+def _verify_json_stores(pg, root: Path) -> list[str]:
+    """[1.0.0.42] --verify --json-stores: the two JSONB copies exist
+    and carry their one row (41's --verify ignored the flag). Only
+    the stores that EXIST on the file side are checked — a missing
+    file was never imported (that is the file side's own verdict,
+    not a divergence)."""
+    problems: list[str] = []
+    for name in ("webui_portfolio.json", "webui_settings.json"):
+        if not (root / name).exists():
+            continue
+        table = _clean_ident(name)
+        try:
+            with pg.cursor() as c:
+                c.execute(f'SELECT COUNT(*) FROM "public"."{table}"')
+                n = c.fetchone()[0]
+            if n < 1:
+                problems.append(
+                    f"public.{table}: 0 linhas — o store JSON não foi "
+                    "importado (rode com --json-stores)")
+        except Exception as e:
+            problems.append(f"public.{table}: {e}")
     return problems
 
 
@@ -213,15 +311,17 @@ def _import_json_store(pg, root: Path, name: str,
         print(f"  [ddl] public.{_clean_ident(name)} (jsonb)")
         return
     table = _clean_ident(name)
-    with pg.cursor() as c:
-        c.execute(f'CREATE SCHEMA IF NOT EXISTS "public"')
-        c.execute(f'DROP TABLE IF EXISTS "public"."{table}"')
-        c.execute(f'CREATE TABLE "public"."{table}" '
-                  "(doc jsonb NOT NULL, imported_at timestamptz "
-                  "DEFAULT now())")
-        c.execute(f'INSERT INTO "public"."{table}" (doc) VALUES (%s)',
-                  (json.dumps(doc),))
-    pg.commit()
+    with pg.transaction():
+        with pg.cursor() as c:
+            c.execute(f'CREATE SCHEMA IF NOT EXISTS "public"')
+            c.execute(f'DROP TABLE IF EXISTS "public"."{table}"')
+            c.execute(f'CREATE TABLE "public"."{table}" '
+                      "(doc jsonb NOT NULL, imported_at timestamptz "
+                      "DEFAULT now())")
+            c.execute(
+                f'INSERT INTO "public"."{table}" (doc) VALUES (%s)',
+                (json.dumps(doc),))
+    return
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -264,11 +364,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.verify:
         import psycopg
-        pg = psycopg.connect(url)
+        # [1.0.0.42] autocommit: a missing table reports ITSELF and
+        # the walk continues — the user's 41 run aborted the verify
+        # transaction on the first miss and every line after read
+        # "current transaction is aborted"
+        pg = psycopg.connect(url, autocommit=True)
         problems: list[str] = []
         for f in _files(_root(), args.domain or None):
             print(f"  verificando {f.relative_to(_root())}…")
             problems += _verify_file(pg, f)
+        if args.json_stores:
+            problems += _verify_json_stores(pg, _root())
         pg.close()
         if problems:
             print(f"\n{len(problems)} divergência(s):")
@@ -289,14 +395,24 @@ def main(argv: list[str] | None = None) -> int:
               "importar.")
         return 0
 
-    import psycopg
-    pg = psycopg.connect(url)
+    pg = _open_pg(url)
     total_tables = total_rows = 0
+    failures: list[str] = []
     try:
         for f in _files(_root(), args.domain or None):
             rel = f.relative_to(_root())
             print(f"  importando {rel}…", flush=True)
-            t, r = _import_file(pg, f, args.refresh, dry=False)
+            try:
+                t, r = _import_file(pg, f, args.refresh, dry=False)
+            except Exception as e:
+                # the FILE is atomic: the transaction rolled the
+                # whole schema import back; the walk CONTINUES (one
+                # bad file no longer kills the migration the way it
+                # killed the user's 41 run mid-b3)
+                pg.rollback()
+                failures.append(f"{rel}: {e}")
+                print(f"    ✗ {e}")
+                continue
             total_tables += t
             total_rows += r
             print(f"    ✓ {t} tabelas · {r:,} linhas")
@@ -307,6 +423,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"    ✓ {name} → JSONB")
     finally:
         pg.close()
+    if failures:
+        print(f"\n{len(failures)} arquivo(s) falharam (importados "
+              "com sucesso: os demais — cada arquivo é atômico):")
+        for p in failures:
+            print(f"  ✗ {p}")
+        return 1
     print(f"\npronto: {total_tables} tabelas · {total_rows:,} linhas "
           "importadas.")
     print("verifique com: python -m database.migrate_pg <url> --verify")

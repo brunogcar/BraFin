@@ -49,10 +49,16 @@ function navResolve(path) {
   if (seg[1] === 'mercado') {
     var fam = seg[2] ? (cat.mercado[seg[2]] || null) : null;
     var family = fam ? fam.id : (cat.mercado && cat.mercado.focus ? cat.mercado.focus.id : 'focus');
+    // [1.0.0.42] THE BARE FAMILY URL READS THE FAMILY'S OWN DEFAULT
+    // sub, not a hardcoded 'overview' (the user's report: clicking the
+    // Curvas tab left the pane blank until F5 — curvas has no
+    // overview sub; the server route redirects to prefixada, the
+    // client-side nav now resolves the same)
     return {
       page: 'mercado',
       family: family,
-      sub: (fam && seg[3] && fam.subs && fam.subs[seg[3]]) ? fam.subs[seg[3]] : 'overview'
+      sub: (fam && seg[3] && fam.subs && fam.subs[seg[3]])
+        ? fam.subs[seg[3]] : ((fam && fam.default) || 'overview')
     };
   }
   if (seg[1] === 'macro') {
@@ -724,22 +730,33 @@ function renderPrecoTab(tab, ticker, data) {
   // (both payloads ride the same response — no refetch).
   if (ar && ar.length > 0) {
     var hasQr = (data.quarterly_returns || []).length > 0;
-    html += '<div class="chart-section"><div class="chart-header"><div class="reg-title">Início vs Fim</div>' +
-      (hasQr ? '<div class="prov-pills">' +
+    var hasMo = (data.monthly_returns || []).length > 0;
+    // [1.0.0.42] MENSAL JOINS THE SWITCH (the user's ask) — the same
+    // client-side flip, labels "jan/2025"; the pill set renders only
+    // what the payload carries (a monthly-less payload keeps the old
+    // two-button shape).
+    var pills = '';
+    if (hasQr || hasMo) {
+      pills = '<div class="prov-pills">' +
         '<button type="button" class="prov-pill is-active" data-iniciofim="anual">Anual</button>' +
-        '<button type="button" class="prov-pill" data-iniciofim="trimestral">Trimestral</button>' +
-        '</div>' : '') +
+        (hasQr ? '<button type="button" class="prov-pill" data-iniciofim="trimestral">Trimestral</button>' : '') +
+        (hasMo ? '<button type="button" class="prov-pill" data-iniciofim="mensal">Mensal</button>' : '') +
+        '</div>';
+    }
+    html += '<div class="chart-section"><div class="chart-header ch-pills-left"><div class="reg-title">Início vs Fim</div>' + pills +
       '</div><div class="chart-container"><canvas id="inicio-fim-chart"></canvas></div>' +
       '<div class="muted fin-wf-note">Início = o primeiro fechamento do período · Fim = o último — a linha entre eles é a oscilação dentro de cada ' +
-      (hasQr ? 'ano (Anual) ou trimestre (Trimestral)' : 'ano') + '.</div></div>';
+      (hasQr || hasMo ? 'ano (Anual), trimestre (Trimestral) ou mês (Mensal)' : 'ano') + '.</div></div>';
   }
   tab.innerHTML = html;
   if (hist && hist.bins) renderHistogram(hist, snap.current);
   if (ar && ar.length > 0) {
     renderInicioFim(ar);
-    // the switch — flips the card's chart between the annual years and
-    // the quarterly labels (client-side, both series already loaded).
-    if ((data.quarterly_returns || []).length > 0) {
+    // the switch — flips the card's chart between the annual years,
+    // the quarterly labels and the monthly labels (client-side, all
+    // series already loaded).
+    if ((data.quarterly_returns || []).length > 0 ||
+        (data.monthly_returns || []).length > 0) {
       tab.querySelectorAll('[data-iniciofim]').forEach(function(b) {
         b.addEventListener('click', function() {
           var m = b.getAttribute('data-iniciofim');
@@ -748,9 +765,10 @@ function renderPrecoTab(tab, ticker, data) {
           tab.querySelectorAll('[data-iniciofim]').forEach(function(p) {
             p.classList.toggle('is-active', p === b);
           });
-          renderInicioFim(m === 'trimestral'
-            ? (data.quarterly_returns || [])
-            : ar, m);
+          var series = ar;
+          if (m === 'trimestral') series = data.quarterly_returns || [];
+          if (m === 'mensal') series = data.monthly_returns || [];
+          renderInicioFim(series, m);
         });
       });
     }
@@ -793,10 +811,34 @@ function renderHistogram(hist, currentPrice) {
     }
   }
   var hlColor = cssVar('--text') || th.text || '#ffffff';
+  // [1.0.0.42] THE MARKER INSIDE THE BAR (the user's ask — the 2.5px
+  // outline was "too subtle"): a bold R$ glyph drawn INSIDE the
+  // current-price bin (clamped to the plot area so a short bar never
+  // pushes it out), over a THICKER border (3.5px) — the bin reads at
+  // a glance now, whatever the theme.
+  var hlMark = {
+    id: 'precoAgoraMark',
+    afterDatasetsDraw: function(chart) {
+      if (hiIdx < 0) return;
+      var bars = chart.getDatasetMeta(0).data;
+      var bar = bars && bars[hiIdx];
+      if (!bar) return;
+      var ctx = chart.ctx;
+      ctx.save();
+      ctx.fillStyle = hlColor;
+      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      var y = Math.min(bar.y + 12, chart.chartArea.bottom - 10);
+      ctx.fillText('R$', bar.x, y);
+      ctx.restore();
+    }
+  };
   canvas._chart = new Chart(canvas.getContext('2d'), {
     type: 'bar',
-    data: { labels: hist.bins.map(function(b) { return b.label; }), datasets: [{ label: 'Frequência', data: hist.bins.map(function(b) { return b.count; }), backgroundColor: hist.bins.map(function(b) { return b.color; }), borderColor: hist.bins.map(function(b, i) { return i === hiIdx ? hlColor : 'transparent'; }), borderWidth: hist.bins.map(function(b, i) { return i === hiIdx ? 2.5 : 0; }) }] },
-    options: { responsive: true, maintainAspectRatio: false, scales: { x: { grid: { color: th.grid }, ticks: { color: th.text, maxTicksLimit: 15 } }, y: { grid: { color: th.grid }, ticks: { color: th.text }, title: { display: true, text: 'Pregões' } } }, plugins: { legend: { display: false }, tooltip: { callbacks: { afterLabel: function(it) { return it.dataIndex === hiIdx ? '← preço atual' : ''; } } } } }
+    data: { labels: hist.bins.map(function(b) { return b.label; }), datasets: [{ label: 'Frequência', data: hist.bins.map(function(b) { return b.count; }), backgroundColor: hist.bins.map(function(b) { return b.color; }), borderColor: hist.bins.map(function(b, i) { return i === hiIdx ? hlColor : 'transparent'; }), borderWidth: hist.bins.map(function(b, i) { return i === hiIdx ? 3.5 : 0; }) }] },
+    options: { responsive: true, maintainAspectRatio: false, scales: { x: { grid: { color: th.grid }, ticks: { color: th.text, maxTicksLimit: 15 } }, y: { grid: { color: th.grid }, ticks: { color: th.text }, title: { display: true, text: 'Pregões' } } }, plugins: { legend: { display: false }, tooltip: { callbacks: { afterLabel: function(it) { return it.dataIndex === hiIdx ? '← preço atual' : ''; } } } } },
+    plugins: [hlMark]
   });
 }
 
@@ -804,9 +846,12 @@ function renderInicioFim(ar, mode) {
   var canvas = document.getElementById('inicio-fim-chart'); if (!canvas) return; var th = chartTheme();
   if (canvas._chart) canvas._chart.destroy();
   // [v2.2.1.5] the quarterly mode labels read the row's own label
-  // ("1T2025") — the annual mode keeps the year.
+  // ("1T2025") — the annual mode keeps the year. [1.0.0.42] mensal
+  // reads its own label too ("jan/2025").
   var labels = ar.map(function(a) {
-    return mode === 'trimestral' ? String(a.label || a.quarter || '') : String(a.year);
+    if (mode === 'trimestral') return String(a.label || a.quarter || '');
+    if (mode === 'mensal') return String(a.label || a.year);
+    return String(a.year);
   });
   canvas._chart = new Chart(canvas.getContext('2d'), {
     type: 'line',
@@ -814,7 +859,7 @@ function renderInicioFim(ar, mode) {
       { label: 'Início', data: ar.map(function(a) { return a.inicio; }), borderColor: '#22c55e', backgroundColor: '#22c55e', borderWidth: 2, pointRadius: 3, tension: 0.1, fill: false },
       { label: 'Fim', data: ar.map(function(a) { return a.fim; }), borderColor: '#ef4444', backgroundColor: '#ef4444', borderWidth: 2, pointRadius: 3, tension: 0.1, fill: false }
     ]},
-    options: { responsive: true, maintainAspectRatio: false, scales: { x: { grid: { color: th.grid }, ticks: { color: th.text } }, y: { grid: { color: th.grid }, ticks: { color: th.text }, title: { display: true, text: 'Preço (R$)' } } }, plugins: { legend: { display: true, position: 'top' } } }
+    options: { responsive: true, maintainAspectRatio: false, scales: { x: { grid: { color: th.grid }, ticks: { color: th.text } }, y: { grid: { color: th.grid }, ticks: { color: th.text }, title: { display: true, text: 'Preço (R$)' } } }, plugins: { legend: { display: true, position: 'top', align: 'start' } } }
   });
 }
 
@@ -1947,7 +1992,7 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   var hasWf = (annualPeriods.length > 0) || (quarterlyPeriods.length > 0);
   if (hasWf) {
     html += '<div class="chart-section fin-wf-card">';
-    html += '<div class="chart-header"><div class="reg-title">Conversão da Receita em Lucro' +
+    html += '<div class="chart-header ch-pills-left"><div class="reg-title">Conversão da Receita em Lucro' +
             ' <span id="fin-wf-period" class="fin-wf-period"></span>' +
             ' <span class="val-info" title="Cada barra de dedução é derivada da diferença entre os subtotais da DRE (ex.: Custos = Receita − Lucro Bruto). Impostos e Outros = residual (IR/CSLL, participações, equivalência e itens não recorrentes).">ⓘ</span></div>';
     html += '<div class="prov-pills fin-wf-pills">';

@@ -32,6 +32,14 @@ def test_the_root_conftest_carries_the_tripwire():
     assert "write_bytes(original)" in src
     # both user stores ride the wire
     assert '"webui_portfolio.json", "webui_settings.json"' in src
+    # [1.0.0.42] openai's P1: the wire's own ROOT is the RAW view —
+    # captured BEFORE the hermetic purge + the .env neutralization (a
+    # root that came from the repo's .env must be guarded, not the
+    # default tree), and z.ai's P3-2: the receipts dir rides the
+    # wire too
+    assert "_TRIPWIRE_RAW_ROOT" in src
+    assert "_trip_raw" in src
+    assert "webui_receipts" in src
 
 
 def test_the_offending_fixture_isolates_the_root():
@@ -51,7 +59,13 @@ def test_no_test_writes_a_user_store_without_isolation():
 
     A bare `assert data_file(...) == path` (read-only, the config
     resolution pin in test_engines.py) is exempt — the audit hunts
-    WRITES: an assignment whose result is written to disk."""
+    WRITES: an assignment whose result is written to disk.
+
+    [1.0.0.42] deepseek's P3: the isolation exemption recognizes
+    BOTH doors — `monkeypatch.setattr(cfg, "database_root", ...)`
+    (the pattern) and `monkeypatch.setenv("WEBUI_DATA_ROOT", ...)`
+    (the env knob the resolver chain reads FIRST — a file isolating
+    via setenv was a false offender)."""
     offenders: list[str] = []
     for f in (_REPO / "tests").rglob("test_*.py"):
         src = f.read_text(encoding="utf-8")
@@ -60,9 +74,30 @@ def test_no_test_writes_a_user_store_without_isolation():
             if "data_file(" in ln and "assert" not in ln
             and not ln.strip().startswith("#")
         ]
-        if writes and 'setattr(cfg, "database_root"' not in src:
+        if writes and 'setattr(cfg, "database_root"' not in src \
+                and 'setenv("WEBUI_DATA_ROOT"' not in src:
             offenders.append(str(f.relative_to(_REPO)))
     assert not offenders, (
-        "test files WRITING through data_file( without a "
-        "database_root isolation in the same file (the 1.0.0.40 "
-        f"deletion class): {offenders}")
+        "test files WRITING through data_file( without a data-root "
+        "isolation (cfg.database_root OR WEBUI_DATA_ROOT — the "
+        f"1.0.0.40 deletion class): {offenders}")
+
+
+def test_the_raw_view_read_the_root_before_the_purge():
+    """[1.0.0.42] openai's P1, shape-pinned: the conftest captures the
+    RAW root (the same precedence the app reads — repo .env with
+    override=True beats the process env, WEBUI_DATA_ROOT beats
+    DATABASE_ROOT) BEFORE the hermetic purge, so a user whose real
+    root came from .env has THAT root guarded. On this suite's own
+    machine the purge owns both vars (no poison) — the capture ran
+    before it and answered whatever the machine really resolves."""
+    import os
+    # the runtime env is clean (the purge + the autouse guard own it)
+    for _var in ("WEBUI_DATA_ROOT", "DATABASE_ROOT"):
+        assert os.environ.get(_var, "") == ""
+    # the raw-view code path exists and ran at import (conftest is
+    # imported before any test can touch the environment)
+    from tests import conftest as _cf
+    assert hasattr(_cf, "_TRIPWIRE_RAW_ROOT")
+    assert hasattr(_cf, "_TRIPWIRE_RECEIPTS")
+    assert hasattr(_cf, "_tripwire_receipts_snapshot")

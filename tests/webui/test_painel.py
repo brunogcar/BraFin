@@ -390,11 +390,12 @@ def test_prov_upcoming_puts_the_next_data_ex_dates_first(
             [_fmt(_today + timedelta(days=2)),
              _fmt(_today + timedelta(days=4)),
              _fmt(_today - timedelta(days=8))])
-    # [1.0.0.33] the DPA reads ONE DECIMAL (the user's ask: "just
-    # display 1 decimal case") — the full-precision rate rides the
+    # [1.0.0.42] the DPA reads TWO DECIMALS again (the user's new ask:
+    # "the useful info is with 2 decimal cases, 0,14 — there is space
+    # to display that") — the full-precision rate still rides the
     # dpa_full_br disclosure field
-    assert [i["value_br"] for i in items] == ["R$ 3,0", "R$ 2,0",
-                                              "R$ 1,0"]
+    assert [i["value_br"] for i in items] == ["R$ 3,00", "R$ 2,00",
+                                              "R$ 1,00"]
     assert [i["dpa_full_br"] for i in items] == ["R$ 3,00", "R$ 2,00",
                                                  "R$ 1,00"]
 

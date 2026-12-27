@@ -101,6 +101,10 @@ INVENTORY: dict[str, set[str]] = {
                                     # [1.0.0.31] the medians fp-less
                                     # shelf's root id (openai's P2-11)
                                     "webui.services.tools.screener",
+                                    # [1.0.0.42] the bridge/fca direct
+                                    # reads ride the catalog now
+                                    # (external mode answers them)
+                                    "webui.services.tools.comparison",
                                     # [1.0.0.29] the fp-less shelf's
                                     # root-identity key (openai's P3-1)
                                     "webui.services.empresa.financials",
@@ -159,12 +163,14 @@ INVENTORY: dict[str, set[str]] = {
     # the_facade below. The implementation module keeps its name
     # (prose references in docstrings stay accurate).
     "data_sources._sqlite_uri": {
-        "webui.services.empresa.company",
-        "webui.services.empresa.financials",
+                                    # [1.0.0.42] company + comparison left the family —
+                                    # their bridge/fca reads ride the catalog
+                                    # (the external-mode branch), the ro_uri
+                                    # import went with them.
+                "webui.services.empresa.financials",
         "webui.services.preflight",
         "webui.services.tools.backtest",
-        "webui.services.tools.comparison",
-        "webui.services.tools.screener"},
+                "webui.services.tools.screener"},
     # [1.0.0.19] webui.services.mercado.investidores joins (the Mercado page's
     # Investidores family — the SharesInvesVolum surface reads the BDI
     # reader investor_volume, the same engine the options service rides).
@@ -274,7 +280,19 @@ INVENTORY: dict[str, set[str]] = {
                                               # pool report — one walk,
                                               # one story); home.py owns
                                               # the query_engine import.
-                                              "webui.services.tools.screener"},
+                                              "webui.services.tools.screener",
+                                              # [1.0.0.42] THE BRIDGE/FCA
+                                              # READS RIDE THE CATALOG —
+                                              # the tools' own direct
+                                              # sqlite3.connect(ro_uri)
+                                              # sites (the comparison
+                                              # quote-name lookup, the
+                                              # screener's bridge/fca
+                                              # reads) bypassed the
+                                              # external-mode branch;
+                                              # they read through the
+                                              # ONE chain now.
+                                              "webui.services.tools.comparison"},
     # [v2.2.1.0] routes/pages joined — the company tab bar's own
     # capabilities probe (the honest-visibility rule: the Opções link
     # only renders when the cotahist derivatives chain answers for

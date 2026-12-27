@@ -2390,6 +2390,13 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   padding: var(--space-4) var(--space-5);
 }
 .chart-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-4); }
+/* [1.0.0.42] THE LEFT-SIDE PILLS (the user's ask — the Anual/
+   Trimestral/Mensal pills sat on the header's far right, far from
+   the title they belong to): a header with this modifier packs its
+   title and pills together on the LEFT (gap instead of the
+   space-between spread) — the Início vs Fim card and the Conversão
+   da Receita em Lucro waterfall read as one control now. */
+.chart-header.ch-pills-left { justify-content: flex-start; gap: var(--space-3); flex-wrap: wrap; }
 /* [1.0.0.29] the flex-wrap joins every range bar this round (the
    tabs-wrap ask): a period pill that does not fit the card drops to
    the next line, never out of reach. */
@@ -2821,28 +2828,33 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 /* [1.0.0.25] THE GROUP HEADER ROWS — the family bands (CVM · B3 · BCB ·
    DDM) the story order already walked, named at last: a full-width
    label row, the app's brand tint, tracked spacing. */
-/* [1.0.0.41] THE FONTES TABLE IN THE SETTINGS PANEL — the user's
-   report ("on ⚙️ Configurações > 🔄 Sincronização > 📋 Fontes there is
-   a scroll bar but there is space to make it not needed, space the
-   columns better"): the side panel is much narrower than the Sync
-   page, and the table's nowrap columns overflowed it sideways. In
-   the panel: fixed layout shares the panel's width across the five
-   columns, the coverage wraps (never an ellipsis), the source key
-   breaks instead of pushing, and the button column rides a fixed
-   rail — no scrollbar, every column readable. */
+/* [1.0.0.41 → 1.0.0.42] THE FONTES TABLE IN THE SETTINGS PANEL — the
+   user's report ("there is STILL a scroll bar at the bottom of that
+   config, but there is space to make it not needed, space the
+   columns better, perhaps making Cobertura a bit shorter, ON THE
+   CONFIG, not the page"): the 41 block had TWO misses — (a) the
+   compact-button rule targeted `.settings-btn`, but the partial's
+   button is `.sync-btn` (the full-size ~94px button rode a 40px
+   rail — the overflow); (b) the column widths summed to 96% + 40px
+   > 100% (the ~16px push). The 42 math sums EXACTLY to 100%: the
+   four percent columns are calc(P% − 22px) with ΣP = 100, and the
+   button rail is a real 88px the compacted button fits — Cobertura
+   reads ~30% (a bit shorter, the user's own suggestion), no
+   scrollbar, every column readable. The Sync PAGE table is
+   untouched. */
 #sp-sync-holder .sync-table {
   font-size: 12px; table-layout: fixed; width: 100%;
 }
 #sp-sync-holder .sync-table th:nth-child(1),
-#sp-sync-holder .sync-table td:nth-child(1) { width: 32%; }
+#sp-sync-holder .sync-table td:nth-child(1) { width: calc(29% - 22px); }
 #sp-sync-holder .sync-table th:nth-child(2),
-#sp-sync-holder .sync-table td:nth-child(2) { width: 34%; }
+#sp-sync-holder .sync-table td:nth-child(2) { width: calc(30% - 22px); }
 #sp-sync-holder .sync-table th:nth-child(3),
-#sp-sync-holder .sync-table td:nth-child(3) { width: 17%; }
+#sp-sync-holder .sync-table td:nth-child(3) { width: calc(18% - 22px); }
 #sp-sync-holder .sync-table th:nth-child(4),
-#sp-sync-holder .sync-table td:nth-child(4) { width: 13%; }
+#sp-sync-holder .sync-table td:nth-child(4) { width: calc(23% - 22px); }
 #sp-sync-holder .sync-table th:nth-child(5),
-#sp-sync-holder .sync-table td:nth-child(5) { width: 40px; }
+#sp-sync-holder .sync-table td:nth-child(5) { width: 88px; }
 #sp-sync-holder .sync-table th,
 #sp-sync-holder .sync-table td { padding: 5px 6px; vertical-align: top; }
 #sp-sync-holder .sync-source {
@@ -2851,8 +2863,11 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 #sp-sync-holder .sync-coverage {
   max-width: none; white-space: normal; line-height: 1.3;
 }
-#sp-sync-holder .sync-btn-cell .settings-btn,
-#sp-sync-holder .sync-table .settings-btn { padding: 3px 7px; font-size: 11px; }
+/* the REAL button class this time (the partial's own .sync-btn —
+   the 41 rule's .settings-btn never matched anything here) */
+#sp-sync-holder .sync-table .sync-btn {
+  padding: 3px 6px; font-size: 10.5px; white-space: nowrap;
+}
 .sync-group-row td {
   padding: var(--space-3) var(--space-3) var(--space-1);
   font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
@@ -3343,6 +3358,23 @@ td[title], .kpi-card[title] { cursor: help; }
   font-weight: 500;
 }
 .val-heatmap td.val-metric { text-align: left; }
+/* [1.0.0.42] LEFT CELLS — the {left: true} contract (the user's ask:
+   the O que significa / Leitura / long-text columns read
+   right-aligned, "difficult to read on a large screen" — the
+   td:last-child rule above right-aligns every table's last column,
+   and these prose columns are always last). Same (0,2,1)
+   specificity, declared later: wins the cascade — left-aligned,
+   wrapped prose, sans font. Also covers the GROUPED-table metric
+   cells outside the heatmap (the DCF summary's métrica columns). */
+.val-table td.val-left {
+  text-align: left; vertical-align: top;
+  font-family: inherit; white-space: normal;
+  overflow-wrap: anywhere;
+}
+.val-table td.val-metric {
+  text-align: left; vertical-align: top;
+  font-family: inherit;
+}
 /* [WebUI 2.0.1] The PLAIN cells of a heatmap table (the Histórico heatmap's
    Mín 5A · 25º · Mediana 5A · 75º · Máx 5A columns — string cells, not
    colored objects) center like their CENTERED headers (.val-heatmap

@@ -1,4 +1,43 @@
-"""core/version.py — [1.0.0.41] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.42] THE ONE VERSION STAMP.
+
+[1.0.0.42] THE EXTERNAL-LAYER ROUND + THE USER'S UI LIST — three
+frontier reviews (deepseek · openai · z.ai — two of them RAN their
+repros against the pushed 4582c80) found the 1.0.0.41 external READ
+layer unsafe to flip: the migration collapsed every b3/*.db onto ONE
+schema (the user's own run died on `column "key" of relation
+"sync_state" does not exist`), the pooled psycopg handle sat
+idle-in-transaction holding ACCESS SHARE locks (the --refresh
+TRUNCATE hung forever), one failed statement poisoned the handle
+until restart, and the PRAGMA no-op emptied every b3 column probe.
+The 1.0.0.42 answers: autocommit + a session-level read-only wall
+PostgreSQL itself enforces; ONE SCHEMA PER FILE (b3_brapi ·
+b3_after_hours…), the migration atomic per file with a 15s
+lock_timeout and an import log (public.brafin_import_log); the DDL
+folds to lowercase and the rows answer ANY case (the b3 CamelCase
+family reads through the case-insensitive PGRow, PRAGMA table_info
+parses the compat master's original DDL); the freshness probes ride
+the same catalog the pages ride (a stale server copy can never read
+"synced today" — the rig pins the divergence); the write refusals
+cover the CTE door; and CI's ubuntu legs carry the embedded rig so
+the external pins run for real. Plus the user's UI list: the DPA
+cards read 2 decimals again, the histogram's current-price bar wears
+an R$ marker inside it, Início vs Fim gained MENSAL, the period
+pills sit LEFT of the charts they drive, the Valuation heatmap sits
+in four métrica+valor groups (with Margem Bruta joining), the DCF
+summary in three, the prose columns (O que significa · Leitura ·
+Detalhe e análise) read left-aligned, the /ano chart reads
+oldest-first with its PTAX line anchored on the year end (the bare
+year ref never matched a month key), Lucro 12m reads its sign, the
+Anual pane carries the yellow patrimônio line on its own axis, the
+Por Cargo chart carries the blue NET bar, clicking Curvas loads its
+first subtab without F5 (the catalog default was a hardcoded
+"overview" curvas never had), the Fontes config table fits its
+drawer exactly (the compact-button rule targeted a class the
+partial never wore), and the carteira round proper: every leg of
+directory()/positions() is named in _timings, the settings store
+keeps its own .bak, the bridge/FCA reads ride the catalog (external
+mode answers them too), and the 20M-row rig proves the whole read
+stack sub-second at real scale.
 
 [1.0.0.41] THE CARTEIRA ROUND — the user asked for "carteira in
 general, focusing on debugging… how it interacts with data_sources
@@ -1640,4 +1679,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.41"
+__version__ = "1.0.0.42"

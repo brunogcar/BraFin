@@ -167,8 +167,10 @@ by (database, table), the registry's own grain).
 | [API.md](api/API.md) | The query modes |
 | [CHANGELOG.md](api/CHANGELOG.md) | Version history |
 | [INSTRUCTIONS.md](api/INSTRUCTIONS.md) | AI editing rules — what NOT to break |
+| [BDI.md](BDI.md) | [1.0.0.42] The BDI portal family's own doc — the chapter-by-chapter table registry, the paged→export ladder, the freshness keys, the market-size trio |
 
 ---
 
-*Last updated: 2026-12-20 (v1.0.0.24 — the 15-table registry + the
-unified filter).*
+*Last updated: 2026-12-27 ([1.0.0.42] — the docs-reorganization round:
+BDI.md joins the subfile directory). Prior: 2026-12-20 (v1.0.0.24 —
+the 15-table registry + the unified filter).*

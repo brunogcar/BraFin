@@ -12,6 +12,8 @@ Builders:
 """
 from __future__ import annotations
 
+from typing import Any
+
 from skills.cvm.valuation.report._helpers import _safe_get, _fmt
 from skills.cvm._shared_report.tooltips import get_tooltip as _get_tooltip
 
@@ -401,7 +403,8 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
     _METRIC_FORMULAS = {
         "P/L": "lpa", "P/VPA": "vpa", "EV/EBITDA": "ev_ebitda",
         "ROE": "roe", "ROA": "roa", "ROIC": "roic",
-        "Margem Líquida": "net_margin", "Margem EBITDA": "ebitda_margin",
+        "Margem Líquida": "net_margin", "Margem Bruta": "gross_margin",
+        "Margem EBITDA": "ebitda_margin",
         "D/E": "debt_equity", "Liquidez Corrente": "current_ratio",
         "Dividend Yield": "dpa",
     }
@@ -439,31 +442,87 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
 
     def _metric(label: str) -> dict:
         """[WebUI 2.0.1] Col-0 cell — the label + the shared formula
-        tooltip (the Histórico heatmap's {text, tooltip} shape)."""
+        tooltip (the Histórico heatmap's {text, tooltip} shape).
+        [1.0.0.42] ``metric: True`` — the four-group layout puts label
+        cells on the EVEN columns too, and the renderer treats a
+        flagged cell as a metric cell wherever it sits."""
         tip = _get_tooltip(_METRIC_FORMULAS.get(label, ""))
-        return {"text": label, "tooltip": tip} if tip else label
+        out = {"text": label, "metric": True}
+        if tip:
+            out["tooltip"] = tip
+        return out
 
-    rows = [
-        [_metric("P/L"), _heat(_safe_get(ratios_dict, "p_l"), 10, 25, reverse=True, tooltip=_HEATMAP_TOOLTIPS["P/L"])],
-        [_metric("P/VPA"), _heat(_safe_get(ratios_dict, "p_vpa"), 1.0, 3.0, reverse=True, tooltip=_HEATMAP_TOOLTIPS["P/VPA"])],
-        [_metric("EV/EBITDA"), _heat(_safe_get(ratios_dict, "ev_ebitda"), 8, 15, reverse=True, tooltip=_HEATMAP_TOOLTIPS["EV/EBITDA"])],
-        [_metric("ROE"), _heat(_safe_get(ratios_dict, "roe"), 0.20, 0.10, tooltip=_HEATMAP_TOOLTIPS["ROE"])],
-        [_metric("ROA"), _heat(_safe_get(ratios_dict, "roa"), 0.08, 0.04, tooltip=_HEATMAP_TOOLTIPS["ROA"])],
-        [_metric("ROIC"), _heat(_safe_get(ratios_dict, "roic"), 0.12, 0.07, tooltip=_HEATMAP_TOOLTIPS["ROIC"])],
-        [_metric("Margem Líquida"), _heat(_safe_get(ratios_dict, "net_margin"), 0.15, 0.05, tooltip=_HEATMAP_TOOLTIPS["Margem Líquida"])],
-        [_metric("Margem EBITDA"), _heat(_safe_get(ratios_dict, "ebitda_margin"), 0.25, 0.10, tooltip=_HEATMAP_TOOLTIPS["Margem EBITDA"])],
-        [_metric("D/E"), _heat(_safe_get(ratios_dict, "debt_equity"), 0.5, 2.0, reverse=True, tooltip=_HEATMAP_TOOLTIPS["D/E"])],
-        [_metric("Liquidez Corrente"), _heat_ratio(_safe_get(ratios_dict, "current_ratio"), 1.5, 1.0, tooltip=_HEATMAP_TOOLTIPS["Liquidez Corrente"])],
-        [_metric("Dividend Yield"), _heat(_safe_get(ratios_dict, "dividend_yield"), 0.05, 0.02, tooltip=_HEATMAP_TOOLTIPS["Dividend Yield"])],
+    # [1.0.0.42] THE FOUR GROUPS, SIDE BY SIDE (the user's ask — the
+    # old eleven-row stacked Métrica|Valor column read as a ladder;
+    # the same cards now sit in FOUR métrica+valor groups across the
+    # width of the card) + MARGEM BRUTA joins the Margens group (the
+    # user's ask — the group's missing member):
+    #   Múltiplos          P/L · P/VPA · EV/EBITDA
+    #   Rentabilidade      ROE · ROA · ROIC
+    #   Margens            Líquida · Bruta · EBITDA
+    #   Solvência · Renda  D/E · Liquidez Corrente · Dividend Yield
+    _GROUPS: list[list[tuple[str, dict]]] = [
+        [("P/L", _heat(_safe_get(ratios_dict, "p_l"), 10, 25,
+                       reverse=True,
+                       tooltip=_HEATMAP_TOOLTIPS["P/L"])),
+         ("P/VPA", _heat(_safe_get(ratios_dict, "p_vpa"), 1.0, 3.0,
+                         reverse=True,
+                         tooltip=_HEATMAP_TOOLTIPS["P/VPA"])),
+         ("EV/EBITDA", _heat(_safe_get(ratios_dict, "ev_ebitda"),
+                             8, 15, reverse=True,
+                             tooltip=_HEATMAP_TOOLTIPS["EV/EBITDA"]))],
+        [("ROE", _heat(_safe_get(ratios_dict, "roe"), 0.20, 0.10,
+                       tooltip=_HEATMAP_TOOLTIPS["ROE"])),
+         ("ROA", _heat(_safe_get(ratios_dict, "roa"), 0.08, 0.04,
+                       tooltip=_HEATMAP_TOOLTIPS["ROA"])),
+         ("ROIC", _heat(_safe_get(ratios_dict, "roic"), 0.12, 0.07,
+                        tooltip=_HEATMAP_TOOLTIPS["ROIC"]))],
+        [("Margem Líquida", _heat(
+            _safe_get(ratios_dict, "net_margin"), 0.15, 0.05,
+            tooltip=_HEATMAP_TOOLTIPS["Margem Líquida"])),
+         ("Margem Bruta", _heat(
+             _safe_get(ratios_dict, "gross_margin"), 0.35, 0.10,
+             tooltip="Lucro Bruto / Receita Líquida. "
+                     ">35% bom, <10% ruim.")),
+         ("Margem EBITDA", _heat(
+             _safe_get(ratios_dict, "ebitda_margin"), 0.25, 0.10,
+             tooltip=_HEATMAP_TOOLTIPS["Margem EBITDA"]))],
+        [("D/E", _heat(_safe_get(ratios_dict, "debt_equity"), 0.5,
+                       2.0, reverse=True,
+                       tooltip=_HEATMAP_TOOLTIPS["D/E"])),
+         ("Liquidez Corrente", _heat_ratio(
+             _safe_get(ratios_dict, "current_ratio"), 1.5, 1.0,
+             tooltip=_HEATMAP_TOOLTIPS["Liquidez Corrente"])),
+         ("Dividend Yield", _heat(
+             _safe_get(ratios_dict, "dividend_yield"), 0.05, 0.02,
+             tooltip=_HEATMAP_TOOLTIPS["Dividend Yield"]))],
     ]
+    # three rows across the four groups (the groups are all length 3;
+    # a shorter future group pads with the honest "—")
+    _n_rows = max(len(g) for g in _GROUPS)
+    rows = []
+    for i in range(_n_rows):
+        row: list[Any] = []
+        for g in _GROUPS:
+            if i < len(g):
+                label, cell = g[i]
+                row.append(_metric(label))
+                row.append(cell)
+            else:
+                row.append({"text": "—", "metric": True})
+                row.append({"text": "—", "bg": "", "color": ""})
+        rows.append(row)
 
     return {
         "type": "heatmap",
-        "title": "Heatmap de Valoração — Indicadores Coloridos",
+        "title": "Heatmap de Valuação — Indicadores Coloridos",
         "description": (
             "Verde = bom, Amarelo = neutro, Vermelho = ruim. "
-            "Thresholds baseados em práticas de valuation para B3."
+            "Thresholds baseados em práticas de valuation para B3. "
+            "Múltiplos · Rentabilidade · Margens (a Bruta incluída) · "
+            "Solvência e Renda — quatro grupos, lado a lado."
         ),
-        "columns": ["Métrica", "Valor"],
+        "columns": ["Múltiplos", "Valor", "Rentabilidade", "Valor",
+                    "Margens", "Valor", "Solvência · Renda", "Valor"],
         "rows": rows,
     }

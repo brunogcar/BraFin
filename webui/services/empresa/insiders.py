@@ -100,6 +100,10 @@ from skills._colors.vocab import (                      # noqa: F401
 # Palette (same accents as the static dashboard / the rest of the UI).
 _COLOR_BUY = "#0d9488"    # teal   — compras / meses de compra líquida
 _COLOR_SELL = "#ef4444"   # red    — vendas / meses de venda líquida
+# [1.0.0.42] the NET bar's blue (the user's ask on the Por Cargo
+# chart: "add a blue bar with net or total from vol comprados and
+# vol vendidos")
+_COLOR_NET = "#3b82f6"    # blue   — o saldo líquido por cargo
 _COLOR_CUM = "#3b82f6"    # blue   — linha de volume acumulado
 
 
@@ -1021,6 +1025,12 @@ class InsiderService:
         labels = [_trunc(r["cargo"]) for r in enriched]
         bought = [round(r["vol_bought"], 2) for r in enriched]
         sold = [round(-r["vol_sold"], 2) for r in enriched]
+        # [1.0.0.42] THE NET BAR (the user's ask: "add a blue bar with
+        # net or total from vol comprados and vol vendidos") — the
+        # cargo's saldo líquido beside the two sides, so the verdict
+        # (comprador vs vendedor líquido) reads without the mental
+        # subtraction.
+        net = [round(r["net"], 2) for r in enriched]
         if any(v != 0 for v in bought) or any(v != 0 for v in sold):
             sections.append(chart_section(
                 "Volume Comprado vs Vendido por Cargo (R$)",
@@ -1035,6 +1045,9 @@ class InsiderService:
                             {"label": "Vol Vendido",
                              "data": sold,
                              "backgroundColor": _COLOR_SELL},
+                            {"label": "Net (comprado − vendido)",
+                             "data": net,
+                             "backgroundColor": _COLOR_NET},
                         ],
                     },
                     "options": {"scales": {
@@ -1046,8 +1059,9 @@ class InsiderService:
                 description=(
                     "Volume comprado (verde, para cima) vs vendido "
                     "(vermelho, NEGATIVO — para baixo) por cargo, em TODO "
-                    "o histórico sincronizado. Cargos com barras verdes "
-                    "maiores são compradores líquidos; vermelhas maiores, "
+                    "o histórico sincronizado — e o NET (azul: comprado − "
+                    "vendido, o saldo líquido de cada cargo). Cargos com "
+                    "net azul positivo são compradores líquidos; negativo, "
                     "vendedores líquidos."
                 ),
             ))

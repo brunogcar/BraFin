@@ -633,7 +633,18 @@ def nav_catalog() -> dict:
         for sub in fam["subs"]:
             for key in _keys(sub):
                 subs[key] = sub["id"]
-        entry = {"id": fam["id"], "default": "overview", "subs": subs}
+        # [1.0.0.42] THE DEFAULT IS THE FAMILY'S OWN FIRST SUB, not a
+        # hardcoded "overview" (the user's report: clicking the Curvas
+        # tab left the pane BLANK until F5): the client-side nav reads
+        # this default for the bare family URL (/webui/mercado/curvas),
+        # and curvas has NO overview sub — the server route redirects
+        # to prefixada (the 1.0.0.41 fix), the client-side navResolve
+        # now answers the same. Every overview-first family is
+        # unchanged (their first sub IS overview).
+        entry = {"id": fam["id"],
+                 "default": (fam["subs"][0]["id"]
+                             if fam["subs"] else "overview"),
+                 "subs": subs}
         for key in _keys(fam):
             mercado[key] = entry
 

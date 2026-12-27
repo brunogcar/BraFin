@@ -247,3 +247,30 @@ def test_zai_a_malformed_summary_week_never_yields_a_garbage_ref():
     assert _week_range("32/13 a 40/14/2026") is None
     assert _summary_week_range(
         "Semana de 14/12 a 18/12/2026") == ("2026-12-14", "2026-12-18")
+
+
+def test_zai_an_ultimos_30_dias_row_never_hijacks_doze_meses():
+    """[1.0.0.42] z.ai's P3-5 tail (repro'd on 41): ANY "Últimos N"
+    row won the twelve-month seat — a summary that serves "Últimos
+    30 dias" had its thirty-day numbers stored as doze_meses. The
+    row must carry its own number (or its name)."""
+    from data_sources.ddm.cambial.fetcher import parse_cambial_page
+    html = ("<html><body><p>Dados até 18/12/2026.</p>"
+            + _table(
+                _row("18/12/2026", "-659", "-423", "-236")
+                + _row("Últimos 30 dias", "1.234", "2.345", "-1.111"),
+                _HEAD)
+            + _table(_row("14/12 a 18/12/2026"), _HEAD)
+            + "</body></html>")
+    parsed = parse_cambial_page(html)
+    assert "doze_meses" not in parsed["summary"], parsed["summary"]
+    # the honest shape still lands
+    html12 = ("<html><body><p>Dados até 18/12/2026.</p>"
+              + _table(
+                  _row("18/12/2026", "-659", "-423", "-236")
+                  + _row("Últimos 12 meses", "8.814", "62.965",
+                         "-54.151"), _HEAD)
+              + _table(_row("14/12 a 18/12/2026"), _HEAD)
+              + "</body></html>")
+    parsed12 = parse_cambial_page(html12)
+    assert parsed12["summary"]["doze_meses"]["total"] == 8814.0

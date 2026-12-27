@@ -1094,16 +1094,23 @@ class HistoricalService:
                     v = wacc_at(ticker, today)
                     if v is not None:
                         rows.append(["WACC", self._fmt(v, "pct"),
-                                     "Custo médio ponderado de capital "
-                                     "(CAPM + estrutura de capital)"])
+                                     # [1.0.0.42] the Leitura cells
+                                     # ride {left: true} (the user's
+                                     # ask — right-aligned prose is
+                                     # a squint on a wide screen)
+                                     {"text": "Custo médio ponderado de "
+                                              "capital (CAPM + estrutura "
+                                              "de capital)",
+                                      "left": True}])
                 except Exception:
                     pass
                 try:
                     v = dupont_at(ticker, today)
                     if v is not None:
                         rows.append(["DuPont ROE", self._fmt(v, "pct"),
-                                     "ROE decomposto (margem × giro × "
-                                     "multiplicador)"])
+                                     {"text": "ROE decomposto (margem × "
+                                              "giro × multiplicador)",
+                                      "left": True}])
                 except Exception:
                     pass
                 try:
@@ -1112,8 +1119,10 @@ class HistoricalService:
                         zone = ("Seguro" if v > 2.99
                                 else "Cinza" if v > 1.81 else "Risco")
                         rows.append(["Altman Z-Score", f"{v:.2f} ({zone})",
-                                     "Risco de falência: >2,99 seguro · "
-                                     "1,81–2,99 cinza · <1,81 risco"])
+                                     {"text": "Risco de falência: >2,99 "
+                                              "seguro · 1,81–2,99 cinza · "
+                                              "<1,81 risco",
+                                      "left": True}])
                 except Exception:
                     pass
             except Exception:

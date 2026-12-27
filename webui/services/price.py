@@ -119,7 +119,7 @@ class PriceService:
                 compute_52w_range,
                 compute_price_snapshot, compute_period_returns,
                 compute_annual_returns, compute_quarterly_returns,
-                compute_price_histogram,
+                compute_monthly_returns, compute_price_histogram,
                 latest_quote,
             )
             ohlcv = self._ohlcv(ticker, 10)
@@ -136,6 +136,10 @@ class PriceService:
             # "Início vs Fim" card's Anual | Trimestral switch reads
             # it (labels "1T2025", the same Início/Fim/retorno shape).
             quarterly_returns = compute_quarterly_returns(dates, closes)
+            # [1.0.0.42] the monthly sibling — the Preço tab's
+            # "Início vs Fim" card's Anual | Trimestral | Mensal
+            # switch reads it (labels "jan/2025", the same shape).
+            monthly_returns = compute_monthly_returns(dates, closes)
             histogram = compute_price_histogram(closes, n_bins=30)
             quote = latest_quote(ticker.upper())
             prev_close = closes[-2] if len(closes) >= 2 else None
@@ -145,6 +149,7 @@ class PriceService:
                 "period_returns": period_returns,
                 "annual_returns": annual_returns,
                 "quarterly_returns": quarterly_returns,
+                "monthly_returns": monthly_returns,
                 "histogram": histogram,
                 "quote": quote,
                 "prev_close": prev_close,
