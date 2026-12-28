@@ -274,3 +274,20 @@ def test_zai_an_ultimos_30_dias_row_never_hijacks_doze_meses():
               + "</body></html>")
     parsed12 = parse_cambial_page(html12)
     assert parsed12["summary"]["doze_meses"]["total"] == 8814.0
+
+
+# ═══ [1.0.0.43] the twelve-month seat's own unit (openai's P2 +
+# z.ai's residual on the 42 reviews: "12" as a SUBSTRING accepted
+# "Últimos 12 dias" / "Últimos 120 dias", and the spelled
+# "Últimos doze meses" lost the seat entirely) ═══
+
+def test_the_doze_meses_seat_demands_the_unit():
+    from data_sources.ddm.cambial.fetcher import _summary_key
+    ok = ["Últimos 12 meses", "últimos 12 meses", "Últimos 12-meses",
+          "Últimos doze meses", "Doze Meses", "doze"]
+    for label in ok:
+        assert _summary_key(label) == "doze_meses", label
+    no = ["Últimos 12 dias", "Últimos 120 dias", "Últimos 30 dias",
+          "Últimos 12 pregões", "últimos 6 meses", ""]
+    for label in no:
+        assert _summary_key(label) != "doze_meses", label

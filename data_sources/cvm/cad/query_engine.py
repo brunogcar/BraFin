@@ -162,7 +162,13 @@ def search(
             #   "Petróleo" matches "Petróleo e Gás"  (accented search, accented DB)
             #   "Petroleo" matches "Petróleo e Gás"  (ASCII search, accented DB)
             #   "petroleo" matches "PETRÓLEO E GÁS"  (lowercase ASCII, uppercase accented)
-            parts.append("unaccent(SETOR_ATIV) LIKE unaccent(?) COLLATE NOCASE")
+            # [1.0.0.43] COLLATE NOCASE is GONE (claude 2's P1 — the
+            # external layer has no "nocase" collation and the whole
+            # CAD search died on it in external mode): SQLite's own
+            # LIKE is ASCII-case-insensitive already and the external
+            # layer's LIKE→ILIKE pass answers the same grain — the
+            # unaccent() on both sides is the accent half, untouched.
+            parts.append("unaccent(SETOR_ATIV) LIKE unaccent(?)")
             params.append(f"%{setor}%")
 
         if sit:

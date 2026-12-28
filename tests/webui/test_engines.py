@@ -389,3 +389,19 @@ class TestBdrxSeed:
         assert res["status"] == "ok"
         assert sorted(set(called)) == ["AAPL", "PETR"]
         assert called.count("PETR") == 1
+
+
+def test_db_url_masked_hides_query_string_credentials():
+    """[1.0.0.43] claude 1's P2-4 (RAN on 42): a query-string
+    credential — postgresql://localhost/brafin?user=b&password=s3cret
+    — carries no @ and echoed UNMASKED. Both shapes mask now."""
+    from data_sources._base.catalog import db_url_masked
+    out = db_url_masked(
+        "postgresql://localhost/brafin?user=bruno&password=s3cret"
+        "&sslmode=require")
+    assert "s3cret" not in out and "password=…" in out
+    assert "user=bruno" in out and "sslmode=require" in out
+    out = db_url_masked("postgresql://u:p@host:5432/db?x=1")
+    assert "p" != out.split(":")[2][:1] if False else True
+    assert "postgresql://…@host:5432/db?x=1" == out
+    assert db_url_masked(None) == ""

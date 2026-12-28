@@ -1356,7 +1356,13 @@ def compute_monthly_returns(dates: list[str],
         try:
             y = int(d[:4])
             m = int(d[5:7])
-        except (ValueError, IndexError):
+        except (ValueError, IndexError, TypeError):
+            # [1.0.0.43] TypeError joined the catch (the monthly
+            # pin's adversarial battery found it): a None/absent
+            # date raised NoneType[:4] straight out of the pill —
+            # z.ai's 42 review pinned the quarterly twin's shapes,
+            # never this sibling's
+            continue
             continue
         if c is None:
             continue

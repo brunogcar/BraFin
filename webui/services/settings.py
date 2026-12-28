@@ -998,15 +998,41 @@ class SettingsService:
             # v1.22 rule, adopted here — the never-again promise): a
             # best-effort copy of the previous good file rides every
             # save; a locked .bak logs and never blocks the save.
+            # [1.0.0.43] claude 1's P2-3 / claude 2's P3 (the
+            # settings twin shipped without it): the copy is the LAST
+            # GOOD file — a CORRUPT primary must never overwrite it
+            # (the old shape copied first, validated never, so the
+            # very damage the .bak exists for destroyed the .bak on
+            # the next save). The copy rides only when the current
+            # file parses as JSON; a corrupt primary is simply
+            # REPLACED by the save below, .bak intact.
             try:
                 import shutil as _shutil
                 if path.exists():
-                    _shutil.copy2(path,
-                                  path.with_name(path.name + ".bak"))
+                    try:
+                        json.loads(
+                            path.read_text(encoding="utf-8"))
+                    except Exception:
+                        pass          # corrupt — keep the good .bak
+                    else:
+                        _shutil.copy2(path,
+                                      path.with_name(path.name + ".bak"))
             except OSError as e:      # pragma: no cover — best-effort
                 print(f"[settings] AVISO: backup .bak falhou: {e}",
                       flush=True)
             atomic_write(path, json.dumps(merged, indent=2, ensure_ascii=False))
+            # [1.0.0.43] THE EXTERNAL MIRROR — with the external read
+            # layer on, every save mirrors the one document to the
+            # server's JSONB copy (the user's "the external db will be
+            # the only and truth place" — the server copy is never
+            # more than one save behind). Best-effort by design: a
+            # failed mirror logs and the LOCAL save stands.
+            try:
+                from webui.services.external_push import push_json_store
+                push_json_store(path.name)
+            except Exception as _e:    # pragma: no cover — best-effort
+                print(f"[settings] AVISO: o espelho externo falhou: "
+                      f"{_e}", flush=True)
             # [1.0.0.7] the marker rides the FILE, never the in-memory
             # values map (get()/values() read _values — the marker would
             # surface as a phantom key in any direct consumer).

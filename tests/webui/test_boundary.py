@@ -105,6 +105,13 @@ INVENTORY: dict[str, set[str]] = {
                                     # reads ride the catalog now
                                     # (external mode answers them)
                                     "webui.services.tools.comparison",
+                                    # [1.0.0.43] the backtest window
+                                    # and the external push (the
+                                    # staging swap module) ride the
+                                    # catalog seam — no webui read
+                                    # touches a file in external mode
+                                    "webui.services.tools.backtest",
+                                    "webui.services.external_push",
                                     # [1.0.0.29] the fp-less shelf's
                                     # root-identity key (openai's P3-1)
                                     "webui.services.empresa.financials",
@@ -160,6 +167,9 @@ INVENTORY: dict[str, set[str]] = {
     # the private ``data_sources._cache`` anymore — the public door is
     # ``data_sources.cache`` (the façade), and the boundary rule that
     # holds it is test_the_private_cache_module_imports_only_through_
+    # [1.0.0.43] the external push's staging swap reads the layer's
+    # own schema map (docs/webui/SPINOFF.md §"the external push")
+    "data_sources._base.pg": {"webui.services.external_push"},
     # the_facade below. The implementation module keeps its name
     # (prose references in docstrings stay accurate).
     "data_sources._sqlite_uri": {

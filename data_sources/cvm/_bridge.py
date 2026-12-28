@@ -244,6 +244,31 @@ def _path_present(path) -> bool:
         return True     # present but unstatable — let the probe decide
 
 
+def _external_mode() -> bool:
+    """[1.0.0.43] Whether the PostgreSQL read layer owns the reads
+    (the resolver's legs branch on it — see _leg_connect)."""
+    try:
+        from data_sources._base.catalog import db_source
+        return db_source()[0] == "external"
+    except Exception:
+        return False
+
+
+def _leg_connect(path, source: str):
+    """[1.0.0.43] The resolver's read seam (claude 1's P2 on the
+    42 reviews, RAN): the 0.5s DIRECT handle in file mode — the probe
+    budget a locked db fails fast inside, and the catalog's pooled
+    handles must never inherit a downgraded busy_timeout — and the
+    CATALOG seam in external mode, where the legs kept answering
+    from the FILES while every page served the server copy (a
+    post-sync resolution divergence). A PGConnection's close() is a
+    pool release; the legs' own finally/close shapes ride as-is."""
+    if _external_mode():
+        from data_sources._base.catalog import connect
+        return connect(path, source, read_only=True)
+    return sqlite3.connect(ro_uri(path), uri=True, timeout=0.5)
+
+
 def resolve_ticker(ticker: str) -> dict:
     """[1.0.0.33] THE PUBLIC LOCAL RESOLVER (openai's Q7 seam
     recommendation on the 1.0.0.32 reviews): ticker → CNPJ/CD_CVM
@@ -325,8 +350,7 @@ def resolve_ticker(ticker: str) -> dict:
     # FAST, not eventually.
     if bridge_usable:
         try:
-            conn = sqlite3.connect(ro_uri(bridge), uri=True,
-                                   timeout=0.5)
+            conn = _leg_connect(bridge, "Bridge")
             try:
                 conn.row_factory = sqlite3.Row
                 row = conn.execute(
@@ -380,15 +404,16 @@ def _resolve_via_bridge(ticker: str) -> tuple[str | None, str | None]:
 
     # Step 2: bridge.db (ticker_map) — cached from prior sync
     bridge = bridge_db_path()
-    if not bridge.exists():
+    if not bridge.exists() and not _external_mode():
         return None, None
 
     try:
         # [1.0.0.35] the 0.5s budget (openai's P2-2 / deepseek's P2-1):
         # this leg feeds Proventos' ``_ipe_announcements`` too — a
         # locked bridge must not stall a page read for the default 5s.
-        conn = sqlite3.connect(ro_uri(bridge), uri=True,
-                               timeout=0.5)
+        # [1.0.0.43] the seam is _leg_connect (the catalog in
+        # external mode — claude 1's P2)
+        conn = _leg_connect(bridge, "Bridge")
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT cnpj, cd_cvm FROM ticker_map WHERE ticker = ?",
@@ -414,7 +439,7 @@ def _resolve_via_fca(ticker: str) -> tuple[str | None, str | None]:
     """
     from data_sources.cvm._db import fca_db_path
     fca = fca_db_path()
-    if not fca.exists():
+    if not fca.exists() and not _external_mode():
         return None, None
 
     try:
@@ -424,8 +449,9 @@ def _resolve_via_fca(ticker: str) -> tuple[str | None, str | None]:
         # P3-9 on 1.0.0.36): the success paths closed it, the
         # exception path leaked it — a locked db under a page read
         # leaked one handle per swallowed miss.
-        conn = sqlite3.connect(ro_uri(fca), uri=True,
-                               timeout=0.5)
+        # [1.0.0.43] the seam is _leg_connect (the catalog in
+        # external mode — claude 1's P2)
+        conn = _leg_connect(fca, "FCA")
         try:
             conn.row_factory = sqlite3.Row
 
@@ -468,14 +494,13 @@ def _resolve_via_fca_segmento(ticker: str) -> str | None:
     """
     from data_sources.cvm._db import fca_db_path
     fca = fca_db_path()
-    if not fca.exists():
+    if not fca.exists() and not _external_mode():
         return None
 
     try:
         # [1.0.0.35] the 0.5s budget (the resolver's legs are probes
         # too — see resolve_ticker's own note).
-        conn = sqlite3.connect(ro_uri(fca), uri=True,
-                               timeout=0.5)
+        conn = _leg_connect(fca, "FCA")
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT Segmento FROM fca_valor_mobiliario "
@@ -500,14 +525,13 @@ def _resolve_via_cad(name: str) -> tuple[str | None, str | None]:
     (ambiguous — caller should ask for disambiguation).
     """
     cad = cad_db_path()
-    if not cad.exists():
+    if not cad.exists() and not _external_mode():
         return None, None
 
     try:
         # [1.0.0.35] the 0.5s budget (the resolver's legs are probes
         # too — see resolve_ticker's own note).
-        conn = sqlite3.connect(ro_uri(cad), uri=True,
-                               timeout=0.5)
+        conn = _leg_connect(cad, "CAD")
         conn.row_factory = sqlite3.Row
 
         # Try exact commercial name first

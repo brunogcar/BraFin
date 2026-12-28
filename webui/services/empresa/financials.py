@@ -2070,10 +2070,30 @@ class FinancialsService:
             # cvm_db_path() is the CVM DIRECTORY (memory_db/cvm) — the
             # bridge rides beside dfp.db/itr.db, not one level up.
             db = cvm_db_path() / "bridge.db"
-            if not db.exists():
+            # [1.0.0.43] the external gate: a missing FILE still has a
+            # server copy (deepseek's freshness shape, this read's
+            # own twin — the catalog answers whichever side serves)
+            from data_sources._base.catalog import db_source as _dbsrc
+            try:
+                _external = _dbsrc()[0] == "external"
+            except Exception:
+                _external = False
+            if not db.exists() and not _external:
                 return []
             tk = (ticker or "").strip().upper()
-            conn = _sq.connect(ro_uri(db), uri=True)
+            # [1.0.0.43] z.ai's residual + claude 1's P2 family: this
+            # read rode a DIRECT sqlite handle while the pages served
+            # the catalog seam — in external mode the ticker map
+            # diverged a sync behind the pages. The catalog owns the
+            # read now (file mode: the pooled handle; external: the
+            # server copy).
+            from data_sources._base.catalog import (
+                connect as _catalog_connect,
+            )
+            try:
+                conn = _catalog_connect(db, "Bridge", read_only=True)
+            except FileNotFoundError:
+                return []
             try:
                 row = conn.execute(
                     "SELECT cd_cvm, cnpj FROM ticker_map WHERE ticker = ?",

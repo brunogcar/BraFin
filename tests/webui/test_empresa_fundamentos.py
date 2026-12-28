@@ -5455,3 +5455,35 @@ def test_the_maintenance_writers_ride_the_same_recovery(
     # (the "k" payload died with the unlinked file: only k2 remains)
     _dc.set_webui_payload("t", "k2", "fp-2", {"b": 2})
     assert _dc.clear_webui_payloads("t") == 1
+
+
+# ═══ [1.0.0.43] z.ai's P3 on the 42 reviews: compute_monthly_returns
+# had ZERO pins (the quarterly twin had one) — the mensal pill's own
+# engine, pinned adversarially now (None closes, malformed dates, the
+# zero-price guard, the empty window). ═══
+
+def test_compute_monthly_returns_the_adversarial_shapes():
+    from skills.b3.price.engines import compute_monthly_returns as cmr
+    # the honest window: one close per month → each month answers
+    # with its own início == fim and a 0.0% return
+    dates = [f"2026-{m:02d}-15" for m in range(1, 13)]
+    closes = [100.0 + m for m in range(12)]
+    out = cmr(dates, closes)
+    assert len(out) == 12
+    assert out[0]["label"] == "jan/2026" and out[-1]["label"] == "dez/2026"
+    assert out[1]["return_pct"] == 0.0 and out[1]["inicio"] == 101.0
+    # a month with several closes: início = first, fim = last
+    out = cmr(["2026-01-05", "2026-01-20", "2026-02-03"],
+              [10.0, 12.0, 6.0])
+    assert out[0]["inicio"] == 10.0 and out[0]["fim"] == 12.0
+    assert abs(out[0]["return_pct"] - 0.2) < 1e-9
+    # None closes and malformed dates never raise (both skipped)
+    out = cmr(["2026-01-05", "garbage", None, "2026-02-03"],
+              [10.0, 5.0, 5.0, 6.0])
+    assert len(out) == 2 and out[1]["label"] == "fev/2026"
+    # the zero-price guard: a 0.0 início answers return None (no
+    # division, no crash)
+    out = cmr(["2026-01-05", "2026-02-03"], [0.0, 5.0])
+    assert out[0]["return_pct"] is None
+    # the empty window
+    assert cmr([], []) == []

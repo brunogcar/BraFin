@@ -249,7 +249,10 @@ def test_the_translate_layer():
     assert "strftime" not in out
     out = _translate("SELECT synced_at FROM sync_state "
                      "ORDER BY rowid DESC LIMIT 1")
-    assert "ORDER BY ctid DESC LIMIT 1" in out
+    # [1.0.0.43] DESC NULLS LAST rides along (claude 2's P1: sqlite
+    # sorts NULLs smallest, PostgreSQL's DESC answered the NULL row
+    # FIRST — the DESC keyword now carries sqlite's own grain)
+    assert "ORDER BY ctid DESC NULLS LAST LIMIT 1" in out
     out = _translate("PRAGMA busy_timeout=5000")
     assert "PRAGMA" in out            # swallowed by the cursor, not
     # here — the translate layer keeps PRAGMA for the cursor's own
@@ -404,3 +407,368 @@ def test_the_second_thread_reads_too(rig, monkeypatch):
     t.start()
     t.join(timeout=30)
     assert out.get("n") == 2
+
+
+# ═══ [1.0.0.43] THE FIVE-REVIEW ROUND — the external layer's own pins ═══
+# Every pin below answers a RAN finding from the frontier reviews of
+# 1.0.0.42 (claude 1 · deepseek · openai · claude 2 · z.ai).
+
+def test_the_ddl_parser_answers_sqlites_own_pragma():
+    """claude 1's P1 — 24 OF THE 71 SHIPPED TABLES disagreed with
+    sqlite's own PRAGMA (exactly the ones whose DDL carries ``--``
+    comments; on the real server cotahist answered 25 columns WITHOUT
+    refdate/symbol/bdi_code). Plus openai's P2-3 (``DECIMAL(10,2``
+    truncated — the type regex had no closing paren) and z.ai's P3s
+    (a quoted keyword-named column mistaken for a table constraint; a
+    named ``CONSTRAINT pk PRIMARY KEY`` losing its pk flags). The
+    parser answers sqlite's own pragma, shape by shape."""
+    from data_sources._base.pg import _table_info_from_ddl
+    corpus = [
+        "CREATE TABLE t (a TEXT, b INTEGER)",
+        "CREATE TABLE t (\n  a TEXT, -- the site's label\n"
+        "  b INTEGER -- another one's\n)",
+        "CREATE TABLE t (a TEXT, -- what? it's fine\n b INTEGER)",
+        "CREATE TABLE t (a DECIMAL(10,2), b VARCHAR(255),"
+        " c NUMERIC(18, 4))",
+        'CREATE TABLE t (ref_date TEXT, "check" TEXT, val REAL)',
+        "CREATE TABLE t (ref_date TEXT, [unique] TEXT, val REAL)",
+        "CREATE TABLE t (a TEXT, b TEXT, CONSTRAINT pk_ab"
+        " PRIMARY KEY (a, b))",
+        "CREATE TABLE t (a TEXT, b TEXT, PRIMARY KEY (b, a))",
+        "CREATE TABLE t (a TEXT NOT NULL DEFAULT 'x',"
+        " b REAL DEFAULT 0)",
+        "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " x TEXT)",
+        "CREATE TABLE t (a TEXT, b REAL CHECK (b > 0), c TEXT)",
+        "CREATE TABLE t (a TEXT DEFAULT 'x,y', b TEXT)",
+        "CREATE TABLE t (a, b TEXT)",
+        "CREATE TABLE t (a TEXT) -- trailing",
+        "CREATE TABLE t (TckrSymb TEXT, LastPric REAL,"
+        " RptT NUMERIC(10,2))",
+    ]
+    for ddl in corpus:
+        con = sqlite3.connect(":memory:")
+        con.execute(ddl)
+        real = [tuple(r) for r in
+                con.execute("PRAGMA table_info(t)").fetchall()]
+        con.close()
+        assert real == _table_info_from_ddl(ddl), ddl
+
+
+def test_schema_for_hashes_long_names_apart():
+    """z.ai's P3 — 42 TRUNCATED at PostgreSQL's 63-byte identifier
+    limit, so two long names differing only past byte 63 folded onto
+    ONE schema (a --refresh of one dropped the other's data)."""
+    from data_sources._base.pg import schema_for
+    a = schema_for("database/ddm/" + "a" * 70 + ".db")
+    b = schema_for("database/ddm/" + "b" * 70 + ".db")
+    assert a != b and len(a) <= 63 and len(b) <= 63
+    # every shipped (short) name is byte-for-byte 42's answer
+    assert schema_for("database/ddm/fluxo.db") == "ddm_fluxo"
+
+
+def test_the_named_dialect_answers_through_the_server(rig_env):
+    """deepseek's P1 (the RAN counter-example to 42's claim): the
+    VLMO family speaks SQLite's ``:name`` placeholders end to end —
+    42's ``tuple(params)`` handed psycopg the KEYS and the ``:cnpj``
+    tokens reached the server untranslated (the Insiders tab died on
+    a syntax error). The mapping rides untouched now, and the VLMO
+    shapes — a ``LIKE :tipo`` and a ``LIMIT :limit`` — answer."""
+    from data_sources._base.catalog import connect
+    conn = connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
+                   "fluxo", read_only=True)
+    row = conn.execute(
+        "SELECT ref_date, estrangeiro FROM fluxo_observations "
+        "WHERE ref_date = :d LIMIT :n",
+        {"d": "2026-12-21", "n": 1}).fetchone()
+    assert row is not None and row[0] == "2026-12-21"
+    assert float(row["estrangeiro"]) == -407.96
+    rows = conn.execute(
+        "SELECT ref_date FROM fluxo_observations "
+        "WHERE ref_date LIKE :tipo ORDER BY ref_date DESC LIMIT 1",
+        {"tipo": "%12-2%"}).fetchall()
+    assert rows and rows[0][0] == "2026-12-21"
+
+
+def test_the_translate_layers_42_fixes():
+    """The unit half of the round: comment stripping (claude 1's P3 /
+    claude 2's P1 row 4 — an apostrophe inside a -- comment poisoned
+    the literal walker), LIKE → ILIKE, DESC → DESC NULLS LAST, and
+    the rowid rewrite staying literal-aware (z.ai's P2-1)."""
+    from data_sources._base.pg import _translate
+    out = _translate("-- the site's label\nSELECT ? FROM t WHERE k = 'a'")
+    assert "%s" in out and "'a'" in out and "--" not in out
+    out = _translate("SELECT * FROM t WHERE x LIKE '%petro%' AND y = ?",
+                     ("v",))
+    assert "ILIKE '%%petro%%'" in out
+    out = _translate("SELECT * FROM t WHERE kind = 'rowid' AND x = ?",
+                     ("v",))
+    assert "'rowid'" in out and "ctid" not in out.split("WHERE")[1]
+    out = _translate("SELECT * FROM t ORDER BY d DESC, k ASC")
+    assert "ORDER BY d DESC NULLS LAST, k ASC" in out
+    out = _translate("SELECT date('now', ?)")
+    assert "%s::interval" in out
+    out = _translate(
+        "SELECT unaccent(SETOR_ATIV) FROM t WHERE x LIKE unaccent(?)",
+        ("v",))
+    assert out.startswith("SELECT translate(SETOR_ATIV, '")
+    assert "ILIKE translate(" in out
+
+
+def test_the_external_push_lands_and_swaps(rig_env):
+    """[1.0.0.43] THE EXTERNAL PUSH, end to end (the user's ask — the
+    server copy rides the app's own writes): a file the sync engines
+    just wrote lands in a STAGING schema, swaps into place in one
+    millisecond transaction (a serving page never waits behind the
+    import), no ``__push`` schema leaks, and the comment-DDL columns —
+    the exact shapes claude 1's P1 proved 42's parser ate — answer
+    through the REAL pragma on the server side."""
+    import time as _time
+    import psycopg
+    from webui.services.external_push import push_changed_since
+    root = Path(rig_env["root"])
+    p = root / "ddm" / "pushme.db"
+    c = sqlite3.connect(p)
+    c.executescript(
+        "CREATE TABLE obs (\n"
+        "  d TEXT, -- the day's own stamp (an apostrophe's and a ? ride)\n"
+        "  v REAL -- the value\n"
+        ");\n"
+        'CREATE TABLE meta ("check" TEXT, ref_date TEXT,\n'
+        "  CONSTRAINT pk_meta PRIMARY KEY (\"check\", ref_date));\n"
+        "CREATE TABLE sync_state (slug TEXT PRIMARY KEY,"
+        " last_date TEXT, synced_at TEXT, row_count INTEGER);")
+    c.execute("INSERT INTO obs VALUES (NULL, 1.0)")
+    c.execute("INSERT INTO obs VALUES ('2026-12-01', 2.0)")
+    c.execute("INSERT INTO obs VALUES ('2026-12-24', 3.0)")
+    c.execute("INSERT INTO obs VALUES ('rowid', 9.0)")
+    c.execute("INSERT INTO meta VALUES ('x', '2026-12-24')")
+    c.execute("INSERT INTO sync_state VALUES "
+              "('pushme', '2026-12-24', 'x', 4)")
+    c.commit()
+    c.close()
+
+    note = push_changed_since(_time.time() - 5.0)
+    assert "servidor atualizado" in note, note
+
+    from data_sources._base.catalog import connect
+    conn = connect(p, "pushme", read_only=True)
+    # DESC NULLS LAST (claude 2's P1): sqlite puts NULLs last on DESC,
+    # PostgreSQL's DESC answered the NULL row FIRST — same answer now
+    top = conn.execute(
+        "SELECT d FROM obs ORDER BY d DESC LIMIT 1").fetchone()
+    assert top[0] == "rowid"          # > '2026-12-24' on both engines
+    second = conn.execute(
+        "SELECT d FROM obs WHERE d IS NOT NULL AND d <> 'rowid' "
+        "ORDER BY d DESC LIMIT 1").fetchone()
+    assert second[0] == "2026-12-24"   # NULL never wins the window
+    # the rowid LITERAL survives (z.ai's P2-1: 42 rewrote it to ctid
+    # inside the string and answered 0 rows over data that had it)
+    n = conn.execute(
+        "SELECT COUNT(*) FROM obs WHERE d = 'rowid'").fetchone()[0]
+    assert n == 1
+    # the comment-DDL + quoted-keyword + named-constraint pragma,
+    # through the SERVER copy (claude 1's P1 end to end)
+    cols = [r["name"] for r in
+            conn.execute("PRAGMA table_info(obs)")]
+    assert cols == ["d", "v"]
+    mcols = [(r["name"], r["pk"]) for r in
+             conn.execute("PRAGMA table_info(meta)")]
+    assert mcols == [("check", 1), ("ref_date", 2)]
+    conn.close()
+    # no staging schema leaks behind the swap
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM information_schema.schemata "
+                "WHERE right(schema_name, 6) = '__push'")
+            assert cur.fetchone()[0] == 0
+
+
+def test_the_reusable_cursor_and_row_shapes(rig_env):
+    """openai's P2-2 (the stale PRAGMA answer: a cursor is REUSABLE —
+    ``_pre`` survived into the next execute, so fetchall kept
+    answering the PRAGMA's rows for a plain SELECT) + z.ai's P3
+    (PGRow iterates VALUES, the sqlite3.Row twin — tuple(row) and
+    star-unpacking answered column NAMES on 42)."""
+    from data_sources._base.catalog import connect
+    conn = connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
+                   "fluxo", read_only=True)
+    cur = conn.cursor()
+    cur.execute("PRAGMA table_info(fluxo_observations)")
+    cur.execute("SELECT COUNT(*) AS n FROM sync_state")
+    assert cur.fetchone()["n"] == 1
+    cur.close()
+    row = conn.execute(
+        "SELECT slug, last_date FROM sync_state").fetchone()
+    assert tuple(row) == ("fluxo", "2026-12-21")
+    a, b = row
+    assert a == "fluxo" and b == "2026-12-21"
+    assert list(row) == ["fluxo", "2026-12-21"]
+    assert "slug" in dict(row)        # dict(row) keeps the keys() twin
+
+
+def test_the_session_wall_answers_set_refusals(rig_env):
+    """openai's P1-3 tail (claude 2 RAN the bypass): the session-level
+    ``SET default_transaction_read_only = on`` is a SESSION setting —
+    a statement that flips it off (or set_config's SELECT-shaped
+    mutation) re-opens the write door. Both are refused loudly now;
+    a CTE read quoting the string 'update' (claude 2's P3) passes."""
+    from data_sources._base.catalog import connect
+    from data_sources._base.pg import WriteNotSupported
+    conn = connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
+                   "fluxo", read_only=True)
+    with pytest.raises(WriteNotSupported):
+        conn.execute("SET default_transaction_read_only = off")
+    with pytest.raises(WriteNotSupported):
+        conn.execute("SELECT set_config('default_transaction_read_"
+                     "only', 'off', false)")
+    # the false-positive class stays OPEN: a CTE read quoting
+    # 'update' never trips the WITH-write refusal
+    r = conn.execute("WITH cte AS (SELECT 'update' AS v) "
+                     "SELECT v FROM cte").fetchone()
+    assert r["v"] == "update"
+    # a comment carrying 'insert' never trips it either
+    r = conn.execute("SELECT slug FROM sync_state -- insert later"
+                     ).fetchone()
+    assert r["slug"] == "fluxo"
+
+
+def test_like_answers_sqlites_case_grain_through_the_server(rig_env):
+    """claude 2's P1 row 1 (RAN on 42): SQLite's LIKE is
+    ASCII-case-insensitive, PostgreSQL's is case-SENSITIVE —
+    ``TckrSymb LIKE 'petr%'`` answered 0 rows over PETR4 with no
+    error. LIKE → ILIKE answers sqlite's own grain; the CAD search's
+    unaccent() rides the same ILIKE."""
+    from data_sources._base.catalog import connect
+    conn = connect(Path(rig_env["root"]) / "b3" / "after_hours.db",
+                   "after_hours", read_only=True)
+    n = conn.execute("SELECT COUNT(*) FROM after_hours "
+                     "WHERE TckrSymb LIKE 'petr%'").fetchone()[0]
+    assert n == 1
+    camb = connect(Path(rig_env["root"]) / "ddm" / "cambial.db",
+                   "cambial", read_only=True)
+    n = camb.execute(
+        "SELECT COUNT(*) FROM sync_state "
+        "WHERE unaccent(key) LIKE unaccent(?)",
+        ("%CAMB%",)).fetchone()[0]
+    assert n == 1
+
+
+def test_the_parameterized_date_now_answers(rig_env):
+    """deepseek's P2 — 42's rewrite consumed the ``?`` but the
+    parameter still rode, so psycopg answered "the query has 0
+    placeholders but 1 parameters were passed" for EVERY modifier.
+    The placeholder rides as the interval now (latent in the shipped
+    engines — the pinned contract: the first parameterized use
+    ANSWERS)."""
+    from data_sources._base.catalog import connect
+    conn = connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
+                   "fluxo", read_only=True)
+    row = conn.execute("SELECT date('now', ?) AS d",
+                       ("-3 hours",)).fetchone()
+    import re
+    assert re.match(r"^\d{4}-\d{2}-\d{2}$", str(row["d"]))
+
+
+def test_the_freshness_gate_opens_without_files(rig_env, monkeypatch):
+    """deepseek's P2-2 — an external-only install (no local .db, a
+    populated server) read "never synced" on every line while the
+    pages served the server's rows: the exists() gates now open in
+    external mode (the probe's own try → "" owns the missing-schema
+    verdict, the same shape a missing table always had)."""
+    from skills import _freshness
+    assert _freshness._probe_openable(Path("/nowhere/fluxo.db"))
+    monkeypatch.setenv("WEBUI_DB_SOURCE", "file")
+    assert not _freshness._probe_openable(Path("/nowhere/fluxo.db"))
+    monkeypatch.setenv("WEBUI_DB_SOURCE", "external")
+    assert _freshness._probe_openable(Path("/nowhere/fluxo.db"))
+
+
+# ═══ [1.0.0.43] THE BOUNDED POOL — the user's own FATAL run ═══
+# `sorry, too many clients already` on every engine of a busy page:
+# the 42 pool was per-(thread, schema), uncapped — threads × schemas
+# of standing connections. The pool is process-wide, capped, and
+# borrow/return now. These pins own the contract.
+
+def test_the_pool_returns_on_close_and_reuses(rig_env):
+    """close() RETURNS the handle (the engines' universal
+    finally-close becomes the return): the standing count is the
+    in-flight reads, never the thread count — and an idle handle is
+    REUSED (the same psycopg object answers the next borrow, its
+    search_path re-SET per schema when it differs)."""
+    from data_sources._base import pg as pgmod
+    from data_sources._base.catalog import connect
+    root = Path(rig_env["root"])
+    c1 = connect(root / "ddm" / "fluxo.db", "fluxo", read_only=True)
+    handle1 = c1._pg
+    n = c1.execute("SELECT COUNT(*) FROM fluxo_observations"
+                   ).fetchone()[0]
+    assert n == 2
+    c1.close()
+    with pgmod._POOL_CV:
+        active_after_close = pgmod._POOL_ACTIVE
+    assert active_after_close == 0
+    # a different schema on the SAME borrowed handle: the SET rides
+    # the borrow, the handle is reused
+    c2 = connect(root / "ddm" / "cambial.db", "cambial",
+                 read_only=True)
+    assert c2._pg is handle1
+    n = c2.execute("SELECT COUNT(*) FROM cambial_observations"
+                   ).fetchone()[0]
+    assert n == 1
+    c2.close()
+    # a second thread borrows and returns cleanly (the 42 shape
+    # pinned one handle PER THREAD — the 43 shape shares)
+    import threading
+    out = {}
+
+    def _read():
+        try:
+            c = connect(root / "ddm" / "fluxo.db", "fluxo",
+                        read_only=True)
+            out["n"] = c.execute(
+                "SELECT COUNT(*) FROM fluxo_observations"
+            ).fetchone()[0]
+            c.close()
+        except Exception as e:            # pragma: no cover — the pin
+            out["err"] = str(e)
+    t = threading.Thread(target=_read)
+    t.start()
+    t.join(timeout=30)
+    assert out.get("n") == 2
+
+
+def test_the_pool_is_capped_and_the_ceiling_is_loud(rig_env,
+                                                   monkeypatch):
+    """One slot (WEBUI_DB_POOL_SIZE=1): a second borrower WAITS for
+    the return (the queued page, not a server-side FATAL), and when
+    the wait budget (WEBUI_DB_POOL_WAIT) runs out the pool answers
+    its own loud PT-BR error — the ceiling is the app's, never the
+    server's."""
+    from data_sources._base import pg as pgmod
+    from data_sources._base.catalog import connect
+    root = Path(rig_env["root"])
+    monkeypatch.setenv("WEBUI_DB_POOL_SIZE", "1")
+    pgmod.close_external_pools()          # a clean 1-slot pool
+    held = connect(root / "ddm" / "fluxo.db", "fluxo",
+                   read_only=True)
+    assert held.execute("SELECT COUNT(*) FROM sync_state"
+                        ).fetchone()[0] == 1
+    monkeypatch.setenv("WEBUI_DB_POOL_WAIT", "0.3")
+    try:
+        connect(root / "ddm" / "fluxo.db", "fluxo", read_only=True)
+        raise AssertionError("the saturated pool must refuse loudly")
+    except pgmod.ExternalPoolExhausted as e:
+        assert "WEBUI_DB_POOL_SIZE" in str(e)
+    finally:
+        held.close()
+        monkeypatch.setenv("WEBUI_DB_POOL_WAIT", "15")
+        monkeypatch.setenv("WEBUI_DB_POOL_SIZE", "10")
+        pgmod.close_external_pools()
+    # the ceiling freed — the next borrow answers again
+    c = connect(root / "ddm" / "fluxo.db", "fluxo", read_only=True)
+    assert c.execute("SELECT COUNT(*) FROM sync_state"
+                     ).fetchone()[0] == 1
+    c.close()
+    pgmod.close_external_pools()

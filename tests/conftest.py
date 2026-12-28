@@ -36,7 +36,8 @@ import os
 
 import pytest
 
-# ── [1.0.0.42] THE TRIPWIRE'S RAW VIEW — captured BEFORE the purge ─
+# ── [1.0.0.42 → 1.0.0.43] THE TRIPWIRE'S RAW VIEW — captured BEFORE
+# the purge ──
 # openai's P1 on the 41 reviews: the tripwire below resolved its
 # root AFTER this purge + the .env neutralization, so a user whose
 # real root came from the repo's own .env (a DATABASE_ROOT=… line)
@@ -47,32 +48,60 @@ import pytest
 # override=True BEATS the process env; WEBUI_DATA_ROOT beats
 # DATABASE_ROOT; a relative value absolutizes against the repo
 # root) — before anything below touches the environment.
+#
+# [1.0.0.43] THE DOTENV SEMANTICS PAIR (openai's P1 + z.ai's P2-2,
+# both RAN their shapes against 42's capture):
+#   · python-dotenv's own parser answers the .env read now
+#     (42's hand-rolled split had no ${VAR} interpolation, no
+#     ``export `` prefix handling, no BOM tolerance — a
+#     ``DATABASE_ROOT=${BRAFIN_HOME}/database`` line snapshotted
+#     the LITERAL ``${BRAFIN_HOME}/database`` as a relative path,
+#     the app itself resolved the REAL root, and the wire guarded
+#     the wrong tree with _TRIPWIRE_RAW_ROOT set — the resolver
+#     fallback 42 added for exactly this case never ran);
+#   · ``expanduser`` runs BEFORE the absolutize (the app's own
+#     resolve_data_root does — a ``~``-shaped root left the
+#     capture pointing at a ``<repo>/~`` tree that does not exist).
 _TRIPWIRE_RAW_ROOT = None
 try:
     from pathlib import Path as _RawP
+    import os as _os
     _trip_repo = _RawP(__file__).resolve().parent.parent
     _trip_envfile: dict[str, str] = {}
     _trip_env_path = _trip_repo / ".env"
     if _trip_env_path.exists():
-        for _tline in _trip_env_path.read_text(
-                encoding="utf-8", errors="replace").splitlines():
-            _tline = _tline.strip()
-            if (not _tline or _tline.startswith("#")
-                    or "=" not in _tline):
-                continue
-            _tk, _tv = _tline.split("=", 1)
-            _trip_envfile[_tk.strip()] = _tv.strip().strip('"').strip("'")
+        try:
+            from dotenv import dotenv_values
+            _trip_envfile = {
+                k: v for k, v in dotenv_values(
+                    _trip_env_path, interpolate=True).items()
+                if v is not None}
+        except Exception:
+            # python-dotenv missing/failed: the honest fallback — the
+            # raw line parse (better a rough value than no wire)
+            for _tline in _trip_env_path.read_text(
+                    encoding="utf-8-sig",
+                    errors="replace").splitlines():
+                _tline = _tline.strip()
+                if (not _tline or _tline.startswith("#")
+                        or "=" not in _tline):
+                    continue
+                _tk, _tv = _tline.split("=", 1)
+                _tk = _tk.strip()
+                if _tk.startswith("export "):
+                    _tk = _tk[7:].strip()
+                _trip_envfile[_tk] = _tv.strip().strip('"').strip("'")
 
     def _trip_raw(key: str) -> str | None:
         v = _trip_envfile.get(key)          # .env beats the process env
         if not v:
-            v = os.environ.get(key)
+            v = _os.environ.get(key)
         return (v or "").strip() or None
 
     _trip_rawval = (_trip_raw("WEBUI_DATA_ROOT")
                     or _trip_raw("DATABASE_ROOT"))
     if _trip_rawval:
-        _tp = _RawP(_trip_rawval)
+        _tp = _RawP(_os.path.expanduser(_trip_rawval))
         _TRIPWIRE_RAW_ROOT = (_tp if _tp.is_absolute()
                                else _trip_repo / _tp)
 except Exception:                       # pragma: no cover — no root
@@ -81,7 +110,14 @@ except Exception:                       # pragma: no cover — no root
 # ── [1.0.0.4] THE IMPORT-TIME PURGE (see the raw-view capture above
 # — the tripwire reads the world BEFORE this runs; the suite's own
 # hermeticity starts here) ─────────────────────────────────────────────
-for _var in ("DATABASE_ROOT", "WEBUI_DATA_ROOT"):
+for _var in ("DATABASE_ROOT", "WEBUI_DATA_ROOT",
+             # [1.0.0.43] the external pair joins the purge: the user
+             # now RUNS WEBUI_DB_SOURCE=external — a shell that
+             # exported it would send the whole default suite's reads
+             # to the real server (and the push's writes behind
+             # them). The suite is hermetic; the pgserver rig sets the
+             # pair per test, explicitly.
+             "WEBUI_DB_SOURCE", "WEBUI_DB_URL"):
     os.environ.pop(_var, None)
 
 # ── [1.0.0.5] THE .ENV NEUTRALIZATION — the purge's missing half ─────────────
@@ -160,7 +196,14 @@ else:
         _TRIPWIRE_ROOT = None
 _TRIPWIRE_FILES = tuple(
     _TRIPWIRE_ROOT / name for name in
-    ("webui_portfolio.json", "webui_settings.json")
+    # [1.0.0.43] openai's P2-1: the .BAK SIBLINGS join the watched
+    # surface — 42's settings save copies the current file over the
+    # backup BEFORE the wire could veto it, so a dirty test could
+    # destroy the previous recovery copy while the wire restored
+    # the main file (the snapshot keys the same file-by-file bytes
+    # discipline: absent at snapshot time = must be ABSENT after).
+    ("webui_portfolio.json", "webui_settings.json",
+     "webui_portfolio.json.bak", "webui_settings.json.bak")
 ) if _TRIPWIRE_ROOT is not None else ()
 _TRIPWIRE_SNAPSHOT = {
     str(p): (p.read_bytes() if p.exists() else None) for p in

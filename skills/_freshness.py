@@ -54,6 +54,23 @@ def _open_ro(path) -> sqlite3.Connection:
     return _catalog_connect(Path(path), "freshness", read_only=True)
 
 
+def _probe_openable(path) -> bool:
+    """[1.0.0.43] deepseek's P2-2 — the exists() gates read "never
+    synced" on an external-only install (no local .db files, a
+    populated server): every probe short-circuited at the file check
+    while the pages served the server's rows. The gate now opens when
+    the FILE exists OR external mode owns the reads (a missing server
+    schema raises inside the probe's own try → "", the honest
+    not-there verdict — the same shape a missing table always had)."""
+    if path.exists():
+        return True
+    try:
+        from data_sources._base.catalog import db_source
+        return db_source()[0] == "external"
+    except Exception:
+        return False
+
+
 def _check_db_freshness(db_path: Path, table: str = "sync_state",
                         table_name: str | None = None) -> str:
     """Check the last sync timestamp in a database's sync_state table.
@@ -77,7 +94,7 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state",
                     skipped it). The filter keys freshness by
                     (database, table_name), the registry's own grain.
     """
-    if not db_path.exists():
+    if not _probe_openable(db_path):
         return ""
     try:
         conn = _open_ro(db_path)
@@ -149,7 +166,7 @@ def _check_b3_dividends_freshness() -> str:
     row's own stamp — the honest legacy fallback."""
     from data_sources.b3.dividends.catalog import db_path as b3_div_path
     p = b3_div_path()
-    if not p.exists():
+    if not _probe_openable(p):
         return ""
     try:
         conn = _open_ro(p)
@@ -233,7 +250,7 @@ def get_freshness() -> dict[str, str]:
         # last-row read.
         try:
             bp = bridge_path()
-            if bp.exists():
+            if _probe_openable(bp):
                 conn = _open_ro(bp)
                 try:
                     row = conn.execute(
@@ -282,7 +299,7 @@ def get_freshness() -> dict[str, str]:
     try:
         from data_sources.b3.cotahist.catalog import db_path as cotahist_path
         cp = cotahist_path()
-        if cp.exists():
+        if _probe_openable(cp):
             conn = _open_ro(cp)
             try:
                 row = conn.execute(
@@ -524,7 +541,7 @@ def get_last_synced_period() -> dict[str, str]:
     ]:
         try:
             p = path_fn()
-            if not p.exists():
+            if not _probe_openable(p):
                 result[name] = ""
                 continue
             conn = _open_ro(p)

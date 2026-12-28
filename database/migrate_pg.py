@@ -111,21 +111,45 @@ def _clean_ident(name: str) -> str:
 def _open_pg(url: str):
     """The migration's own connection: autocommit + explicit
     ``transaction()`` blocks per import (the atomic per-file shape),
-    a 15s lock_timeout (fail loud, never hang)."""
+    a 15s lock_timeout (fail loud, never hang). [1.0.0.43]
+    ``connect_timeout=8`` joined (the user's own run: an
+    unreachable server stalled every push/mirror for the OS TCP
+    timeout — the import path must fail FAST, the way the read
+    pool always has)."""
     import psycopg
-    pg = psycopg.connect(url, autocommit=True)
+    pg = psycopg.connect(url, autocommit=True, connect_timeout=8)
     pg.execute("SET lock_timeout = '15s'")
     return pg
 
 
-def _import_file(pg, path: Path, refresh: bool,
-                 dry: bool) -> tuple[int, int]:
+def _import_file(pg, path: Path, refresh: bool, dry: bool,
+                 schema_override: str | None = None) -> tuple[int, int]:
     """One file → one schema, ONE transaction (atomic: whole-file or
-    nothing). Returns (tables, rows)."""
+    nothing). Returns (tables, rows).
+
+    [1.0.0.43] ``schema_override`` — the external push's staging
+    name (webui/services/external_push.py): the import lands in
+    ``<schema>__push`` and swaps into place with a millisecond
+    catalog rename, so a serving page never waits behind the import
+    (None keeps the migration CLI's own behavior byte-for-byte).
+
+    [1.0.0.43] THE SOURCE SNAPSHOT (openai's P1, RAN the underlying
+    behavior): 42 opened the source read-only with NO explicit BEGIN,
+    so Python's sqlite3 ran every inventory/table SELECT as its own
+    implicit transaction — a sync committing between two table reads
+    gave the import a MIXED generation (old observations + new
+    sync_state, published together and stamped as one consistent
+    import). ``BEGIN`` now runs before the first inventory query and
+    holds until the file's import is done: one read transaction, one
+    generation — free under WAL (the app's own startup pass keeps
+    every db journal_mode=wal, readers never block writers), the
+    same discipline the verify walk rides."""
     from data_sources._base.pg import schema_for
-    schema = schema_for(path)
-    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    from data_sources._sqlite_uri import ro_uri
+    schema = schema_override or schema_for(path)
+    src = sqlite3.connect(ro_uri(path), uri=True)
     src.row_factory = sqlite3.Row
+    src.execute("BEGIN")                # the generation this import sees
     tables = [r["name"] for r in src.execute(
         "SELECT name FROM sqlite_master WHERE type='table' "
         "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
@@ -249,10 +273,12 @@ def _verify_file(pg, path: Path) -> list[str]:
     independent: a missing table reports itself without aborting
     everything after it the way the user's 41 run did)."""
     from data_sources._base.pg import schema_for
+    from data_sources._sqlite_uri import ro_uri
     problems: list[str] = []
     schema = schema_for(path)
-    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    src = sqlite3.connect(ro_uri(path), uri=True)
     src.row_factory = sqlite3.Row
+    src.execute("BEGIN")   # [1.0.0.43] one snapshot for the whole walk
     tables = [r["name"] for r in src.execute(
         "SELECT name FROM sqlite_master WHERE type='table' "
         "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
@@ -279,20 +305,44 @@ def _verify_json_stores(pg, root: Path) -> list[str]:
     and carry their one row (41's --verify ignored the flag). Only
     the stores that EXIST on the file side are checked — a missing
     file was never imported (that is the file side's own verdict,
-    not a divergence)."""
+    not a divergence).
+
+    [1.0.0.43] openai's P2-5 (existence is not equality): a row
+    count can pass on ANY document — a stale copy from a previous
+    import (a different portfolio, an older settings doc) read
+    "tudo confere". The verify now reads the server's ``doc`` and
+    compares the PARSED documents (normalized JSON, key order and
+    formatting differences don't count — structural equality does)."""
     problems: list[str] = []
     for name in ("webui_portfolio.json", "webui_settings.json"):
         if not (root / name).exists():
             continue
         table = _clean_ident(name)
         try:
+            with open(root / name, encoding="utf-8") as fh:
+                local = json.load(fh)
+        except (json.JSONDecodeError, OSError) as e:
+            problems.append(
+                f"{name}: o arquivo local não pôde ser lido ({e})")
+            continue
+        try:
             with pg.cursor() as c:
-                c.execute(f'SELECT COUNT(*) FROM "public"."{table}"')
-                n = c.fetchone()[0]
-            if n < 1:
+                c.execute(f'SELECT doc FROM "public"."{table}"')
+                row = c.fetchone()
+            if row is None:
                 problems.append(
                     f"public.{table}: 0 linhas — o store JSON não foi "
                     "importado (rode com --json-stores)")
+                continue
+            # psycopg answers jsonb already PARSED (a dict/list); the
+            # raw-string shape only rides a text-cast read
+            doc = row[0]
+            if isinstance(doc, str):
+                doc = json.loads(doc)
+            if doc != local:
+                problems.append(
+                    f"public.{table}: o documento no servidor DIFFERE "
+                    "do arquivo — atualize com --json-stores")
         except Exception as e:
             problems.append(f"public.{table}: {e}")
     return problems
@@ -419,7 +469,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.json_stores:
             for name in ("webui_portfolio.json",
                          "webui_settings.json"):
-                _import_json_store(pg, _root(), name, dry=False)
+                # [1.0.0.43] z.ai's P3: a corrupt store used to
+                # traceback the whole walk with a raw JSONDecodeError
+                # — the per-file report-and-continue contract the
+                # walk promises now owns the JSON stores too
+                try:
+                    _import_json_store(pg, _root(), name, dry=False)
+                except Exception as e:
+                    pg.rollback()
+                    failures.append(f"{name}: {e}")
+                    print(f"    ✗ {name}: {e}")
+                    continue
                 print(f"    ✓ {name} → JSONB")
     finally:
         pg.close()
@@ -433,8 +493,9 @@ def main(argv: list[str] | None = None) -> int:
           "importadas.")
     print("verifique com: python -m database.migrate_pg <url> --verify")
     print("ligue a leitura externa no .env: WEBUI_DB_SOURCE=external "
-          "(os syncs continuam escrevendo os ARQUIVOS; atualize a "
-          "cópia com --refresh).")
+          "— com a leitura LIGADA a própria WebUI atualiza a cópia "
+          "no servidor a cada sync (o push automático — "
+          "docs/webui/POSTGRES.md).")
     return 0
 
 

@@ -88,3 +88,12 @@ database/
   root (the v1.28.14 unification).
 - **PostgreSQL**: the per-domain folder map above is exactly the
   schema-per-domain plan — see `docs/webui/POSTGRES.md`.
+
+## PostgreSQL & Query Layer Guardrails
+
+- **Bounded connection pools:** Every worker/process must acquire connections from a shared, bounded pool rather than opening a connection per metric, indicator, or engine call (`valuation`, `ratios`, `dividends-engine`, background cache builders).
+- **Total client budget & fan-out caps:** Throttle parallel queries during cache misses and multi-metric evaluations (via a semaphore or bounded executor) so a single entity lookup or background rebuild (such as `sector_medians`) cannot exhaust server connections (`too many clients already`).
+- **Cache-miss backpressure & slow-path isolation:** Coalesce duplicate background rebuilds for the same key, return `building: true` / cached states immediately, and keep heavy reads isolated from fast interactive endpoints.
+- **Partial failure isolation & bounded retries:** A failed auxiliary engine or metric must degrade cleanly rather than failing unrelated endpoints; retry transient pool/connection errors with bounded backoff and fail fast on auth or schema errors.
+- **Standard PostgreSQL portability:** Target vanilla PostgreSQL features without requiring optional third-party extensions or vendor-specific continuous aggregates unless explicitly feature-gated.
+- **Environment-driven config only:** Supply connection targets, credentials, SSL settings, and pool bounds via environment variables—never commit environment-specific hosts, ports, passwords, or paths to repository docs.

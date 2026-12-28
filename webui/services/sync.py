@@ -469,6 +469,7 @@ class SyncService:
         FALHOU.
         """
         try:
+            push_since = time.time()   # [1.0.0.43] the push's mtime gate
             self._publish({"event": "sync.started", "job_id": job_id, "source": source})
             syslog.log("info", "sync", f"{source}: sincronização iniciada")
             if source in _BULK_SYNC:
@@ -476,6 +477,18 @@ class SyncService:
             else:
                 result = _trigger_sync(source)
             status = result.get("status", "unknown")
+            # [1.0.0.43] THE EXTERNAL PUSH — the user's own ask:
+            # "from the moment we select external and set db, its
+            # there where it would update with the run of webui, not
+            # the files, we dont have to sync every time". A verdict
+            # that landed data pushes the files it wrote to the
+            # server copy (staging schema + atomic swap — the page
+            # never waits behind the import; a failed push never
+            # damages the serving copy). No-op in file mode.
+            push_note = ""
+            if status in ("ok", "partial"):
+                push_note = self._external_push(job_id, source,
+                                                 push_since)
             inner = (result.get("result")
                      if isinstance(result.get("result"), dict) else {})
             # the DDM degraded-snapshot shape: top-level ok, the inner
@@ -486,14 +499,16 @@ class SyncService:
                 note = str(inner.get("note") or
                            "snapshot servido — nada regravado")
                 self._finish_job(job_id, source, "partial",
-                                 f"Sync {source}: degradado — {note}")
+                                 f"Sync {source}: degradado — {note}"
+                                 f"{push_note}")
                 syslog.log("warning", "sync", f"{source}: sincronização "
                            f"DEGRADADA — {note}")
                 self._publish({"event": "sync.partial", "job_id": job_id,
                                "source": source, "status": "partial",
                                "message": f"degradado — {note}"})
             elif status == "ok":
-                self._finish_job(job_id, source, "completed", f"Sync {source}: concluído")
+                self._finish_job(job_id, source, "completed",
+                                 f"Sync {source}: concluído{push_note}")
                 syslog.log("info", "sync", f"{source}: sincronização concluída")
                 self._publish({
                     "event": "sync.completed",
@@ -510,7 +525,7 @@ class SyncService:
                 tot_n = inner.get("total", 0)
                 msg = (f"Sync {source}: parcial — {ok_n} ok · "
                        f"{dg_n} degradados · {er_n} erros "
-                       f"(de {tot_n} emissores)")
+                       f"(de {tot_n} emissores){push_note}")
                 extra = inner.get("detail") or ""
                 line = (f"{source}: sincronização PARCIAL ({ok_n} ok, "
                         f"{dg_n} degradados, {er_n} erros)"
@@ -559,6 +574,48 @@ class SyncService:
                 "source": source,
                 "status": "failed",
             })
+
+    def _external_push(self, job_id: str, source: str,
+                       since: float) -> str:
+        """[1.0.0.43] Push the files this sync wrote to the external
+        server copy (webui/services/external_push.py owns the staging
+        + atomic-swap discipline). Runs INSIDE the sync's own job
+        thread — the Sincronização page shows the honest "Enviando…"
+        leg, the file chain stays serialized, and a heavy push
+        (cotahist) delays its own chain only. Returns the PT-BR note
+        for the verdict ("" when nothing to do — file mode, or a
+        no-op run that wrote nothing)."""
+        try:
+            from webui.services.external_push import (
+                external_push_enabled, push_changed_since,
+            )
+            if not external_push_enabled():
+                return ""
+            with self._lock:
+                j = self._jobs.get(job_id)
+                if j is not None:
+                    j["message"] = ("Enviando a cópia para o servidor "
+                                    "PostgreSQL…")
+            self._publish({
+                "event": "sync.progress", "job_id": job_id,
+                "source": source, "status": "running",
+                "message": "enviando a cópia para o servidor…"})
+            note = push_changed_since(since)
+            if note and not note.startswith(" —"):
+                syslog.log("info", "sync", f"{source}: push externo —"
+                           f"{note.lstrip(' ·')}")
+            elif note:
+                syslog.log("error", "sync", f"{source}: push externo "
+                           f"FALHOU{note}")
+            return note
+        except Exception as e:
+            print(f"[webui-sync] external push FAILED: {e}\n"
+                  f"{traceback.format_exc()}", file=sys.stderr)
+            syslog.log("error", "sync", f"{source}: o push externo "
+                       "FALHOU — a cópia no servidor ficou para trás "
+                       "(os arquivos seguem íntegros; o próximo sync "
+                       "repete o push)")
+            return " — a cópia no servidor não foi atualizada"
 
     def _run_bulk_sync(self, job_id: str, source: str) -> dict:
         """[v1.5 fix1] Bulk path for per-ticker sources (bridge, b3_dividends).

@@ -121,7 +121,7 @@ def focus_by_indicator(indicator: str = "") -> dict:
             "SELECT year, indicator, four_weeks_ago, one_week_ago, today, "
             "comparison, respondents, ref_date, synced_at "
             "FROM focus_observations "
-            "WHERE indicator=? COLLATE NOCASE AND ref_date=? "
+            "WHERE lower(indicator) = lower(?) AND ref_date=? "
             "ORDER BY year ASC",
             (indicator, ref_date),
         ).fetchall())
@@ -206,7 +206,7 @@ def search(query: str = "", limit: int = 50) -> dict:
             "SELECT year, indicator, four_weeks_ago, one_week_ago, today, "
             "comparison, respondents, ref_date, synced_at "
             "FROM focus_observations "
-            "WHERE ref_date=? AND indicator LIKE ? COLLATE NOCASE "
+            "WHERE ref_date=? AND lower(indicator) LIKE lower(?) "
             "ORDER BY indicator ASC, year ASC"
         )
         params = (ref_date, pattern)
@@ -352,7 +352,7 @@ def focus_history(indicator: str = "", year: int = 0, limit: int = 0) -> dict:
             "SELECT year, indicator, four_weeks_ago, one_week_ago, today, "
             "comparison, respondents, ref_date, synced_at "
             "FROM focus_observations "
-            "WHERE indicator=? COLLATE NOCASE AND year=? "
+            "WHERE lower(indicator) = lower(?) AND year=? "
             "ORDER BY ref_date ASC"
         )
         params: tuple = (indicator, year)

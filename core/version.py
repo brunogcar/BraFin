@@ -1,4 +1,104 @@
-"""core/version.py — [1.0.0.42] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.43] THE ONE VERSION STAMP.
+
+[1.0.0.43] THE CARTEIRA/EXTERNAL ROUND — five frontier reviews of
+1.0.0.42 (claude 1 · deepseek · openai · claude 2 · z.ai — four RAN
+their repros) found the external layer three engines short of its
+own claim, and the user (already RUNNING external mode in
+production) asked for the honest automation: "from the moment we
+select external and set db… we dont have to sync every time". The
+1.0.0.43 answers:
+
+· THE BOUNDED POOL (the user's own FATAL run — `sorry, too many
+  clients already` under a busy valuation page, every engine
+  failing at once): the 42 layer pooled one psycopg handle PER
+  (THREAD, SCHEMA), uncapped and never evicted — a rotating web
+  thread pool × one schema per engine × a page that opens one
+  engine per metric grew the standing count into the hundreds.
+  ONE process-wide pool now: capped (WEBUI_DB_POOL_SIZE, default
+  10), shared by every thread, BORROWED per engine read and
+  RETURNED on the engine's own finally-close (the standing count
+  is the in-flight reads, never the thread count); a saturated
+  pool queues (WEBUI_DB_POOL_WAIT) and answers its own loud PT-BR
+  error instead of a server-side FATAL; a broken handle is
+  discarded on return, never pooled; the JSON mirrors carry a 60s
+  cooldown so a down server never taxes every portfolio mutation
+  with a connect timeout; the import path got its own
+  connect_timeout. docs/webui/POSTGRES.md §"The connection
+  budget" owns the math (pool + 1 push + 1 boot ≤ the server's
+  max_connections).
+· THE EXTERNAL PUSH (the user's own ask): every sync verdict that
+  landed data pushes the files it wrote to the server copy — a
+  STAGING schema + one millisecond DROP+RENAME swap (a serving page
+  never waits behind a 20M-row import; a failed push never touches
+  the serving copy) — and every portfolio/settings save mirrors
+  its one JSON document. WEBUI_EXTERNAL_PUSH=0 keeps 42's manual
+  --refresh contract; run.py's boot line tells the new truth.
+· THREE ENGINES THAT DIED IN EXTERNAL MODE, FIXED: the focus family
+  (COLLATE NOCASE → lower() both sides — the collation does not
+  exist in PostgreSQL), the VLMO/Insiders family (SQLite's :name
+  placeholders translated to %(name)s + the mapping rides
+  untouched — 42's tuple(params) handed psycopg the KEYS), and the
+  CAD search (the unaccent() custom function translated to
+  translate() + create_function answers a no-op on PGConnection).
+· THE TRANSLATOR'S SILENT-WRONG-ANSWER CLASS, CLOSED (claude 2's
+  RAN table): LIKE → ILIKE (SQLite's LIKE is ASCII-case-insensitive;
+  PostgreSQL's answered 0 rows over data that existed), DESC →
+  DESC NULLS LAST (the NULL row won every ORDER BY … DESC LIMIT 1),
+  rowid → ctid is literal-aware now (a 'rowid' LITERAL became
+  'ctid' and answered 0 rows), -- comments strip before every pass
+  (an apostrophe inside a comment poisoned the literal walker),
+  date('now', ?) keeps its placeholder (the modifier rides as the
+  interval).
+· THE PRAGMA PARSER IS SQLITE'S OWN ANSWER AGAIN (claude 1's P1 —
+  24 OF THE 71 SHIPPED TABLES disagreed, exactly the ones whose DDL
+  carries -- comments; cotahist answered 25 columns without
+  refdate/symbol/bdi_code): comments strip, quoted keyword-named
+  columns ("check") are always columns, DECIMAL(10,2) keeps its
+  closing paren, CONSTRAINT pk PRIMARY KEY (a, b) arms its pk
+  positions — pinned differential against sqlite's own PRAGMA,
+  shape by shape, plus the end-to-end push test.
+· THE MIGRATION'S OWN TWO P1s (openai): the source snapshot rides
+  an explicit BEGIN (a sync committing between two table reads gave
+  the import a MIXED generation), and both manual sqlite URIs ride
+  ro_uri() (a # in the path opened the WRONG database and reported
+  success); --verify --json-stores compares the DOCUMENTS (a stale
+  copy passed a row count), a corrupt store reports instead of
+  tracebacking.
+· THE WALLS DEEPEN (openai's P1-3 tail, claude 2 RAN the bypass):
+  SET/RESET/set_config mutations refuse loudly at the cursor (the
+  session read-only flag was a setting away from off); the DURABLE
+  boundary — a dedicated read-only ROLE for WEBUI_DB_URL — is
+  documented in docs/webui/POSTGRES.md.
+· THE TRIPWIRE'S OWN THREE HOLES (openai's P1-4 + P2-1, z.ai's
+  P2-2): the raw-root capture rides python-dotenv's own parser
+  (a ${BRAFIN_HOME} line snapshotted the literal), expanduser runs
+  before the absolutize (a ~-shaped root guarded a nonexistent
+  tree), and the .BAK siblings join the watched surface (a dirty
+  save could destroy the previous recovery copy).
+· THE RESIDUAL READ SITES ROUTED (claude 1's P2 + z.ai's scope
+  note): the bridge connector and the _bridge resolver legs, the
+  financials ticker-map read, the backtest window, and the
+  screener's mis-scoped import — no page reads the files in
+  external mode anymore; the freshness exists-gates open in
+  external mode (a file-less install read "never synced" over a
+  populated server — deepseek's P2).
+· THE POLISH: the settings .bak validates before it copies (a
+  corrupt primary never destroys the good backup — claude 1's
+  P2-3), the probe masks query-string passwords (claude 1's
+  P2-4), cambial's twelve-month seat demands the number AND the
+  unit ("Últimos 12 dias" and "Últimos 120 dias" no longer win —
+  openai's P2 — and the spelled "Últimos doze meses" reads too),
+  compute_monthly_returns takes a None date without crashing (the
+  pin's own battery found it) and carries the pins its quarterly
+  twin always had, schema_for hashes the over-cap tail (two long
+  names never fold onto one schema), the PGCursor resets its
+  stale PRAGMA answer, and PGRow iterates VALUES (the sqlite3.Row
+  twin contract, whole).
+
+The carteira lens the round was named for: the insiders tab, the
+bridge-resolved company links, the backtest window and the quotes
+baselines all ride the external layer now — the same pages, both
+modes, one truth.
 
 [1.0.0.42] THE EXTERNAL-LAYER ROUND + THE USER'S UI LIST — three
 frontier reviews (deepseek · openai · z.ai — two of them RAN their
@@ -1679,4 +1779,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.42"
+__version__ = "1.0.0.43"

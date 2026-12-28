@@ -1133,3 +1133,30 @@ def test_the_unhashable_theme_update_is_a_400_and_persists_nothing(
     # the valid option still saves after the junk (no latch, no poison)
     res = svc.update({"ui.theme": "dark"})
     assert res["ok"] and svc.get("ui.theme") == "dark"
+
+
+def test_the_bak_never_takes_a_corrupt_primary(tmp_path, monkeypatch):
+    """[1.0.0.43] claude 1's P2-3 / claude 2's P3: the .bak is the
+    LAST GOOD copy — a corrupt primary must never overwrite it (the
+    copy rides only when the current file parses as JSON)."""
+    import json as _json
+    monkeypatch.setenv("WEBUI_DATA_ROOT", str(tmp_path))
+    from webui.services.settings import settings_service
+    svc = settings_service()
+    f = tmp_path / "webui_settings.json"
+    f.write_text(_json.dumps({"sync": {"stale_hours": 6}}),
+                 encoding="utf-8")
+    svc.update({"sync.stale_hours": 12})
+    good_bak = (tmp_path / "webui_settings.json.bak").read_text(
+        encoding="utf-8")
+    assert "stale_hours" in good_bak
+    # a CORRUPT primary lands; the next save must NOT copy it over
+    # the good .bak
+    f.write_text("{corrupt json!!", encoding="utf-8")
+    svc.update({"sync.stale_hours": 24})
+    after = (tmp_path / "webui_settings.json.bak").read_text(
+        encoding="utf-8")
+    assert after == good_bak
+    # and the save itself replaced the corrupt primary with a good
+    # JSON document
+    _json.loads(f.read_text(encoding="utf-8"))

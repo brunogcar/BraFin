@@ -374,9 +374,27 @@ class BacktestService:
         """First/last session for the ticker (validation clamps)."""
         try:
             path = self._cotahist_path()
-            if not path.exists():
+            # [1.0.0.43] z.ai's residual read sites: this window read
+            # rode a DIRECT sqlite handle while every page served the
+            # catalog seam — in external mode the backtest window
+            # answered from the FILES a sync ahead/behind the pages
+            # (and a file-less external install read "no data" over a
+            # populated server). The catalog owns the read now.
+            from data_sources._base.catalog import (
+                connect as _catalog_connect,
+                db_source as _dbsrc,
+            )
+            try:
+                _external = _dbsrc()[0] == "external"
+            except Exception:
+                _external = False
+            if not path.exists() and not _external:
                 return None
-            conn = sqlite3.connect(ro_uri(path), uri=True)
+            try:
+                conn = _catalog_connect(path, "cotahist",
+                                        read_only=True)
+            except FileNotFoundError:
+                return None
             try:
                 row = conn.execute(
                     "SELECT MIN(refdate), MAX(refdate) FROM cotahist "

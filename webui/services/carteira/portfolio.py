@@ -1095,6 +1095,17 @@ class PortfolioService:
         except OSError as e:
             self._syslog("warning", f"backup .bak da carteira falhou: {e}")
         atomic_write(path, json.dumps(self._store, indent=2, ensure_ascii=False))
+        # [1.0.0.43] THE EXTERNAL MIRROR — same discipline the
+        # settings store adopted this round: with the external read
+        # layer on, every persisted mutation mirrors the one document
+        # to the server's JSONB copy. Best-effort — a failed mirror
+        # logs and the LOCAL save (the write-ahead copy) stands.
+        try:
+            from webui.services.external_push import push_json_store
+            push_json_store(path.name)
+        except Exception as _e:        # pragma: no cover — best-effort
+            self._syslog("warning", f"espelho externo da carteira "
+                         f"falhou: {_e}")
         self._bump_rev()          # [v1.22.3] mutation = new generation
         try:
             self._loaded_mtime = path.stat().st_mtime_ns

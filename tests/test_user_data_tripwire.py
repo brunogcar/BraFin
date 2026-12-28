@@ -101,3 +101,27 @@ def test_the_raw_view_read_the_root_before_the_purge():
     assert hasattr(_cf, "_TRIPWIRE_RAW_ROOT")
     assert hasattr(_cf, "_TRIPWIRE_RECEIPTS")
     assert hasattr(_cf, "_tripwire_receipts_snapshot")
+
+
+# ═══ [1.0.0.43] the dotenv-semantics + .bak coverage pins (openai's
+# P1-4 + z.ai's P2-2 + openai's P2-1 on the 42 reviews) ═══
+
+def test_the_tripwire_source_owns_the_dotenv_and_bak_contract():
+    """Static audit (the capture runs at conftest import — the source
+    IS the contract): the raw-root capture rides python-dotenv's own
+    parser with interpolation (42's hand-rolled split snapshotted the
+    LITERAL ``${BRAFIN_HOME}/database``), expanduser runs before the
+    absolutize (a ~-shaped root pointed at a nonexistent <repo>/~),
+    and the .BAK siblings join the watched files (a dirty save could
+    destroy the previous recovery copy while the wire restored the
+    main file)."""
+    src = Path(__file__).resolve().parent.parent / "tests" / "conftest.py"
+    text = src.read_text(encoding="utf-8")
+    assert "dotenv_values" in text
+    assert "expanduser" in text
+    assert "webui_portfolio.json.bak" in text
+    assert "webui_settings.json.bak" in text
+    # the process-env purge covers the external pair (a shell that
+    # exported WEBUI_DB_SOURCE=external must never send the suite's
+    # reads — or the push's writes — to a real server)
+    assert '"WEBUI_DB_SOURCE", "WEBUI_DB_URL"' in text

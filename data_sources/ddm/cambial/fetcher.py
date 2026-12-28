@@ -253,8 +253,18 @@ def _summary_key(label: str) -> str:
     # hijacked doze_meses — "Últimos 30 dias" won the twelve-month
     # seat. The row must carry its own number (or its name)
     if text.startswith(("últimos", "ultimos")):
-        return "doze_meses" if "12" in text else ""
-    if text.startswith("doze"):
+        # [1.0.0.43] openai's P2 + z.ai's residual, ONE rule: the
+        # twelve-month seat demands the number AND the unit together —
+        # "Últimos 12 dias" and "Últimos 120 dias" both contain
+        # "12" but are not months, and "Últimos doze meses" (the
+        # spelled form z.ai found on the real page) carries no digit
+        # at all. Hyphens normalize to spaces so "12-meses" reads
+        # the same.
+        t = " ".join(text.replace("-", " ").split())
+        if "12 meses" in t or "doze meses" in t:
+            return "doze_meses"
+        return ""
+    if text.startswith("doze") or "doze meses" in text:
         return "doze_meses"
     return ""
 

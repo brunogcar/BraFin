@@ -112,9 +112,10 @@ def _data_source_gate() -> int:
                   f"{db_url_masked(url)} — {e}", file=sys.stderr)
             return 2
         print(f"[startup] leitura externa LIGADA — {db_url_masked(url)} "
-              "(os syncs continuam escrevendo os ARQUIVOS; atualize a "
-              "cópia com python -m database.migrate_pg --refresh — "
-              "docs/webui/POSTGRES.md).", file=sys.stderr)
+              "(a própria WebUI atualiza a cópia no servidor a cada "
+              "sync — o push automático, docs/webui/POSTGRES.md; "
+              "WEBUI_EXTERNAL_PUSH=0 devolve o contrato manual "
+              "--refresh).", file=sys.stderr)
         return 0
     if url:
         print(f"[startup] AVISO: WEBUI_DB_URL definido ({db_url_masked(url)}) "

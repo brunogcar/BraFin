@@ -1569,3 +1569,15 @@ though (`skills/cvm/calculations` + `skills/b3/index/modes` carry
 number is superseded by the honest compact count (README documents the
 bare `pytest -q` command — the 1.0.0.0 README's `pytest tests`
 bypassed testpaths and collected a different suite).
+
+## The external push ([1.0.0.43])
+
+`webui/services/external_push.py` — the AUTOMATIC server-copy updater
+(the user's ask: with `WEBUI_DB_SOURCE=external` the WebUI itself
+pushes what its own syncs write; no manual `--refresh`): every sync
+verdict that landed data pushes the files it wrote through the
+migration's atomic per-file import into a STAGING schema, swapped
+into place with a millisecond `DROP + ALTER … RENAME`, and every
+portfolio/settings save mirrors its one JSON document to the
+server's JSONB copy. Ports at the cut as-is; `WEBUI_EXTERNAL_PUSH=0`
+keeps 42's manual contract.

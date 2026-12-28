@@ -76,23 +76,109 @@ python -c "import psycopg; c=psycopg.connect('postgresql://user:senha@URL:PORT/D
 # then re-import with the 42 mapping (step 3 above) and verify
 ```
 
-## After the flip — the refresh loop
+## After the flip — [1.0.0.43] THE AUTOMATIC push
+
+**The manual refresh loop is gone.** With `WEBUI_DB_SOURCE=external`
+the WebUI itself pushes the server copy:
+
+- every sync verdict that landed data pushes the files it wrote
+  (same atomic per-file import the migration owns, landed in a
+  **staging schema** and swapped into place in one millisecond
+  transaction — a serving page never waits behind a 20M-row
+  import, and a failed push never touches the copy that serves);
+- every portfolio/settings save mirrors its one JSON document to
+  the server's JSONB copy (the file stays the write-ahead local
+  copy — the server is never more than one save behind);
+- the job's own verdict says what landed: `concluído · servidor
+  atualizado (1 arquivo · 247 linhas — ddm/fluxo.db)`.
+
+The files remain the sync engines' write target (the ingestion
+buffer) — but you never touch `--refresh` again. The manual
+command still works (recovery, or after editing a file by hand):
 
 ```powershell
-# you synced on the Sincronização page (the files moved) — update the copy:
-python -m database.migrate_pg --refresh          # reads WEBUI_DB_URL from .env
-python -m database.migrate_pg --verify           # always verify after a refresh
+python -m database.migrate_pg --refresh    # reads WEBUI_DB_URL from .env
+python -m database.migrate_pg --verify     # always verify after a manual refresh
 ```
+
+Kill switch: `WEBUI_EXTERNAL_PUSH=0` in `.env` returns the manual
+contract (nothing pushes; `--refresh` is yours again).
 
 `--refresh` DROPs each file's schema and re-imports it (idempotent —
 running it twice is safe); `--domain ddm` scopes it to one family.
-Every import stamps `public.brafin_import_log` (schema, moment,
-tables, rows) — the copy's own age, one query away:
+Every import (and every automatic push) stamps
+`public.brafin_import_log` (schema, moment, tables, rows) — the
+copy's own age, one query away:
 
 ```sql
 SELECT schema_name, imported_at, rows FROM brafin_import_log
   ORDER BY imported_at DESC;
 ```
+
+## The connection budget — [1.0.0.43] the bounded pool
+
+The user's own run answered this one for the round (`FATAL: sorry,
+too many clients already` under a busy valuation page, every engine
+failing at once): the 42 read layer pooled one psycopg handle **per
+(thread, schema)** — uncapped, never evicted. A rotating web thread
+pool × one schema per engine × a page that opens one engine per
+metric grew the standing count into the hundreds, and the server
+refused the page whole. Raising `max_connections` is headroom, not
+a fix (the gemini recommendation, executed):
+
+- **ONE process-wide pool, capped and shared by every thread.** A
+  connection is borrowed per engine read and **returned on the
+  engine's own `finally: conn.close()`** — the standing count is
+  the *in-flight reads*, never the thread count.
+- **The app's whole budget** (read side): `WEBUI_DB_POOL_SIZE`
+  (default **10**) connections, **+ 1** while a push/mirror runs
+  (its own write connection), **+ 1** momentary at boot. Give the
+  server `max_connections` ≥ that plus every other client
+  (pgAdmin, psql, the migration runs…).
+- **A saturated pool queues, never FATALs**: a reader waits
+  (`WEBUI_DB_POOL_WAIT`, default 15s) and, past the budget, gets
+  the app's own loud PT-BR error naming the knobs — the ceiling is
+  the app's, not the server's.
+- One `SET search_path` rides each borrow (skipped when the idle
+  handle already carries the schema — the valuation page's
+  parallel metric engines reuse the same dfp/itr handles back to
+  back).
+- A handle that dies mid-borrow (server restart, dropped TCP) is
+  **discarded on return, never pooled**; a GC backstop returns
+  the one engine that forgets `close()`.
+- The JSON mirrors carry a 60s **cooldown** on failure — a down
+  server must never tax every portfolio mutation with a connect
+  timeout.
+
+```ini
+# .env — optional knobs (the defaults fit a 4-8 core home server)
+WEBUI_DB_POOL_SIZE=10      # read connections the app may hold
+WEBUI_DB_POOL_WAIT=15      # seconds a reader waits when they're all busy
+```
+
+Your raised `max_connections` can stay — with the bounded pool it is
+pure headroom now.
+
+## The durable boundary — a read-only ROLE (recommended)
+
+[1.0.0.43] The read layer's walls are three deep now: the session
+`SET default_transaction_read_only = on`, the cursor's refusal of
+`SET`/`RESET`/`set_config` mutations, and the CTE/verb guards. The
+FOURTH wall is the one PostgreSQL itself owns — a dedicated
+read-only role for the WebUI's URL (openai's P1-3 on the 42
+reviews: a session setting is not an authorization boundary; a
+role without write privileges is):
+
+```sql
+CREATE ROLE brafin_read WITH LOGIN PASSWORD '…';
+GRANT USAGE ON SCHEMA public, "b3_cotahist", "cvm_dfp" /* every */ TO brafin_read;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO brafin_read;
+-- …repeat per schema, then point WEBUI_DB_URL at brafin_read.
+```
+
+The migration's own URL (the one that imports) keeps its write
+rights; the WebUI's `WEBUI_DB_URL` points at `brafin_read` — the
+worst a translator miss can ever do is a loud `permission denied`.
 
 ## What is read externally, what stays on files
 

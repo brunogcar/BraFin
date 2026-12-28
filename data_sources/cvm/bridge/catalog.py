@@ -112,21 +112,25 @@ def connect(read_only: bool = True):
     Args:
         read_only: If True, opens in read-only mode (for queries).
                    If False, opens in read-write mode (for sync).
+
+    [1.0.0.43] claude 1's P2 (RAN against 42): this connector was the
+    ONE read path that still opened its own sqlite3 handle — in
+    external mode the bridge lookups kept answering from the FILES
+    while every other reader served the server copy (the exact
+    post-sync divergence the catalog seam closes everywhere else).
+    The READ branch delegates to data_sources._base.catalog now —
+    the same seam the other 18 connectors ride; the WRITE branch
+    (the sync engines) keeps its own handle, as it always did (the
+    syncs own the files).
     """
     import sqlite3
     path = db_path()
+    if read_only:
+        from data_sources._base.catalog import connect as _base_connect
+        return _base_connect(path, "Bridge", read_only=True)
     if not path.exists():
-        if read_only:
-            raise FileNotFoundError(
-                f"Bridge database not found at {path}. "
-                f"Run data_source(domain='cvm', sub_domain='bridge', mode='sync', "
-                f"params='{{\"ticker\":\"PETR4\"}}') first."
-            )
-        conn = sqlite3.connect(str(path))
-    else:
-        conn = sqlite3.connect(ro_uri(path) if read_only else str(path),
-            uri=read_only,
-        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
     # [1.0.0.32] BUSY_TIMEOUT — see data_sources/_base/catalog.connect
     # (the walk opens read-write per ticker while other surfaces read

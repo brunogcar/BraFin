@@ -107,14 +107,32 @@ def db_source() -> tuple[str, str | None]:
 
 def db_url_masked(url: str | None) -> str:
     """[v1.28.14] The URL for display — credentials never echo to logs
-    or panels (postgresql://user:pass@host/db → postgresql://…@host/db)."""
+    or panels (postgresql://user:pass@host/db → postgresql://…@host/db).
+
+    [1.0.0.43] claude 1's P2-4 (RAN on 42): a query-string credential
+    — ``postgresql://localhost/brafin?user=bruno&password=s3cret`` —
+    carries no ``@`` and echoed UNMASKED to the console. The
+    query-string password/pass secrets are masked on every shape now
+    (the masked display keeps the host/bank readable)."""
     if not url:
         return ""
-    if "://" in url and "@" in url:
-        scheme, rest = url.split("://", 1)
+    out = url
+    if "://" in out and "@" in out:
+        scheme, rest = out.split("://", 1)
         _creds, _sep, hostpart = rest.rpartition("@")
-        return f"{scheme}://…@{hostpart}"
-    return url
+        out = f"{scheme}://…@{hostpart}"
+    if "?" in out:
+        base, _sep, query = out.partition("?")
+        parts = []
+        for kv in query.split("&"):
+            key = kv.partition("=")[0].strip().lower()
+            if key in ("password", "pass", "pwd") and "=" in kv:
+                k, _eq, _v = kv.partition("=")
+                parts.append(f"{k}=…")
+            else:
+                parts.append(kv)
+        out = base + "?" + "&".join(parts)
+    return out
 
 
 def resolve_data_root() -> tuple[Path, str]:

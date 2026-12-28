@@ -819,10 +819,16 @@ class ScreenerService:
             import sqlite3
             from data_sources.cvm._db import bridge_db_path
             db = bridge_db_path()
+            # [1.0.0.43] z.ai's P3 (the mis-scoped import): the import
+            # sat under the exists() gate while the with ran UNGUARDED
+            # — a missing bridge db raised NameError on the catalog
+            # symbol, the except swallowed it, and the CAD fallback
+            # answered for a shape that was never "no bridge". The
+            # comparison.py shape now: import + with INSIDE the gate.
             if db.exists():
                 from data_sources._base.catalog import connect as _catalog_connect
-            with contextlib.closing(_catalog_connect(
-                    db, "bridge", read_only=True)) as conn:
+                with contextlib.closing(_catalog_connect(
+                        db, "bridge", read_only=True)) as conn:
                     row = conn.execute(
                         "SELECT setor_ativ FROM ticker_map WHERE ticker = ?",
                         (ticker,),
