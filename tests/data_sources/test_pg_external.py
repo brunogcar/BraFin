@@ -132,6 +132,104 @@ def rig(tmp_path_factory):
     (root / "webui_portfolio.json").write_text(
         json.dumps({"users": []}), encoding="utf-8")
 
+    # [1.0.0.44] the CVM pair the user's own run died on — the
+    # INSIDERS engine (:brt named dialect + block comments carrying
+    # apostrophes) and the ACIONISTAS engine (the DISTINCT+ORDER BY
+    # rule + the GROUP_CONCAT search) — real engines, real shapes
+    cvm = root / "cvm"
+    cvm.mkdir(parents=True)
+    c = sqlite3.connect(cvm / "vlmo.db")
+    c.executescript(
+        "CREATE TABLE vlmo_movements ("
+        "CNPJ_Companhia TEXT, Data_Referencia TEXT, Nome_Companhia"
+        " TEXT, Preco_Unitario REAL, Tipo_Ativo TEXT, Versao INTEGER,"
+        " Descricao_Movimentacao TEXT, Intermediario TEXT,"
+        " Tipo_Cargo TEXT, Empresa TEXT, Data_Movimentacao TEXT,"
+        " Tipo_Movimentacao TEXT, Quantidade REAL,"
+        " Caracteristica_Valor_Mobiliario TEXT, Volume REAL,"
+        " Tipo_Empresa TEXT, Tipo_Operacao TEXT);"
+        "CREATE TABLE vlmo_documents (CNPJ_Companhia TEXT,"
+        " Data_Referencia TEXT, Versao INTEGER, Data_Entrega TEXT);")
+    # PGMN3 — a FORMATTED cnpj (the REPLACE normalization rides),
+    # one superseded v1 (an amended filing), one v2, one later filing
+    # (the engine's own column order — the catalog's own shape)
+    rows = [
+        ("12.345.678/0001-95", "2026-12-10", "PGMN", 10.0, "PN",
+         1, "d1", "x", "Diretor", "PGMN", "2026-12-11", "Compra",
+         100.0, "PN", 1000.0, "SA", "aquisi"),
+        ("12.345.678/0001-95", "2026-12-10", "PGMN", 10.0, "PN",
+         2, "d2", "x", "Diretor", "PGMN", "2026-12-12", "Compra",
+         200.0, "PN", 2000.0, "SA", "aquisi"),
+        ("12.345.678/0001-95", "2026-12-15", "PGMN", 20.0, "ON",
+         1, "d3", "x", "Presidente", "PGMN", "2026-12-16",
+         "Venda", 50.0, "ON", 1000.0, "SA", "dispo"),
+    ]
+    c.executemany("INSERT INTO vlmo_movements VALUES ("
+                  + ",".join("?" * 17) + ")", rows)
+    c.execute("INSERT INTO vlmo_documents VALUES "
+              "('12.345.678/0001-95','2026-12-10',2,'2026-12-13')")
+    c.commit()
+    c.close()
+
+    c = sqlite3.connect(cvm / "fre.db")
+    c.executescript(
+        "CREATE TABLE documentos (cnpj TEXT, nome TEXT, cd_cvm TEXT,"
+        " dt_refer TEXT, ano_origem INTEGER);"
+        "CREATE TABLE posicao_acionaria (id_documento INTEGER,"
+        " cnpj TEXT, acionista TEXT, cpf_cnpj_acionista TEXT,"
+        " tipo_pessoa TEXT, acionista_controlador TEXT, pct_on REAL,"
+        " pct_pn REAL, pct_total REAL, qtd_on INTEGER, qtd_pn INTEGER,"
+        " qtd_total INTEGER, data_referencia TEXT, versao INTEGER,"
+        " nome_companhia TEXT);")
+    for dt, ano in (("2026-06-30", 2026), ("2025-06-30", 2025)):
+        c.execute("INSERT INTO documentos VALUES (?,?,?,?,?)",
+                  ("12345678000195", "PGMN", "10234", dt, ano))
+    # the SAME (cnpj, nome) on two filings — the [1.0.0.44] Python
+    # dedupe owns the latest-first answer
+    c.execute("INSERT INTO documentos VALUES (?,?,?,?,?)",
+              ("12345678000195", "PGMN", "10234", "2024-06-30", 2024))
+    c.execute("INSERT INTO posicao_acionaria VALUES "
+              "(1,'12345678000195','Acionista Alfa','111',"
+              "'JURIDICA','Sim',10.0,20.0,30.0,100,200,300,"
+              "'2026-06-30',1,'PGMN')")
+    c.execute("INSERT INTO posicao_acionaria VALUES "
+              "(2,'12345678000195','Acionista Beta','222',"
+              "'JURIDICA','Nao',5.0,5.0,10.0,50,50,100,"
+              "'2026-06-30',1,'PGMN')")
+    c.commit()
+    c.close()
+
+    # [1.0.0.44] the dividends fingerprint pair — the julianday date
+    # aggregate (b3 cash_dividends + ddm dividends), the engine's
+    # own cache stamp
+    c = sqlite3.connect(root / "b3" / "dividends.db")
+    c.executescript(
+        "CREATE TABLE cash_dividends (ticker TEXT NOT NULL,"
+        " label TEXT, isin_code TEXT NOT NULL, approved_on TEXT,"
+        " last_date_prior TEXT, rate REAL, related_to TEXT,"
+        " payment_date TEXT, remarks TEXT, _ingested_at TEXT,"
+        " PRIMARY KEY (ticker, isin_code, last_date_prior));"
+        "CREATE INDEX idx_cash_ticker ON cash_dividends(ticker);")
+    c.execute("INSERT INTO cash_dividends VALUES ('PGMN3','JCP',"
+              "'BRPGMNCNOR0','2026-11-02','2026-11-10',1.5,"
+              "'','2026-11-30','','x')")
+    c.commit()
+    c.close()
+    c = sqlite3.connect(root / "ddm" / "dividends.db")
+    c.executescript(
+        "CREATE TABLE dividends (ticker TEXT NOT NULL, tipo TEXT,"
+        " value REAL, record_date TEXT, ex_date TEXT, payment_date"
+        " TEXT, synced_at TEXT,"
+        " PRIMARY KEY (ticker, record_date, tipo));"
+        "CREATE TABLE sync_state (slug TEXT PRIMARY KEY,"
+        " last_date TEXT, synced_at TEXT, row_count INTEGER);")
+    c.execute("INSERT INTO dividends VALUES ('PGMN3','DIV',2.0,"
+              "'2026-12-01','2026-12-02','2026-12-15','x')")
+    c.execute("INSERT INTO sync_state VALUES "
+              "('dividends','2026-12-15','2026-12-26T10:00:00+00:00',1)")
+    c.commit()
+    c.close()
+
     server = pgserver.get_server(
         Path(tempfile.mkdtemp(prefix="pg_rig_srv_")))
     url = server.get_uri()
@@ -772,3 +870,179 @@ def test_the_pool_is_capped_and_the_ceiling_is_loud(rig_env,
                      ).fetchone()[0] == 1
     c.close()
     pgmod.close_external_pools()
+
+
+# ═══ [1.0.0.44] THE USER'S OWN EXTERNAL RUN — the two dead pages ═══
+# `/webui/company/PGMN3/insiders` → SyntaxError at or near ":" (the
+# `:brt` inside the NOT EXISTS subquery untranslated — an apostrophe
+# inside a /* block comment */ flipped the placeholder walker into a
+# phantom literal) and `/webui/company/PGMN3/acionistas` → for SELECT
+# DISTINCT, ORDER BY expressions must appear in select list. Both
+# pinned here end to end: the REAL engines, the REAL SQL, the server.
+
+def test_the_insiders_read_answers_the_server(rig_env):
+    """The VLMO history query — :cnpj/:brt/:limit named dialect, the
+    nested NOT EXISTS supersede anti-join (its own :brt INSIDE the
+    block comment the user's log caught at LINE 28), the correlated
+    documents join — the whole Insiders page's own read, answered by
+    the server copy."""
+    from data_sources.cvm.vlmo.query_engine import query
+    res = query(company="12.345.678/0001-95", limit=10)
+    assert res["status"] == "ok", res
+    movs = res["movements"]
+    # the superseded v1 is GONE (the anti-join owns the dedupe) and
+    # the answer is newest-first
+    assert [m["Data_Movimentacao"] for m in movs] == \
+        ["2026-12-16", "2026-12-12"], movs
+    # the documents join answers the delivery of the v2 filing
+    v2 = [m for m in movs
+          if m["Data_Referencia"] == "2026-12-10"][0]
+    assert v2["Data_Entrega"] == "2026-12-13"
+    # the summary aggregate (the supersede-max universe) answers too
+    from data_sources.cvm.vlmo.query_engine import query as _q
+    summ = _q(company="12.345.678/0001-95", summary=True)
+    assert summ["status"] == "ok", summ
+
+
+def test_the_acionistas_read_answers_the_server(rig_env):
+    """The FRE family the Posição Acionária page rides: the
+    latest-company resolution (the [1.0.0.44] Python dedupe — the
+    DISTINCT+ORDER BY rule that killed the page), the posicao_acionaria
+    walk, and the company search (GROUP_CONCAT → string_agg, the
+    GROUP BY cnpj,nome,cd_cvm shape)."""
+    from data_sources.cvm.fre import query_engine as fre
+    res = fre.shareholders(company="12345678000195")
+    assert res["status"] == "ok", res
+    assert res["data_referencia"] == "2026-06-30"
+    assert res["shareholders"][0]["acionista"] == "Acionista Alfa"
+    assert res["shareholders"][0]["pct_total"] == pytest.approx(30.0)
+    # the name-fragment resolution (LIKE + the dedupe) — the search
+    # dropdown's own path
+    res2 = fre.shareholders(company="PGMN")
+    assert res2["status"] == "ok", res2
+    # the search aggregate — the GROUP_CONCAT shape, three years
+    s = fre.search("PGMN", limit=5)
+    assert s["status"] == "ok", s
+    assert s["companies"][0]["num_anos"] == 3
+    assert sorted(s["companies"][0]["anos"]) == [2024, 2025, 2026]
+
+
+def test_the_dividends_fingerprint_answers_the_server(rig_env):
+    """The proventos engine's own cache stamp — the julianday date
+    aggregate over both legs (b3 cash_dividends + ddm dividends),
+    the shape that silently returned None (stamp never valid, the
+    DY/DPA payload recomputed every request) before the rewrite."""
+    from data_sources._cache import _get_dividends_fingerprint
+    fp = _get_dividends_fingerprint("PGMN3")
+    assert fp and fp.startswith("b3:1:"), fp
+    assert "ddm:1:" in fp, fp
+    # both legs carry the numeric date aggregate + max_date
+    parts = dict(p.split(":", 1) for p in fp.split("|"))
+    assert parts["b3"] and parts["ddm"]
+    # a SECOND stamp over unchanged data is STABLE (the engine's own
+    # invalidation contract — a jittery stamp would thrash the cache)
+    fp2 = _get_dividends_fingerprint("PGMN3")
+    assert fp2 == fp
+
+
+def test_the_144_translate_rewrites():
+    """The unit half: the block-comment strip that owns :brt (an
+    apostrophe inside /* … */ used to flip the placeholder walker
+    into a phantom literal — every :name after it reached the server
+    raw), GROUP_CONCAT → string_agg, the garbage-guarded julianday
+    twin, and date(<expr>, '-N days') on a non-'now' argument (the
+    portfolio calendar read)."""
+    from data_sources._base.pg import _translate
+    out = _translate(
+        "SELECT x FROM t WHERE k = :cnpj\n"
+        "/* the review's date-semantics residue */\n"
+        "AND m.Data_Movimentacao <= :brt AND NOT EXISTS (\n"
+        "  SELECT 1 FROM t m2 /* the anti-join's own universe */\n"
+        "  WHERE m2.d <= :brt) LIMIT :limit", True, True)
+    assert out.count("%(brt)s") == 2 and "%(cnpj)s" in out \
+        and "%(limit)s" in out, out
+    assert ":brt" not in out and "/*" not in out, out
+    out = _translate(
+        "SELECT cnpj, GROUP_CONCAT(DISTINCT ano) AS anos,"
+        " GROUP_CONCAT(nome, '; ') AS ns FROM empresas "
+        "GROUP BY cnpj", True)
+    assert "string_agg(DISTINCT (ano)::text, ',')" in out, out
+    assert "string_agg((nome)::text, '; ')" in out, out
+    out = _translate(
+        "SELECT CAST(julianday(payment_date) AS INTEGER) FROM t",
+        True)
+    assert "~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'" in out, out
+    assert "to_char((payment_date)::date, 'J')::numeric" in out, out
+    assert "julianday" not in out, out
+    out = _translate(
+        "SELECT refdate FROM cotahist WHERE refdate >= "
+        "date((SELECT MAX(refdate) FROM cotahist), '-100 days')",
+        True)
+    assert "::date - 100)" in out, out
+    assert "date(" not in out, out
+    # the 'now' family still answers (the regression half)
+    out = _translate("SELECT date('now')", False)
+    assert "America/Sao_Paulo" in out, out
+    out = _translate("SELECT date('now', ?)", True)
+    assert "%s::interval" in out, out
+
+
+def test_the_portfolio_calendar_shape_answers_the_server(rig_env):
+    """The portfolio calendar read's own shape — the session list the
+    carteira perf round pinned — through the server: DISTINCT +
+    ORDER BY on the SELECTED column, and the date(X, '-100 days')
+    arithmetic riding the cotahist MAX subquery."""
+    from data_sources._base.catalog import connect
+    conn = connect(Path(rig_env["root"]) / "b3" / "dividends.db",
+                   "dividends", read_only=True)
+    # the closest shape the rig's dividends table answers: a distinct
+    # date list bounded by the subquery arithmetic
+    rows = conn.execute(
+        "SELECT DISTINCT payment_date AS d FROM cash_dividends "
+        "WHERE payment_date >= "
+        "date((SELECT MAX(payment_date) FROM cash_dividends), "
+        "'-100 days') ORDER BY d DESC").fetchall()
+    assert [r["d"] for r in rows] == ["2026-11-30"], rows
+    conn.close()
+
+
+def test_the_boot_index_backfill_builds_the_server_indexes(rig_env):
+    """[1.0.0.44] THE CARTEIRA PERF ANSWER, server side — the file's
+    own non-PK indexes ride BOTH doors: the import builds them
+    (42/43-migrated servers carried PRIMARY KEYs only; the carteira
+    baselines scanned 19.9M cotahist rows per card), and the boot's
+    one-time pass heals the servers that pre-date the door. Pinned
+    here: the import door builds the index, the boot pass is
+    idempotent + one-time (the stamp answers), and the reads keep
+    answering."""
+    import psycopg
+    from database.migrate_pg import ensure_server_indexes
+
+    def _indexes() -> list[str]:
+        with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+            with pg.cursor() as cur:
+                cur.execute(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE schemaname = 'b3_dividends' "
+                    "ORDER BY indexname")
+                return [r[0] for r in cur.fetchall()]
+
+    # the import door built the file's own index (the migration's
+    # SET LOCAL search_path + savepoint belt — the rig's dividends.db
+    # proved the whole-import rollback this fix closes)
+    assert any("idx_cash_ticker" in n for n in _indexes()), _indexes()
+    # the boot pass: idempotent (an existing index never breaks it,
+    # never counts a no-op) and ONE-TIME — the stamp answers, the
+    # next boot never re-walks. The rig's vlmo schema already carries
+    # the direct-write engines' own expression indexes (the insiders
+    # test's ensure pass wrote them) — the walk must build NOTHING.
+    assert ensure_server_indexes(rig_env["url"]) == ""
+    assert ensure_server_indexes(rig_env["url"]) == ""
+    # and the reads still answer through the serving schema
+    from data_sources._base.catalog import connect
+    conn = connect(Path(rig_env["root"]) / "b3" / "dividends.db",
+                   "dividends", read_only=True)
+    n = conn.execute("SELECT COUNT(*) FROM cash_dividends"
+                     ).fetchone()[0]
+    assert n == 1
+    conn.close()

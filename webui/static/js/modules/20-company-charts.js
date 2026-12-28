@@ -2879,6 +2879,18 @@ function valSectionHtml(sec) {
                '><span class="' + dcls + '">' + valEsc(String(cell.delta.text)) +
                '</span> ' + valNumHtml(cell.text == null ? '—' : String(cell.text)) +
                '</td>';
+        } else if (cell && typeof cell === 'object' &&
+                   (cell.signed === 'pos' || cell.signed === 'neg')) {
+          // [1.0.0.44] SIGNED CELLS — the Δ p.p. column's own rule (the
+          // user's ask on Posição Acionária's "Mudanças vs o formulário
+          // anterior": positive green, negative red)
+          var sgnTip = cell.tooltip || '';
+          h += '<td class="val-val"' +
+               (sgnTip ? ' title="' + valEsc(sgnTip) + '"' : '') +
+               '><span class="' +
+               (cell.signed === 'pos' ? 'val-pos' : 'val-neg') + '">' +
+               valEsc(cell.text == null ? '—' : String(cell.text)) +
+               '</span></td>';
         } else if (cell && typeof cell === 'object') {
           var tip = cell.tooltip || '';
           // [v2.1.14] Same object-cell guard: a nested {text,...} payload

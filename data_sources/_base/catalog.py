@@ -105,6 +105,19 @@ def db_source() -> tuple[str, str | None]:
     return raw, url
 
 
+def external_write_target() -> str:
+    """[1.0.0.44] Where the sync engines' WRITES land when
+    ``WEBUI_DB_SOURCE=external``: ``"postgres"`` (the default — the
+    direct-write layer; the server is the single source of truth, the
+    user's own ask) or ``"file"`` (``WEBUI_DB_WRITE=file`` — 43's
+    contract: the files stay the ingestion buffer and the external
+    push copies them after every verdict). In file mode the answer is
+    ``"file"`` regardless (the knob only exists for external)."""
+    raw = (os.environ.get("WEBUI_DB_WRITE") or "postgres").strip().lower()
+    return "file" if raw in ("file", "0", "false", "no", "off") \
+        else "postgres"
+
+
 def db_url_masked(url: str | None) -> str:
     """[v1.28.14] The URL for display — credentials never echo to logs
     or panels (postgresql://user:pass@host/db → postgresql://…@host/db).
@@ -329,19 +342,33 @@ def connect(path: Path, source_name: str, read_only: bool = True) -> sqlite3.Con
     """
     # [1.0.0.41] THE EXTERNAL READ BRANCH — WEBUI_DB_SOURCE=external
     # routes every READ through the PostgreSQL layer (schema per
-    # FILE — [1.0.0.42]; the SQL translated on the fly). Writes
-    # keep going to the files below (the syncs own them) and REFUSE
-    # loudly on the external layer (the migration command owns the
-    # copy).
-    if read_only and os.environ.get("WEBUI_DB_SOURCE", "").strip().lower() \
+    # FILE — [1.0.0.42]; the SQL translated on the fly).
+    # [1.0.0.44] THE WRITE BRANCH JOINS IT — the user's own ask
+    # ("its not to save locally then sync with DB"): with external on,
+    # the sync engines' WRITE connections answer the PostgreSQL writer
+    # too (the DDL/INSERT dialect translated, the compat
+    # sqlite_master maintained — data_sources/_base/pg.py's write
+    # layer). The files stop being the ingestion buffer; the server IS
+    # the data. ``WEBUI_DB_WRITE=file`` returns 43's contract (files +
+    # the push) — the recovery door.
+    if os.environ.get("WEBUI_DB_SOURCE", "").strip().lower() \
             == DB_SOURCE_EXTERNAL:
         from data_sources._base.pg import external_connect
         url = (os.environ.get("WEBUI_DB_URL") or "").strip()
-        if url:
+        if not url:
+            raise ValueError(
+                "WEBUI_DB_SOURCE=external exige WEBUI_DB_URL "
+                "(postgresql://…) — veja docs/webui/POSTGRES.md.")
+        if not read_only:
+            if external_write_target() != "postgres":
+                # WEBUI_DB_WRITE=file — the 43 contract (files first,
+                # the push after every verdict)
+                pass
+            else:
+                from data_sources._base.pg import external_write_connect
+                return external_write_connect(url, path, source_name)
+        else:
             return external_connect(url, path, source_name)
-        raise ValueError(
-            "WEBUI_DB_SOURCE=external exige WEBUI_DB_URL "
-            "(postgresql://…) — veja docs/webui/POSTGRES.md.")
 
     if not path.exists():
         if read_only:

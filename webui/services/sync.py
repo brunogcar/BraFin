@@ -477,18 +477,23 @@ class SyncService:
             else:
                 result = _trigger_sync(source)
             status = result.get("status", "unknown")
-            # [1.0.0.43] THE EXTERNAL PUSH — the user's own ask:
-            # "from the moment we select external and set db, its
-            # there where it would update with the run of webui, not
-            # the files, we dont have to sync every time". A verdict
-            # that landed data pushes the files it wrote to the
-            # server copy (staging schema + atomic swap — the page
-            # never waits behind the import; a failed push never
-            # damages the serving copy). No-op in file mode.
+            # [1.0.0.43 → 1.0.0.44] THE EXTERNAL WRITE CONTRACT —
+            # DIRECT WRITES (the default in external mode): the
+            # engines themselves wrote the server through
+            # ``catalog.connect(read_only=False)`` — there is nothing
+            # to push (the files never moved). Only 43's recovery
+            # contract (``WEBUI_DB_WRITE=file``) still pushes the
+            # files it wrote after the verdict.
             push_note = ""
             if status in ("ok", "partial"):
-                push_note = self._external_push(job_id, source,
-                                                 push_since)
+                from webui.services.external_push import (
+                    external_direct_writes,
+                )
+                if external_direct_writes():
+                    push_note = " · gravado direto no servidor"
+                else:
+                    push_note = self._external_push(job_id, source,
+                                                   push_since)
             inner = (result.get("result")
                      if isinstance(result.get("result"), dict) else {})
             # the DDM degraded-snapshot shape: top-level ok, the inner

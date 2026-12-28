@@ -2519,6 +2519,11 @@ def sustainability_report(scope: str) -> dict[str, Any]:
             "payout_chip": _payout_chip(s.get("payout")),
             "cobertura_fco_br": s.get("cobertura_fco_br"),
             "lucro_liquido_br": s.get("lucro_liquido_br"),
+            # [1.0.0.44] the RAW number rides the row too — the client
+            # colors the Lucro 12m cell by VALUE (the old sign read
+            # parsed the formatted string and missed the "R$ -1,2 mi"
+            # shape: a losing payer read green)
+            "lucro_liquido": s.get("lucro_liquido"),
             "fco_br": s.get("fco_br"),
             # [v2.1.7] THE TOTAL PAYOUT AMOUNT column (the user's ask:
             # "add a column after Lucro 12m to display the amount is

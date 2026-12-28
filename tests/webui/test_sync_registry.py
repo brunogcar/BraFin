@@ -445,6 +445,62 @@ def test_the_partial_and_degraded_verdicts_are_their_own_states():
                for level, msg in logged), logged
 
 
+# ── [1.0.0.44] THE DIRECT-WRITE VERDICT — external mode's own contract ───────
+
+def test_the_direct_write_verdict_skips_the_push(monkeypatch):
+    """[1.0.0.44] THE USER'S OWN ARCHITECTURE ("from the moment we
+    select external and set db… the external db will be the only and
+    truth place for data"): with the writes aimed at the server the
+    engines themselves wrote PostgreSQL directly — there is NOTHING
+    to push (the files never moved), so the verdict carries the
+    honest "gravado direto no servidor" note and the staging push
+    NEVER runs. ``WEBUI_DB_WRITE=file`` keeps 43's files+push
+    contract — the recovery door still pushes."""
+    import threading
+    from webui.services.sync import SyncService
+
+    pushes: list[str] = []
+
+    class _Svc(SyncService):
+        def _run_bulk_sync(self, job_id, source):
+            return {"status": "ok", "source": source,
+                    "result": {"status": "ok", "rows": 1}}
+
+        def _publish(self, msg):
+            pass
+
+        def _finish_job(self, job_id, source, status, message):
+            pushes.append(("job", status, message))
+
+        def _external_push(self, job_id, source, since):
+            pushes.append(("push", source, ""))
+            return " · cópia enviada"
+
+    def _run(direct: bool) -> list[tuple]:
+        pushes.clear()
+        from webui.services import external_push as _ep
+        monkeypatch.setattr(_ep, "external_direct_writes",
+                            lambda: direct)
+        svc = _Svc.__new__(_Svc)
+        svc._run_sync("j1", "b3_dividends")
+        return list(pushes)
+
+    # (a) DIRECT WRITES — the default in external mode: the honest
+    # note rides the verdict, the staging push NEVER runs
+    out = _run(direct=True)
+    assert out and out[0][0] == "job" and out[0][1] == "completed", out
+    assert "gravado direto no servidor" in out[0][2], out
+    assert not any(p[0] == "push" for p in out), out
+
+    # (b) THE RECOVERY DOOR (WEBUI_DB_WRITE=file): 43's contract —
+    # the files the sync wrote ride the staging push after the verdict
+    out = _run(direct=False)
+    job = [p for p in out if p[0] == "job"]
+    assert job and job[0][1] == "completed", out
+    assert "cópia enviada" in job[0][2], out
+    assert any(p[0] == "push" for p in out), out
+
+
 # ── [1.0.0.30] THE BRIDGE'S OWN INCREMENTAL WALK ──────────────────────────────
 
 def test_the_bridge_bulk_walk_skips_fresh_tickers(monkeypatch):

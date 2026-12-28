@@ -151,7 +151,7 @@ def search(query: str = "", limit: int = 10) -> dict:
                       COUNT(*) as num_events
                FROM eventos
                WHERE nome LIKE ? OR cnpj LIKE ?
-               GROUP BY cnpj
+               GROUP BY cnpj, nome, cd_cvm
                ORDER BY num_events DESC
                LIMIT ?""",
             (f"%{query}%", f"%{query}%", limit),

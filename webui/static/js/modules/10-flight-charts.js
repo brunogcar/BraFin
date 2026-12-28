@@ -724,30 +724,31 @@ function renderPrecoTab(tab, ticker, data) {
   html += '</table></div>';
   html += '</div>';
   if (hist && hist.bins) { html += '<div class="chart-section" style="margin-bottom: var(--space-5);"><div class="chart-header"><div class="reg-title">Histograma de Preço</div></div><div class="chart-container"><canvas id="histogram-chart"></canvas></div></div>'; }
-  // [v2.2.1.5] THE SWITCH (the user's ask — "Início vs Fim: make a
-  // switch from anual to trimestral as well"): the card re-renders
-  // client-side between the annual years and the standalone quarters
-  // (both payloads ride the same response — no refetch).
-  if (ar && ar.length > 0) {
-    var hasQr = (data.quarterly_returns || []).length > 0;
-    var hasMo = (data.monthly_returns || []).length > 0;
-    // [1.0.0.42] MENSAL JOINS THE SWITCH (the user's ask) — the same
-    // client-side flip, labels "jan/2025"; the pill set renders only
-    // what the payload carries (a monthly-less payload keeps the old
-    // two-button shape).
-    var pills = '';
-    if (hasQr || hasMo) {
-      pills = '<div class="prov-pills">' +
-        '<button type="button" class="prov-pill is-active" data-iniciofim="anual">Anual</button>' +
-        (hasQr ? '<button type="button" class="prov-pill" data-iniciofim="trimestral">Trimestral</button>' : '') +
-        (hasMo ? '<button type="button" class="prov-pill" data-iniciofim="mensal">Mensal</button>' : '') +
-        '</div>';
+    // [v2.2.1.5] THE SWITCH (the user's ask — "Início vs Fim: make a
+    // switch from anual to trimestral as well"): the card re-renders
+    // client-side between the annual years and the standalone quarters
+    // (both payloads ride the same response — no refetch).
+    // [1.0.0.44] THE PILLS HAVE THEIR OWN LINE UNDER the title (the
+    // user's ask: "make a line and make it display under the title,
+    // right now its after the chart title looks strange") — the
+    // chart-header closes after the title; the pills render as a
+    // sibling row between the header and the chart.
+    if (ar && ar.length > 0) {
+      var hasQr = (data.quarterly_returns || []).length > 0;
+      var hasMo = (data.monthly_returns || []).length > 0;
+      var pills = '';
+      if (hasQr || hasMo) {
+        pills = '<div class="prov-pills pills-row">' +
+          '<button type="button" class="prov-pill is-active" data-iniciofim="anual">Anual</button>' +
+          (hasQr ? '<button type="button" class="prov-pill" data-iniciofim="trimestral">Trimestral</button>' : '') +
+          (hasMo ? '<button type="button" class="prov-pill" data-iniciofim="mensal">Mensal</button>' : '') +
+          '</div>';
+      }
+      html += '<div class="chart-section"><div class="chart-header"><div class="reg-title">Início vs Fim</div></div>' + pills +
+        '<div class="chart-container"><canvas id="inicio-fim-chart"></canvas></div>' +
+        '<div class="muted fin-wf-note">Início = o primeiro fechamento do período · Fim = o último — a linha entre eles é a oscilação dentro de cada ' +
+        (hasQr || hasMo ? 'ano (Anual), trimestre (Trimestral) ou mês (Mensal)' : 'ano') + '.</div></div>';
     }
-    html += '<div class="chart-section"><div class="chart-header ch-pills-left"><div class="reg-title">Início vs Fim</div>' + pills +
-      '</div><div class="chart-container"><canvas id="inicio-fim-chart"></canvas></div>' +
-      '<div class="muted fin-wf-note">Início = o primeiro fechamento do período · Fim = o último — a linha entre eles é a oscilação dentro de cada ' +
-      (hasQr || hasMo ? 'ano (Anual), trimestre (Trimestral) ou mês (Mensal)' : 'ano') + '.</div></div>';
-  }
   tab.innerHTML = html;
   if (hist && hist.bins) renderHistogram(hist, snap.current);
   if (ar && ar.length > 0) {
@@ -1992,13 +1993,17 @@ function renderFinVisaoGeral(tab, ticker, data, sectorMedians) {
   var hasWf = (annualPeriods.length > 0) || (quarterlyPeriods.length > 0);
   if (hasWf) {
     html += '<div class="chart-section fin-wf-card">';
-    html += '<div class="chart-header ch-pills-left"><div class="reg-title">Conversão da Receita em Lucro' +
+    // [1.0.0.44] THE PILLS HAVE THEIR OWN LINE UNDER the title (the
+    // user's ask — same as the preço tab's Início vs Fim): the header
+    // closes after the title + the ⓘ; the pills render as a sibling
+    // row between the header and the chart.
+    html += '<div class="chart-header"><div class="reg-title">Conversão da Receita em Lucro' +
             ' <span id="fin-wf-period" class="fin-wf-period"></span>' +
-            ' <span class="val-info" title="Cada barra de dedução é derivada da diferença entre os subtotais da DRE (ex.: Custos = Receita − Lucro Bruto). Impostos e Outros = residual (IR/CSLL, participações, equivalência e itens não recorrentes).">ⓘ</span></div>';
-    html += '<div class="prov-pills fin-wf-pills">';
+            ' <span class="val-info" title="Cada barra de dedução é derivada da diferença entre os subtotais da DRE (ex.: Custos = Receita − Lucro Bruto). Impostos e Outros = residual (IR/CSLL, participações, equivalência e itens não recorrentes).">ⓘ</span></div></div>';
+    html += '<div class="prov-pills fin-wf-pills pills-row">';
     html += '<button type="button" class="prov-pill" data-wf-mode="anual">Anual</button>';
     html += '<button type="button" class="prov-pill" data-wf-mode="trimestral">Trimestral</button>';
-    html += '</div></div>';
+    html += '</div>';
     html += '<div class="chart-container"><canvas id="fin-waterfall-chart" aria-label="Cascata da DRE: da receita líquida ao lucro líquido"></canvas></div>';
     html += '<div class="muted fin-wf-note">Anual = último exercício anual (DFP) · Trimestral = último trimestre isolado. Barras vermelhas reduzem o resultado, verdes somam.</div>';
     html += '</div>';

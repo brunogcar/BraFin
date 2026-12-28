@@ -28,6 +28,12 @@ language is pt-BR; en-US covers the shell only).
         <span class="pf-dot pf-{{ c.status }}"></span>
         <span class="pf-label">{{ c.label }}</span>
         <span class="pf-detail">{{ c.detail }}</span>
+        {% if c.hint and c.status != 'ok' %}
+        {# [1.0.0.44] the WHY is VISIBLE, not hover-only (the user's
+           own report: the header counted "1 avisos" while the one
+           warn's reason lived in a title attribute nobody hovers) #}
+        <div class="pf-hint">💡 {{ c.hint }}</div>
+        {% endif %}
       </div>
       {% endfor %}
     </div>

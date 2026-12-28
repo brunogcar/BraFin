@@ -2946,9 +2946,20 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .pf-label { min-width: 260px; }
 .pf-detail { color: var(--color-text-sec); font-family: var(--font-mono); font-size: 11px; }
 .pf-row-fail .pf-label { color: #ef4444; }
+/* [1.0.0.44] the warn/fail hint is VISIBLE under the row (the user's
+   own report: "1 avisos" counted in the header while the reason lived
+   in a hover-only title) — the hint wraps to its own full-width line */
+.pf-row { flex-wrap: wrap; }
+.pf-hint {
+  flex-basis: 100%;
+  margin: 0 0 2px 16px;
+  color: var(--color-text-sec);
+  font-size: 11px;
+  line-height: 1.45;
+}
 @media (max-width: 720px) {
   .pf-label { min-width: 0; }
-  .pf-row { flex-wrap: wrap; }
+  .pf-hint { margin-left: 0; }
 }
 
 /* Dashboard banner — one line, links to the Sync panel */
@@ -3776,6 +3787,12 @@ td[title], .kpi-card[title] { cursor: help; }
   gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3);
 }
 .prov-pills { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+/* [1.0.0.44] the period pills have their OWN LINE under the chart
+   title (the user's ask: "make a line and make it display under the
+   title" — they used to sit beside the title on ch-pills-left and
+   read strange); the chart-header closes after the title and this
+   sibling row carries the pills alone */
+.pills-row { margin: 0 0 var(--space-2); }
 .prov-pill {
   padding: 4px 12px; font-size: 11px; font-weight: 500; font-family: inherit;
   border-radius: 999px; cursor: pointer; white-space: nowrap;

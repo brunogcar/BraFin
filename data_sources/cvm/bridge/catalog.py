@@ -123,23 +123,9 @@ def connect(read_only: bool = True):
     (the sync engines) keeps its own handle, as it always did (the
     syncs own the files).
     """
-    import sqlite3
     path = db_path()
-    if read_only:
-        from data_sources._base.catalog import connect as _base_connect
-        return _base_connect(path, "Bridge", read_only=True)
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    conn.row_factory = sqlite3.Row
-    # [1.0.0.32] BUSY_TIMEOUT — see data_sources/_base/catalog.connect
-    # (the walk opens read-write per ticker while other surfaces read
-    # the map; a short wait beats a locked-raised read).
-    try:
-        conn.execute("PRAGMA busy_timeout=5000")
-    except sqlite3.Error:
-        pass
-    return conn
+    from data_sources._base.catalog import connect as _base_connect
+    return _base_connect(path, "Bridge", read_only=read_only)
 
 
 def ensure_schema(conn):

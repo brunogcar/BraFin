@@ -453,7 +453,8 @@ def compose_from_cotahist(conn: sqlite3.Connection,
         cp = cotahist_path()
         if not cp.exists():
             return 0
-        src = sqlite3.connect(ro_uri(cp), uri=True)
+        from data_sources._base.catalog import connect as _base_connect
+        src = _base_connect(cp, "Instruments", read_only=True)
         src.row_factory = sqlite3.Row
     except Exception as e:
         on_progress(f"[b3_sync] cotahist ilegível para o fallback ({e})")

@@ -88,19 +88,12 @@ def isin_db_path() -> Path:
 
 
 def _connect(read_only: bool = True) -> sqlite3.Connection:
-    path = isin_db_path()
-    if not path.exists():
-        if read_only:
-            raise FileNotFoundError(
-                f"ISIN index not found at {path}. Run isin_fetcher.sync() first."
-            )
-        conn = sqlite3.connect(str(path))
-    else:
-        conn = sqlite3.connect(ro_uri(path) if read_only else str(path),
-            uri=read_only,
-        )
-    conn.row_factory = sqlite3.Row
-    return conn
+    # [1.0.0.44] the ONE seam: external mode answers the PostgreSQL
+    # layer (reads AND the cache's writes — the server is the single
+    # source of truth); file mode keeps the plain sqlite3 handle,
+    # with the base connect's busy_timeout/row_factory contract.
+    from data_sources._base.catalog import connect as _base_connect
+    return _base_connect(isin_db_path(), "ISIN", read_only=read_only)
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:

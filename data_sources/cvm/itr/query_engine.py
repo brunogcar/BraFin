@@ -217,7 +217,7 @@ def search(query: str = "", limit: int = 10) -> dict:
                       COUNT(DISTINCT ano) as num_anos
                FROM empresas
                WHERE nome LIKE ? OR cnpj LIKE ?
-               GROUP BY cnpj
+               GROUP BY cnpj, nome, cd_cvm
                ORDER BY num_anos DESC
                LIMIT ?""",
             (f"%{query}%", f"%{query}%", limit),

@@ -700,12 +700,17 @@ def test_settings_map_accepts_the_price_dir_shape(tmp_path, monkeypatch):
 
 class TestSettingsHardening:
 
-    def test_corrupt_reload_keeps_last_good_and_refuses_saves(
+    def test_corrupt_reload_keeps_last_good_and_heals_on_save(
             self, tmp_path, monkeypatch):
-        """deepseek 2 — the old code blanked the values, marked the
-        corrupt file loaded, and the next save persisted the defaults
-        over the user's settings (the exact data-loss class the
-        portfolio store fixed in v1.22)."""
+        """deepseek 2 (v2.2.0.6) + [1.0.0.44] the latch split — the old
+        code blanked the values, marked the corrupt file loaded, and the
+        next save persisted the defaults over the user's settings; the
+        v2.2.0.6 answer refused EVERY save while latched, which blocked
+        the very recovery the .bak discipline exists for (the 1.0.0.43
+        pin test_the_bak_never_takes_a_corrupt_primary shipped red).
+        The values were never blanked, so a save from the LAST GOOD
+        memory is the RECOVERY: it replaces the corrupt file with a
+        valid document, .bak intact."""
         import webui.services.settings as st
         from core.config import cfg
         monkeypatch.setattr(cfg, "database_root", str(tmp_path),
@@ -722,16 +727,33 @@ class TestSettingsHardening:
         svc._loaded_mtime = None
         assert svc.get("home.cache_seconds") == 120   # last good kept
         assert svc._load_failed is True
-        # the save is REFUSED while the file is unreadable
+        assert svc._load_latch == "parse"
+        # [1.0.0.44] the save is the HEAL — the corrupt primary is
+        # replaced by a valid document built on the last good values
         r2 = svc.update({"home.cache_seconds": 60})
-        assert not r2["ok"] and "ilegível" in r2["errors"]["_"]
-        # the file heals -> the save works again
-        path.write_text(json.dumps({"home.cache_seconds": 90}),
-                        encoding="utf-8")
-        svc._loaded_mtime = None   # force the re-read
-        r3 = svc.update({"home.cache_seconds": 60})
-        assert r3["ok"], r3
+        assert r2["ok"], r2
+        assert json.loads(path.read_text(encoding="utf-8"))[
+            "home.cache_seconds"] == 60
         assert svc.get("home.cache_seconds") == 60
+
+    def test_boot_on_corrupt_still_refuses_the_save(
+            self, tmp_path, monkeypatch):
+        """[1.0.0.44] the deepseek-2 threat where it still lives: the
+        process BOOTS on a corrupt file (no good load ever happened —
+        `_values` are the DEFAULTS). A save there would persist
+        defaults over a file whose last good copy lives only in the
+        .bak, so the refusal stands."""
+        import webui.services.settings as st
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                            raising=False)
+        path = st._settings_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{not json", encoding="utf-8")
+        svc = st.SettingsService()
+        assert svc.update({"home.cache_seconds": 60})["ok"] is False
+        assert svc._load_failed is True
+        assert svc._good_load is False
 
     def test_the_save_transaction_captures_its_path_once(
             self, tmp_path, monkeypatch):

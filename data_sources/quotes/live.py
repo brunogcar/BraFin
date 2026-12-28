@@ -270,13 +270,22 @@ def _br_session_date() -> str:
     indexed seek (idx_cotahist_refdate), never raises."""
     today = _br_today()
     try:
-        import sqlite3
-        from data_sources.b3.cotahist.catalog import db_path
-        p = db_path()
+        # [1.0.0.44] the catalog seam — external mode reads the server
+        # (a frozen local cotahist file must never answer this probe).
+        # The [1.0.0.44 draft bug this replaces: the DOMAIN catalog's
+        # connect(read_only) was called with the BASE catalog's
+        # (path, name, read_only) shape — TypeError on every probe, the
+        # except swallowed it, and the stamp silently degraded to the
+        # CALENDAR day (the exact stale-labels-current class the
+        # session-of-record rewrite exists to close). The BASE connect
+        # takes the path; db_path rides the DOMAIN module's own
+        # attribute (the test kit's monkeypatch seam).
+        from data_sources._base.catalog import connect as _base_connect
+        from data_sources.b3.cotahist import catalog as _cot
+        p = _cot.db_path()
         if not p.exists():
             return today
-        conn = sqlite3.connect(ro_uri(p), uri=True,
-                               timeout=0.5)
+        conn = _base_connect(p, "COTAHIST", read_only=True)
         try:
             row = conn.execute(
                 "SELECT MAX(refdate) FROM cotahist WHERE refdate <= ?",
@@ -1040,9 +1049,11 @@ def _b3_catalog_hints(tickers: list[str]) -> dict[str, str | None]:
     if not want:
         return out
     try:
-        from data_sources.b3.api.catalog import db_path as _api_db_path
+        # [1.0.0.44] the catalog seam — external mode reads the server
+        from data_sources.b3.api.catalog import (
+            connect as _api_connect, db_path as _api_db_path)
         p = _api_db_path("instruments")
-        conn = sqlite3.connect(ro_uri(p), uri=True, timeout=0.25)
+        conn = _api_connect(p, "Instruments", read_only=True)
         try:
             found: dict[str, Any] = {}
             for i in range(0, len(want), 500):

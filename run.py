@@ -89,7 +89,7 @@ def _data_source_gate() -> int:
         print(f"[startup] ERRO: {e}", file=sys.stderr)
         return 2
     if source == DB_SOURCE_EXTERNAL:
-        # [1.0.0.41] THE GATE FLIPS — the external READ layer is live
+        # [1.0.0.41] THE GATE FLIPS — the external layer is live
         # (data_sources/_base/pg.py): every read routes through
         # PostgreSQL, the writes stay on the files (the syncs own
         # them), and the server copy is refreshed by the migration
@@ -111,11 +111,24 @@ def _data_source_gate() -> int:
             print(f"[startup] ERRO: a leitura externa não conectou em "
                   f"{db_url_masked(url)} — {e}", file=sys.stderr)
             return 2
-        print(f"[startup] leitura externa LIGADA — {db_url_masked(url)} "
-              "(a própria WebUI atualiza a cópia no servidor a cada "
-              "sync — o push automático, docs/webui/POSTGRES.md; "
-              "WEBUI_EXTERNAL_PUSH=0 devolve o contrato manual "
-              "--refresh).", file=sys.stderr)
+        # [1.0.0.44] THE ARCHITECTURE THE USER ASKED FOR — the
+        # external DB is the only and truth place for data: reads
+        # AND the syncs' writes go to the server (the files are no
+        # longer the ingestion buffer). WEBUI_DB_WRITE=file
+        # returns 43's files+push contract (the recovery door).
+        from data_sources._base.catalog import external_write_target
+        if external_write_target() == "postgres":
+            print(f"[startup] PostgreSQL é a fonte e o destino — "
+                  f"leitura e escrita em {db_url_masked(url)} "
+                  "(os syncs gravam DIRETO no servidor; os arquivos "
+                  "locais não são mais usados como intermediários — "
+                  "docs/webui/POSTGRES.md).", file=sys.stderr)
+        else:
+            print(f"[startup] leitura externa LIGADA — "
+                  f"{db_url_masked(url)} (WEBUI_DB_WRITE=file: os "
+                  "syncs gravam os arquivos e o push os copia para o "
+                  "servidor a cada veredito — o contrato do 1.0.0.43).",
+                  file=sys.stderr)
         return 0
     if url:
         print(f"[startup] AVISO: WEBUI_DB_URL definido ({db_url_masked(url)}) "
@@ -249,19 +262,54 @@ def main() -> None:
     # `database is locked`. Idempotent — safe to run on every startup.
     # The root comes from the ONE catalog chain (the launcher's WAL pass
     # walks the same tree the app reads — the v1.28.14 fix, kept).
+    # [1.0.0.44] EXTERNAL MODE: the files are no longer the write
+    # target — the WAL pass walks a tree nothing writes anymore. The
+    # boot's one server-side visit replaces it: the JSON bootstrap
+    # (a populated server seeds a fresh machine's stores) + the
+    # ONE-TIME index backfill (a server migrated by 42/43 carries
+    # PRIMARY KEYs and nothing else — the carteira baselines' 70s
+    # cards). Background thread, never blocking the boot.
     try:
-        from core.db_wal import enable_wal_on_all_dbs
-        from data_sources._base.catalog import resolve_data_root
-        _wal_root, _root_label = resolve_data_root()
-        enabled, already, failed = enable_wal_on_all_dbs(
-            database_root=_wal_root, post_hooks=_index_post_hooks())
-        print(f"[startup] SQLite WAL: {enabled} enabled, {already} already "
-              f"WAL, {failed} failed (root: {_wal_root})", file=sys.stderr)
-        if failed:
-            print(f"[startup] WARNING: {failed} DBs failed WAL setup (may be read-only or locked)",
-                  file=sys.stderr)
-    except Exception as e:
-        print(f"[startup] WARNING: WAL setup failed: {e}", file=sys.stderr)
+        from data_sources._base.catalog import (
+            db_source, resolve_data_root,
+        )
+        _mode, _url = db_source()
+    except Exception:
+        _mode, _url = "file", None
+    if _mode == "external":
+        import threading
+
+        def _server_boot() -> None:
+            try:
+                from webui.services.external_push import (
+                    boot_maintenance, bootstrap_json_store,
+                )
+                for name in ("webui_portfolio.json",
+                             "webui_settings.json"):
+                    note = bootstrap_json_store(name)
+                    if note:
+                        print(f"[startup] {name}{note}",
+                              file=sys.stderr, flush=True)
+                boot_maintenance()
+            except Exception as e:
+                print(f"[startup] AVISO: o pass externo falhou ({e})",
+                      file=sys.stderr)
+
+        threading.Thread(target=_server_boot, daemon=True,
+                         name="external-boot").start()
+    else:
+        try:
+            from core.db_wal import enable_wal_on_all_dbs
+            _wal_root, _root_label = resolve_data_root()
+            enabled, already, failed = enable_wal_on_all_dbs(
+                database_root=_wal_root, post_hooks=_index_post_hooks())
+            print(f"[startup] SQLite WAL: {enabled} enabled, {already} already "
+                  f"WAL, {failed} failed (root: {_wal_root})", file=sys.stderr)
+            if failed:
+                print(f"[startup] WARNING: {failed} DBs failed WAL setup (may be read-only or locked)",
+                      file=sys.stderr)
+        except Exception as e:
+            print(f"[startup] WARNING: WAL setup failed: {e}", file=sys.stderr)
 
     # ── Launch ────────────────────────────────────────────────────────────────
     # --no-sync must reach create_app(), but uvicorn factory mode can't take

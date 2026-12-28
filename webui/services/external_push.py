@@ -1,41 +1,35 @@
-"""webui/services/external_push.py — [1.0.0.43] THE EXTERNAL PUSH.
+"""webui/services/external_push.py — [1.0.0.43 → 1.0.0.44] THE
+EXTERNAL SERVER'S OWN SERVICE LAYER.
 
-The user's own ask, verbatim: "from the moment we select external and
-set db, its there where it would update with the run of webui, not the
-files, we dont have to sync every time, the external db will be the
-only and truth place for data". 1.0.0.42's answer was a MANUAL
-``python -m database.migrate_pg --refresh`` after every sync round —
-the user read that contract and asked for the honest automation.
+[1.0.0.43] born as THE EXTERNAL PUSH — files first, then a staging
+schema + atomic swap per verdict. [1.0.0.44] the honest architecture
+the user asked for from the start lands: with ``WEBUI_DB_SOURCE=
+external`` the sync engines write DIRECTLY to the server
+(``data_sources/_base/pg.py``'s write layer — the files are no
+longer the ingestion buffer). This module keeps the machinery the
+recovery door needs:
 
-THE ARCHITECTURE (docs/webui/POSTGRES.md carries the user-facing
-half):
+- ``external_direct_writes()`` — the knob's honest answer
+  (``WEBUI_DB_WRITE=file`` returns 43's files+push contract);
+- ``push_file``/``push_changed_since`` — the staging swap, now the
+  RECOVERY path (a torn direct-write server, a ``--refresh``), never
+  the hot lane;
+- ``push_json_store`` — the two JSON user stores' write-through
+  mirror (still the save path: file + server, one save);
+- ``read_json_store``/``bootstrap_json_store`` — the server → file
+  boot direction: a machine pointing at a populated server without
+  local files pulls its portfolio/settings on the first boot;
+- ``boot_maintenance`` — the one-time server index backfill (the
+  migrated server had PKs and nothing else; the carteira baselines
+  scanned 19.9M rows per card).
 
-- the sync engines keep writing the FILES — that is their contract
-  (the ingestion buffer; the migration's BEGIN-snapshot import reads
-  them under WAL, never blocking a writer);
-- with ``WEBUI_DB_SOURCE=external`` every sync verdict that landed
-  data fires ONE PUSH of the files it wrote — same atomic
-  per-file import the migration owns (one schema per file), landed
-  in a STAGING schema and swapped into place with a millisecond
-  ``DROP + ALTER … RENAME`` — a serving page NEVER waits behind a
-  20M-row import (the 42 migration's in-transaction TRUNCATE held
-  ACCESS EXCLUSIVE for the whole import; here the exclusive window
-  is the swap alone, and a failed push leaves the serving copy
-  UNTOUCHED — the staging schema is dropped, the old schema keeps
-  serving);
-- the two JSON user stores (webui_portfolio.json · webui_settings.json)
-  push their ONE document on every save — the server copy is never
-  more than one save behind.
-
-Reads never knew the difference: the pages already ride
-``catalog.connect`` (the external layer), and the push keeps the
-server side current without a manual step.
-
-Kill switch: ``WEBUI_EXTERNAL_PUSH=0`` keeps 42's manual contract
-(--refresh) for whoever wants it.
+Kill switches: ``WEBUI_EXTERNAL_PUSH=0`` (the push) and
+``WEBUI_DB_WRITE=file`` (the direct writes) — both documented in
+docs/webui/POSTGRES.md.
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -242,4 +236,93 @@ def push_json_store(name: str) -> str:
         print(f"[external-push] AVISO: o espelho de {name} falhou "
               f"({e}); o arquivo local segue íntegro — a próxima "
               f"gravação repete (cooldown de 60s)", flush=True)
+        return ""
+
+def external_direct_writes() -> bool:
+    """[1.0.0.44] The architecture's own answer: external mode on AND
+    the writes aimed at the server (``WEBUI_DB_WRITE=file`` is 43's
+    files+push contract — the recovery door)."""
+    import os
+    if (os.environ.get("WEBUI_DB_WRITE", "postgres").strip().lower()
+            in ("file", "0", "false", "no", "off")):
+        return False
+    try:
+        from data_sources._base.catalog import db_source
+        mode, url = db_source()
+    except Exception:
+        return False
+    return mode == "external" and bool(url)
+
+
+def read_json_store(name: str) -> dict | list | None:
+    """[1.0.0.44] The server's copy of one JSON user store (the
+    portfolio / the settings), parsed — None when the server has no
+    row (a store that never rode a --json-stores import or a save's
+    mirror)."""
+    if not external_push_enabled():
+        return None
+    try:
+        from database.migrate_pg import _clean_ident, _open_pg
+        table = _clean_ident(name)
+        pg = _open_pg(_db_url())
+        try:
+            with pg.cursor() as c:
+                c.execute(f'SELECT doc FROM "public"."{table}"')
+                row = c.fetchone()
+        finally:
+            pg.close()
+        if row is None:
+            return None
+        doc = row[0]
+        if isinstance(doc, str):
+            doc = json.loads(doc)
+        return doc
+    except Exception:
+        return None
+
+
+def bootstrap_json_store(name: str) -> str:
+    """[1.0.0.44] The server → file boot direction: when the FILE is
+    absent and the server carries the document, the document lands as
+    the local file (a fresh machine pointing at a populated server
+    gets its portfolio/settings on the first boot — the read side of
+    "the external db will be the only and truth place for data").
+    Best-effort, never raises; returns the PT-BR note ("").
+    """
+    if not external_push_enabled():
+        return ""
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        root, _label = resolve_data_root()
+        p = root / name
+        if p.exists():
+            return ""            # the file owns this machine already
+        doc = read_json_store(name)
+        if not doc:
+            return ""
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(doc, indent=2, ensure_ascii=False),
+                     encoding="utf-8")
+        return f" · {name} puxado do servidor"
+    except Exception as e:
+        print(f"[external] AVISO: o bootstrap de {name} falhou "
+              f"({e})", flush=True)
+        return ""
+
+
+def boot_maintenance() -> str:
+    """[1.0.0.44] The boot's ONE server-side maintenance pass — the
+    index backfill (migrate_pg.ensure_server_indexes owns the walk;
+    one-time by stamp). Answers its own PT-BR note; never raises."""
+    if not external_push_enabled():
+        return ""
+    try:
+        from database.migrate_pg import ensure_server_indexes
+        note = ensure_server_indexes(_db_url())
+        if note:
+            print(f"[startup] servidor PostgreSQL: {note}", flush=True)
+        return note
+    except Exception as e:
+        print(f"[startup] AVISO: o pass de índices falhou ({e}) — "
+              "o próximo boot repete", flush=True)
         return ""

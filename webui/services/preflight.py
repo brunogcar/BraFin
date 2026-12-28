@@ -309,6 +309,22 @@ class PreflightService:
         cid = f"db:{spec['source']}"
         label = f"{spec['file']} ({spec['domain']})"
 
+        # [1.0.0.44] EXTERNAL MODE — the server owns the data: the
+        # FILE may be absent (a pure-external machine never writes
+        # one), the row counts read the server's own catalog
+        # estimates, and the WAL/journal checks (a file's own state)
+        # don't apply. The old file-shaped reads either failed loudly
+        # on a missing file or — worse — reported a FROZEN file's
+        # state as if it were the data's state while the syncs wrote
+        # the server.
+        try:
+            from data_sources._base.catalog import db_source
+            _mode, _url = db_source()
+        except Exception:
+            _mode, _url = "file", None
+        if _mode == "external":
+            return self._check_db_external(spec, root, path)
+
         if not path.exists():
             status = _FAIL if spec.get("core") else _WARN
             return self._check(
@@ -503,6 +519,119 @@ class PreflightService:
                 "syncs e escritas paralelas podem falhar com 'database "
                 "is locked'; rode `python -m core.db_wal` com o servidor "
                 "PARADO para ativar")
+        return self._check(cid, label, _OK, " · ".join(parts))
+
+    def _check_db_external(self, spec: dict[str, Any], root: Path,
+                           path: Path) -> dict[str, str]:
+        """[1.0.0.44] The external-mode twin of _check_db — the
+        server owns the data, so the checks read the server through
+        the SAME catalog seam the pages ride (the compat
+        sqlite_master answers the table walk; ``pg_class.reltuples``
+        answers the row counts as the planner's own estimate — a
+        COUNT(*) on a 19.9M-row table per panel visit would weigh
+        more than the panel itself; the estimate carries ``~``).
+        The file's own checks (WAL, journal, 0-byte, size) don't
+        apply — the detail names the server."""
+        cid = f"db:{spec['source']}"
+        label = f"{spec['file']} ({spec['domain']})"
+        parts: list[str] = ["servidor"]
+        rows_n: int | None = None
+        state_rows: int | None = None
+        data_age_days: int | None = None
+        try:
+            from data_sources._base.catalog import connect as _cat_connect
+            conn = _cat_connect(path, spec["source"], read_only=True)
+        except Exception as e:
+            return self._check(
+                cid, label, _FAIL,
+                f"servidor não alcançou o schema ({e})",
+                hint=f"{spec['label']} — verifique a conexão "
+                     "(WEBUI_DB_URL) e sincronize a fonte "
+                     f"'{spec['source']}' na página Sync")
+        try:
+            try:
+                names = {r[0] for r in conn.execute(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type='table'").fetchall()}
+            except Exception:
+                names = set()
+            missing_main = [t for t in spec["tables"]
+                            if t not in names and t != "sync_state"]
+            if missing_main:
+                return self._check(
+                    cid, label, _FAIL,
+                    "servidor · tabelas ausentes: "
+                    + ", ".join(missing_main),
+                    hint="o schema no servidor não tem as tabelas — "
+                         "sincronize a fonte "
+                         f"'{spec['source']}' (a escrita direta cria "
+                         "as tabelas no primeiro sync)")
+            if spec.get("rows_table") in names:
+                try:
+                    r = conn.execute(
+                        "SELECT reltuples::bigint FROM pg_class "
+                        "WHERE oid = to_regclass(?)",
+                        (spec["rows_table"],)).fetchone()
+                    if r and r[0] is not None and int(r[0]) >= 0:
+                        rows_n = int(r[0])
+                except Exception:
+                    rows_n = None
+            dt = spec.get("date_table")
+            dc = spec.get("date_col")
+            if dt and dc and dt in names:
+                try:
+                    row = conn.execute(
+                        f"SELECT MAX({dc}) FROM {dt}").fetchone()
+                    mx = str(row[0]) if row and row[0] else ""
+                    d0 = mx[:10]
+                    if len(d0) == 10 and d0[4] == "-":
+                        age = (
+                            datetime.now()
+                            - datetime.strptime(d0, "%Y-%m-%d")
+                        ).days
+                        data_age_days = max(age, 0)
+                except Exception:
+                    data_age_days = None
+            sk = spec.get("state_key")
+            if sk and "sync_state" in names:
+                try:
+                    srow = conn.execute(
+                        "SELECT MAX(row_count) FROM sync_state "
+                        "WHERE table_name = ?", (sk,)).fetchone()
+                    state_rows = srow[0] if srow else None
+                except Exception:
+                    state_rows = None
+        except Exception as e:
+            return self._check(cid, label, _FAIL,
+                               f"servidor · leitura falhou ({e})")
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        if rows_n is not None:
+            parts.append(f"~{_fmt_rows(rows_n)} linhas")
+        if data_age_days is not None:
+            parts.append(f"dados de {data_age_days}d")
+        if (state_rows or 0) > 0 and not rows_n:
+            return self._check(
+                cid, label, _FAIL,
+                " · ".join(parts) + " · sync_state diz "
+                f"{state_rows} linhas mas a tabela está VAZIA",
+                hint="registro e dados divergiram — re-sincronize a "
+                     f"fonte '{spec['source']}' com force")
+        if rows_n == 0:
+            return self._check(
+                cid, label, _WARN, " · ".join(parts)
+                + " · tabela principal vazia",
+                hint=f"sincronize a fonte '{spec['source']}'")
+        if data_age_days is not None and data_age_days > 5:
+            return self._check(
+                cid, label, _WARN, " · ".join(parts),
+                hint=f"o dado mais recente tem {data_age_days} dias — "
+                     f"sincronize a fonte '{spec['source']}' para "
+                     "atualizar (mercados de pregão publicam no dia "
+                     "seguinte)")
         return self._check(cid, label, _OK, " · ".join(parts))
 
     # ── group: bancos — the JSON stores (v1.28.14) ─────────────────────

@@ -878,14 +878,14 @@ def test_bank_payload_fences_the_corporate_multiples(database_root,
     assert "não separa a dívida operacional" in na[3]["text"]
 
     intr = svc._build_intrinsic("ITUB4")
-    summary = next(s for s in intr["sections"]
-                   if "DCF + TIR" in s.get("title", ""))
-    # [1.0.0.42] the summary is THREE groups now — the label cells sit
-    # on the even columns (0 · 2 · 4); EV/EBITDA blanks in place, the
-    # bank-safe anchors stay
-    sum_labels = [r[i]["text"] for r in summary["rows"]
-                  for i in (0, 2, 4)]
-    assert "EV/EBITDA" not in sum_labels and "P/L" in sum_labels
+    # [1.0.0.44] the nine metrics are KPI CARDS now (the squeezed
+    # 6-column table is gone — the user's own ask); the fence drops
+    # the EV/EBITDA card, the bank-safe anchors stay
+    kpi_metrics = [k["label"].split(" — ")[0] for k in intr["kpis"]]
+    assert "EV/EBITDA" not in kpi_metrics and "P/L" in kpi_metrics
+    assert "DCF Valor Intrínseco" in kpi_metrics
+    # the honest policy note rides FIRST in the sections
+    assert intr["sections"][0]["title"] == "Política de avaliação — Banco"
 
     fund = svc._build_fundamentals("ITUB4")
     endr = next(sub for g in fund["groups"] for sub in g["subsections"]

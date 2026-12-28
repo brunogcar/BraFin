@@ -449,9 +449,16 @@ class ShareholdersService:
                     "🟢 Entrou",
                     _pct(pct_now),
                     "—",
+                    {"text": "antes abaixo do limite",
+                     "tooltip": "não estava na lista declarada do "
+                                "formulário anterior"},
                     # [1.0.0.42] the Leitura cells ride the {left:
                     # true} contract (the user's ask — right-aligned
-                    # prose on a wide screen)
+                    # prose on a wide screen); [1.0.0.44] the MOVEMENT
+                    # DATA rides its own "De → Para" column (the
+                    # user's ask: "Leitura column split it into 2
+                    # columns") — the prose explains, the numbers
+                    # sit beside it
                     {"text": "novo na lista declarada do FRE nesta data "
                              "de referência (antes abaixo do limite de "
                              "declaração ou ausente) — não significa "
@@ -465,26 +472,34 @@ class ShareholdersService:
             d = float(pct_now) - float(pct_was)
             if abs(d) < 0.005:
                 continue        # unchanged — no row
-            # [v2.1.13] R14 — the CLASS-LEVEL Δ rides the Leitura
+            # [v2.1.13] R14 — the CLASS-LEVEL Δ rides the movement
             # tooltip (a holder swapping ON↔PN at constant % Total
             # reads as "no change" by pct_total alone — the split's own
             # move is the story there).
             cls_tip = ""
+            cls_txt = ""
             if s["pct_on"] or s["pct_pn"] or p["pct_on"] or p["pct_pn"]:
                 if (s["pct_on"] or s["pct_pn"]) and (p["pct_on"] or p["pct_pn"]):
-                    cls_tip = (f" · % ON: {_pct(p['pct_on'])} → "
+                    cls_txt = (f" · % ON: {_pct(p['pct_on'])} → "
                                f"{_pct(s['pct_on'])} · % PN: "
                                f"{_pct(p['pct_pn'])} → "
                                f"{_pct(s['pct_pn'])}")
+                    cls_tip = cls_txt
             packed.append((abs(d), [
                 {"text": name, "tooltip": str(s.get("name") or "")},
                 ("🟢 Aumentou" if d > 0 else "🔴 Reduziu"),
                 _pct(pct_now),
-                ("+" if d > 0 else "−") + _fmt_pp(d),
-                {"text": f"% Total: {_pct(pct_was)} → {_pct(pct_now)} "
-                         "(variação em pontos percentuais do total de "
+                # [1.0.0.44] THE Δ READS ITS SIGN (the user's ask:
+                # positive green, negative red)
+                {"text": ("+" if d > 0 else "−") + _fmt_pp(d),
+                 "signed": "pos" if d > 0 else "neg"},
+                {"text": f"{_pct(pct_was)} → {_pct(pct_now)}"
+                         + cls_txt,
+                 "tooltip": "% Total no formulário anterior → no "
+                            "atual" + (cls_tip if cls_tip else "")},
+                {"text": "variação em PONTOS PERCENTUAIS do total de "
                          "ações ON+PN — nunca quantidades absolutas "
-                         "entre formulários" + cls_tip + ").",
+                         "entre formulários.",
                  "left": True},
             ]))
         for k, s in pmap.items():
@@ -498,8 +513,13 @@ class ShareholdersService:
                  "tooltip": str(s.get("name") or "")},
                 "🔴 Saiu",
                 "—",
-                (("−" + _fmt_pp(float(pct_was)))
+                ({"text": "−" + _fmt_pp(float(pct_was)),
+                  "signed": "neg"}
                  if pct_was is not None else "—"),
+                {"text": (f"{_pct(pct_was)} → saiu da lista"
+                          if pct_was is not None else "—"),
+                 "tooltip": "% Total no formulário anterior — não "
+                            "consta mais no atual"},
                 {"text": "saiu da LISTA DECLARADA — o FRE só lista quem "
                          "está acima do próprio limite de declaração: "
                          "pode ter reduzido abaixo do limite, não "
@@ -514,7 +534,8 @@ class ShareholdersService:
         rows = [r for _m, r in packed]
         sec = table_section(
             f"Mudanças vs o formulário anterior ({_fmt_date(latest.get('data_referencia'))})",
-            ["Acionista", "Situação", "% Total agora", "Δ p.p.", "Leitura"],
+            ["Acionista", "Situação", "% Total agora", "Δ p.p.",
+             "De → Para", "Leitura"],
             rows,
             description=(
                 "O diff ENTRE os dois últimos formulários de referência "

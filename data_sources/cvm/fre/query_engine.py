@@ -18,6 +18,35 @@ from data_sources.cvm._db import connect_fre, cnpj_digits
 from data_sources.cvm._bridge import resolve_company, not_found_message, looks_like_ticker, _resolve_via_bridge
 
 
+def _latest_company_rows(conn: sqlite3.Connection, where: str,
+                          params: tuple, cap: int = 0) -> list:
+    """[1.0.0.44] The DISTINCT+ORDER BY resolution, deduped in
+    Python — SQLite allows ``SELECT DISTINCT cnpj, nome … ORDER BY
+    dt_refer`` (a column OUTSIDE the select list); PostgreSQL refuses
+    (the user's own external run: ``for SELECT DISTINCT, ORDER BY
+    expressions must appear in select list`` — the whole Posição
+    Acionária page died on it). The dt_refer rides the SELECT, the
+    rows keep their latest-first order, and the (cnpj, nome) pairs
+    dedupe on first sight — the same answer both engines always
+    gave. """
+    sql = ("SELECT cnpj, nome, dt_refer FROM documentos WHERE "
+           + where + " ORDER BY dt_refer DESC")
+    if cap:
+        sql += f" LIMIT {int(cap) * 10}"
+    rows = conn.execute(sql, params).fetchall()
+    seen: set[tuple[str, str]] = set()
+    out = []
+    for r in rows:
+        key = (str(r["cnpj"]), str(r["nome"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(r)
+        if cap and len(out) >= cap:
+            break
+    return out
+
+
 def _resolve_fre_company(conn: sqlite3.Connection, company: str) -> tuple[list[str], str]:
     """Resolve company to CNPJ(s) using FRE documentos table.
 
@@ -31,28 +60,20 @@ def _resolve_fre_company(conn: sqlite3.Connection, company: str) -> tuple[list[s
         # [v1.2.1] _resolve_via_bridge now returns (cnpj, cd_cvm) tuple
         cnpj, _cd_cvm = _resolve_via_bridge(company)
         if cnpj:
-            rows = conn.execute(
-                "SELECT DISTINCT cnpj, nome FROM documentos WHERE cnpj=? ORDER BY dt_refer DESC",
-                (cnpj,),
-            ).fetchall()
+            rows = _latest_company_rows(conn, "cnpj=?", (cnpj,))
             if rows:
                 return [r["cnpj"] for r in rows], rows[0]["nome"]
 
     # Try CNPJ
     cnpj = cnpj_digits(company)
     if cnpj:
-        rows = conn.execute(
-            "SELECT DISTINCT cnpj, nome FROM documentos WHERE cnpj=? ORDER BY dt_refer DESC",
-            (cnpj,),
-        ).fetchall()
+        rows = _latest_company_rows(conn, "cnpj=?", (cnpj,))
         if rows:
             return [r["cnpj"] for r in rows], rows[0]["nome"]
 
     # Try name fragment
-    rows = conn.execute(
-        "SELECT DISTINCT cnpj, nome FROM documentos WHERE nome LIKE ? ORDER BY dt_refer DESC LIMIT 20",
-        (f"%{company}%",),
-    ).fetchall()
+    rows = _latest_company_rows(
+        conn, "nome LIKE ?", (f"%{company}%",), cap=20)
     if rows:
         return list(set(r["cnpj"] for r in rows)), rows[0]["nome"]
 
@@ -379,7 +400,7 @@ def search(query: str = "", limit: int = 10) -> dict:
                       COUNT(DISTINCT ano_origem) as num_anos
                FROM documentos
                WHERE nome LIKE ? OR cnpj LIKE ?
-               GROUP BY cnpj
+               GROUP BY cnpj, nome, cd_cvm
                ORDER BY num_anos DESC
                LIMIT ?""",
             (f"%{query}%", f"%{query}%", limit),

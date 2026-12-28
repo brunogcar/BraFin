@@ -1,4 +1,98 @@
-"""core/version.py — [1.0.0.43] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.44] THE ONE VERSION STAMP.
+
+[1.0.0.44] THE EXTERNAL-DATABASE ROUND — the user's own architecture,
+in their own words: "from the moment we select external and set db,
+its there where it would update with the run of webui, not the
+files… the external db will be the only and truth place for data".
+With WEBUI_DB_SOURCE=external the sync engines now write DIRECTLY to
+PostgreSQL — the files stop being the ingestion buffer — and the
+round closed every break the user's own production run caught, page
+by page. The answers:
+
+· THE DIRECT-WRITE LAYER (the architecture the user asked for from
+  the start): data_sources/_base/pg.py grew the WRITE twin the sync
+  engines speak — PGWriteConnection/PGWriteCursor emulating the
+  sqlite3 surface they already ride (CREATE TABLE/INDEX translated,
+  ``AUTOINCREMENT`` → identity, FKs/COLLATE dropped, identifiers
+  folded), ``INSERT OR REPLACE/IGNORE`` → ``ON CONFLICT (the real
+  PK from pg_index, ordered) DO UPDATE/NOTHING`` upserts, PRAGMA
+  table_info from the compat master, ALTER TABLE splicing the compat
+  DDL, executescript's DDL door) — one bounded WRITE SLOT SEMAPHORE
+  (WEBUI_DB_WRITE_POOL_SIZE, default 8) serializes the writers the
+  way SQLite's own file lock always did. ``WEBUI_DB_WRITE=file``
+  keeps 43's files+push contract as the RECOVERY door (a torn
+  direct-write server, a --refresh); the sync verdict answers its
+  own honest "gravado direto no servidor" and never pushes what the
+  engines already wrote. .env.example stays an EXAMPLE — never a
+  config source.
+· THE SETTINGS LATCH SPLIT (the .bak discipline's own residue): a
+  PARSE-latch (corrupt JSON, last-good in memory — the save IS the
+  heal) never again blocks the write-back the way a stat-latch (AV
+  lock, boot-on-corrupt) legitimately does; both pinned.
+· THE TWO DEAD PAGES (the user's own run, PGMN3): the Insiders tab
+  died on ``syntax error at or near ':'`` — an apostrophe inside a
+  /* block comment */ flipped the placeholder walker into a phantom
+  literal and every ``:brt`` after it reached PostgreSQL
+  untranslated (block comments strip BEFORE every pass now); the
+  Posição Acionária tab died on ``for SELECT DISTINCT, ORDER BY
+  expressions must appear in select list`` — the FRE resolver rides
+  its own Python dedupe (dt_refer joins the SELECT, first-sight
+  dedup, the same answer both engines always gave).
+· THE SWEEP BEHIND THEM (one construct short, four more classes
+  found): GROUP_CONCAT → string_agg with the ::text cast (the four
+  CVM company-search aggregates — dfp/itr/ipe/fre — plus their
+  ``GROUP BY cnpj, nome, cd_cvm`` shape PostgreSQL demands),
+  julianday → the regex-guarded 'J' Julian day number (the proventos
+  fingerprint's own date aggregate — garbage text answers NULL the
+  SQLite grain, never a crash), and date(<expr>, '-N days') on a
+  NON-'now' argument → the to_char round-trip (the portfolio
+  calendar read; SQLite's date() answers TEXT, the twin must land on
+  the same type or the comparison dies on text-vs-date).
+· THE dict(row) PARITY: PostgreSQL folds unquoted identifiers to
+  lowercase, so the engines' CamelCase reads answered folded keys —
+  PGRow's case-insensitive twin kept ``row["Data_Movimentacao"]``
+  answering but every engine's ``dict(row)`` rebuild died on the
+  lookup. PGCursor now answers sqlite's OWN column spelling
+  (_sqlite_col_names: alias when one rides, the bare identifier's
+  last component, else the item's own text — the sqlite naming
+  rule); ``*``/``t.*`` expansions keep PostgreSQL's description
+  (never worse, only equal).
+· THE INDEX DOORS (the carteira baselines' 70s+ per card): the
+  migration IMPORT now builds the file's own CREATE INDEX statements
+  (SET LOCAL search_path — the unqualified index DDL searched
+  public and died; a SAVEPOINT belt — a caught error does NOT
+  un-poison a PostgreSQL transaction, the whole import rolled back),
+  and the boot's ONE-TIME walk (ensure_server_indexes, stamped in
+  public.brafin_maintenance) heals the servers 42/43 migrated with
+  PKs only — counting only what it genuinely builds (an IF NOT
+  EXISTS no-op never reads "created"), plus the AUTOINCREMENT
+  identity backfill. A migrated server heals itself on the next
+  boot; a fresh sync's own ensure_schema owns its indexes from day
+  one.
+· THE LIVE-QUOTE SESSION STAMP'S OWN TYPE ERROR (the 44 draft's
+  residue, caught by the pin): _br_session_date called the domain
+  catalog's one-arg connect with the base catalog's three-arg shape
+  — TypeError on every probe, silently swallowed, the stamp degraded
+  to the calendar day (the exact stale-labels-current class the
+  session-of-record rewrite exists to close).
+· THE USER'S UI LIST: the period pills (Anual/Trimestral/Mensal)
+  ride their OWN LINE under the chart title (Preço's "Início vs
+  Fim" + Financeiro's "Conversão da Receita em Lucro"); the
+  valor-intrínseco layout the user called one ugly split column is
+  the nine-metric KPI card grid with its own data legs; the posição
+  acionária "Mudanças" table reads its Δ p.p. by SIGN (green
+  positive, red negative) and the Leitura column splits into the
+  movement data beside the prose; the proventos-sustentabilidade
+  walk parallelizes (the "⏳ Calculando…" that never finished) and
+  the Lucro 12m column colors by VALUE (the formatted-string sign
+  parse missed the "R$ -1,2 mi" shape — a losing payer read
+  green); the Diagnóstico panel shows its warning DETAIL inline
+  (the header counted "1 avisos" the body never showed — the
+  lending.db 645.7MB/6d warning is visible under its row now).
+· THE LAUNCHER: run.py auto-installs dependency drift (verify →
+  pip install -r requirements.txt → re-verify, fail-open) — the
+  SD.Next discipline the user asked for: nobody reads a changelog
+  to learn a requirements.txt line moved.
 
 [1.0.0.43] THE CARTEIRA/EXTERNAL ROUND — five frontier reviews of
 1.0.0.42 (claude 1 · deepseek · openai · claude 2 · z.ai — four RAN
@@ -1779,4 +1873,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.43"
+__version__ = "1.0.0.44"

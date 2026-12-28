@@ -3025,8 +3025,8 @@ class ExtraService:
                 " trading_period, asset_issued, isin_code"
                 " FROM subscriptions"
                 " WHERE ticker LIKE ? OR ticker = ?"
-                " ORDER BY COALESCE(approved_on, '') DESC,"
-                " ticker, asset_issued",
+                " ORDER BY approved_on DESC,"  # [1.0.0.44] COALESCE OUT — PG's
+                " ticker, asset_issued",  # DISTINCT rule (NULLs land last on DESC in both)
                 (root + "%", ticker),
             ).fetchall()
         except Exception:
@@ -3106,7 +3106,7 @@ class ExtraService:
                     " trading_period, asset_issued, isin_code"
                     " FROM subscriptions"
                     " WHERE isin_code LIKE ?"
-                    " ORDER BY COALESCE(approved_on, '') DESC,"
+                    " ORDER BY approved_on DESC,"
                     " ticker, asset_issued",
                     ("BR" + root + "%",),
                 ).fetchall()

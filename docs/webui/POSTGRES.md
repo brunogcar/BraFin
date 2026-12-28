@@ -9,18 +9,49 @@
 ## The model in one paragraph
 
 `WEBUI_DB_SOURCE=external` routes every **read** through your
-PostgreSQL server; the **syncs keep writing the SQLite files** (they
-own the writes); and the server copy is refreshed **by command,
-never automatically** (your explicit ask): re-run the migration's
-`--refresh` after syncing. The boot pre-checks the server (driver +
-connection) and refuses to start with a PT-BR error naming the fix.
+PostgreSQL server — and, since **1.0.0.44**, every **sync write
+too**: the sync engines write the server DIRECTLY (the files stop
+being the ingestion buffer — "the external db will be the only and
+truth place for data"). The sync verdict says what landed
+(`concluído · gravado direto no servidor`).
+
+`WEBUI_DB_WRITE=file` in `.env` returns 1.0.0.43's contract (the
+syncs write the SQLite files and every verdict pushes them to the
+server — the recovery door for a torn server or a manual `--refresh`).
 
 [1.0.0.42] The read session is `autocommit` + **read-only at the
 server** (`SET default_transaction_read_only = on`): no pooled read
 can ever hold a lock (the 41 idle-in-transaction deadlock is
 structurally gone), a failed statement never poisons the next read,
-and PostgreSQL itself refuses any write the cursor's own guard might
-miss.
+and PostgreSQL itself refuses any write the read cursor's own guard
+might miss. The WRITE side rides its own connections (below), not
+the read pool.
+
+[1.0.0.44] The boot also heals the server once: `run.py` runs the
+one-time index backfill (`public.brafin_maintenance`) — a server
+migrated by 42/43 carries the data with PRIMARY KEYs only, and the
+carteira baselines scanned 19.9M cotahist rows per card. The next
+boot builds every missing index and never re-walks a healed server.
+
+## The write side — [1.0.0.44] the engines themselves
+
+The sync engines already speak the sqlite3 API end to end; in
+external mode `catalog.connect(read_only=False)` answers the write
+twin (a psycopg connection that TRANSLATES on the fly: `CREATE
+TABLE`/`CREATE INDEX` DDL, `AUTOINCREMENT` → identity,
+`INSERT OR REPLACE` → `ON CONFLICT … DO UPDATE` upserts keyed on the
+real `pg_index` PK, `PRAGMA table_info` from the compat master,
+`ALTER TABLE`, `executescript`). The writers serialize on a bounded
+slot semaphore (`WEBUI_DB_WRITE_POOL_SIZE`, default 8) the way
+SQLite's own file lock always did; the compat `sqlite_master` (the
+PRAGMA/DDL probes the engines run) is maintained BY the writer, so a
+schema created by a direct-write sync is byte-for-byte the shape the
+migration imports.
+
+The two JSON user stores (portfolio, settings) stay file + server:
+the save writes the local file (the write-ahead copy) and mirrors
+the one document to the server's JSONB row; a machine with no local
+file pulls its stores from the server on the first boot.
 
 ## The commands (in order)
 
@@ -76,25 +107,27 @@ python -c "import psycopg; c=psycopg.connect('postgresql://user:senha@URL:PORT/D
 # then re-import with the 42 mapping (step 3 above) and verify
 ```
 
-## After the flip — [1.0.0.43] THE AUTOMATIC push
+## After the flip — [1.0.0.43] the push (now the RECOVERY door)
 
-**The manual refresh loop is gone.** With `WEBUI_DB_SOURCE=external`
-the WebUI itself pushes the server copy:
+**With the default `WEBUI_DB_WRITE` there is nothing to push** — the
+engines wrote the server directly and the files never moved. This
+section is the `WEBUI_DB_WRITE=file` contract (and the manual
+recovery commands):
 
-- every sync verdict that landed data pushes the files it wrote
-  (same atomic per-file import the migration owns, landed in a
-  **staging schema** and swapped into place in one millisecond
-  transaction — a serving page never waits behind a 20M-row
-  import, and a failed push never touches the copy that serves);
+- the syncs write the SQLite files, and every sync verdict that
+  landed data pushes them (same atomic per-file import the migration
+  owns, landed in a **staging schema** and swapped into place in one
+  millisecond transaction — a serving page never waits behind a
+  20M-row import, and a failed push never touches the copy that
+  serves);
 - every portfolio/settings save mirrors its one JSON document to
   the server's JSONB copy (the file stays the write-ahead local
   copy — the server is never more than one save behind);
 - the job's own verdict says what landed: `concluído · servidor
   atualizado (1 arquivo · 247 linhas — ddm/fluxo.db)`.
 
-The files remain the sync engines' write target (the ingestion
-buffer) — but you never touch `--refresh` again. The manual
-command still works (recovery, or after editing a file by hand):
+The manual command still works (recovery, or after editing a file
+by hand):
 
 ```powershell
 python -m database.migrate_pg --refresh    # reads WEBUI_DB_URL from .env
@@ -154,47 +187,56 @@ a fix (the gemini recommendation, executed):
 # .env — optional knobs (the defaults fit a 4-8 core home server)
 WEBUI_DB_POOL_SIZE=10      # read connections the app may hold
 WEBUI_DB_POOL_WAIT=15      # seconds a reader waits when they're all busy
+# [1.0.0.44] the write side
+WEBUI_DB_WRITE_POOL_SIZE=8 # concurrent direct-write sync slots
+WEBUI_DB_WRITE=postgres    # default; "file" returns 43's files+push contract
 ```
 
 Your raised `max_connections` can stay — with the bounded pool it is
-pure headroom now.
+pure headroom now (the write side adds at most its slot count while
+syncs run).
 
-## The durable boundary — a read-only ROLE (recommended)
+## The durable boundary — separate ROLEs (recommended)
 
-[1.0.0.43] The read layer's walls are three deep now: the session
+[1.0.0.43] The read layer's walls are three deep: the session
 `SET default_transaction_read_only = on`, the cursor's refusal of
-`SET`/`RESET`/`set_config` mutations, and the CTE/verb guards. The
-FOURTH wall is the one PostgreSQL itself owns — a dedicated
-read-only role for the WebUI's URL (openai's P1-3 on the 42
-reviews: a session setting is not an authorization boundary; a
-role without write privileges is):
+`SET`/`RESET`/`set_config` mutations, and the CTE/verb guards.
+[1.0.0.44] changed the fourth wall's shape: with the sync engines
+writing DIRECTLY, the WebUI's `WEBUI_DB_URL` needs write privileges
+on its schemas — the read-only-role recipe moved to the
+`WEBUI_DB_WRITE=file` contract (where the WebUI itself only ever
+reads). For the default direct-write mode, the durable boundary is
+TWO roles: a writer for the app, a reader for every other client —
 
 ```sql
+-- the app's own writer (the WebUI's URL): its schemas only
+CREATE ROLE brafin_app WITH LOGIN PASSWORD '…';
+GRANT USAGE, CREATE ON SCHEMA public TO brafin_app;
+-- (per-file schemas: CREATE on the database lets the app create
+--  them as syncs bring new files; scope tighter if you prefer)
+
+-- everyone else reads
 CREATE ROLE brafin_read WITH LOGIN PASSWORD '…';
 GRANT USAGE ON SCHEMA public, "b3_cotahist", "cvm_dfp" /* every */ TO brafin_read;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO brafin_read;
--- …repeat per schema, then point WEBUI_DB_URL at brafin_read.
 ```
 
-The migration's own URL (the one that imports) keeps its write
-rights; the WebUI's `WEBUI_DB_URL` points at `brafin_read` — the
-worst a translator miss can ever do is a loud `permission denied`.
+Under `WEBUI_DB_WRITE=file` the 1.0.0.43 recipe still holds: point
+`WEBUI_DB_URL` at `brafin_read` and the worst a translator miss
+can ever do is a loud `permission denied`.
 
 ## What is read externally, what stays on files
 
 | Surface | Mode |
 | --- | --- |
 | Every WebUI read (pages, APIs, the freshness lines, the preflight 🗄️ rows) | **the server** |
-| The sync engines (writing) | **the files** |
+| The sync engines (writing) | **the server** (`WEBUI_DB_WRITE=file`: the files, pushed every verdict) |
 | The carteira book (`webui_portfolio.json`) | **the file** (you edit it through the UI; the JSONB copy is a backup) |
-| `python -m database.migrate_pg` | reads the files, writes the server |
+| `python -m database.migrate_pg` | reads the files, writes the server (recovery: rebuild any torn schema) |
 
-If a source looks stale under `external`, that is the COPY being
-stale: run `--refresh`. [1.0.0.42] The freshness lines read the
-**server's** `sync_state` now (through the same read layer the pages
-ride — the 41 probes read the files' stamps, so a stale copy could
-answer "synced today"; the rig pins the divergence: file newer than
-server, the server's older stamp answers).
+If a source looks stale under `external` with the default write
+target, that is a real sync gap (the server IS the store) — run the
+sync again; under `WEBUI_DB_WRITE=file`, run `--refresh`.
 
 ## The honest limits (read once)
 

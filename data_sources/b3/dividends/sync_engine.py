@@ -366,7 +366,8 @@ def _isin_tickers() -> dict[str, str]:
                 db_path as _cot_path
             cp = _cot_path()
             if cp.exists():
-                conn = sqlite3.connect(ro_uri(cp), uri=True)
+                from data_sources._base.catalog import connect as _base_connect
+                conn = _base_connect(cp, "COTAHIST", read_only=True)
                 try:
                     for sym, isin in conn.execute(
                         "SELECT symbol, MAX(isin) FROM cotahist "

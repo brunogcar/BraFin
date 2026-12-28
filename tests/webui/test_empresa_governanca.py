@@ -1028,12 +1028,15 @@ class TestChangesBlock:
         assert sec["title"].startswith("Mudanças vs o formulário anterior")
         sit = {r[0]["text"]: r for r in sec["rows"]}
         # Aumentou +2.0 p.p. — the masked/raw CNPJ normalization worked
+        # [1.0.0.44] the Δ p.p. cell rides the SIGNED contract ({text,
+        # signed}) — positive green, negative red (the user's ask)
         assert "Previ" in sit
         assert "Aumentou" in sit["Previ"][1]
-        assert sit["Previ"][3] == "+2,00 p.p."
+        assert sit["Previ"][3]["text"] == "+2,00 p.p."
+        assert sit["Previ"][3]["signed"] == "pos"
         assert "Fundos Itaú" in sit
         assert "Aumentou" in sit["Fundos Itaú"][1]
-        assert sit["Fundos Itaú"][3] == "+0,50 p.p."
+        assert sit["Fundos Itaú"][3]["text"] == "+0,50 p.p."
         # Entrou (no previous row for the key)
         assert "Novo Fundo" in sit
         assert "Entrou" in sit["Novo Fundo"][1]
@@ -1041,9 +1044,14 @@ class TestChangesBlock:
         # Saiu — "saiu da lista", never "vendeu tudo"
         assert "Saiu do Rank" in sit
         assert "Saiu" in sit["Saiu do Rank"][1]
+        assert sit["Saiu do Rank"][3]["signed"] == "neg"
+        # [1.0.0.44] the MOVEMENT DATA rides its own "De → Para" column
+        # (the user's ask: split the Leitura into 2 columns)
+        assert sit["Previ"][4]["text"].startswith("8,00% → 10,00%")
+        assert sit["Novo Fundo"][4]["text"] == "antes abaixo do limite"
         # [1.0.0.42] the Leitura cell rides the {left: true} prose
         # contract — the text unwraps, the marker rides beside it
-        _saiu = sit["Saiu do Rank"][4]
+        _saiu = sit["Saiu do Rank"][5]
         assert _saiu["left"] is True
         assert "não necessariamente" in _saiu["text"]
         # the description carries the inplit guard + threshold caveat
@@ -1212,7 +1220,8 @@ class TestV2113ChangesBlockFixes:
         assert sec is not None
         row = [r for r in sec["rows"] if r[0]["text"].startswith("Dupla")][0]
         assert row[1] == "🟢 Aumentou"
-        assert row[3] == "+7,00 p.p."      # (6+4) − 3, not 6 − 3
+        assert row[3]["text"] == "+7,00 p.p."      # (6+4) − 3, not 6 − 3
+        assert row[3]["signed"] == "pos"
 
     def test_the_masked_document_keys_on_visible_digits_plus_name(self):
         """claude 3 — a masked CPF (***.456.789-**) digits down to
@@ -1252,7 +1261,7 @@ class TestV2113ChangesBlockFixes:
         sec2 = ShareholdersService._changes_block(filings2)
         assert sec2 is not None
         assert len(sec2["rows"]) == 1
-        assert sec2["rows"][0][3] == "+2,00 p.p."
+        assert sec2["rows"][0][3]["text"] == "+2,00 p.p."
 
     def test_entrou_rows_rank_by_their_own_pct(self):
         """claude 4 — a 12% NEWCOMER ranks ABOVE a +0,10 p.p. mover

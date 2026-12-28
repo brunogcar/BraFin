@@ -793,6 +793,19 @@ class SettingsService:
         # file loaded, and the next save persisted the defaults over
         # the user's settings).
         self._load_failed: bool = False
+        # [1.0.0.44] THE LATCH SPLITS — "parse" (the file stat'ed but
+        # the JSON doesn't parse: the in-memory values are the LAST
+        # GOOD ones, so the next save is the RECOVERY, not the threat)
+        # vs "stat" (the file can't even be stat'ed: an AV lock — the
+        # save is still refused). The blanket v2.2.0.6 refusal blocked
+        # the very healing the .bak discipline exists for (the 1.0.0.43
+        # pin test_the_bak_never_takes_a_corrupt_primary shipped red).
+        self._load_latch: str | None = None
+        # [1.0.0.44] whether THIS process ever parsed a good file — the
+        # boot-on-corrupt shape (no good load yet, `_values` = defaults)
+        # keeps the refusal: a save there would persist defaults over a
+        # file whose last good copy lives only in the .bak.
+        self._good_load: bool = False
 
     # ── reads ────────────────────────────────────────────────────────────────
 
@@ -814,6 +827,7 @@ class SettingsService:
             self._loaded_mtime = None
             self._loaded_path = None
             self._load_failed = False
+            self._load_latch = None
             self._saved_keys = {}
             return
         except OSError as e:
@@ -835,6 +849,7 @@ class SettingsService:
             # is now CLEARED in the branch itself, so the next call
             # retries the read and heals on the first success.
             self._load_failed = True
+            self._load_latch = "stat"
             self._loaded_mtime = None
             self._loaded_path = None
             self._saved_keys = {}
@@ -881,6 +896,8 @@ class SettingsService:
             self._loaded_mtime = mtime
             self._loaded_path = path
             self._load_failed = False   # [v2.2.0.6] the file parses again
+            self._load_latch = None
+            self._good_load = True       # [1.0.0.44] a heal-save is safe
         except Exception as e:
             # [v2.2.0.6] deepseek 2 — CORRUPT FILE: keep the last good
             # values, do NOT mark the file loaded (the next read retries)
@@ -890,6 +907,7 @@ class SettingsService:
             # identity and called it a day — the exact data-loss class
             # the portfolio store fixed in v1.22.
             self._load_failed = True
+            self._load_latch = "parse"
             print(f"[webui] configurações ilegíveis em {path}: {e}\n"
                   f"{traceback.format_exc()}", file=sys.stderr)
 
@@ -952,17 +970,26 @@ class SettingsService:
 
         with self._lock:
             self._maybe_reload()
-            if self._load_failed:
-                # [v2.2.0.6] deepseek 2 — the file is unreadable: a save
-                # from (possibly stale) memory is refused until the file
-                # parses again — the values the file would contribute are
-                # unknown, and "✅ Salvo" would lie about what persisted.
+            if self._load_failed and (self._load_latch == "stat"
+                                      or not self._good_load):
+                # [v2.2.0.6] deepseek 2 — the file is unreadable (stat
+                # latch: an AV lock) or NO good load ever happened this
+                # process (boot-on-corrupt: `_values` are the defaults,
+                # and a save would persist them over the only good copy
+                # in the .bak): the save is refused until the file
+                # parses again.
                 return {"ok": False,
                         "errors": {"_": "O arquivo de configurações está "
                                         "ilegível — salvar está bloqueado "
                                         "até ele voltar a abrir (evita "
                                         "sobrescrever com padrões). Verifique "
                                         "webui_settings.json."}}
+            # [1.0.0.44] THE PARSE-LATCH HEAL — a corrupt primary with
+            # the LAST GOOD values in memory (a good load happened this
+            # process) is RECOVERED by the save itself: the .bak keeps the
+            # previous good copy and the write replaces the corrupt file
+            # with a valid document (the 1.0.0.43 .bak round's own pin,
+            # which shipped red against the blanket refusal above).
             merged = dict(self._values)
             merged.update(coerced)
             # [1.0.0.7] THE PROVENANCE WRITE — a key joins the marker
@@ -1045,6 +1072,12 @@ class SettingsService:
                 self._loaded_path = path   # [v2.2.0.5] paired
             except OSError:
                 pass
+            # [1.0.0.44] the file we just wrote is by construction a
+            # good document — the heal closed the latch (and a fresh
+            # install's first save counts as the good load).
+            self._load_failed = False
+            self._load_latch = None
+            self._good_load = True
         return {"ok": True, "applied": sorted(coerced.keys()),
                 "values": self.values()}
 
