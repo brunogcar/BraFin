@@ -543,7 +543,8 @@ class PreflightService:
             conn = _cat_connect(path, spec["source"], read_only=True)
         except Exception as e:
             return self._check(
-                cid, label, _FAIL,
+                cid, label,
+                _FAIL if spec.get("core") else _WARN,
                 f"servidor não alcançou o schema ({e})",
                 hint=f"{spec['label']} — verifique a conexão "
                      "(WEBUI_DB_URL) e sincronize a fonte "
@@ -558,8 +559,13 @@ class PreflightService:
             missing_main = [t for t in spec["tables"]
                             if t not in names and t != "sync_state"]
             if missing_main:
+                # [1.0.0.45] the file twin's own severity: a
+                # never-synced NON-core source is an AVISO, not a
+                # falha (z.ai's minor: the external twin answered
+                # hard _FAIL where file mode warns)
                 return self._check(
-                    cid, label, _FAIL,
+                    cid, label,
+                    _FAIL if spec.get("core") else _WARN,
                     "servidor · tabelas ausentes: "
                     + ", ".join(missing_main),
                     hint="o schema no servidor não tem as tabelas — "

@@ -3329,7 +3329,17 @@ function initCarteiraPage() {
       return;
     }
     var gen = (st.provSustGen = (st.provSustGen || 0) + 1);
-    pane.innerHTML = '<span class="loading">⏳ Calculando sustentabilidade…</span>';
+    // [1.0.0.45] THE ELAPSED-TIMER PATTERN — the user's report (the
+    // pane sat on a dead "⏳ Calculando…" with no clock while the
+    // parallel valuation walk built). The same .pane-loading markup
+    // the server-rendered panes wear: the app's ONE ticker
+    // (paneTickerTick) stamps the elapsed counter on first sight.
+    pane.innerHTML =
+      '<div class="pane-loading" role="status" aria-live="polite">' +
+      '<span class="pane-spinner" aria-hidden="true"></span>' +
+      '<span class="pane-loading-label">⏳ Calculando sustentabilidade…</span>' +
+      '<span class="pane-loading-elapsed" aria-hidden="true"></span>' +
+      '</div>';
     api('GET', '/sustentabilidade?scope=' + encodeURIComponent(wantScope))
       .then(function(res) {
         if (gen !== st.provSustGen || scopeStr() !== wantScope) return;

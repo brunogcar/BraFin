@@ -1045,13 +1045,27 @@ class TestChangesBlock:
         assert "Saiu do Rank" in sit
         assert "Saiu" in sit["Saiu do Rank"][1]
         assert sit["Saiu do Rank"][3]["signed"] == "neg"
-        # [1.0.0.44] the MOVEMENT DATA rides its own "De → Para" column
-        # (the user's ask: split the Leitura into 2 columns)
-        assert sit["Previ"][4]["text"].startswith("8,00% → 10,00%")
-        assert sit["Novo Fundo"][4]["text"] == "antes abaixo do limite"
+        # [1.0.0.45] THE De→Para SPLIT INTO THREE — % Total · % ON ·
+        # % PN each get their own column; only the PARÁ value wears
+        # the direction color (the renderer's transition contract)
+        tot = sit["Previ"][4]
+        assert tot["transition"]["was"] == "8,00%"
+        assert tot["transition"]["now"] == "10,00%"
+        assert tot["transition"]["dir"] == "pos"
+        # no ON/PN split in the fixture — the pair cells answer "—"
+        assert sit["Previ"][5] == "—" and sit["Previ"][6] == "—"
+        # Entrou (no previous row for the key): the % Total cell reads
+        # the entrance, direction pos
+        ent = sit["Novo Fundo"][4]["transition"]
+        assert ent["was"] == "—" and ent["now"] == "3,00%"
+        assert ent["dir"] == "pos"
+        # Saiu — "saiu da lista", never "vendeu tudo"
+        sai = sit["Saiu do Rank"][4]["transition"]
+        assert sai["was"] == "4,00%" and sai["now"] == "saiu"
+        assert sai["dir"] == "neg"
         # [1.0.0.42] the Leitura cell rides the {left: true} prose
         # contract — the text unwraps, the marker rides beside it
-        _saiu = sit["Saiu do Rank"][5]
+        _saiu = sit["Saiu do Rank"][7]
         assert _saiu["left"] is True
         assert "não necessariamente" in _saiu["text"]
         # the description carries the inplit guard + threshold caveat

@@ -844,6 +844,19 @@ def sync_page(request: Request):
     )
 
 
+@router.get("/review", response_class=HTMLResponse)
+def review_page(request: Request):
+    """[1.0.0.45] 🤖 Revisão LLM — the review prompt the frontier
+    models audit each release commit with (the user's ask: "also
+    include tab with prompt to LLMs review"). The prompt is a static
+    page artifact: copy it raw, hand the model the repo/commit, paste
+    the verdict back."""
+    return templates.TemplateResponse(
+        request, "pages/review.html",
+        _ctx(request, active_tab="review"),
+    )
+
+
 @router.get("/settings", response_class=HTMLResponse)
 def settings_page(request: Request):
     return templates.TemplateResponse(

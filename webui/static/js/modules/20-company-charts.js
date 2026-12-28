@@ -2519,6 +2519,53 @@ function valSectionHtml(sec) {
     return h + '</tbody></table></div>';
   }
 
+  if (t === 'heatmap_boxes') {
+    // [1.0.0.45] THE FOUR BOXES — the user's ask ("we split into 4
+    // sets of columns, but make it each its own box, because right
+    // now its all continuous and not really good looking"): each
+    // métrica+valor group of the heatmap is its own card, gridded
+    // side by side. The cells ride the SAME rendering the heatmap
+    // branch owns (metric labels with tooltips, heat values with
+    // their inline colors).
+    var h = '<div class="val-section"><div class="reg-title">' +
+         valEsc(sec.title || '') + '</div>';
+    if (sec.description) h += '<div class="val-desc">' + valEsc(sec.description) + '</div>';
+    h += '<div class="val-heat-boxes">';
+    (sec.boxes || []).forEach(function(b) {
+      h += '<div class="val-heat-box"><div class="val-heat-box-title">' +
+           valEsc(b.label || '') + '</div>' +
+           '<table class="val-table val-heatmap"><tbody>';
+      (b.rows || []).forEach(function(row) {
+        h += '<tr>';
+        (row || []).forEach(function(cell, ci) {
+          if (ci === 0 || (cell && typeof cell === 'object' && cell.metric)) {
+            if (cell && typeof cell === 'object') {
+              var tip0 = cell.tooltip || '';
+              h += '<td class="val-metric"' +
+                   (tip0 ? ' title="' + valEsc(tip0) + '"' : '') + '>' +
+                   valEsc(cell.text || '—') +
+                   (tip0 ? ' <span class="val-info">ⓘ</span>' : '') + '</td>';
+            } else {
+              h += '<td class="val-metric">' + valEsc(String(cell)) + '</td>';
+            }
+          } else if (cell && typeof cell === 'object') {
+            h += '<td class="val-heat' +
+                 (cell.cls ? ' ' + valEsc(String(cell.cls)) : '') + '"' +
+                 ' style="background:' + safeColor(cell.bg) +
+                 ';color:' + safeColor(cell.color, 'inherit') +
+                 '" title="' + valEsc(cell.tooltip || '') + '">' +
+                 valEsc(cell.text || '—') + '</td>';
+          } else {
+            h += '<td class="val-val">' + valEsc(String(cell)) + '</td>';
+          }
+        });
+        h += '</tr>';
+      });
+      h += '</tbody></table></div>';
+    });
+    return h + '</div></div>';
+  }
+
   if (t === 'two_column') {
     var h = '<div class="val-two-col">';
     h += valBlockHtml(sec.left_title, sec.left_rows);
@@ -2615,7 +2662,9 @@ function valSectionHtml(sec) {
             (cell.left || cell.lines || cell.analysis)) leftCols[ci] = true;
       });
     });
-    h += '<table class="val-table"><thead><tr>';
+    h += '<table class="val-table' +
+         (sec.cls ? ' ' + valEsc(String(sec.cls)) : '') +
+         '"><thead><tr>';
     // [v1.6 fix1] Numeric columns get th-num so the header aligns with the
     // right-aligned val-val data below it (all-left headers over right
     // data made wide tables like Proventos por Ano / DVA read diagonally).
@@ -2891,6 +2940,24 @@ function valSectionHtml(sec) {
                (cell.signed === 'pos' ? 'val-pos' : 'val-neg') + '">' +
                valEsc(cell.text == null ? '—' : String(cell.text)) +
                '</span></td>';
+        } else if (cell && typeof cell === 'object' && cell.transition) {
+          // [1.0.0.45] THE SPLIT De→Para CELLS — the user's ask on the
+          // "Mudanças" table: % Total · % ON · % PN each get their own
+          // column, and ONLY the PARÁ value wears the direction color
+          // (positive green, negative red, flat the default text) —
+          // the old single cell painted labels and arrows green too
+          var trn = cell.transition;
+          var trnTip = cell.tooltip || '';
+          var tcls = trn.dir === 'pos' ? 'val-pos'
+            : (trn.dir === 'neg' ? 'val-neg' : '');
+          var trnNow = valEsc(trn.now == null ? '—' : String(trn.now));
+          h += '<td class="val-val"' +
+               (trnTip ? ' title="' + valEsc(trnTip) + '"' : '') + '>' +
+               valEsc(trn.was == null ? '—' : String(trn.was)) +
+               ' → ' +
+               (tcls ? '<span class="' + tcls + '">' + trnNow + '</span>'
+                     : trnNow) +
+               '</td>';
         } else if (cell && typeof cell === 'object') {
           var tip = cell.tooltip || '';
           // [v2.1.14] Same object-cell guard: a nested {text,...} payload

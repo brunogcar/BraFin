@@ -11,7 +11,8 @@
     "sync": "Sync",
     "settings": "Global",
     "main_aria": "Main navigation",
-    "panel": "Settings"
+    "panel": "Settings",
+    "review": "LLM Review"
   },
   "dashboard": {
     "subtitle": "Brazil at a glance — economy, indices and the B3 session",

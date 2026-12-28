@@ -112,10 +112,23 @@ def external_write_target() -> str:
     user's own ask) or ``"file"`` (``WEBUI_DB_WRITE=file`` — 43's
     contract: the files stay the ingestion buffer and the external
     push copies them after every verdict). In file mode the answer is
-    ``"file"`` regardless (the knob only exists for external)."""
+    ``"file"`` regardless (the knob only exists for external).
+
+    [1.0.0.45] z.ai's P3 — UNKNOWN VALUES FAIL LOUD: ``fille``,
+    ``psql``, ``truee`` silently meant "postgres" and the user
+    believed they had engaged the recovery door while the direct
+    writes kept flowing. The known vocabulary answers; anything else
+    raises the same PT-BR shape ``db_source()`` owns."""
     raw = (os.environ.get("WEBUI_DB_WRITE") or "postgres").strip().lower()
-    return "file" if raw in ("file", "0", "false", "no", "off") \
-        else "postgres"
+    if raw in ("", "postgres", "pg", "true", "1", "yes", "on"):
+        return "postgres"
+    if raw in ("file", "0", "false", "no", "off"):
+        return "file"
+    raise ValueError(
+        f"WEBUI_DB_WRITE inválido: {raw!r} — use 'postgres' (os syncs "
+        "escrevem o servidor direto — o padrão) ou 'file' (o contrato "
+        "1.0.0.43: os arquivos seguem o buffer e o push copia; a porta "
+        "de recuperação).")
 
 
 def db_url_masked(url: str | None) -> str:

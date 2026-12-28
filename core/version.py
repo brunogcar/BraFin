@@ -1,4 +1,32 @@
-"""core/version.py — [1.0.0.44] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.45] THE ONE VERSION STAMP.
+
+[1.0.0.45] THE EXTERNAL-DB CORRECTNESS ROUND — the user's own ITR
+run caught the direct-write layer's first real failure chain
+(``null value in column "id" of relation "empresas"`` →
+``current transaction is aborted`` → the whole file's schema rode
+the rollback → ``relation "contas" does not exist`` on the pages
+afterwards), and three frontier reviews (openai · deepseek · z.ai)
+converged on the same seams. The answers: the rowid-alias identity
+in BOTH doors + the in-place heal on a no-op CREATE (the 42/43-
+migrated servers carry plain bigint ids); the aborted-transaction
+recovery (one failed statement no longer eats the file — and the
+44 rollback's own status read was a silent no-op, the attribute
+lives on pgconn and IDLE is 0, not 1); the psycopg→sqlite3 error
+emulation (the engines' except sqlite3.Error handlers ARE the app's
+error UX — a raw psycopg class 500'd the page and never armed the
+cooldowns); total(); the OR REPLACE arbiter across EVERY unique
+constraint (openai's P1) + the bare table-level PRIMARY KEY/UNIQUE
+the 44 parser silently dropped; the boot's index/identity walk
+gated on EXTERNAL MODE, not the push door (it never ran in
+direct-write mode — the carteira's PK-only scans and the user's
+plain bigint ids); the three-review P1 set (the external-only
+session stamp, the block-comment splitter, the julianday calendar
+guard, the ±hours paren, WEBUI_DB_WRITE failing loud, the FRE
+window that grows); and the UI
+round the stale ?v cache hid for two releases — the bump itself,
+the pills under the title, the heatmap's four boxes, the restored
+DCF+TIR table, the De→Para split into % Total · % ON · % PN, and
+the 🤖 Revisão LLM tab.
 
 [1.0.0.44] THE EXTERNAL-DATABASE ROUND — the user's own architecture,
 in their own words: "from the moment we select external and set db,
@@ -1873,4 +1901,4 @@ pyproject's version — the drift is dead).
 
 Import anywhere:  from core.version import __version__
 """
-__version__ = "1.0.0.44"
+__version__ = "1.0.0.45"

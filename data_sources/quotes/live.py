@@ -280,10 +280,21 @@ def _br_session_date() -> str:
         # session-of-record rewrite exists to close). The BASE connect
         # takes the path; db_path rides the DOMAIN module's own
         # attribute (the test kit's monkeypatch seam).
-        from data_sources._base.catalog import connect as _base_connect
+        from data_sources._base.catalog import connect as _base_connect, db_source
         from data_sources.b3.cotahist import catalog as _cot
         p = _cot.db_path()
-        if not p.exists():
+        # [1.0.0.45] THE EXTERNAL-ONLY GATE (openai/deepseek/z.ai's
+        # shared P1, three reviews): the local file's absence is the
+        # FILE mode's own "not synced" signal — in external mode
+        # the server owns the data and a machine that never carried
+        # a local cotahist must still read the server's real
+        # session (the stamp degraded to the calendar day, the exact
+        # stale-labels-current class this function exists to close).
+        try:
+            _mode, _url = db_source()
+        except Exception:
+            _mode = "file"
+        if _mode != "external" and not p.exists():
             return today
         conn = _base_connect(p, "COTAHIST", read_only=True)
         try:

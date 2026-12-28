@@ -436,6 +436,34 @@ class ShareholdersService:
             return (f"{abs(v):,.2f}".replace(",", "X")
                     .replace(".", ",").replace("X", ".")) + " p.p."
 
+        # [1.0.0.45] THE SPLIT De→Para CELL — the user's ask on the
+        # "Mudanças" table: the single "26,49% → 29,45% · % ON: … ·
+        # % PN: …" column becomes THREE columns (% Total · % ON ·
+        # % PN), and ONLY the PARÁ value wears the direction color
+        # (positive green · negative red · flat the default text —
+        # the old single cell painted the labels and arrows green)
+        def _tr(was, now, tip, now_label=None) -> Any:
+            if was is None and now is None:
+                return "—"
+            w = _pct(was) if was is not None else "—"
+            n = (now_label if now_label is not None
+                 else (_pct(now) if now is not None else "—"))
+            dd = ((float(now) - float(was))
+                  if (was is not None and now is not None) else None)
+            if was is None and now is not None:
+                direction = "pos"      # entered the declared list
+            elif now is None and was is not None:
+                direction = "neg"      # left the declared list
+            elif dd and dd > 0:
+                direction = "pos"
+            elif dd and dd < 0:
+                direction = "neg"
+            else:
+                direction = ""
+            return {"transition": {"was": w, "now": n,
+                                   "dir": direction},
+                    "tooltip": tip}
+
         for k, s in lmap.items():
             p = pmap.get(k)
             name = _trunc(str(s.get("name") or "—"), 40)
@@ -449,16 +477,19 @@ class ShareholdersService:
                     "🟢 Entrou",
                     _pct(pct_now),
                     "—",
-                    {"text": "antes abaixo do limite",
-                     "tooltip": "não estava na lista declarada do "
-                                "formulário anterior"},
+                    _tr(None, pct_now,
+                        "% Total — entrou na lista declarada nesta data "
+                        "de referência"),
+                    "—",
+                    "—",
                     # [1.0.0.42] the Leitura cells ride the {left:
                     # true} contract (the user's ask — right-aligned
                     # prose on a wide screen); [1.0.0.44] the MOVEMENT
                     # DATA rides its own "De → Para" column (the
                     # user's ask: "Leitura column split it into 2
                     # columns") — the prose explains, the numbers
-                    # sit beside it
+                    # sit beside it; [1.0.0.45] the column is THREE now
+                    # (% Total · % ON · % PN)
                     {"text": "novo na lista declarada do FRE nesta data "
                              "de referência (antes abaixo do limite de "
                              "declaração ou ausente) — não significa "
@@ -477,14 +508,11 @@ class ShareholdersService:
             # reads as "no change" by pct_total alone — the split's own
             # move is the story there).
             cls_tip = ""
-            cls_txt = ""
-            if s["pct_on"] or s["pct_pn"] or p["pct_on"] or p["pct_pn"]:
-                if (s["pct_on"] or s["pct_pn"]) and (p["pct_on"] or p["pct_pn"]):
-                    cls_txt = (f" · % ON: {_pct(p['pct_on'])} → "
-                               f"{_pct(s['pct_on'])} · % PN: "
-                               f"{_pct(p['pct_pn'])} → "
-                               f"{_pct(s['pct_pn'])}")
-                    cls_tip = cls_txt
+            has_split = bool(s["pct_on"] or s["pct_pn"]
+                             or p["pct_on"] or p["pct_pn"])
+            if has_split:
+                cls_tip = ("a coluna % ON / % PN abaixo carrega a classe "
+                           "de ações do acionista nos dois formulários")
             packed.append((abs(d), [
                 {"text": name, "tooltip": str(s.get("name") or "")},
                 ("🟢 Aumentou" if d > 0 else "🔴 Reduziu"),
@@ -493,10 +521,18 @@ class ShareholdersService:
                 # positive green, negative red)
                 {"text": ("+" if d > 0 else "−") + _fmt_pp(d),
                  "signed": "pos" if d > 0 else "neg"},
-                {"text": f"{_pct(pct_was)} → {_pct(pct_now)}"
-                         + cls_txt,
-                 "tooltip": "% Total no formulário anterior → no "
-                            "atual" + (cls_tip if cls_tip else "")},
+                # [1.0.0.45] THE De→Para SPLIT INTO THREE — % Total ·
+                # % ON · % PN, each its own column; no ON/PN split
+                # declared on either side answers the honest "—"
+                _tr(pct_was, pct_now,
+                    "% Total no formulário anterior → no atual"
+                    + (f" ({cls_tip})" if cls_tip else "")),
+                (_tr(p["pct_on"], s["pct_on"],
+                     "% ON no formulário anterior → no atual")
+                 if has_split else "—"),
+                (_tr(p["pct_pn"], s["pct_pn"],
+                     "% PN no formulário anterior → no atual")
+                 if has_split else "—"),
                 {"text": "variação em PONTOS PERCENTUAIS do total de "
                          "ações ON+PN — nunca quantidades absolutas "
                          "entre formulários.",
@@ -516,10 +552,12 @@ class ShareholdersService:
                 ({"text": "−" + _fmt_pp(float(pct_was)),
                   "signed": "neg"}
                  if pct_was is not None else "—"),
-                {"text": (f"{_pct(pct_was)} → saiu da lista"
-                          if pct_was is not None else "—"),
-                 "tooltip": "% Total no formulário anterior — não "
-                            "consta mais no atual"},
+                (_tr(pct_was, None,
+                     "% Total — não consta mais no formulário atual",
+                     now_label="saiu")
+                 if pct_was is not None else "—"),
+                "—",
+                "—",
                 {"text": "saiu da LISTA DECLARADA — o FRE só lista quem "
                          "está acima do próprio limite de declaração: "
                          "pode ter reduzido abaixo do limite, não "

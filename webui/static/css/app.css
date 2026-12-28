@@ -2978,6 +2978,20 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .preflight-banner.pf-fail { border-left: 3px solid #ef4444; }
 .pf-banner-text { flex: 1; }
 .pf-banner-link { color: var(--color-brand); font-size: 12px; font-weight: 600; }
+/* [1.0.0.45] THE BANNER'S OWN DETAIL — the first non-ok checks ride
+   the dashboard banner themselves (the user's report: "1 avisos"
+   counted while the reason lived a click away). The rows reuse the
+   panel's own .pf-row/.pf-label/.pf-detail grammar. */
+.preflight-banner.pf-banner-detail {
+  display: block; margin-top: var(--space-2); text-decoration: none;
+}
+.preflight-banner.pf-banner-detail .pf-row {
+  display: flex; align-items: baseline; gap: var(--space-2);
+  padding: var(--space-1) 0; flex-wrap: wrap;
+}
+.preflight-banner.pf-banner-detail .pf-label { min-width: 0; }
+.preflight-banner.pf-banner-detail a { color: var(--color-brand); }
+.pf-banner-detail .pf-dot { flex: none; }
 
 /* [1.0.0.8] The first-load banner — the fresh-install's own amber card
    (the preflight-banner's vocabulary: the same padding/border/radius,
@@ -3406,6 +3420,40 @@ td[title], .kpi-card[title] { cursor: help; }
    tables"); the amber attention color moved out. */
 .val-zero { color: var(--color-text); font-weight: 600; }
 
+/* [1.0.0.45] THE HEATMAP'S FOUR BOXES — the user's ask ("we split
+   into 4 sets of columns, but make it each its own box, because
+   right now its all continuous and not really good looking"): each
+   métrica+valor group is its own card, gridded side by side (2×2 on
+   narrow tracks, 4-across when the pane allows). */
+.val-heat-boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-3);
+}
+.val-heat-box {
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  min-width: 0;
+  overflow: hidden;
+}
+.val-heat-box-title {
+  font-size: 11px; font-weight: 700; letter-spacing: 1px;
+  text-transform: uppercase; color: var(--color-brand);
+  padding-bottom: var(--space-2); margin-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+.val-heat-box .val-heatmap { margin: 0; }
+/* [1.0.0.45] THE GROUPED TABLE — the restored "Valor Intrínseco —
+   DCF + TIR" three-column-sets table: a rule between the sets (the
+   metric columns carry the left border; the first set keeps none). */
+.val-table.val-grouped tbody td.val-metric:not(:first-child),
+.val-table.val-grouped thead th:nth-child(odd):not(:first-child) {
+  border-left: 1px solid var(--color-border);
+  padding-left: var(--space-4);
+}
+
 /* [v2.1.15.2] THE LIVE DOT — a small green dot beside a ticker whose
    close/variation came from the b3_quotes chain this refresh (the
    Painel's 🃏 ranking rows + 📊 ticker cards + 📈 macro KPIs). A row/
@@ -3802,6 +3850,14 @@ td[title], .kpi-card[title] { cursor: help; }
 }
 .prov-pill:hover { color: var(--color-text); border-color: var(--color-text-sec); }
 .prov-pill.active {
+  background: var(--color-brand-dim); color: var(--color-brand);
+  border-color: var(--color-brand); font-weight: 600;
+}
+/* [1.0.0.45] the JS toggles `is-active` (10-flight-charts' Início vs
+   Fim + the financeiro waterfall pills) — only `.active` had a rule,
+   so the active pill carried no styling at all (the user's own
+   report of the pills "looking strange") */
+.prov-pill.is-active {
   background: var(--color-brand-dim); color: var(--color-brand);
   border-color: var(--color-brand); font-weight: 600;
 }

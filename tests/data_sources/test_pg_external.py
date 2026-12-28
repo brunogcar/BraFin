@@ -971,9 +971,31 @@ def test_the_144_translate_rewrites():
     out = _translate(
         "SELECT CAST(julianday(payment_date) AS INTEGER) FROM t",
         True)
-    assert "~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'" in out, out
+    # [1.0.0.45] the calendar-range guard (openai's P2: the shape-only
+    # regex accepted 2026-13-40 and the ::date cast RAISED instead of
+    # answering NULL) + the ::text side (deepseek's P3: a date-typed
+    # expression never dies on the text operator)
+    assert ("~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])'"
+            in out), out
+    assert "(payment_date)::text" in out, out
     assert "to_char((payment_date)::date, 'J')::numeric" in out, out
     assert "julianday" not in out, out
+    # [1.0.0.45] TOTAL() — the cotahist fingerprint's own aggregate
+    # (the user's log: `function total(double precision) does not
+    # exist`)
+    out = _translate(
+        "SELECT COUNT(*) AS n, COALESCE(TOTAL(COALESCE(close, 0)), 0)"
+        " AS c, MAX(refdate) FROM cotahist WHERE symbol = ?", True)
+    assert "COALESCE(SUM((COALESCE(close, 0))::double precision), 0.0)" \
+        in out, out
+    assert "total(" not in out.lower(), out
+    # the block-comment splitter (deepseek/z.ai: a ';' inside /* */
+    # split the DDL)
+    from data_sources._base.pg import split_statements as _ss
+    assert _ss("CREATE TABLE a (x INT /* base; legacy */);\n"
+               "CREATE INDEX i ON a(x);") == [
+        "CREATE TABLE a (x INT /* base; legacy */)",
+        "CREATE INDEX i ON a(x)"]
     out = _translate(
         "SELECT refdate FROM cotahist WHERE refdate >= "
         "date((SELECT MAX(refdate) FROM cotahist), '-100 days')",
@@ -1046,3 +1068,287 @@ def test_the_boot_index_backfill_builds_the_server_indexes(rig_env):
                      ).fetchone()[0]
     assert n == 1
     conn.close()
+
+
+# ═══ [1.0.0.45] THE DIRECT-WRITE CORRECTNESS SET — the frontier
+# reviews' executed findings + the user's own ITR run ═══
+
+def _w45(rig_env, relpath: str, source: str):
+    """A direct-write connection to the rig server (the same door the
+    sync engines ride)."""
+    from data_sources._base.catalog import connect
+    return connect(Path(rig_env["root"]) / relpath, source,
+                    read_only=False)
+
+
+def test_or_replace_answers_on_unique_constraints(rig_env):
+    """[1.0.0.45] openai's P1 — the conflict target is no longer
+    blindly the primary key: SQLite's OR REPLACE replaces on ANY
+    unique conflict. Three shapes over the real writer: a no-PK table
+    with a unique index, the FRE ``empresas`` shape (identity id the
+    INSERT omits + the natural key), and two reachable arbiters (the
+    delete-then-insert twin)."""
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        conn.executescript(
+            "CREATE TABLE IF NOT EXISTS t45_nopk ("
+            "a TEXT, b TEXT, v TEXT, UNIQUE (a));"
+            "CREATE TABLE IF NOT EXISTS t45_fre ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, d TEXT, c TEXT,"
+            " v TEXT, UNIQUE (d, c));"
+            "CREATE TABLE IF NOT EXISTS t45_multi ("
+            "a TEXT, b TEXT, v TEXT, UNIQUE (a), UNIQUE (b));")
+        conn.commit()
+        # (a) no PK, UNIQUE(a) — the natural-key upsert
+        conn.execute("INSERT OR REPLACE INTO t45_nopk (a, b, v)"
+                     " VALUES (?, ?, ?)", ("x", "1", "old"))
+        conn.execute("INSERT OR REPLACE INTO t45_nopk (a, b, v)"
+                     " VALUES (?, ?, ?)", ("x", "1", "new"))
+        row = conn.execute("SELECT COUNT(*) AS n, MAX(v) AS v"
+                           " FROM t45_nopk").fetchone()
+        assert row["n"] == 1 and row["v"] == "new", dict(row)
+        # (b) the FRE shape — the id is identity and OMITTED: the
+        # old ON CONFLICT (id) never fired (identity assigns fresh)
+        # and the natural key raised; the arbiter is the natural key
+        conn.execute("INSERT OR REPLACE INTO t45_fre (d, c, v)"
+                     " VALUES (?, ?, ?)", ("d1", "c1", "old"))
+        conn.execute("INSERT OR REPLACE INTO t45_fre (d, c, v)"
+                     " VALUES (?, ?, ?)", ("d1", "c1", "new"))
+        row = conn.execute("SELECT COUNT(*) AS n, MAX(v) AS v"
+                           " FROM t45_fre").fetchone()
+        assert row["n"] == 1 and row["v"] == "new", dict(row)
+        # the no-column-list INSERT rides the compat DDL's order
+        conn.execute("INSERT OR REPLACE INTO t45_nopk VALUES"
+                     " ('y', '2', 'first')")
+        conn.execute("INSERT OR REPLACE INTO t45_nopk VALUES"
+                     " ('y', '2', 'second')")
+        row = conn.execute("SELECT COUNT(*) AS n, MAX(v) AS v"
+                           " FROM t45_nopk WHERE a = 'y'").fetchone()
+        assert row["n"] == 1 and row["v"] == "second", dict(row)
+        # (c) TWO reachable arbiters — delete-then-insert, one
+        # statement at a time AND batched
+        conn.execute("DELETE FROM t45_multi")
+        conn.execute("INSERT OR REPLACE INTO t45_multi (a, b, v)"
+                     " VALUES (?, ?, ?)", ("ka", "kb", "old"))
+        conn.execute("INSERT OR REPLACE INTO t45_multi (a, b, v)"
+                     " VALUES (?, ?, ?)", ("ka", "kb", "new"))
+        conn.execute("INSERT OR REPLACE INTO t45_multi (a, b, v)"
+                     " VALUES (?, ?, ?)", ("ka", "OTHER", "third"))
+        rows = conn.execute("SELECT a, b, v FROM t45_multi"
+                            ).fetchall()
+        assert [(r["a"], r["b"], r["v"]) for r in rows] == \
+            [("ka", "OTHER", "third")], [dict(r) for r in rows]
+        conn.executemany("INSERT OR REPLACE INTO t45_multi (a, b, v)"
+                         " VALUES (?, ?, ?)",
+                         [("k1", "k2", "v1"), ("k1", "k2", "v2"),
+                          ("fresh", "k2", "v3")])
+        rows = conn.execute("SELECT a, b, v FROM t45_multi").fetchall()
+        assert {(r["a"], r["b"], r["v"]) for r in rows} == \
+            {("ka", "OTHER", "third"), ("fresh", "k2", "v3")}, \
+            [dict(r) for r in rows]
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_one_failed_statement_never_poisons_the_writer(rig_env):
+    """[1.0.0.45] the user's own ITR run — the null-id violation armed
+    error #2 (`current transaction is aborted, commands ignored`)
+    and the WHOLE file's schema rode the final rollback. One failed
+    statement answers the sqlite3 grain (IntegrityError) and the
+    connection keeps moving."""
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        conn.executescript(
+            "CREATE TABLE IF NOT EXISTS t45_abort ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, cnpj TEXT NOT NULL)")
+        conn.commit()
+        try:
+            conn.execute("INSERT INTO t45_abort (cnpj) VALUES (?)",
+                         (None,))
+            raise AssertionError("the NULL insert must raise")
+        except sqlite3.IntegrityError as e:
+            assert "NOT NULL constraint failed" in str(e), str(e)
+        # the recovery: the NEXT statement answers (the aborted-
+        # transaction poisoning ate the rest of the file before)
+        conn.execute("INSERT INTO t45_abort (cnpj) VALUES (?)", ("x",))
+        conn.commit()
+        n = conn.execute("SELECT COUNT(*) FROM t45_abort"
+                         ).fetchone()[0]
+        assert n == 1
+    finally:
+        conn.close()
+
+
+def test_server_errors_answer_as_sqlite_errors(rig_env):
+    """[1.0.0.45] the error emulation — the engines' handlers read
+    sqlite3.Error, and a raw psycopg class escaped every one of them
+    (z.ai's P1: the read-only ROLE 500'd the Insiders tab on every
+    read, no cooldown armed)."""
+    from data_sources._base.catalog import connect
+    from data_sources._base.pg import ExternalPoolExhausted
+    # the pool ceiling stays a sqlite3 error the handlers own
+    assert isinstance(ExternalPoolExhausted("x"), sqlite3.Error)
+    conn = connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
+                   "fluxo", read_only=True)
+    try:
+        try:
+            conn.execute("SELECT * FROM t45_missing").fetchone()
+            raise AssertionError("the missing table must raise")
+        except sqlite3.OperationalError as e:
+            assert "no such table" in str(e), str(e)
+    finally:
+        conn.close()
+
+
+def test_the_writer_heals_a_pre44_server_table(rig_env):
+    """[1.0.0.45] the user's own ITR failure, replayed: a table the
+    earlier migrations built carries ``id bigint PRIMARY KEY`` with
+    NO identity — the engine's INSERT without the id answered `null
+    value in column "id"`. The writer's own ensure_schema (CREATE
+    TABLE IF NOT EXISTS over the existing table) heals the identity
+    in place AND rebuilds the compat row from the server's real
+    shape (z.ai's P2: the old no-op create let PRAGMA table_info
+    claim columns the table never had)."""
+    import psycopg
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute('CREATE SCHEMA IF NOT EXISTS cvm_itr')
+            cur.execute('DROP TABLE IF EXISTS cvm_itr."t45_empresas"')
+            # the pre-45 server shape: plain bigint PK, no identity
+            cur.execute(
+                'CREATE TABLE cvm_itr."t45_empresas" ('
+                'id bigint NOT NULL PRIMARY KEY, cnpj text NOT NULL,'
+                ' nome text NOT NULL, ano bigint NOT NULL, cd_cvm text,'
+                ' CONSTRAINT t45_uq UNIQUE (cnpj, ano))')
+            cur.execute(
+                'CREATE TABLE IF NOT EXISTS cvm_itr."sqlite_master" '
+                '(type text, name text, tbl_name text, rootpage bigint,'
+                ' sql text)')
+            # a LYING compat row (the pre-45 writer wrote the engine's
+            # wish — the ghost column the server never had)
+            cur.execute("DELETE FROM cvm_itr.sqlite_master"
+                        " WHERE name = 't45_empresas'")
+            cur.execute(
+                "INSERT INTO cvm_itr.sqlite_master VALUES ('table',"
+                "'t45_empresas','t45_empresas',0,"
+                "'CREATE TABLE t45_empresas (id INTEGER PRIMARY KEY,"
+                " cnpj TEXT, nome TEXT, ano INTEGER, cd_cvm TEXT,"
+                " zz_ghost TEXT)')")
+    conn = _w45(rig_env, "cvm/itr.db", "itr")
+    try:
+        conn.executescript(
+            "CREATE TABLE IF NOT EXISTS t45_empresas ("
+            "id INTEGER PRIMARY KEY, cnpj TEXT NOT NULL,"
+            " nome TEXT NOT NULL, ano INTEGER NOT NULL, cd_cvm TEXT);")
+        # the ITR engine's own shape — INSERT without the id
+        conn.execute(
+            "INSERT OR IGNORE INTO t45_empresas (cnpj, nome, ano,"
+            " cd_cvm) VALUES (?, ?, ?, ?)",
+            ("00000000000191", "BCO BRASIL S.A.", "2026", "001023"))
+        row = conn.execute(
+            "SELECT id, nome FROM t45_empresas WHERE cnpj = ?",
+            ("00000000000191",)).fetchone()
+        assert row and row["id"] is not None \
+            and int(row["id"]) >= 1, dict(row) if row else None
+        assert row["nome"] == "BCO BRASIL S.A."
+        conn.commit()
+        # the compat row answers the SERVER's columns — zz_ghost is
+        # gone (the b3/api ensure_schema diff no longer skips the
+        # ALTER it should have run)
+        names = [r["name"] for r in conn.execute(
+            "PRAGMA table_info(t45_empresas)").fetchall()]
+        assert "zz_ghost" not in names, names
+        assert {"id", "cnpj", "nome", "ano", "cd_cvm"} <= set(names), \
+            names
+    finally:
+        conn.close()
+
+
+def test_the_session_stamp_reads_the_server_without_the_file(
+        rig_env, monkeypatch):
+    """[1.0.0.45] openai/deepseek/z.ai's shared P1 (three reviews):
+    an external-only install — no local cotahist file, a populated
+    server — answered the CALENDAR day while the server held the real
+    session (the exact stale-labels-current class the stamp exists to
+    close). The exists() gate opens in external mode."""
+    from datetime import date, timedelta
+    import data_sources.b3.cotahist.catalog as cot
+    import psycopg
+    from data_sources.quotes.live import _br_today
+    target = date.fromisoformat(_br_today()) - timedelta(days=3)
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute('CREATE SCHEMA IF NOT EXISTS b3_cotahist')
+            cur.execute('DROP TABLE IF EXISTS b3_cotahist."cotahist"')
+            cur.execute('CREATE TABLE b3_cotahist."cotahist" '
+                        '(symbol text, refdate text)')
+            cur.execute('INSERT INTO b3_cotahist."cotahist" VALUES '
+                        '(%s, %s)', ("PGMN3", target.isoformat()))
+    # the local file does NOT exist — the schema name still resolves
+    # (one file, one schema); the stamp must read the server anyway
+    p = Path(rig_env["root"]) / "b3" / "cotahist.db"
+    assert not p.exists()
+    monkeypatch.setattr(cot, "db_path", lambda: p)
+    from data_sources.quotes.live import _br_session_date
+    assert _br_session_date() == target.isoformat(), \
+        (target.isoformat(), _br_session_date())
+
+
+def test_the_boot_walk_runs_in_direct_write_mode(rig_env, monkeypatch):
+    """[1.0.0.45] my own review of 44: boot_maintenance rode the PUSH
+    gate — under the DIRECT-WRITE default (WEBUI_DB_WRITE=postgres)
+    the index backfill never ran, and a 42/43-migrated server kept
+    its PK-only scans + its plain bigint ids. The walk runs in
+    external mode whichever door the writes ride; a pass with
+    failures is never stamped (deepseek's P2-2)."""
+    import psycopg
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            # a pre-45 server: the stamps never really walked here
+            cur.execute("DELETE FROM public.brafin_maintenance "
+                        "WHERE key LIKE 'indexes%'")
+            cur.execute("DROP INDEX IF EXISTS b3_dividends."
+                        "idx_cash_ticker")
+    monkeypatch.setenv("WEBUI_DB_WRITE", "postgres")
+    from webui.services.external_push import boot_maintenance
+    note = boot_maintenance()
+    assert "1 índice" in note, note
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute("SELECT indexname FROM pg_indexes "
+                        "WHERE schemaname = 'b3_dividends'")
+            names = [r[0] for r in cur.fetchall()]
+    assert any("idx_cash_ticker" in n for n in names), names
+    # ONE-TIME now — the stamped boot builds nothing
+    assert boot_maintenance() == ""
+
+
+def test_the_insiders_index_ensure_never_kills_the_read(
+        rig_env, monkeypatch):
+    """[1.0.0.45] z.ai's P1 — a read-only ROLE's ``permission
+    denied`` at the writer's bootstrap escaped vlmo's
+    ``(sqlite3.Error, OSError)`` catch, never armed the cooldown, and
+    500'd the Insiders tab on EVERY read. The psycopg→sqlite3
+    emulation owns the class now: the cooldown arms and the read
+    answers on the old plan."""
+    import psycopg
+    import data_sources.cvm.vlmo.query_engine as qe
+
+    def _denied(*a, **k):
+        raise psycopg.errors.InsufficientPrivilege(
+            'permission denied for database "postgres"')
+
+    # reset the ensure ladder (a prior test may have ENSURED it)
+    monkeypatch.setattr(qe, "_IDX_STATE", 0)
+    monkeypatch.setattr(qe, "_IDX_ATTEMPTS", 0)
+    monkeypatch.setattr(qe, "_IDX_LAST_CLASS", "")
+    monkeypatch.setattr(qe, "_IDX_NEXT_AT", 0.0)
+    monkeypatch.setattr(psycopg, "connect", _denied)
+    res = qe.query(company="12.345.678/0001-95", limit=10)
+    assert res["status"] == "ok", res
+    assert res["movements"], res
+    # the cooldown armed on the READONLY class (one attempt per 12h —
+    # the page answers, the build waits for a privileged sync)
+    assert qe._IDX_LAST_CLASS == "readonly", qe._IDX_LAST_CLASS
+    assert qe._IDX_STATE == 0

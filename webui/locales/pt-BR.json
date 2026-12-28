@@ -11,7 +11,8 @@
     "sync": "Sincronização",
     "settings": "Global",
     "main_aria": "Navegação principal",
-    "panel": "Configurações"
+    "panel": "Configurações",
+    "review": "Revisão LLM"
   },
   "dashboard": {
     "subtitle": "O Brasil em uma tela — economia, índices e o pregão da B3",

@@ -44,22 +44,31 @@ def preflight_panel(request: Request):
 def preflight_banner(request: Request):
     """One-line summary — HTML partial for the Dashboard.
 
-    [1.0.0.18] THE SOURCES-FRESHNESS BADGE rides the banner now: the
+    [v1.20]… [1.0.0.18] THE SOURCES-FRESHNESS BADGE rides the banner now: the
     painel's two bottom slots (the 💼 Minhas Carteiras widget and the
     collapsed Fonte dos dados box) left the page at the user's ask,
     but the box's one live check — how many DBs read atualizada —
     moved INTO the Diagnóstico line (the badge's own vocabulary,
     computed over the same _status_rows walk the Sincronização page
     serves). The banner still loads once per view (each run
-    re-probes every DB — a 30s cadence would re-probe them all)."""
+    re-probes every DB — a 30s cadence would re-probe them all).
+
+    [1.0.0.45] THE WARN/FAIL DETAIL INLINE — the user's own report
+    (the header counted "1 avisos" while the reason lived a click
+    away): the first non-ok checks ride the banner itself, hint and
+    all — the panel keeps the full grouped walk."""
     from webui.routes.sync import _status_rows
     report = _preflight_service.run()
     rows = _status_rows()
+    non_ok = [c for g in report.get("groups", [])
+              for c in g.get("checks", [])
+              if c.get("status") != "ok"]
     return templates.TemplateResponse(
         request,
         "partials/preflight_banner.html",
         {
             "report": report,
+            "non_ok": non_ok,
             "sources_total": len(rows),
             "sources_fresh": sum(1 for r in rows if not r["stale"]),
             "sources_stale": sum(1 for r in rows if r["stale"]),

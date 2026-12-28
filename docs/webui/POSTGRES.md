@@ -189,12 +189,25 @@ WEBUI_DB_POOL_SIZE=10      # read connections the app may hold
 WEBUI_DB_POOL_WAIT=15      # seconds a reader waits when they're all busy
 # [1.0.0.44] the write side
 WEBUI_DB_WRITE_POOL_SIZE=8 # concurrent direct-write sync slots
+WEBUI_DB_WRITE_POOL_WAIT=120  # seconds a writer waits when the slots are busy
 WEBUI_DB_WRITE=postgres    # default; "file" returns 43's files+push contract
 ```
 
-Your raised `max_connections` can stay — with the bounded pool it is
-pure headroom now (the write side adds at most its slot count while
-syncs run).
+[1.0.0.45] **The default `max_connections=100` fits — no server
+change needed.** The app's whole standing footprint is the read pool
+(10) + the direct-write slots (8, only while syncs run) + 1-2
+momentary connects (boot probe, migration): ~20 of 100, the rest is
+headroom for psql/pgAdmin/other clients. If you still want more
+headroom (several app instances against one server), raise it in the
+compose `command` — your `max_connections=300` is harmless, purely
+unused headroom now:
+
+```yaml
+# docker compose — only if you run SEVERAL app instances
+command: >
+  postgres -c shared_buffers=2GB -c effective_cache_size=4GB -c
+  maintenance_work_mem=512MB -c work_mem=32MB -c max_connections=300
+```
 
 ## The durable boundary — separate ROLEs (recommended)
 

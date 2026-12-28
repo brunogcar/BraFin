@@ -93,7 +93,7 @@ class WriteNotSupported(RuntimeError):
     files; the migration command owns the copy."""
 
 
-class ExternalPoolExhausted(RuntimeError):
+class ExternalPoolExhausted(sqlite3.OperationalError, RuntimeError):
     """[1.0.0.43] THE BOUNDED POOL'S OWN HONEST ERROR — every read
     connection the app may hold is busy and the wait budget ran out
     (the user's own run: `FATAL: sorry, too many clients already` —
@@ -102,7 +102,80 @@ class ExternalPoolExhausted(RuntimeError):
     metric × thirty-plus schemas answered HUNDREDS of live
     connections, and the server refused the page whole. The pool is
     process-wide, capped and shared now — this error is the loud
-    ceiling, and ``WEBUI_DB_POOL_SIZE`` raises it)."""
+    ceiling, and ``WEBUI_DB_POOL_SIZE`` raises it).
+
+    [1.0.0.45] it is a ``sqlite3.OperationalError`` now too: the
+    engines' own ``except sqlite3.Error`` handlers (the cooldown
+    ladder, the per-year PARTIAL verdicts) were written for the file
+    mode — a raw RuntimeError escaped every one of them and 500'd
+    the page (z.ai's P1: the Insiders tab during a saturated
+    "Sincronizar tudo"). Still a RuntimeError, so every existing
+    catch keeps working; now the sqlite-shaped catches own it
+    too."""
+
+
+def _to_sqlite_error(exc: Exception) -> Exception:
+    """[1.0.0.45] psycopg's own error classes → the sqlite3 twins.
+
+    The engines and the webui services were written against the
+    file mode — their ``except sqlite3.Error`` handlers ARE the
+    app's error UX (the vlmo index-ensure cooldown, the per-year
+    PARTIAL verdicts, the "no data yet" reads). In external mode a
+    raw psycopg class escaped every one of them and the page died
+    a 500 (z.ai's P1: a read-only ROLE's ``permission denied`` at
+    the writer's bootstrap killed the Insiders tab on EVERY read,
+    with no cooldown armed). The twins answer sqlite's own message
+    spelling wherever a string-matching handler reads it
+    (``no such table: …``)."""
+    try:
+        from psycopg import errors as _pge
+    except Exception:
+        return sqlite3.OperationalError(str(exc))
+    msg = str(exc).strip() or exc.__class__.__name__
+    if isinstance(exc, _pge.UndefinedTable):
+        mm = re.search(r'relation "([^"]+)" does not exist', msg)
+        return sqlite3.OperationalError(
+            "no such table: " + (mm.group(1) if mm else msg))
+    if isinstance(exc, _pge.UndefinedColumn):
+        mm = re.search(r'column "([^"]+)" does not exist', msg)
+        return sqlite3.OperationalError(
+            "no such column: " + (mm.group(1) if mm else msg))
+    if isinstance(exc, _pge.UniqueViolation):
+        mm = re.search(r'unique constraint "([^"]+)"', msg)
+        return sqlite3.IntegrityError(
+            "UNIQUE constraint failed: "
+            + (mm.group(1) if mm else msg[:120]))
+    if isinstance(exc, _pge.NotNullViolation):
+        mm = re.search(
+            r'null value in column "([^"]+)" of relation "([^"]+)"',
+            msg)
+        if mm:
+            return sqlite3.IntegrityError(
+                f"NOT NULL constraint failed: {mm.group(2)}."
+                f"{mm.group(1)}")
+        return sqlite3.IntegrityError(msg)
+    if isinstance(exc, _pge.CheckViolation):
+        mm = re.search(r'check constraint "([^"]+)"', msg)
+        return sqlite3.IntegrityError(
+            "CHECK constraint failed: "
+            + (mm.group(1) if mm else msg[:120]))
+    if isinstance(exc, _pge.ForeignKeyViolation):
+        return sqlite3.IntegrityError("FOREIGN KEY constraint failed")
+    if isinstance(exc, _pge.InsufficientPrivilege):
+        return sqlite3.OperationalError(
+            "attempt to write a readonly database (" + msg[:160] + ")")
+    if isinstance(exc, _pge.LockNotAvailable) or "lock_timeout" in msg:
+        return sqlite3.OperationalError(
+            "database is locked: " + msg[:160])
+    if isinstance(exc, _pge.InterfaceError):
+        return sqlite3.OperationalError(msg[:200])
+    if isinstance(exc, _pge.IntegrityError):
+        return sqlite3.IntegrityError(msg)
+    if isinstance(exc, _pge.ProgrammingError):
+        return sqlite3.OperationalError(msg)
+    if isinstance(exc, _pge.DatabaseError):
+        return sqlite3.DatabaseError(msg)
+    return sqlite3.OperationalError(msg)
 
 
 class PGRow(dict):
@@ -550,6 +623,35 @@ def _translate(sql: str, has_params: bool = True,
 
     out = _rewrite_group_concat(out)
 
+    def _rewrite_total(s: str) -> str:
+        # [1.0.0.45] SQLite's TOTAL() aggregate — the cotahist
+        # fingerprint's own stamp rides it (``COALESCE(TOTAL(
+        # COALESCE(close, 0)), 0)``; the user's own log: `function
+        # total(double precision) does not exist`). The twin sums
+        # the float cast and keeps SQLite's 0.0-for-empty grain.
+        idx = 0
+        while True:
+            m = re.search(r"\btotal\s*\(", s[idx:], re.I)
+            if not m:
+                return s
+            start = idx + m.start()
+            expr_start = idx + m.end()
+            depth = 1
+            i = expr_start
+            while i < len(s) and depth:
+                if s[i] == "(":
+                    depth += 1
+                elif s[i] == ")":
+                    depth -= 1
+                i += 1
+            inner = s[expr_start:i - 1]
+            repl = ("COALESCE(SUM((" + inner
+                    + ")::double precision), 0.0)")
+            s = s[:start] + repl + s[i:]
+            idx = start + len(repl)
+
+    out = _rewrite_total(out)
+
     def _rewrite_julianday(s: str) -> str:
         idx = 0
         while True:
@@ -567,16 +669,32 @@ def _translate(sql: str, has_params: bool = True,
                     depth -= 1
                 i += 1
             inner = s[expr_start:i - 1].strip()
-            if inner.lower() in ("'now'", "'now','localtime'"):
+            # [1.0.0.45] z.ai's P3: the spaced "'now', 'localtime'"
+            # tuple fell through the exact-match arm and reached the
+            # garbage guard as invalid SQL — the modifier list is a
+            # shape now, not one spelled string
+            if re.match(r"(?i)^'now'(?:\s*,\s*'localtime')?\s*$",
+                        inner):
                 # the bare-now twin (latent — no shipped call site):
                 # SQLite's julianday('now') is UTC; the 'J' format is
                 # the same Julian day number PostgreSQL counts
                 repl = ("to_char((now() AT TIME ZONE "
                         "'America/Sao_Paulo')::date, 'J')::numeric")
             else:
+                # [1.0.0.45] openai's P2: the old guard checked only
+                # the SHAPE — ``2026-13-40`` passed it and the ::date
+                # cast RAISED instead of answering NULL the SQLite
+                # grain promises (a crash, not a fingerprint miss).
+                # The month/day ranges joined the guard, and the
+                # regex reads ::text so a date-typed expression
+                # (deepseek's P3) never dies on the operator either.
+                # The known residual: a Feb-30 still passes the
+                # ranges — the fingerprint query's own try/except
+                # owns that tail (NULL, never a page death).
                 repl = (
-                    "CASE WHEN (" + inner + ")"
-                    " ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'"
+                    "CASE WHEN (" + inner + ")::text"
+                    " ~ '^[0-9]{4}-(0[1-9]|1[0-2])-"
+                    "(0[1-9]|[12][0-9]|3[01])'"
                     " THEN to_char((" + inner + ")::date, 'J')"
                     "::numeric ELSE NULL END")
             s = s[:start] + repl + s[i:]
@@ -634,8 +752,11 @@ def _translate(sql: str, has_params: bool = True,
                 repl = (f"to_char((({arg})::date {sign} {abs(n)}), "
                         f"'YYYY-MM-DD')")
             elif unit == "hour":
-                repl = (f"to_char((((({arg})::timestamp {sign} "
-                        f"interval '{abs(n)} hours')::date), "
+                # [1.0.0.45] z.ai's P3: one paren too many — the
+                # emitted to_char( never closed (a guaranteed PG
+                # syntax error on the latent ±hours shape)
+                repl = (f"to_char((({arg})::timestamp {sign} "
+                        f"interval '{abs(n)} hours')::date, "
                         f"'YYYY-MM-DD')")
             else:
                 repl = (f"to_char((({arg})::date {sign} "
@@ -1076,12 +1197,18 @@ class PGCursor:
         try:
             self._cur.execute(
                 _translate(sql, args is not None, named), args)
-        except Exception:
+        except Exception as e:
             # a dead handle (restart/failover/blip) is EVICTED so the
             # next call reconnects (z.ai's P2-3: 41 cached a broken
             # handle forever — nothing ever retried)
             self._conn._evict_if_broken()
-            raise
+            # [1.0.0.45] psycopg's classes answer as the sqlite3
+            # twins — the engines' own ``except sqlite3.Error``
+            # handlers (the cooldown ladders, the no-data reads) were
+            # written for the file mode and a raw psycopg class
+            # escaped every one of them (a missing table on a
+            # not-yet-synced schema 500'd the page whole)
+            raise _to_sqlite_error(e) from e
         self.rowcount = self._cur.rowcount
         return self
 
@@ -1365,11 +1492,13 @@ def _pool_acquire(url: str):
         # write, whatever a future translator miss lets through
         conn.execute("SET default_transaction_read_only = on")
         return conn
-    except Exception:
+    except Exception as e:
         with _POOL_CV:
             _POOL_ACTIVE -= 1
             _POOL_CV.notify()
-        raise
+        # [1.0.0.45] sqlite's own spelling for a connect failure —
+        # the engines' handlers read sqlite3.Error, not psycopg
+        raise _to_sqlite_error(e) from e
 
 
 def _try_close(conn) -> None:
@@ -1460,12 +1589,12 @@ def external_connect(url: str, path: str | Path,
                 conn._brafin_schema = schema
             except Exception:
                 pass          # attribute-hostile handle: always SET
-    except Exception:
+    except Exception as e:
         # the handle died between the pool and the SET — discard it
         # and let the caller's own retry (the engine's next read)
         # borrow a fresh one
         _pool_release(conn, _POOL_GEN - 1)
-        raise
+        raise _to_sqlite_error(e) from e
     return PGConnection(conn, schema)
 
 
@@ -1560,13 +1689,20 @@ def _clean_ident(name: str) -> str:
 
 def split_statements(script: str) -> list[str]:
     """Split an ``executescript`` payload on top-level ``;`` — string
-    literals, ``--`` comments and quoted identifiers ride untouched
-    (the engines' SCHEMA_SQL constants carry comments and semicolons
-    inside CHECK/length expressions)."""
+    literals, ``--`` line comments, ``/* … */`` block comments and
+    quoted identifiers ride untouched (the engines' SCHEMA_SQL
+    constants carry comments and semicolons inside CHECK/length
+    expressions).
+
+    [1.0.0.45] deepseek/z.ai: the walker knew ``--`` but not
+    ``/* … */`` — a semicolon inside a block comment SPLIT the DDL
+    into a broken fragment (``CREATE TABLE x (a INT /* base; legacy
+    */);`` became two statements). The block-comment state walks the
+    same way ``_strip_comments`` always has."""
     out: list[str] = []
     buf: list[str] = []
     i, n = 0, len(script)
-    in_str = in_comment = in_dq = False
+    in_str = in_comment = in_block = in_dq = False
     while i < n:
         ch = script[i]
         if in_comment:
@@ -1575,9 +1711,24 @@ def split_statements(script: str) -> list[str]:
                 in_comment = False
             i += 1
             continue
+        if in_block:
+            buf.append(ch)
+            if ch == "*" and i + 1 < n and script[i + 1] == "/":
+                buf.append(script[i + 1])
+                in_block = False
+                i += 2
+                continue
+            i += 1
+            continue
         if not in_str and not in_dq and ch == "-" and i + 1 < n \
                 and script[i + 1] == "-":
             in_comment = True
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_str and not in_dq and ch == "/" and i + 1 < n \
+                and script[i + 1] == "*":
+            in_block = True
             buf.append(ch)
             i += 1
             continue
@@ -1663,6 +1814,10 @@ def translate_create_table(sql: str) -> str:
     col_defs: list[str] = []
     table_defs: list[str] = []
     pk_cols: list[str] = []
+    # [1.0.0.45] the rowid-alias bookkeeping (the table-level PK
+    # twin below reads it)
+    col_int: set[str] = set()
+    col_default: set[str] = set()
     for part in parts:
         p = part.strip()
         if not p:
@@ -1691,9 +1846,25 @@ def translate_create_table(sql: str) -> str:
                 if _f.group(1).lower() not in ("primary", "unique",
                                                "check"):
                     continue
-            if tok.lower() == "primary" or rest.lower().startswith(
+                # [1.0.0.45] the constraint KIND is the token now —
+                # the probes below read one shape for the bare and
+                # the named form
+                tok = _f.group(1)
+            # [1.0.0.45] THE BARE TABLE CONSTRAINT BUG — the token
+            # matcher already consumed PRIMARY/UNIQUE/CHECK, so the
+            # old ``^PRIMARY\s+KEY`` regex on ``rest`` (which now
+            # starts at ``KEY (…)``) NEVER matched: every bare
+            # ``PRIMARY KEY (a, b)`` and ``UNIQUE (a, b)`` was
+            # silently DROPPED (contas lost its composite PK — the
+            # writer's own _unique_sets then saw no arbiter and OR
+            # REPLACE degraded to a plain INSERT; empresas lost
+            # UNIQUE (cnpj, ano) — the natural-key upsert had nothing
+            # to land on). The probe is the whole statement now.
+            probe = (tok + " " + rest).strip()
+            if tok.lower() == "primary" or probe.lower().startswith(
                     "primary"):
-                pm = re.match(r"(?is)^PRIMARY\s+KEY\s*\((.*)\)", rest)
+                pm = re.match(r"(?is)^\s*PRIMARY\s+KEY\s*\((.*)\)\s*$",
+                              probe)
                 if pm:
                     pks = [_clean_ident(c.strip())
                            for c in pm.group(1).split(",")]
@@ -1702,9 +1873,10 @@ def translate_create_table(sql: str) -> str:
                         "PRIMARY KEY (" + ", ".join(
                             f'"{c}"' for c in pks) + ")")
                     continue
-            if tok.lower() == "unique" or rest.lower().startswith(
+            if tok.lower() == "unique" or probe.lower().startswith(
                     "unique"):
-                um = re.match(r"(?is)^UNIQUE\s*\((.*)\)", rest)
+                um = re.match(r"(?is)^\s*UNIQUE\s*\((.*)\)\s*$",
+                              probe)
                 if um:
                     uqs = [_clean_ident(c.strip())
                            for c in um.group(1).split(",")]
@@ -1712,8 +1884,10 @@ def translate_create_table(sql: str) -> str:
                         "UNIQUE (" + ", ".join(f'"{c}"' for c in uqs)
                         + ")")
                     continue
-            if tok.lower() == "check" or rest.lower().startswith("check"):
-                cm = re.match(r"(?is)^CHECK\s*(\(.*\))\s*$", rest)
+            if tok.lower() == "check" or probe.lower().startswith(
+                    "check"):
+                cm = re.match(r"(?is)^\s*CHECK\s*(\(.*\))\s*$",
+                              probe)
                 if cm:
                     table_defs.append(f"CHECK {cm.group(1)}")
                     continue
@@ -1728,8 +1902,25 @@ def translate_create_table(sql: str) -> str:
         decl, tail = _col_split_type(rest)
         ptype = sqlite_type_to_pg(decl)
         autoinc = bool(re.search(r"\bAUTOINCREMENT\b", tail, re.I))
+        # [1.0.0.45] THE ROWID ALIAS — ``id INTEGER PRIMARY KEY``
+        # (no AUTOINCREMENT) auto-assigns in SQLite the same way, and
+        # engines INSERT without the id on this shape too (the
+        # user's own ITR run: a server table created without the
+        # identity answered `null value in column "id"` and the
+        # whole file's schema rode the rollback). DESC breaks the
+        # alias in SQLite — it stays a plain PK there and here; a
+        # DEFAULT clause would fight PG's identity — plain PK.
+        rowid_alias = bool(
+            autoinc
+            or (re.search(r"(?i)\bPRIMARY\s+KEY(?!\s+DESC)", tail)
+                and "INT" in decl.upper()
+                and not re.search(r"(?i)\bDEFAULT\b", tail)))
+        if "INT" in ptype.upper():
+            col_int.add(col)
+        if re.search(r"(?i)\bDEFAULT\b", tail):
+            col_default.add(col)
         pieces: list[str] = [f'"{col}"', ptype]
-        if autoinc:
+        if rowid_alias:
             pieces.append("GENERATED BY DEFAULT AS IDENTITY")
         # the column's own constraint tail, translated piece by piece
         tl = tail
@@ -1759,6 +1950,19 @@ def translate_create_table(sql: str) -> str:
             dval = _translate(dval, has_params=False)   # datetime('now')
             pieces.append(f"DEFAULT {dval}")
         col_defs.append(" ".join(pieces))
+    # [1.0.0.45] the table-level twin — ``x INTEGER, PRIMARY KEY(x)``
+    # is the SAME rowid alias in SQLite (any single-column INTEGER
+    # primary key aliases, inline or table-level); the engines that
+    # INSERT without the id on this shape get the identity too
+    if len(pk_cols) == 1 and pk_cols[0] in col_int \
+            and pk_cols[0] not in col_default:
+        for i, d in enumerate(col_defs):
+            if d.startswith(f'"{pk_cols[0]}" '):
+                if "IDENTITY" not in d:
+                    col_defs[i] = (d
+                                   + " GENERATED BY DEFAULT AS "
+                                   "IDENTITY")
+                break
     if not col_defs:
         raise WriteNotSupported(
             f"CREATE TABLE sem colunas traduzíveis ({sql[:60]}…)")
@@ -1838,6 +2042,24 @@ class PGWriteCursor:
             return self
         # the upsert rewrites
         out, params = self._conn._rewrite_insert(sql, params)
+        if isinstance(out, tuple):
+            # [1.0.0.45] the delete-then-insert twin — a table whose
+            # INSERT can reach MORE THAN ONE unique arbiter (SQLite's
+            # OR REPLACE replaces on ANY unique conflict; a single
+            # ON CONFLICT target cannot say that). The delete rides
+            # the statement's own parameter positions.
+            del_sql, ins_sql, order = out
+            try:
+                dparams = tuple(params[i] for i in order)
+                self._cur.execute(del_sql,
+                                   dparams if dparams else None)
+                self._cur.execute(ins_sql, params)
+            except Exception as e:
+                self._conn._recover_after_error()
+                self._conn._evict_if_broken()
+                raise _to_sqlite_error(e) from e
+            self.rowcount = self._cur.rowcount
+            return self
         if out is None:
             named = isinstance(params, dict) and bool(params)
             out = _translate(sql, bool(params), named)
@@ -1846,9 +2068,10 @@ class PGWriteCursor:
         try:
             self._cur.execute(out, params) if params is not None \
                 else self._cur.execute(out)
-        except Exception:
+        except Exception as e:
+            self._conn._recover_after_error()
             self._conn._evict_if_broken()
-            raise
+            raise _to_sqlite_error(e) from e
         self.rowcount = self._cur.rowcount
         return self
 
@@ -1859,14 +2082,35 @@ class PGWriteCursor:
             return self.execute(sql)
         seq = list(seq) if not isinstance(seq, (list, tuple)) else seq
         out, first = self._conn._rewrite_insert(sql, seq[0] if seq else ())
+        if isinstance(out, tuple):
+            # [1.0.0.45] the delete-then-insert twin, batched ROW BY
+            # ROW — SQLite's OR REPLACE processes one row at a time
+            # (delete its conflicts, insert it); a whole-delete-pass
+            # followed by a whole-insert-pass lets a row inserted
+            # earlier IN THE SAME BATCH conflict with a later one
+            # (the rig proved it: `duplicate key … (a)=(k1)`)
+            del_sql, ins_sql, order = out
+            try:
+                for row in seq:
+                    dparams = tuple(row[i] for i in order)
+                    self._cur.execute(del_sql,
+                                      dparams if dparams else None)
+                    self._cur.execute(ins_sql, row)
+            except Exception as e:
+                self._conn._recover_after_error()
+                self._conn._evict_if_broken()
+                raise _to_sqlite_error(e) from e
+            self.rowcount = self._cur.rowcount
+            return self
         if out is None:
             out = _translate(
                 sql, bool(seq), isinstance(first, dict) if seq else False)
         try:
             self._cur.executemany(out, seq) if seq else None
-        except Exception:
+        except Exception as e:
+            self._conn._recover_after_error()
             self._conn._evict_if_broken()
-            raise
+            raise _to_sqlite_error(e) from e
         self.rowcount = self._cur.rowcount
         return self
 
@@ -1935,6 +2179,8 @@ class PGWriteConnection:
         self.row_factory = PGRow
         self._closed = False
         self._pk_cache: dict[str, list[str]] = {}
+        # [1.0.0.45] the unique-arbiter cache (OR REPLACE's own book)
+        self._uniq_cache: dict[str, list[tuple[str, ...]]] = {}
         self._released = False
         state = [False]
 
@@ -1943,8 +2189,11 @@ class PGWriteConnection:
                 return
             state[0] = True
             try:
-                if self._pg.transaction_status not in (
-                        _TXN_IDLE,):
+                # [1.0.0.45] the status lives on pgconn (the Connection
+                # wrapper itself has no transaction_status — the 44
+                # read of the wrong attribute swallowed its own
+                # AttributeError and the rollback never ran)
+                if self._pg.pgconn.transaction_status != _TXN_IDLE:
                     self._pg.rollback()
             except Exception:
                 pass
@@ -2000,14 +2249,39 @@ class PGWriteConnection:
     def _execute_ddl(self, s: str) -> None:
         """The ONE DDL dispatcher (both doors — executescript and the
         plain execute): translate, run, keep the compat master
-        current."""
+        current.
+
+        [1.0.0.45] a CREATE TABLE IF NOT EXISTS that NO-OPs on an
+        existing table now HEALS it in place (the missing identity
+        on a 42/43-migrated INTEGER PRIMARY KEY column; the compat
+        master rebuilt from the SERVER's shape, never the incoming
+        DDL's wish — z.ai's P2: the overwrite let PRAGMA table_info
+        claim columns the real table never had, the b3/api
+        ensure_schema skipped the ALTER it should have run, and
+        every INSERT died loudly)."""
         up = s.upper()
         if up.startswith("CREATE TABLE"):
             pg_ddl = translate_create_table(s)
+            m = _CREATE_TABLE_RE.match(s)
+            name = next(g for g in m.group(2, 3, 4, 5)
+                        if g is not None)
+            t = _clean_ident(name)
             cur = self._pg.cursor()
+            existed = False
+            if m.group(1):
+                # IF NOT EXISTS: probe BEFORE the create — the no-op
+                # path must never overwrite the compat row with the
+                # engine's wish
+                cur.execute(
+                    "SELECT to_regclass(%s) IS NOT NULL",
+                    (f'"{self._schema}"."{t}"',))
+                existed = bool(cur.fetchone()[0])
             cur.execute(pg_ddl)
             cur.close()
-            self._compat_put("table", s)
+            if existed:
+                self._heal_table(t, s)
+            else:
+                self._compat_put("table", s)
             return
         if up.startswith("CREATE UNIQUE INDEX") or up.startswith(
                 "CREATE INDEX"):
@@ -2145,12 +2419,30 @@ class PGWriteConnection:
                 cur.close()
 
     # ── the upsert rewrites ──────────────────────────────────────────
-    def _rewrite_insert(self, sql: str, params) -> tuple[str | None, Any]:
+    def _rewrite_insert(self, sql: str, params
+                        ) -> tuple[str | tuple | None, Any]:
         """``INSERT OR REPLACE``/``OR IGNORE`` → the PG upsert twins.
-        Returns (None, params) when no rewrite applies (the caller
-        falls to the plain translation). The conflict target is the
-        table's ACTUAL primary key (pg_index — the one PG will
-        enforce), cached per table."""
+        Returns ``(None, params)`` when no rewrite applies (the
+        caller falls to the plain translation); ``(sql, params)`` for
+        a single-statement rewrite; ``((delete_sql, insert_sql,
+        param_order), params)`` for the delete-then-insert twin a
+        table with MORE THAN ONE reachable unique arbiter needs
+        (SQLite's OR REPLACE replaces on ANY unique conflict — a
+        single ON CONFLICT target cannot say that).
+
+        [1.0.0.45] openai's P1: the conflict target is no longer
+        blindly the primary key. The arbiter is the unique set whose
+        columns the INSERT actually supplies — ``empresas`` carries
+        an AUTOINCREMENT id AND ``UNIQUE (cnpj, ano)`` while the
+        engines INSERT without the id: the old ``ON CONFLICT (id)``
+        never fired (identity assigns fresh), the natural key raised,
+        and a forced re-sync of any FRE-shaped table died. An omitted
+        column can never conflict (its side is NULL, and NULLs are
+        distinct in both engines). The no-column-list INSERT now
+        binds by the compat DDL's column order — the SQLite grain —
+        and refuses loudly when neither is known (the old silent
+        plain-INSERT degrade kept the OLD row while the sync
+        believed it wrote)."""
         m = re.match(
             r'(?is)^(\s*)INSERT\s+OR\s+(REPLACE|IGNORE)\s+INTO\s+'
             r'(?:"([^"]+)"|\[([^\]]+)\]|`([^`]+)`|'
@@ -2161,43 +2453,262 @@ class PGWriteConnection:
                           r"([A-Za-z_][A-Za-z0-9_]*))", sql)
             if not m2:
                 return None, params
-            lead = m2.group(1)
             kind = "REPLACE"
             name = next(g for g in m2.group(2, 3, 4, 5) if g is not None)
         else:
-            lead = m.group(1)
             kind = m.group(2).upper()
             name = next(g for g in m.group(3, 4, 5, 6) if g is not None)
         table = _clean_ident(name)
         body = sql[m.end():]
         has_params = (params is not None and params != ()
                       and params is not False)
+        # the column list: explicit, or the compat DDL's own order
+        lst_m = re.match(r"(?is)^\s*\(([^)]*)\)\s*VALUES\b", body)
+        if lst_m:
+            cols = [_clean_ident(c.strip())
+                    for c in lst_m.group(1).split(",") if c.strip()]
+            values_body = body[lst_m.end():]
+        else:
+            info = self._table_info(table)
+            if not info:
+                raise WriteNotSupported(
+                    "INSERT sem lista de colunas e sem DDL compatível "
+                    f'para "{table}" — a camada externa recusa (o SQLite '
+                    "vincula pela ordem das colunas da tabela e a ordem "
+                    "do servidor aqui não é conhecida); falha alto, "
+                    "nunca em silêncio")
+            cols = [_clean_ident(r[1]) for r in info]
+            values_body = body
         translated = _translate(
             "INSERT INTO " + name + body, has_params,
             isinstance(params, dict))
+        uniques = self._unique_sets(table)
         if kind == "IGNORE":
-            return translated + " ON CONFLICT DO NOTHING", params
-        pk = self._pk_cols(table)
-        if not pk:
-            # no primary key: OR REPLACE never conflicts in sqlite
-            # either — the plain INSERT is the honest twin
+            # DO NOTHING with NO target covers every unique arbiter —
+            # exactly SQLite's OR IGNORE grain
+            if uniques:
+                return translated + " ON CONFLICT DO NOTHING", params
             return translated, params
-        # the SET list: every INSERT column except the PK's own
-        cols_m = re.search(r"(?is)INTO\s+[\"'`\[]?[A-Za-z_][A-Za-z0-9_]*"
-                           r"[\"'`\]]?\s*\(([^)]*)\)", translated)
-        set_cols: list[str] = []
-        if cols_m:
-            for c in cols_m.group(1).split(","):
-                cc = _clean_ident(c.strip().split()[-1] if " " in
-                                   c.strip() else c.strip())
-                if cc and cc not in pk:
-                    set_cols.append(f'"{cc}" = EXCLUDED."{cc}"')
-        if not set_cols:
-            # all-PK insert: OR REPLACE ≡ do nothing on conflict
-            return translated + " ON CONFLICT DO NOTHING", params
-        return (translated
-                + " ON CONFLICT (" + ", ".join(f'"{p}"' for p in pk)
-                + ") DO UPDATE SET " + ", ".join(set_cols)), params
+        # OR REPLACE — the REACHABLE arbiters (unique sets whose
+        # columns the statement supplies; an omitted column is NULL
+        # on that side and NULLs never conflict in either engine)
+        cset = set(cols)
+        reachable = [u for u in uniques if set(u) <= cset]
+        if not reachable:
+            # nothing reachable can conflict — the plain INSERT is
+            # the honest twin
+            return translated, params
+        if len(reachable) == 1:
+            arbiter = reachable[0]
+            set_cols = [c for c in cols if c not in arbiter]
+            if not set_cols:
+                # an all-arbiter insert: OR REPLACE ≡ do nothing
+                return translated + " ON CONFLICT DO NOTHING", params
+            return (translated
+                    + " ON CONFLICT ("
+                    + ", ".join(f'"{c}"' for c in arbiter)
+                    + ") DO UPDATE SET "
+                    + ", ".join(f'"{c}" = EXCLUDED."{c}"'
+                                for c in set_cols)), params
+        # ≥2 reachable arbiters — SQLite's OR REPLACE needs
+        # delete-conflicting-then-insert, built from the statement's
+        # own parameter positions (the delete re-feeds the same rows
+        # reordered to its own placeholders)
+        if isinstance(params, dict):
+            raise WriteNotSupported(
+                "INSERT OR REPLACE com parâmetros nomeados em mais de "
+                'um índice único ("' + table + '") — a camada externa '
+                "recusa; falha alto, nunca em silêncio")
+        vb = values_body.strip()
+        vb = re.sub(r"(?is)^VALUES\s*", "", vb)   # the no-list case
+        frag_m = re.match(r"(?is)^\s*\((.*)\)\s*$", vb)
+        if not frag_m:
+            raise WriteNotSupported(
+                "INSERT OR REPLACE com cláusulas além de VALUES em "
+                f'"{table}" — a camada externa recusa; falha alto')
+        frags = _split_top_level(frag_m.group(1))
+        if len(frags) != len(cols):
+            raise WriteNotSupported(
+                "INSERT OR REPLACE: a lista de colunas e a lista de "
+                f'valores divergem em "{table}" — a camada externa '
+                "recusa; falha alto")
+        col_expr: dict[str, str] = {}
+        col_pos: dict[str, int] = {}
+        pos = 0
+        for c, f in zip(cols, frags):
+            f = f.strip()
+            if f == "?":
+                col_pos[c] = pos
+                pos += 1
+            elif "?" in f:
+                raise WriteNotSupported(
+                    "INSERT OR REPLACE com expressão parametrizada em "
+                    f'"{table}" — a camada externa recusa; falha alto')
+            else:
+                col_expr[c] = _translate(f, False)
+        # the delete's own parameter order: the ARBITER columns'
+        # positions, predicate by predicate (expression-valued
+        # columns inline their translated literal instead)
+        del_order: list[int] = []
+        conds = []
+        for u in reachable:
+            parts = []
+            for c in u:
+                if c in col_pos:
+                    del_order.append(col_pos[c])
+                    parts.append(f'"{c}" = %s')
+                else:
+                    parts.append(f'"{c}" = {col_expr[c]}')
+            conds.append("(" + " AND ".join(parts) + ")")
+        delete_sql = ('DELETE FROM "' + table + '" WHERE '
+                      + " OR ".join(conds))
+        # the plain INSERT after the delete can no longer conflict on
+        # the reachable arbiters; the unreachable ones see NULLs
+        return (delete_sql, translated, del_order), params
+
+    def _unique_sets(self, table: str) -> list[tuple[str, ...]]:
+        """[1.0.0.45] EVERY unique arbiter the table carries (the
+        primary key first, then each unique index/constraint —
+        pg_index owns both), each in its constraint order. SQLite's
+        OR REPLACE/OR IGNORE answer on ANY of these; the PK alone
+        was never the whole answer (openai's P1)."""
+        t = _clean_ident(table)
+        if t in self._uniq_cache:
+            return self._uniq_cache[t]
+        sets: list[tuple[str, ...]] = []
+        try:
+            cur = self._pg.cursor()
+            cur.execute(
+                "SELECT i.indexrelid, i.indisprimary, "
+                "i.indkey::text, a.attnum, a.attname "
+                "FROM pg_index i "
+                "JOIN pg_attribute a ON a.attrelid = i.indrelid "
+                "AND a.attnum = ANY(i.indkey) "
+                "WHERE i.indrelid = to_regclass(%s) AND i.indisunique "
+                "ORDER BY i.indisprimary DESC, i.indexrelid, a.attnum",
+                (f'"{self._schema}"."{t}"',))
+            rows = cur.fetchall()
+            cur.close()
+            groups: dict[int, dict[int, str]] = {}
+            flags: dict[int, bool] = {}
+            indkeys: dict[int, str] = {}
+            for idx_id, is_pk, indkey, attnum, attname in rows:
+                gid = int(idx_id)
+                groups.setdefault(gid, {})[int(attnum)] = str(attname)
+                flags[gid] = bool(is_pk)
+                indkeys[gid] = str(indkey)
+            for gid in sorted(groups, key=lambda k: (not flags[k], k)):
+                order = [int(x) for x in indkeys[gid].split()]
+                by_num = groups[gid]
+                cols = tuple(by_num[x] for x in order if x in by_num)
+                if cols:
+                    sets.append(cols)
+        except Exception:
+            sets = []
+        self._uniq_cache[t] = sets
+        return sets
+
+    def _recover_after_error(self) -> None:
+        """[1.0.0.45] SQLite's contract: ONE failed statement never
+        poisons the connection — PostgreSQL's aborted transaction
+        answers `current transaction is aborted, commands ignored`
+        for EVERYTHING after it (the user's own ITR run: the null-id
+        violation armed error #2, and the whole file's freshly
+        created schema rode the final rollback — the `relation
+        "contas" does not exist` the pages answered afterwards).
+        The poison is cleared here; the engine's own per-error
+        handling keeps moving."""
+        try:
+            if self._pg.pgconn.transaction_status != _TXN_IDLE:
+                self._pg.rollback()
+        except Exception:
+            pass
+
+    def _heal_table(self, table: str, orig_sql: str) -> None:
+        """[1.0.0.45] a CREATE TABLE IF NOT EXISTS that NO-OP'd on an
+        existing table: (1) an INTEGER PRIMARY KEY column the server
+        carries WITHOUT an identity is healed in place — the 42/43
+        migrations built plain bigint PKs and the engines' INSERT
+        without the id answered `null value in column "id"`; (2) the
+        compat master row is rebuilt from the SERVER's own columns —
+        never the incoming DDL's wish (z.ai's P2: the overwrite let
+        PRAGMA table_info claim columns the real table never had,
+        the b3/api ensure_schema skipped the ALTER it should have
+        run, and every INSERT died loudly). Both idempotent, both
+        inside the sync's own transaction."""
+        cur = self._pg.cursor()
+        try:
+            cur.execute(
+                "SELECT column_name, data_type FROM "
+                "information_schema.columns WHERE table_schema = %s "
+                "AND table_name = %s ORDER BY ordinal_position",
+                (self._schema, table))
+            cols = [(str(r[0]), str(r[1])) for r in cur.fetchall()]
+        finally:
+            cur.close()
+        if not cols:
+            return
+        # 1 · the identity heal (the declared rowid alias)
+        try:
+            info = _table_info_from_ddl(_strip_comments(orig_sql))
+        except Exception:
+            info = []
+        pk = [r for r in info if r[5]]
+        if len(pk) == 1 and "INT" in (pk[0][2] or "").upper():
+            col = _clean_ident(pk[0][1])
+            cur = self._pg.cursor()
+            try:
+                cur.execute(
+                    "SELECT a.attidentity, t.typname FROM pg_attribute a "
+                    "JOIN pg_type t ON t.oid = a.atttypid "
+                    "WHERE a.attrelid = to_regclass(%s) "
+                    "AND a.attname = %s",
+                    (f'"{self._schema}"."{table}"', col))
+                row = cur.fetchone()
+                if row and not row[0] and "int" in str(row[1]):
+                    cur.execute(
+                        f'ALTER TABLE "{self._schema}"."{table}" '
+                        f'ALTER COLUMN "{col}" ADD GENERATED BY DEFAULT '
+                        "AS IDENTITY")
+            except Exception:
+                pass    # a shape/version that refuses the ALTER — the
+            finally:   # sync still moves; the boot walk retries
+                cur.close()
+        # 2 · the compat row rebuilt from the SERVER's own columns
+        try:
+            pks = self._pk_cols(table)
+        except Exception:
+            pks = []
+        pg_to_lite = {
+            "bigint": "INTEGER", "integer": "INTEGER",
+            "smallint": "INTEGER", "double precision": "REAL",
+            "real": "REAL", "numeric": "REAL", "text": "TEXT",
+            "character varying": "TEXT", "boolean": "INTEGER",
+            "date": "TEXT", "timestamp with time zone": "TEXT",
+            "timestamp without time zone": "TEXT", "bytea": "BLOB"}
+        ddl = ("CREATE TABLE " + table + " ("
+               + ", ".join(
+                   f'"{c}" {pg_to_lite.get(dt.lower(), "TEXT")}'
+                   for c, dt in cols)
+               + (", PRIMARY KEY (" + ", ".join(f'"{p}"' for p in pks)
+                  + ")" if pks else "")
+               + ")")
+        cur = self._pg.cursor()
+        try:
+            cur.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' "
+                "AND lower(name) = lower(%s)", (table,))
+            row = cur.fetchone()
+            if not row or str(row[0] or "").strip() != ddl:
+                cur.execute(
+                    "DELETE FROM sqlite_master WHERE type = 'table' "
+                    "AND lower(name) = lower(%s)", (table,))
+                cur.execute(
+                    "INSERT INTO sqlite_master (type, name, tbl_name, "
+                    "rootpage, sql) VALUES ('table', %s, %s, 0, %s)",
+                    (table, table, ddl))
+        finally:
+            cur.close()
 
     def _pk_cols(self, table: str) -> list[str]:
         """The table's ACTUAL primary key columns, in constraint order
@@ -2251,9 +2762,12 @@ class PGWriteConnection:
             _write_slot_release()
 
 
-# psycopg.pq.TransactionStatus.IDLE == 1 (the IntEnum's own value —
-# the numeric compare keeps the release path import-light)
-_TXN_IDLE = 1
+# psycopg.pq.TransactionStatus.IDLE == 0 (the libpq's own value;
+# [1.0.0.45] the 44 comment guessed 1 — the 44 release path read
+# the Connection wrapper's NONEXISTENT transaction_status attribute,
+# swallowed its own AttributeError, and never ran this compare at
+# all; the real attribute lives on pgconn and IDLE is 0)
+_TXN_IDLE = 0
 
 
 # ── the writer slot budget (the read pool's own discipline) ────────────────
@@ -2324,9 +2838,13 @@ def external_write_connect(url: str, path: str | Path,
     import psycopg
     try:
         pg = psycopg.connect(url, connect_timeout=8, autocommit=False)
-    except Exception:
+    except Exception as e:
         _write_slot_release()
-        raise
+        # [1.0.0.45] sqlite's own spelling — the engines' handlers
+        # read sqlite3.Error (z.ai's P1: a read-only ROLE's
+        # ``permission denied`` at the bootstrap escaped the
+        # vlmo index-ensure catch and 500'd the Insiders tab)
+        raise _to_sqlite_error(e) from e
     try:
         pg.execute("SET lock_timeout = '15s'")
         # [1.0.0.44] THE SCHEMA IS BORN HERE — ``SET search_path`` to a
@@ -2346,13 +2864,13 @@ def external_write_connect(url: str, path: str | Path,
             'CREATE TABLE IF NOT EXISTS "sqlite_master" '
             "(type text, name text, tbl_name text, rootpage bigint, "
             "sql text)")
-    except Exception:
+    except Exception as e:
         try:
             pg.close()
         except Exception:
             pass
         _write_slot_release()
-        raise
+        raise _to_sqlite_error(e) from e
     return PGWriteConnection(pg, schema, url)
 
 
@@ -2372,4 +2890,5 @@ __all__ = ["PGConnection", "PGCursor", "PGRow", "WriteNotSupported",
            "PGWriteConnection", "PGWriteCursor",
            "external_write_connect", "close_external_writers",
            "translate_create_table", "translate_create_index",
-           "split_statements", "sqlite_type_to_pg", "_clean_ident"]
+           "split_statements", "sqlite_type_to_pg", "_clean_ident",
+           "_to_sqlite_error"]

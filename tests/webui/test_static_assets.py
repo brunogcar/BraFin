@@ -115,12 +115,13 @@ def test_css_and_asset_versions():
     # (the frontend round: the histogram marker + Mensal pill + the
     # grouped heatmap/table layouts + the left-column prose contract
     # + the yellow patrimônio line + the curvas client default).
-    # [1.0.0.40] the JS family v=217 → v=218 (the carteira
-    # level loading card — the ALWAYS rule: a browser holding
-    # the old family must never serve one file from the new
-    # round beside a cached mate).
-    assert "00-bootstrap.js?v=219" in _BASE
-    assert "app.css?v=207" in _BASE
+    # [1.0.0.45] THE MISSED BUMP REPAIRED — 43 and 44 changed assets
+    # WITHOUT bumping the family (the browsers kept serving the
+    # 1.0.0.42 files and every shipped UI fix read as "you still
+    # didn't do this"): the JS family v=219 → v=220 + app.css
+    # v=207 → v=208.
+    assert "00-bootstrap.js?v=220" in _BASE
+    assert "app.css?v=208" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
     # base.html's ?v=216 tag but NO pin asserted it (10-flight has its
@@ -130,19 +131,23 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=219" in _BASE
+        assert f"{name}.js?v=220" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=207" in base
-    assert "00-bootstrap.js?v=219" in base
+    assert "app.css?v=208" in base
+    assert "00-bootstrap.js?v=220" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
     assert '00-bootstrap.js?v=205"' not in base
     assert 'app.css?v=203"' not in base
     assert '00-bootstrap.js?v=214"' not in base
+    # [1.0.0.45] the two MISSED families join the stale list — a
+    # browser holding them kept serving the 1.0.0.42 assets
+    assert 'app.css?v=207"' not in base
+    assert '00-bootstrap.js?v=219"' not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
@@ -167,10 +172,10 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=219" in _BASE
+    assert "10-flight-charts.js?v=220" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=219" in _BASE
-    assert "30-ticker-tools.js?v=219" in _BASE
+    assert "20-company-charts.js?v=220" in _BASE
+    assert "30-ticker-tools.js?v=220" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

@@ -28,23 +28,36 @@ def _latest_company_rows(conn: sqlite3.Connection, where: str,
     Acionária page died on it). The dt_refer rides the SELECT, the
     rows keep their latest-first order, and the (cnpj, nome) pairs
     dedupe on first sight — the same answer both engines always
-    gave. """
-    sql = ("SELECT cnpj, nome, dt_refer FROM documentos WHERE "
-           + where + " ORDER BY dt_refer DESC")
-    if cap:
-        sql += f" LIMIT {int(cap) * 10}"
-    rows = conn.execute(sql, params).fetchall()
-    seen: set[tuple[str, str]] = set()
-    out = []
-    for r in rows:
-        key = (str(r["cnpj"]), str(r["nome"]))
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(r)
-        if cap and len(out) >= cap:
-            break
-    return out
+    gave.
+
+    [1.0.0.45] openai's P2 — THE WINDOW GROWS: the fixed
+    ``LIMIT cap*10`` fetched BEFORE deduplicating, so one issuer
+    with hundreds of filings ate the whole window and the companies
+    below it never reached the cap (the underfilled search nobody
+    could see). The window grows ×4 until the cap fills or the rows
+    run out — the ordering semantics never change."""
+    base = ("SELECT cnpj, nome, dt_refer FROM documentos WHERE "
+            + where + " ORDER BY dt_refer DESC")
+    window = max(int(cap) * 4, 40) if cap else 0
+    while True:
+        sql = base + (f" LIMIT {window}" if window else "")
+        rows = conn.execute(sql, params).fetchall()
+        seen: set[tuple[str, str]] = set()
+        out = []
+        for r in rows:
+            key = (str(r["cnpj"]), str(r["nome"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(r)
+            if cap and len(out) >= cap:
+                break
+        if (not cap or len(out) >= cap or not window
+                or len(rows) < window):
+            return out
+        window *= 4            # one issuer ate the window — grow it
+        if window > 20000:
+            return out         # the honest ceiling: the cap waits no more
 
 
 def _resolve_fre_company(conn: sqlite3.Connection, company: str) -> tuple[list[str], str]:

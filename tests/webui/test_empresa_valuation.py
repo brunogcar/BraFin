@@ -830,10 +830,17 @@ def test_bank_payload_fences_the_corporate_multiples(database_root,
     kpi_labels = [k["label"] for k in ov["kpis"]]
     assert "EV/EBITDA" not in kpi_labels          # the card is GONE
     assert "P/VPA" in kpi_labels and "ROE" in kpi_labels
-    heat = next(s for s in ov["sections"] if s["type"] == "heatmap")
+    # [1.0.0.45] the heatmap's four groups are each its own BOX now
+    # (the user's ask — the continuous 8-column table is gone)
+    heat = next(s for s in ov["sections"]
+                if s["type"] == "heatmap_boxes")
+    assert [b["label"] for b in heat["boxes"]] == [
+        "Múltiplos", "Rentabilidade", "Margens", "Solvência · Renda"]
+    multi = next(b for b in heat["boxes"]
+                 if b["label"] == "Múltiplos")
     heat_labels = [r[0]["text"] if isinstance(r[0], dict) else r[0]
-                   for r in heat["rows"]]
-    assert "EV/EBITDA" not in heat_labels         # the heatmap row is GONE
+                   for r in multi["rows"]]
+    assert "EV/EBITDA" not in heat_labels         # the heatmap pair is GONE
     mercado = next(s for s in ov["sections"] if s["type"] == "two_column")
     mercado_labels = [r["label"] for r in mercado["left_rows"]]
     assert "EV" not in mercado_labels and "EV/EBITDA" not in mercado_labels
@@ -878,12 +885,23 @@ def test_bank_payload_fences_the_corporate_multiples(database_root,
     assert "não separa a dívida operacional" in na[3]["text"]
 
     intr = svc._build_intrinsic("ITUB4")
-    # [1.0.0.44] the nine metrics are KPI CARDS now (the squeezed
-    # 6-column table is gone — the user's own ask); the fence drops
-    # the EV/EBITDA card, the bank-safe anchors stay
-    kpi_metrics = [k["label"].split(" — ")[0] for k in intr["kpis"]]
-    assert "EV/EBITDA" not in kpi_metrics and "P/L" in kpi_metrics
-    assert "DCF Valor Intrínseco" in kpi_metrics
+    # [1.0.0.45] the summary TABLE is back (the user's own report:
+    # "you deleted the table Valor Intrínseco — DCF + TIR and datas,
+    # restore it"); the fence blanks the EV/EBITDA pair in the
+    # Âncoras set, the bank-safe anchors stay
+    summary = next(s for s in intr["sections"]
+                   if s.get("title") == "Valor Intrínseco — DCF + TIR")
+    anchor_labels = []
+    dcf_labels = []
+    for row in summary["rows"]:
+        a = row[4]
+        d = row[0]
+        anchor_labels.append(a["text"] if isinstance(a, dict)
+                             else str(a))
+        dcf_labels.append(d["text"] if isinstance(d, dict)
+                          else str(d))
+    assert "EV/EBITDA" not in anchor_labels and "P/L" in anchor_labels
+    assert "DCF Valor Intrínseco" in dcf_labels
     # the honest policy note rides FIRST in the sections
     assert intr["sections"][0]["title"] == "Política de avaliação — Banco"
 
@@ -998,10 +1016,14 @@ def test_corporate_payload_is_byte_today(database_root, monkeypatch):
     assert pol["source"] == "instruments:SctyCtgyNm=SHARES"
     kpi_labels = [k["label"] for k in ov["kpis"]]
     assert "EV/EBITDA" in kpi_labels                    # the card stays
-    assert ov["sections"][0]["type"] == "heatmap"       # no note section
-    heat = next(s for s in ov["sections"] if s["type"] == "heatmap")
+    assert ov["sections"][0]["type"] == "heatmap_boxes"   # no note section
+    heat = next(s for s in ov["sections"]
+                if s["type"] == "heatmap_boxes")
+    # [1.0.0.45] the four groups are each its own box; the Múltiplos
+    # box keeps every row the corporate build always answered
+    multi = next(b for b in heat["boxes"] if b["label"] == "Múltiplos")
     heat_labels = [r[0]["text"] if isinstance(r[0], dict) else r[0]
-                   for r in heat["rows"]]
+                   for r in multi["rows"]]
     assert "EV/EBITDA" in heat_labels                   # the row stays
     mercado = next(s for s in ov["sections"] if s["type"] == "two_column")
     mercado_labels = [r["label"] for r in mercado["left_rows"]]

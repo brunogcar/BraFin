@@ -45,9 +45,16 @@ class TestV2209TickerTab:
         # with no equality pin): the default IS DRAWER_TAB_IDS now
         assert "return list(DRAWER_TAB_IDS)" in src
         from webui.nav import DRAWER_TAB_IDS, default_tab_ids
+        # [1.0.0.45] "review" joined the default drawer (the 🤖 Revisão
+        # LLM tab — the user's ask); drawer_tabs APPENDS it even to a
+        # stored ui.tabs that predates it
         assert default_tab_ids() == ["dashboard", "ticker", "tools",
-                                     "carteira", "mercado", "macro"]
+                                     "carteira", "mercado", "macro",
+                                     "review"]
         assert default_tab_ids() == list(DRAWER_TAB_IDS)
+        from webui.nav import drawer_tabs
+        assert drawer_tabs("dashboard", ["dashboard", "ticker"])[-1][
+            "id"] == "review"
         # the families + the resolver ([v2.2.1.0] "extra" joined —
         # the non-common instruments family)
         assert 'TICKER_FAMILIES: list[str] = ["acoes", "bdr", "etf", ' \

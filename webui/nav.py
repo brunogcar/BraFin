@@ -71,6 +71,11 @@ TABS: list[dict[str, str]] = [
     # now mirrors: ⚙️ Configurações -> 🛠️ Global.
     {"id": "settings", "href": "/webui/settings",
      "icon": "🛠️", "key": "nav.settings"},
+    # [1.0.0.45] 🤖 Revisão LLM — the prompt the frontier models review
+    # the release commit with (the user's ask: a tab with the prompt
+    # to LLMs review, reachable from the drawer on every page).
+    {"id": "review", "href": "/webui/review",
+     "icon": "🤖", "key": "nav.review"},
 ]
 
 _TABS_BY_ID: dict[str, dict[str, str]] = {t["id"]: t for t in TABS}
@@ -91,6 +96,7 @@ _TABS_BY_ID: dict[str, dict[str, str]] = {t["id"]: t for t in TABS}
 # them all.
 DRAWER_TAB_IDS: list[str] = [
     "dashboard", "ticker", "tools", "carteira", "mercado", "macro",
+    "review",
 ]
 
 
@@ -111,7 +117,11 @@ def drawer_tabs(active_tab: str,
     """
     ids = [i for i in (configured or []) if i in _TABS_BY_ID]
     if not ids:
-        ids = DRAWER_TAB_IDS
+        ids = list(DRAWER_TAB_IDS)
+    # [1.0.0.45] the NEW tab ships to every drawer — a stored ui.tabs
+    # from before this round could not have hidden it on purpose
+    if "review" not in ids:
+        ids.append("review")
     out: list[dict] = []
     for tid in ids:
         t = dict(_TABS_BY_ID[tid])

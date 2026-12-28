@@ -313,8 +313,21 @@ def bootstrap_json_store(name: str) -> str:
 def boot_maintenance() -> str:
     """[1.0.0.44] The boot's ONE server-side maintenance pass — the
     index backfill (migrate_pg.ensure_server_indexes owns the walk;
-    one-time by stamp). Answers its own PT-BR note; never raises."""
-    if not external_push_enabled():
+    one-time by stamp). Answers its own PT-BR note; never raises.
+
+    [1.0.0.45] THE GATE WIDENED (my own review of 44): the walk rode
+    the PUSH door — ``external_push_enabled()`` is true only under
+    ``WEBUI_DB_WRITE=file``, so in the DIRECT-WRITE mode (the 44
+    default!) the backfill NEVER ran: a 42/43-migrated server kept
+    its PK-only scans (the carteira cards) AND its plain bigint
+    "empresas" ids (the user's own ITR run — ``null value in column
+    "id"``). External mode is the only gate now, whichever door the
+    writes ride."""
+    try:
+        from data_sources._base.catalog import db_source
+        if db_source()[0] != "external":
+            return ""
+    except Exception:
         return ""
     try:
         from database.migrate_pg import ensure_server_indexes

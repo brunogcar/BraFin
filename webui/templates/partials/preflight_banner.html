@@ -21,3 +21,26 @@ page serves.
   {%- endif %}
   <span class="pf-banner-link">Sync →</span>
 </a>
+{# [1.0.0.45] THE WARN/FAIL DETAIL INLINE — the user's own report
+   ("header shows 1 avisos but doesn't show warning details"): the
+   first non-ok checks ride the banner themselves, hint and all; the
+   panel on the Sync page keeps the full grouped walk. #}
+{%- if non_ok %}
+<div class="preflight-banner pf-{{ report.status }} pf-banner-detail"
+     role="note">
+  {%- for c in non_ok[:3] %}
+  <div class="pf-row pf-{{ c.status }}">
+    <span class="pf-dot pf-{{ c.status }}"></span>
+    <span class="pf-label">{{ c.label }}</span>
+    <span class="pf-detail">{{ c.detail }}{% if c.hint %} — 💡 {{ c.hint }}{% endif %}</span>
+  </div>
+  {%- endfor %}
+  {%- if non_ok|length > 3 %}
+  <div class="pf-row">
+    <span class="pf-dot pf-warn"></span>
+    <span class="pf-label">+ {{ non_ok|length - 3 }} outro{{ 's' if non_ok|length > 4 }}</span>
+    <span class="pf-detail"><a href="/webui/sync">ver o diagnóstico completo na página Sync</a></span>
+  </div>
+  {%- endif %}
+</div>
+{%- endif %}

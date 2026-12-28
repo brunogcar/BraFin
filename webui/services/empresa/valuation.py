@@ -632,8 +632,40 @@ class ValuationService:
                     if k.get("label") not in fence]
             sections = self._fence_sections(sections, fence)
             sections.insert(0, self._policy_note_section(pol, r))
+        # [1.0.0.45] THE FOUR BOXES (the user's ask: the heatmap's four
+        # column groups are EACH ITS OWN BOX — the continuous
+        # 8-column table read as one squeezed grid). The fence above
+        # blanks its pairs FIRST; the split keeps whatever survived.
+        sections = [self._heatmap_boxes(s) if s and s.get("type")
+                    == "heatmap" else s for s in sections]
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections, "issuer_policy": pol}
+
+    def _heatmap_boxes(self, heat: dict | None) -> dict | None:
+        """[1.0.0.45] the grouped heatmap → four one-group boxes
+        (``type: "heatmap_boxes"``): each métrica+valor column pair of
+        the 44 table becomes its own card the renderer grids — the
+        fence already ran over the original rows."""
+        if not heat:
+            return None
+        cols = list(heat.get("columns") or [])
+        boxes: list[dict] = []
+        for gi in range(0, len(cols) - 1, 2):
+            rows = []
+            for row in heat.get("rows") or []:
+                if not isinstance(row, list) or len(row) <= 2 * gi:
+                    continue
+                m = row[2 * gi]
+                v = row[2 * gi + 1] if len(row) > 2 * gi + 1 else "—"
+                rows.append([m, v])
+            boxes.append({"label": cols[gi], "rows": rows})
+        if not boxes:
+            return None
+        out = {k: v for k, v in heat.items()
+               if k not in ("type", "columns", "rows")}
+        out["type"] = "heatmap_boxes"
+        out["boxes"] = boxes
+        return out
 
     # ── subtab 2: Múltiplos ─────────────────────────────────────────────────
 
@@ -905,15 +937,13 @@ class ValuationService:
     def _build_intrinsic(self, ticker: str) -> dict[str, Any]:
         """The DCF + TIR build (see intrinsic() for the payload layout).
 
-        [1.0.0.44] THE PAGE LAYOUT THE USER ASKED FOR ("it all still in
-        one column with everything… you split the table, but looks
-        ugly and most of data now has —"): the nine metrics leave the
-        squeezed 6-column table and become KPI CARDS (the same grid
-        every valuation subtab opens with — three groups of three,
-        each value with its own tooltip and ladder chip); what stays
-        in sections is what IS a section (the DCF sensitivity table +
-        the curve chart).
-        """
+        [1.0.0.45] THE TABLE IS BACK — the user's own report ("you
+        deleted the table Valor Intrínseco — DCF + TIR and datas,
+        restore it"): the 44 KPI-card layout is gone, the three-group
+        table returns (Intrínseco vs Preço · Retorno · Âncoras), now
+        with the groups visually separated (``val-grouped`` — a rule
+        between the column sets, "3 sets of columns" reading as
+        three sets)."""
         tk = ticker.upper()
         # [1.0.0.19] THE POLICY GATE (see _build_overview).
         pol = self._issuer_policy(tk)
@@ -929,40 +959,45 @@ class ValuationService:
                 r = self._ratios(tk)
                 if "_error" in r:
                     return {"ticker": tk, "_error": r["_error"]}
-                kpis = self._intrinsic_kpis(r)
                 sections: list[dict] = []
+                summary = self._intrinsic_summary(r)
+                if summary:
+                    sections.append(summary)
                 sections.extend(build_dcf_sensitivity_section(tk, today) or [])
         except Exception as e:
             return {"ticker": tk, "_error": str(e)}
 
-        if not kpis and not sections:
+        if not sections:
             return {"ticker": tk,
                     "_error": "DCF indisponível (sem FCF/WACC/ações)"}
 
-        # [1.0.0.19] THE BANK FENCE — the fenced anchors drop from the
-        # KPI cards too (the EV/EBITDA card is gone, the honest policy
-        # note rides first). Corporate: nothing moves.
+        # [1.0.0.19] THE BANK FENCE — the summary's EV/EBITDA row drops
+        # with the honest policy note in front. Corporate: nothing moves.
         from webui.services.empresa.issuer_policy import fenced_labels
         fence = fenced_labels(pol)
         if fence:
-            kpis = [k for k in kpis
-                    if str(k["label"]).split(" — ")[0] not in fence]
             sections = self._fence_sections(sections, fence)
             sections.insert(0, self._policy_note_section(pol, r))
-        return {"ticker": tk, "status": "ok", "kpis": kpis,
-                "sections": sections,
+        return {"ticker": tk, "status": "ok", "sections": sections,
                 "issuer_policy": pol}
 
-    def _intrinsic_kpis(self, r: dict[str, Any]) -> list[dict]:
-        """[1.0.0.44] The nine DCF + TIR metrics as KPI cards —
-        three groups of three, each value with its tooltip and its
-        ladder chip (P/L · EV/EBITDA wear the multiples chips every
-        other view wears). Missing metrics answer their honest "—"
-        card (the old table's padding "—" cells are gone)."""
+    def _intrinsic_summary(self, r: dict[str, Any]) -> dict | None:
+        """DCF + TIR summary table from the registry's intrinsic metrics.
+
+        [1.0.0.42] THREE GROUPS, SIDE BY SIDE (the user's ask — the
+        nine-metric ladder became three métrica+valor sets across the
+        card's width):
+          Intrínseco vs Preço  DCF · Preço Atual · Margem de Segurança
+          Retorno              TIR · Earnings Yield · WACC
+          Âncoras              Graham Number · P/L · EV/EBITDA
+        [1.0.0.45] restored (the 44 KPI-card round took it away — the
+        user's own report: "you deleted the table … restore it"), with
+        the ``val-grouped`` class separating the column sets.
+        """
         from skills.cvm._shared_report.tooltips import get_tooltip as _gt
         from skills.cvm.valuation.report._helpers import _fmt, _safe_get
 
-        # (label, ratio key, fmt spec, tooltip key or literal)
+        # (label, ratio key, fmt spec, tooltip key or literal text)
         groups: list[tuple[str, list[tuple]]] = [
             ("Intrínseco vs Preço", [
                 ("DCF Valor Intrínseco", "dcf_intrinsic_value",
@@ -986,34 +1021,47 @@ class ValuationService:
                 ("EV/EBITDA", "ev_ebitda", "num", ("k", "ev_ebitda")),
             ]),
         ]
-        kpis: list[dict] = []
         any_val = False
-        for group, specs in groups:
-            for label, key, spec, (tip_kind, tip_src) in specs:
+        rows: list[list] = []
+        n_rows = max(len(specs) for _, specs in groups)
+        for i in range(n_rows):
+            row: list = []
+            for _, specs in groups:
+                if i >= len(specs):
+                    row.append({"text": "—", "metric": True})
+                    row.append("—")
+                    continue
+                label, key, spec, (tip_kind, tip_src) = specs[i]
                 v = _safe_get(r, key)
                 if v is not None:
                     any_val = True
                 tip = _gt(tip_src) if tip_kind == "k" else tip_src
-                card: dict[str, Any] = {
-                    "label": f"{label} — {group}",
-                    "value": _fmt(v, spec),
-                    "tooltip": f"{group} · {tip}",
-                }
+                # [WebUI 2.0.3] The P/L · EV/EBITDA rows wear their
+                # ladders (the same chips every multiples view wears).
+                cell: Any = _fmt(v, spec)
                 if v is not None:
                     chip = self._multiples_chip_for(key, v)
                     if chip:
-                        card["chip"] = chip
-                    # the signed reads wear their sign (TIR · Margem ·
-                    # Earnings Yield — the carteira tables' own rule)
-                    if key in ("irr", "earnings_yield",
-                               "dcf_margin_of_safety"):
-                        card["tone"] = ("pos" if v > 0
-                                        else ("neg" if v < 0
-                                              else "zero"))
-                kpis.append(card)
+                        cell = {"text": _fmt(v, spec), "chip": chip}
+                row.append({"text": label, "tooltip": tip,
+                            "metric": True})
+                row.append(cell)
+            rows.append(row)
         if not any_val:
-            return []
-        return kpis
+            return None
+        return {
+            "title": "Valor Intrínseco — DCF + TIR",
+            "description": (
+                "DCF: fluxo de caixa descontado a 5 anos + valor terminal "
+                "(crescimento = IPCA). TIR: taxa de retorno anualizada ao "
+                "preço atual."
+            ),
+            "type": "table",
+            "cls": "val-grouped",
+            "columns": ["Intrínseco vs Preço", "Valor", "Retorno",
+                        "Valor", "Âncoras", "Valor"],
+            "rows": rows,
+        }
 
     def fundamentals(self, ticker: str) -> dict[str, Any]:
         """Rentabilidade / Liquidez e Alavancagem / Eficiência e Crescimento.
