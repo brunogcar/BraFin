@@ -496,11 +496,19 @@ def _fake_prices(monkeypatch, series):
 def _fake_events(monkeypatch, events):
     """portfolio_provents._events over hand-set {ticker: [event]}.
     [v2.1.13.1] the fake accepts the offline kwarg (the grid paths now
-    read events_for(offline=True) — see the v2.1.13.1 stall fix)."""
+    read events_for(offline=True) — see the v2.1.13.1 stall fix).
+    [1.0.0.47] the BATCH TWIN joins the fake: the grid paths read
+    _events_many now, so the fake serves both doors from the same
+    hand-set map."""
     import webui.services.carteira.portfolio_provents as pp
     monkeypatch.setattr(
         pp, "_events",
         lambda tk, offline=False: events.get(tk, []))
+    monkeypatch.setattr(
+        pp, "_events_many",
+        lambda tickers, offline=False:
+            {tk: events.get(tk, []) for tk in
+             (list(tickers) if tickers is not None else [])})
 
 
 @pytest.fixture()

@@ -2139,12 +2139,13 @@ class HomeService:
         render of the day. The boot walk pays it in the background
         instead (external mode especially: each leg is a server round
         trip), so the first card read answers from the warm cache.
-        Offline by design (no network self-heal at boot), 3 workers
-        (the read pool shares the budget with the pages), never
+        Offline by design (no network self-heal at boot), never
         raises, and answers a one-line PT-BR note for the boot log.
+        [1.0.0.47] ONE BATCH — the walk is a single events_for_many
+        (one round trip per catalog for the whole held set; the
+        per-ticker executor retired with the batching).
         """
         import time as _time
-        from concurrent.futures import ThreadPoolExecutor
         t0 = _time.monotonic()
         try:
             held = list(cls._held_tickers())
@@ -2153,16 +2154,14 @@ class HomeService:
         if not held:
             return ""
         svc = _proventos_service()
-
-        def _warm(tk: str) -> int:
-            try:
-                return len(svc.events_for(tk, offline=True,
-                                          with_prices=False))
-            except Exception:
-                return 0
+        # [1.0.0.47] ONE BATCH — the warm pass paid the per-ticker
+        # walk (3 workers over N names × 3 server legs); the batched
+        # builder answers the whole held set in ONE round trip per
+        # catalog, so the 3-worker executor retired with it.
         try:
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                rows = list(pool.map(_warm, held))
+            warm = svc.events_for_many(sorted(held), offline=True,
+                                       with_prices=False)
+            rows = [len(v) for v in warm.values()]
         except Exception:
             return ""
         n = sum(1 for r in rows if r)
@@ -3217,19 +3216,33 @@ class HomeService:
         # [v2.2.1.12] the dispatch order rides the UNION (the two
         # manager families share the alert:<key> id scheme — the
         # carteira cards build in the user's own 💼 order).
+        # [1.0.0.47] THE PARALLEL DISPATCH — the cards walked ONE AT A
+        # TIME (a 22s prov card + a 32s port card + a 7s insider card
+        # answered 60s+ for one grid, the "painel usually timing out"
+        # report), and every card is an independent local read (the
+        # shared caches — events, ladders, quotes, the VLMO memo — are
+        # dict/lock-disciplined for the concurrent routes uvicorn
+        # already runs). Four workers: the read pool's budget stays
+        # comfortable (4 cards × ~1-2 borrowed handles each beside a
+        # live company page), the ORDER of the grid is preserved
+        # exactly (the user's own 💼 layout), and the per-card error
+        # net + the >1s slow-card line keep their exact shapes.
+        order: list[tuple[str, str]] = []
         for k, _t in _all_alert_keys():
-            if k not in keys:
-                continue
+            if k in keys:
+                order.append((k, _t))
+
+        def _build_one(k: str, _t: str) -> dict[str, Any]:
             _t0 = _time.monotonic()
             try:
-                cards.append(builders[k]())
+                return builders[k]()
             except Exception as _e:      # pragma: no cover — the safety net
                 # ONE broken card must never kill the whole grid (the
                 # user keeps every OTHER card + the ⚙️ box to disable
                 # the offender): the card renders its honest error row.
                 print(f"[webui] card error: alert:{k}: "
                       f"{type(_e).__name__}: {_e}", file=sys.stderr)
-                cards.append({
+                return {
                     "key": k, "title": _t,
                     "subtitle": "Este card falhou ao carregar",
                     "href": "/webui/settings",
@@ -3240,7 +3253,7 @@ class HomeService:
                     "tooltip": "O card falhou ao montar — o erro está "
                                "no log do servidor ([webui] card error).",
                     "items": [],
-                })
+                }
             finally:
                 _dt = _time.monotonic() - _t0
                 if _dt > 1.0:
@@ -3249,6 +3262,14 @@ class HomeService:
                     # key stays for the ⚙️ box's own vocabulary).
                     print(f"[webui] slow card: {_t} (alert:{k}) "
                           f"took {_dt:.1f}s", file=sys.stderr)
+
+        if len(order) <= 1:
+            cards = [_build_one(k, _t) for k, _t in order]
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=4,
+                                    thread_name_prefix="card") as pool:
+                cards = list(pool.map(lambda a: _build_one(*a), order))
         return cards
 
     # ── [v2.1.4] THE HELD-TICKERS READ — the CURRENTLY-OWNED set the
@@ -3472,17 +3493,25 @@ class HomeService:
         mine: list[dict[str, Any]] = []
         mine_failed: list[str] = []
         svc = _proventos_service()
-        for tk in sorted(HomeService._held_tickers()):
-            try:
-                for ev in svc.events_for(tk, offline=True):
-                    r = _row(tk, ev)
-                    if r:
-                        mine.append(r)
-            except FileNotFoundError:
-                continue        # the local source was never synced — the
-                                # honest empty owns the message below
-            except Exception:
-                mine_failed.append(tk)
+        # [1.0.0.47] THE BATCHED EVENTS READ — ONE dividends read + ONE
+        # cotahist-ISIN read + ONE DDM read for the whole held set
+        # (the per-ticker walk was the cold card's 22s; no card renders
+        # yield-at-ex, so the whole card family rides with_prices=False
+        # — the SAME cache family the 💼 ledger leg owns). A machinery
+        # failure walks every name as failed (the honest disclosure
+        # the per-ticker catch owned).
+        _held_list = sorted(HomeService._held_tickers())
+        try:
+            _ev_map = svc.events_for_many(_held_list, offline=True,
+                                          with_prices=False)
+        except Exception:
+            _ev_map = {}
+            mine_failed.extend(_held_list)
+        for tk in _held_list:
+            for ev in _ev_map.get(tk) or []:
+                r = _row(tk, ev)
+                if r:
+                    mine.append(r)
         mine.sort(key=lambda x: x["sort"])
         # ── tab 2: TODOS — every ticker's upcoming events (B3 + DDM) ──
         # [v2.2.1.14] openai — the PRIMARY B3 read owns the card's
@@ -3842,16 +3871,21 @@ class HomeService:
         mine: list[dict[str, Any]] = []
         mine_failed: list[str] = []
         svc = _proventos_service()
-        for tk in sorted(HomeService._held_tickers()):
-            try:
-                for ev in svc.events_for(tk, offline=True):
-                    r = _row(tk, ev)
-                    if r:
-                        mine.append(r)
-            except FileNotFoundError:
-                continue        # the local source was never synced
-            except Exception:
-                mine_failed.append(tk)
+        # [1.0.0.47] the batched events read (see _prov_alert_card's
+        # note) — with_prices=False: no field this table renders needs
+        # the yield-at-ex cotahist scan
+        _held_list = sorted(HomeService._held_tickers())
+        try:
+            _ev_map = svc.events_for_many(_held_list, offline=True,
+                                          with_prices=False)
+        except Exception:
+            _ev_map = {}
+            mine_failed.extend(_held_list)
+        for tk in _held_list:
+            for ev in _ev_map.get(tk) or []:
+                r = _row(tk, ev)
+                if r:
+                    mine.append(r)
         mine.sort(key=lambda x: x["sort"])
 
         # ── tab 2: TODOS — the market's recent credits (B3 + DDM) ──
@@ -4940,12 +4974,12 @@ class HomeService:
                 today = _brazil_now().date()
             except Exception:
                 today = date.today()
-            for tk in sorted(HomeService._held_tickers()):
-                events = []
-                try:
-                    events = svc.events_for(tk, offline=True)
-                except Exception:
-                    continue
+            # [1.0.0.47] the batched events read — see _prov_alert_card
+            _stopped_evs = svc.events_for_many(
+                sorted(HomeService._held_tickers()), offline=True,
+                with_prices=False)
+            for tk in sorted(_stopped_evs):
+                events = _stopped_evs.get(tk) or []
                 dates = sorted({str(e.get("ex_date") or e.get("pay_date")
                                      or "")[:10]
                                 for e in events
@@ -5046,12 +5080,12 @@ class HomeService:
                 today_iso = _brazil_now().date().isoformat()
             except Exception:
                 today_iso = date.today().isoformat()
-            for tk in sorted(HomeService._held_tickers()):
-                try:
-                    events = svc.events_for(tk, offline=True)
-                except Exception:
-                    continue        # a failed ticker skips (the partial
-                                    # read the sibling cards own)
+            # [1.0.0.47] the batched events read — see _prov_alert_card
+            _cut_evs = svc.events_for_many(
+                sorted(HomeService._held_tickers()), offline=True,
+                with_prices=False)
+            for tk in sorted(_cut_evs):
+                events = _cut_evs.get(tk) or []
                 # INCOME events only, newest-last (events_for's own
                 # ASC event-date order); rate_adj carries the current-
                 # share basis (the split-adjusted DPA).
@@ -5797,11 +5831,15 @@ class HomeService:
             upcoming: list[dict[str, Any]] = []
             try:
                 svc = _proventos_service()
+                # [1.0.0.47] the batched events read — see
+                # _prov_alert_card's note
+                try:
+                    _digest_evs = svc.events_for_many(
+                        sorted(held), offline=True, with_prices=False)
+                except Exception:
+                    _digest_evs = {}
                 for tk in sorted(held):
-                    try:
-                        evs = svc.events_for(tk, offline=True)
-                    except Exception:
-                        continue
+                    evs = _digest_evs.get(tk) or []
                     for ev in evs:
                         rate = ev.get("rate")
                         ap = str(ev.get("approved_on") or "")[:10]

@@ -87,6 +87,25 @@ def _events(ticker: str, offline: bool = False) -> list[dict]:
                                 with_prices=False)
 
 
+def _events_many(tickers, offline: bool = False) -> dict[str, list[dict]]:
+    """[1.0.0.47] THE BATCH TWIN of _events — ONE dividends read + ONE
+    cotahist-ISIN read + ONE DDM read for the whole set (the cold
+    ledger's per-ticker walk was the 29.5s leg on the user's own
+    log), riding the SAME per-ticker cache _events owns (a batch
+    answer warms the single reads and vice versa). {ticker: events}
+    for every name asked; a machinery failure answers the empty map —
+    the same per-ticker "skip" semantics the walk's callers own."""
+    global _prov_svc
+    if _prov_svc is None:
+        from webui.services.empresa.proventos import shared_service
+        _prov_svc = shared_service()
+    try:
+        return _prov_svc.events_for_many(tickers, offline=offline,
+                                         with_prices=False)
+    except Exception:
+        return {tk: [] for tk in (tickers or [])}
+
+
 def _brl(v: float | None) -> str | None:
     return _brl2(v) if v is not None else None
 
@@ -192,6 +211,16 @@ def proventos_report(scope: str, year: str = "",
             acc["id"], acc_txs, rev=snap["rev"])[0]
         tickers |= set(raw_by_acc[acc["id"]].keys())
 
+    # [1.0.0.47] THE BATCHED EVENTS READ — ONE dividends read + ONE
+    # cotahist-ISIN read + ONE DDM read for the whole scope (the
+    # per-ticker walk re-paid the 3-leg canonical build per name on
+    # every cold Proventos view; the batch rides the same per-ticker
+    # cache the single reads own).
+    try:
+        events_many = _events_many(sorted(tickers), offline=offline)
+    except Exception:
+        events_many = {}
+
     # The join: per ticker, every account's ladder × the events window.
     per_ticker: dict[str, dict[str, Any]] = {}
     events_out: list[dict[str, Any]] = []
@@ -260,7 +289,7 @@ def proventos_report(scope: str, year: str = "",
                     short_seen = True
         mixed = long_seen and short_seen
 
-        events = _events(tk, offline=offline)
+        events = events_many.get(tk) or []
         if events:
             any_db = True
         received = 0.0
@@ -952,6 +981,9 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
         for t in txs:
             by_acc.setdefault(t.get("account_id") or "", []).append(t)
         tickers = sorted({t.get("ticker") for t in txs if t.get("ticker")})
+        # [1.0.0.47] the batched events read (see _events_many) — this
+        # join walks every traded name too
+        _pace_evs = _events_many(tickers, offline=True)
         for tk in tickers:
             # every account's SURVIVING lots pool together at the end
             # (each account walks its OWN lots — one account's events
@@ -995,7 +1027,7 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                     # b3-dividends self-heal per data-less ticker on
                     # every page load; the heal belongs to the
                     # deliberate surfaces — v2.1.9).
-                    ev for ev in _events(tk, offline=True)
+                    ev for ev in (_pace_evs.get(tk) or [])
                     if (ev.get("ex_date") and ev.get("pay_date")
                         and ev.get("rate") is not None
                         and str(ev.get("ex_date")) <= today
@@ -1152,6 +1184,9 @@ def _received_by_ticker(scope: str, cutoff: str) -> dict[str, float]:
         for t in txs:
             by_acc.setdefault(t.get("account_id") or "", []).append(t)
         tickers = sorted({t.get("ticker") for t in txs if t.get("ticker")})
+        # [1.0.0.47] the batched events read (see _events_many) — the
+        # received-12m join was the last per-ticker walk on this page
+        _evs12 = _events_many(tickers, offline=True)
         for tk in tickers:
             total = 0.0
             any_event = False
@@ -1165,7 +1200,7 @@ def _received_by_ticker(scope: str, cutoff: str) -> dict[str, float]:
                 # [1.0.0.40] OFFLINE by contract (the v2.1.9 rule —
                 # the positions page's received-12m join waits on
                 # local SQLite only; see adjusted_cost_by_ticker).
-                for ev in _events(tk, offline=True):
+                for ev in (_evs12.get(tk) or []):
                     ex = ev.get("ex_date") or ""
                     pay = ev.get("pay_date") or ""
                     rate = ev.get("rate")
@@ -1261,15 +1296,18 @@ def agenda_report(scope: str) -> dict[str, Any]:
 
     rows: list[dict[str, Any]] = []
     any_db = False
+    # [1.0.0.47] the batched events read (see _events_many) — the
+    # Agenda walks every traded name
+    try:
+        _agenda_evs = _events_many(sorted(tickers), offline=True)
+    except Exception:
+        _agenda_evs = {}
     for tk in sorted(tickers):
-        try:
-            # [1.0.0.40] OFFLINE by contract — the 📅 Agenda view is
-            # a page read (the sync happens on the Sincronização page /
-            # the company page, the v2.1.9 rule the whole ledger family
-            # now follows).
-            events = _events(tk, offline=True)
-        except Exception:
-            continue
+        # [1.0.0.40] OFFLINE by contract — the 📅 Agenda view is
+        # a page read (the sync happens on the Sincronização page /
+        # the company page, the v2.1.9 rule the whole ledger family
+        # now follows).
+        events = _agenda_evs.get(tk) or []
         if events:
             any_db = True
         for ev in events:
@@ -1899,12 +1937,14 @@ def projection_12m(scope: str) -> dict[str, Any]:
     # [v2.1.15] the announced-but-undated pool (the payload's own note —
     # never a fabricated month)
     undated_br = 0.0
+    try:
+        _proj_evs = prov.events_for_many(sorted(held), offline=True,
+                                         with_prices=False)
+    except Exception:
+        _proj_evs = {}
     for tk in sorted(held):
         hist: dict[int, list[float]] = {}
-        try:
-            events = prov.events_for(tk, offline=True)
-        except Exception:
-            events = []
+        events = _proj_evs.get(tk) or []
         for e in events or []:
             if e.get("type_key") not in ("div", "jcp", "rend"):
                 continue

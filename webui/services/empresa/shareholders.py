@@ -445,6 +445,13 @@ class ShareholdersService:
             zero)."""
             if d is None:
                 return "—"
+            # [1.0.0.47] z.ai's F4 — a Δ of EXACTLY ZERO is the
+            # honest constant-class pair (both sides declared, the
+            # class unchanged, % Total moved) and reads NEUTRAL: the
+            # 46 shape painted "−0,00 p.p." red (the else-neg arm had
+            # no zero case).
+            if d == 0:
+                return {"text": "0,00 p.p.", "signed": ""}
             return {"text": ("+" if d > 0 else "−") + _fmt_pp(d),
                     "signed": "pos" if d > 0 else "neg"}
 

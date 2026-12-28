@@ -120,10 +120,10 @@ def test_css_and_asset_versions():
     # 1.0.0.42 files and every shipped UI fix read as "you still
     # didn't do this"): the JS family v=219 → v=220 + app.css
     # v=207 → v=208.
-    # [1.0.0.46] the family bump: JS v=220 → v=221 (70-carteira's
-    # Lucro 12m raw-value sign + 20-company-charts' valNumHtml R$
-    # guard) + app.css v=208 → v=209 (badge-running).
-    assert "00-bootstrap.js?v=221" in _BASE
+    # [1.0.0.47] the family bump: JS v=221 → v=222 (the DCF+TIR boxes
+    # ride the heatmap_boxes renderer — the value cell's chip support
+    # in 20-company-charts). app.css stays v=209 (no css change).
+    assert "00-bootstrap.js?v=222" in _BASE
     assert "app.css?v=209" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
@@ -134,13 +134,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=221" in _BASE
+        assert f"{name}.js?v=222" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=209" in base
-    assert "00-bootstrap.js?v=221" in base
+    assert "00-bootstrap.js?v=222" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -175,10 +175,10 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=221" in _BASE
+    assert "10-flight-charts.js?v=222" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=221" in _BASE
-    assert "30-ticker-tools.js?v=221" in _BASE
+    assert "20-company-charts.js?v=222" in _BASE
+    assert "30-ticker-tools.js?v=222" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

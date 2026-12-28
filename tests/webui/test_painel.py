@@ -77,6 +77,14 @@ def test_the_digests_proventos_groups_are_today_scoped(
                         staticmethod(lambda: {"PETR4"}), raising=False)
 
     class _FakeSvc:
+        def events_for_many(self, tickers, offline=True,
+                                with_prices=False):
+            # [1.0.0.47] the batch twin every fake owns — the
+            # painel cards read the batch now; the single door
+            # this fake already defines feeds it
+            return {tk: self.events_for(tk, offline=offline)
+                    for tk in (tickers or [])}
+        
         def events_for(self, tk, offline=False):
             return [
                 # announced TODAY → the 💰 Proventos anunciados group
@@ -154,6 +162,14 @@ def test_first_visit_still_gets_the_today_proventos_alerts(
                         staticmethod(lambda: {"PETR4"}), raising=False)
 
     class _FakeSvc:
+        def events_for_many(self, tickers, offline=True,
+                                with_prices=False):
+            # [1.0.0.47] the batch twin every fake owns — the
+            # painel cards read the batch now; the single door
+            # this fake already defines feeds it
+            return {tk: self.events_for(tk, offline=offline)
+                    for tk in (tickers or [])}
+        
         def events_for(self, tk, offline=False):
             return [
                 {"rate": 1.0, "approved_on": "2026-12-08",
@@ -233,6 +249,14 @@ def test_the_digest_hides_when_nothing_is_today(
                         staticmethod(lambda: {"PETR4"}), raising=False)
 
     class _FakeSvc:
+        def events_for_many(self, tickers, offline=True,
+                                with_prices=False):
+            # [1.0.0.47] the batch twin every fake owns — the
+            # painel cards read the batch now; the single door
+            # this fake already defines feeds it
+            return {tk: self.events_for(tk, offline=offline)
+                    for tk in (tickers or [])}
+        
         def events_for(self, tk, offline=False):
             # everything is ahead — the 📅 widget's own window, not
             # the digest's
@@ -304,7 +328,10 @@ def test_digest_cluster_group_and_the_since_window(
     monkeypatch.setattr(homemod, "_proventos_service",
                         lambda: type("S", (), {
                             "events_for": lambda self, tk,
-                            offline=False: []})())
+                            offline=False: [],
+                            "events_for_many":
+                                lambda self, tickers, offline=True,
+                                with_prices=False: {}})())
     wk = (_today - timedelta(days=_today.weekday())).isoformat()
     monkeypatch.setattr(
         "data_sources.cvm.vlmo.query_engine.purchases_window",
@@ -351,6 +378,14 @@ def test_prov_upcoming_puts_the_next_data_ex_dates_first(
     _today = (_b.date() if _b is not None else date.today())
 
     class _FakeSvc:
+        def events_for_many(self, tickers, offline=True,
+                                with_prices=False):
+            # [1.0.0.47] the batch twin every fake owns — the
+            # painel cards read the batch now; the single door
+            # this fake already defines feeds it
+            return {tk: self.events_for(tk, offline=offline)
+                    for tk in (tickers or [])}
+        
         def events_for(self, tk, offline=False):
             return [
                 # the earned tail: dex 8 days BACK, pay 30 days ahead
@@ -424,6 +459,14 @@ def test_prov_last_orders_by_data_ex_newest_first(
     d5 = (_today - timedelta(days=5)).isoformat()
 
     class _FakeSvc:
+        def events_for_many(self, tickers, offline=True,
+                                with_prices=False):
+            # [1.0.0.47] the batch twin every fake owns — the
+            # painel cards read the batch now; the single door
+            # this fake already defines feeds it
+            return {tk: self.events_for(tk, offline=offline)
+                    for tk in (tickers or [])}
+        
         def events_for(self, tk, offline=False):
             return [
                 {"rate": 1.0, "ex_date": d5, "data_ex": None,
@@ -477,6 +520,14 @@ def test_prov_last_includes_a_credit_landing_today(
              - timedelta(days=10)).isoformat()
 
     class _FakeSvc:
+        def events_for_many(self, tickers, offline=True,
+                                with_prices=False):
+            # [1.0.0.47] the batch twin every fake owns — the
+            # painel cards read the batch now; the single door
+            # this fake already defines feeds it
+            return {tk: self.events_for(tk, offline=offline)
+                    for tk in (tickers or [])}
+        
         def events_for(self, tk, offline=False):
             return [
                 # (a) the payday: paid TODAY, ex a week ago
@@ -542,6 +593,14 @@ def test_prov_cards_link_each_row_to_its_company_proventos_page(
 
     def _card(builder, events):
         class _FakeSvc:
+            def events_for_many(self, tickers, offline=True,
+                                    with_prices=False):
+                # [1.0.0.47] the batch twin every fake owns — the
+                # painel cards read the batch now; the single door
+                # this fake already defines feeds it
+                return {tk: self.events_for(tk, offline=offline)
+                        for tk in (tickers or [])}
+            
             def events_for(self, tk, offline=False):
                 return events
 

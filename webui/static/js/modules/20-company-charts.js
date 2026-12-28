@@ -2554,12 +2554,17 @@ function valSectionHtml(sec) {
               h += '<td class="val-metric">' + valEsc(String(cell)) + '</td>';
             }
           } else if (cell && typeof cell === 'object') {
+            // [1.0.0.47] chip support — the DCF+TIR boxes ride this
+            // renderer now and the anchors' ladders (P/L · EV/EBITDA)
+            // keep their chips
             h += '<td class="val-heat' +
                  (cell.cls ? ' ' + valEsc(String(cell.cls)) : '') + '"' +
                  ' style="background:' + safeColor(cell.bg) +
                  ';color:' + safeColor(cell.color, 'inherit') +
                  '" title="' + valEsc(cell.tooltip || '') + '">' +
-                 valEsc(cell.text || '—') + '</td>';
+                 (cell.chip
+                  ? valChipHtml(cell.chip, cell.text || '—')
+                  : valEsc(cell.text || '—')) + '</td>';
           } else {
             h += '<td class="val-val">' + valEsc(String(cell)) + '</td>';
           }

@@ -915,6 +915,93 @@ _B3_NEG_TTL = 120.0
 _B3_NEG_STEPS = (120.0, 600.0, 1800.0, 7200.0, 86400.0)
 
 
+# [1.0.0.47] THE PERSISTED TERMINAL SET — the in-memory ladder starts
+# empty every boot, so a restart re-asked every dead code once before
+# the filter could see its verdict (the user's own log: GARE12
+# "pedido por: pool de re-preço" after every restart). The terminal
+# verdicts ride a small JSON beside the data (7-day TTL — a name that
+# later becomes quotable self-heals; the DISPLAYED cards are never
+# filtered, only the re-price pools).
+_B3_TERM_DISK_TTL = 7 * 86400.0
+_B3_TERM_DIRTY: set[str] = set()
+_B3_TERM_DISK: dict[str, float] | None = None      # {ticker: epoch_s}
+_B3_TERM_MTIME: float | None = None
+
+
+def _b3_term_path():
+    try:
+        from pathlib import Path
+        from core.config import cfg
+        root = getattr(cfg, "database_root", None) or "."
+        p = Path(str(root)) / "live_terminal.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
+    except Exception:
+        return None
+
+
+def _b3_term_load() -> dict[str, float]:
+    """The persisted {ticker: epoch} set — read once per mtime change;
+    every failure answers the empty dict (the filter then rides the
+    in-memory ladder alone, exactly the 46 shape)."""
+    global _B3_TERM_DISK, _B3_TERM_MTIME
+    try:
+        import os
+        p = _b3_term_path()
+        if p is None:
+            return {}
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            _B3_TERM_DISK = {}
+            _B3_TERM_MTIME = None
+            return {}
+        if _B3_TERM_DISK is not None and _B3_TERM_MTIME == mt:
+            return _B3_TERM_DISK
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            disk = {str(k).upper(): float(v)
+                    for k, v in (raw or {}).items()
+                    if str(k).strip()}
+        except Exception:
+            disk = {}
+        _B3_TERM_DISK = disk
+        _B3_TERM_MTIME = mt
+        return disk
+    except Exception:
+        return {}
+
+
+def _b3_term_flush_unlocked() -> None:
+    """Best-effort write of the terminal verdicts that landed since
+    the last flush (called from the pool-build read path — never from
+    inside the lock; a failed write leaves the dirty set for the next
+    pass, never raises)."""
+    global _B3_TERM_DISK, _B3_TERM_MTIME
+    if not _B3_TERM_DIRTY:
+        return
+    try:
+        p = _b3_term_path()
+        if p is None:
+            _B3_TERM_DIRTY.clear()
+            return
+        disk = dict(_b3_term_load())
+        now = time.time()
+        # prune the expired tail while we own the file
+        disk = {k: v for k, v in disk.items()
+                if now - v < _B3_TERM_DISK_TTL}
+        for tk in _B3_TERM_DIRTY:
+            disk[tk] = now
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(disk), encoding="utf-8")
+        tmp.replace(p)
+        _B3_TERM_DIRTY.clear()
+        _B3_TERM_DISK = disk
+        _B3_TERM_MTIME = None      # force a fresh stat on next load
+    except Exception:
+        pass
+
+
 def terminal_quote_failures(max_age: float = 86400.0) -> set[str]:
     """[1.0.0.46] the tickers whose LATEST live-quote verdict is
     TERMINAL — ``nenhuma fonte cota este código`` (a rights token, a
@@ -925,7 +1012,12 @@ def terminal_quote_failures(max_age: float = 86400.0) -> set[str]:
     displays, no provider quotes and the walk keeps asking for adds
     pure log noise every refresh — the pool is deliberately wider
     than the cards (it exists to re-rank movers), but a name the
-    sources can never serve re-ranks nothing."""
+    sources can never serve re-ranks nothing.
+
+    [1.0.0.47] THE PERSISTED TAIL — the verdict also rides the disk
+    set (7-day TTL): a restart no longer re-asks the dead codes once
+    before the filter can see them (the in-memory ladder starts
+    empty every boot; the disk answers the pool before it asks)."""
     out: set[str] = set()
     now = time.monotonic()
     with _lock:
@@ -938,6 +1030,14 @@ def terminal_quote_failures(max_age: float = 86400.0) -> set[str]:
             d = str(diag)
             if d.startswith("nenhuma fonte cota"):
                 out.add(str(tk).upper())
+    try:
+        _b3_term_flush_unlocked()
+        wall = time.time()
+        for tk, epoch in (_b3_term_load() or {}).items():
+            if 0.0 < wall - epoch < _B3_TERM_DISK_TTL:
+                out.add(tk)
+    except Exception:
+        pass
     return out
 
 
@@ -1032,6 +1132,12 @@ def _b3_neg_publish_locked(tk: str, diag: list[str],
         _B3_FAIL[tk] = max(gen, _B3_FAIL.get(tk, 0))
         if _terminal:
             _B3_TERM[tk] = max(gen, _B3_TERM.get(tk, 0))
+    # [1.0.0.47] the terminal verdict rides the PERSISTED set too —
+    # the pool filter's first ask after a restart was the one line
+    # the user kept seeing (the in-memory ladder starts empty every
+    # boot; the disk set answers the pool before it asks)
+    if _terminal:
+        _B3_TERM_DIRTY.add(str(tk).upper())
     return True
 
 

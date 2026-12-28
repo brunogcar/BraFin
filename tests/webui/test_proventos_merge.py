@@ -917,3 +917,116 @@ def test_the_live_ddm_agenda_has_no_near_com_equal_rate_republications():
         f"para o com-only, ou aceitar e divulgar o duplo) "
         f"[{_candidates - _skipped_missing} pares comparados, "
         f"{_skipped_missing} sem rate]")
+
+
+# ── [1.0.0.47] THE BATCHED CANONICAL WALK — its own pins ─────────────────────
+
+def test_the_batched_walk_answers_the_single_walk(div_root):
+    """[1.0.0.47] THE EQUIVALENCE PIN — build_canonical_events_many is
+    the SAME pipeline the single-ticker walk owns: for every ticker in
+    the set (dual-class B3 rows + DDM rows + a name with no data), the
+    batch's answer is byte-equal to the single walk's answer (the same
+    group resolution, the same ISIN lane, the same merge, the same
+    sort). A drift between the two doors is a fabricated difference in
+    what the Painel shows versus what the company page shows."""
+    from skills.cvm.calculations.engines.dividends import (
+        build_canonical_events, build_canonical_events_many)
+    names = ["PETR4", "VALE3", "NODATA4"]
+    many = build_canonical_events_many(names)
+    assert set(many.keys()) == set(names)
+    for tk in names:
+        assert many[tk] == build_canonical_events(tk), (
+            f"a leitura em lote divergiu da leitura única em {tk}")
+
+
+def test_the_batch_walk_rides_one_round_trip_per_catalog(
+        div_root, monkeypatch):
+    """[1.0.0.47] THE PERFORMANCE CONTRACT, pinned: the batched walk
+    opens each catalog ONCE for the whole set — the per-ticker 3-leg
+    walk (dividends + cotahist-ISIN + DDM per name, the cold painel's
+    22-30s cards over the external DB) is gone. A connect counter
+    proves it; more than one open per catalog fails the pin."""
+    import data_sources.b3.dividends.catalog as b3cat
+    import data_sources.ddm.dividends.catalog as ddmcat
+    import data_sources.b3.cotahist.catalog as cotcat
+    from skills.cvm.calculations.engines import dividends as eng
+    # the ISIN cache is per-process: clear it so the batch truly walks
+    monkeypatch.setattr(eng, "_ISIN_CACHE", {}, raising=True)
+    opens = {"b3": 0, "cot": 0, "ddm": 0}
+
+    def _wrap(mod, key, label):
+        _orig = mod.connect
+
+        def _connect(read_only=True):
+            opens[key] += 1
+            return _orig(read_only=read_only)
+        monkeypatch.setattr(mod, "connect", _connect, raising=True)
+
+    _wrap(b3cat, "b3", "dividends")
+    _wrap(cotcat, "cot", "cotahist")
+    _wrap(ddmcat, "ddm", "ddm")
+    from skills.cvm.calculations.engines.dividends import (
+        build_canonical_events_many)
+    many = build_canonical_events_many(
+        ["PETR4", "VALE3", "OUTRA4", "MAIS3"])
+    assert many, "o lote respondeu vazio sobre um db semeado"
+    # ONE open per catalog for the whole set — the batch contract
+    assert opens["b3"] == 1, opens
+    assert opens["cot"] == 1, opens
+    assert opens["ddm"] == 1, opens
+    # the second batch re-opens NOTHING (the ISIN cache serves the
+    # whole leg-2; the dividends/ddm legs are the walk's own reads)
+    before = dict(opens)
+    build_canonical_events_many(["PETR4", "VALE3", "OUTRA4", "MAIS3"])
+    assert opens["cot"] == before["cot"], (
+        "a segunda leitura re-abriu o cotahist — o cache de ISIN "
+        "não está servindo (a perna ISIN é o custo por ticker que o "
+        "lote devia ter aposentado)")
+
+
+def test_events_for_many_fills_the_single_ticker_cache(div_root):
+    """[1.0.0.47] THE CACHE-SHARE PIN — a ticker the batch answered is
+    warm for every single-ticker read (the painel's warm pass and the
+    💼 ledger leg share one family; a company page read right after
+    the painel must not re-pay the walk)."""
+    from webui.services.empresa.proventos import ProventosService
+    svc = ProventosService()
+    calls = {"n": 0}
+    _orig = svc._fetch_events_many
+
+    def _counting(tickers, with_prices=False):
+        calls["n"] += 1
+        return _orig(tickers, with_prices=with_prices)
+    svc._fetch_events_many = _counting
+    many = svc.events_for_many(["PETR4", "VALE3"], offline=True,
+                               with_prices=False)
+    assert calls["n"] == 1
+    # the single read serves from the cache the batch filled — no
+    # second walk
+    single = svc.events_for("PETR4", offline=True, with_prices=False)
+    assert calls["n"] == 1, (
+        "a leitura única re-pagou o lote — o cache por ticker que o "
+        "batch promete compartilhar não está sendo servido")
+    assert single == many["PETR4"]
+
+
+def test_the_isin_cache_serves_the_second_read(div_root, monkeypatch):
+    """[1.0.0.47] THE ISIN CACHE PIN — the ticker's ISIN is stable; the
+    second _ticker_isin call never re-opens cotahist (the cold walk
+    paid one cotahist read per held ticker per card family)."""
+    import data_sources.b3.cotahist.catalog as cotcat
+    from skills.cvm.calculations.engines import dividends as eng
+    monkeypatch.setattr(eng, "_ISIN_CACHE", {}, raising=True)
+    opens = {"n": 0}
+    _orig = cotcat.connect
+
+    def _connect(read_only=True):
+        opens["n"] += 1
+        return _orig(read_only=read_only)
+    monkeypatch.setattr(cotcat, "connect", _connect, raising=True)
+    eng._ticker_isin("PETR4")
+    eng._ticker_isin("PETR4")
+    eng._ticker_isin("PETR4")
+    assert opens["n"] == 1, (
+        f"_ticker_isin abriu o cotahist {opens['n']}× para o mesmo "
+        "ticker — o cache de ISIN não está servindo")

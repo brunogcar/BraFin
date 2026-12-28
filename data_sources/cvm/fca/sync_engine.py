@@ -18,7 +18,7 @@ from typing import Any
 
 from data_sources.cvm._db import connect_fca, fca_db_path, cnpj_digits
 from data_sources.cvm._incremental import (
-    zip_unchanged, stamp_zip_hash,
+    zip_unchanged, stamp_zip_hash, refresh_synced_at,
 )
 from data_sources.cvm.fca.catalog import ensure_schema
 
@@ -100,20 +100,50 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
     # changed one parses whole. force=True keeps the re-parse.
     zip_data = None
     if not force:
+        # [1.0.0.47] THE DOOR'S OWN THREE FIXES (openai's P2-2 + z.ai's
+        # F3 + deepseek's P2-1/P2-2, all repro'd on the 46 round):
+        #   (a) the read connection stays OPEN through the hash
+        #       comparison — the 46 shape closed it first, so
+        #       zip_unchanged swallowed a closed-handle error and
+        #       answered False (the door that never fires);
+        #   (b) the ROW-COUNT GUARD rides the hash: the hash proves
+        #       the ZIP was parsed, never that the rows it wrote are
+        #       still there — a hand-deleted or partially restored
+        #       year re-parses instead of skipping over missing data
+        #       (the user's own ask: "make sure all the tables are
+        #       saved properly to display info on the webui");
+        #   (c) a verified-unchanged check IS a successful sync —
+        #       synced_at moves with it (the frozen stamp called a
+        #       verified year "desatualizado" and the boot re-fired
+        #       it every day).
+        conn = None
         try:
             conn = connect_fca(read_only=True)
             row = conn.execute(
-                "SELECT synced_at FROM sync_state WHERE year=? ORDER BY rowid DESC LIMIT 1",
+                "SELECT synced_at, rows_synced FROM sync_state "
+                "WHERE year=? ORDER BY rowid DESC LIMIT 1",
                 (year,),
             ).fetchone()
-            conn.close()
             if row and row["synced_at"]:
                 url = f"{FCA_BASE_URL}/fca_cia_aberta_{year}.zip"
                 zip_data = _download_zip(url)
-                if zip_data and zip_unchanged(conn, None, year, zip_data):
+                if (zip_data and zip_unchanged(conn, None, year, zip_data)
+                        and _fca_year_rows_match(conn, year,
+                                                 row["rows_synced"])):
+                    checked_at = datetime.now().isoformat()
+                    try:
+                        wconn = connect_fca(read_only=False)
+                        try:
+                            refresh_synced_at(wconn, None, year,
+                                              checked_at)
+                            wconn.commit()
+                        finally:
+                            wconn.close()
+                    except Exception:
+                        pass    # best-effort — the skip verdict stands
                     return {"status": "skipped",
                             "reason": "o arquivo do CVM não mudou desde o último sync",
-                            "year": year, "synced_at": row["synced_at"]}
+                            "year": year, "synced_at": checked_at}
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -121,6 +151,12 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
             # fall through to the full download below
             print(f"[fca] content-check failed ({e}) — syncing anyway")
             zip_data = None
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
     # Download ZIP (skipped when the content door already fetched it)
     url = f"{FCA_BASE_URL}/fca_cia_aberta_{year}.zip"
@@ -216,12 +252,31 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
 
         # Record sync state
         total = geral_rows + vm_rows + pe_rows
-        # [1.0.0.46] the content stamp rides the same write
-        stamp_zip_hash(conn, None, year, zip_data)
+        # [1.0.0.47] openai's P1 — A VALID-BUT-EMPTY REQUIRED CSV MUST
+        # NEVER ERASE THE YEAR: the 46 shape deleted the year's rows
+        # BEFORE parsing, a header-only valor_mobiliario CSV parsed to
+        # zero rows, the engine stamped the ZIP and committed — the
+        # year was gone and the door would skip over its own damage
+        # forever. The whole replacement rides ONE transaction and
+        # this is the gate: the required CSV either carries rows or
+        # the sync refuses (the rollback below preserves the old year,
+        # the old hash and the old stamp — the error names it).
+        if vm_rows == 0:
+            raise ValueError(
+                "o CSV valor_mobiliario do CVM veio sem nenhuma linha "
+                f"({year}) — o ano foi PRESERVADO (o ZIP pode estar "
+                "incompleto no servidor; tente de novo ou use force)")
+        # [1.0.0.46] the content stamp rides the same write —
+        # [1.0.0.47] AFTER the state row (openai's P2-2: the 46 order
+        # stamped BEFORE the INSERT, so a FIRST sync had no row to
+        # update and every pass re-parsed; the INSERT OR REPLACE below
+        # is not this engine's shape — fca is append-only — so the
+        # stamp follows the INSERT it belongs to)
         conn.execute(
             "INSERT INTO sync_state (synced_at, year, rows_synced) VALUES (?, ?, ?)",
             (datetime.now().isoformat(), year, total),
         )
+        stamp_zip_hash(conn, None, year, zip_data)
         conn.commit()
 
         return {
@@ -238,6 +293,26 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
         return {"status": "error", "error": str(e)}
     finally:
         conn.close()
+
+
+def _fca_year_rows_match(conn, year: int, stamped) -> bool:
+    """[1.0.0.47] THE ROW-COUNT GUARD — True when the year's tables
+    still carry exactly the rows the last parse stored (the hash alone
+    proves the ZIP was parsed, never that the rows survived). An
+    unreadable count answers False: the door fails OPEN TO THE PARSE
+    (the self-healing direction — a re-parse rebuilds what a partial
+    restore lost)."""
+    try:
+        n = 0
+        for t in ("fca_geral", "fca_valor_mobiliario",
+                  "fca_pais_estrangeiro"):
+            n += int(conn.execute(
+                f"SELECT COUNT(*) FROM {t} "
+                "WHERE substr(Data_Referencia, 1, 4) = ?",
+                (str(year),)).fetchone()[0])
+        return int(stamped or 0) == n
+    except Exception:
+        return False
 
 
 def _parse_and_insert_csv(

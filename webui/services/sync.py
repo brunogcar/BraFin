@@ -191,6 +191,21 @@ class SyncService:
         box, Sincronização page, "Sincronizar tudo", the startup check)
         flows through here, so one settings change moves them all.
         """
+        # [1.0.0.47] openai's P3-7 — THE COMPLETION RACE, closed: the
+        # 46 shape read the DB timestamps first and the running set
+        # after, so a job that finished INSIDE that window answered
+        # pre-completion timestamps with running=False (a successful
+        # sync read stale for one poll cycle). The running set is
+        # snapshotted BEFORE the walk too; when it moved, the walk
+        # rides once more — the verdict belongs to one generation.
+        def _running_snapshot() -> set[str]:
+            with self._lock:
+                return {src for src, job_id
+                        in self._running_by_source.items()
+                        if job_id in self._jobs
+                        and self._jobs[job_id].get("status")
+                        in ("running", "queued")}
+        running_before = _running_snapshot()
         fresh = get_freshness()
         hours = settings_service().get("sync.stale_hours", SYNC_FRESHNESS_HOURS)
         try:
@@ -205,12 +220,9 @@ class SyncService:
         # running/queued job carries ``running`` now; the status
         # surfaces render "sincronizando…" instead of a freshness
         # verdict that is not true yet.
-        with self._lock:
-            running = {src for src, job_id
-                       in self._running_by_source.items()
-                       if job_id in self._jobs
-                       and self._jobs[job_id].get("status")
-                       in ("running", "queued")}
+        running = _running_snapshot()
+        if running != running_before:
+            fresh = get_freshness()   # a job finished inside the walk
         out: dict[str, dict] = {}
         for source, ts_str in fresh.items():
             stale = True
@@ -460,6 +472,21 @@ class SyncService:
                 self._jobs[job_id]["message"] = message
             if self._running_by_source.get(source) == job_id:
                 del self._running_by_source[source]
+        # [1.0.0.47] A LANDED SYNC INVALIDATES THE EVENTS CACHE — in
+        # external mode the proventos events sig reads the server, not
+        # the local mtimes (which never move), so the generation
+        # counter is the honest signal: any completed/partial sync
+        # bumps it and the next events read walks fresh (a cheap batch
+        # — one round trip per catalog). Outside external mode the
+        # mtime is still the rule; the bump is a harmless extra miss on
+        # the sync that just rewrote the files anyway.
+        if status in ("completed", "partial"):
+            try:
+                from webui.services.empresa.proventos import (
+                    bump_external_events)
+                bump_external_events()
+            except Exception:
+                pass
 
     def _run_sync(self, job_id: str, source: str) -> None:
         """Run the actual sync in a background thread.

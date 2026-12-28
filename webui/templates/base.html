@@ -1,5 +1,9 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[1.0.0.47] THE FAMILY BUMP — ?v=222 (JS): the DCF+TIR boxes ride the
+heatmap_boxes renderer now (the chip support in that renderer's value
+cell) + the Lucro 12m/prov cards' batch walk — the JS family moved
+ONE more time; app.css stayed at ?v=209 (no css change this round).
 [1.0.0.46] THE FAMILY BUMP — ?v=221 (JS) + ?v=209 (css):
 70-carteira-page.js (the Lucro 12m RAW-VALUE sign read — the third
 ask: the formatted "R$ -1,23 mi" shape never parsed, every cell
@@ -11,10 +15,12 @@ stays: ANY static-asset change bumps the family the same round.
 [1.0.0.45] THE MISSED BUMP — 43 and 44 changed app.css and four JS
 modules WITHOUT touching the ?v= params, so the browsers kept
 serving the 1.0.0.42 assets: every shipped UI fix of those rounds
-read as "you still didn't do this" (the pills under the title, the
+read as "you still didnt do this" (the pills under the title, the
 Δ p.p. signing, the Lucro 12m coloring — all present in the files,
-never refetched). The bump was ?v=221 (JS) + ?v=209 (css); the
-discipline: ANY static-asset change bumps the family the same round.
+never refetched). The bump was ?v=220 (JS) + ?v=208 (css) — [1.0.0.47]
+z.ai's F5: the 46 round misrecorded 45's bump as 221/209 (46's own
+numbers); the discipline: ANY static-asset change bumps the family
+the same round.
 
 [1.0.0.42] the JS family bump ?v=219 + app.css ?v=207: the
 frontend round — the histogram's in-bar price marker + the Início vs
@@ -1986,14 +1992,14 @@ options opening tabs" round):
      loads it — base.html's script order). The next installments split
      the two remaining giants (20-company-charts 6.7k · 70-carteira-page
      9.4k — initCarteiraPage is the single biggest construct). ── #}
-  <script src="/static/js/modules/00-bootstrap.js?v=221"></script>
-  <script src="/static/js/modules/10-flight-charts.js?v=221"></script>
-  <script src="/static/js/modules/20-company-charts.js?v=221"></script>
-  <script src="/static/js/modules/30-ticker-tools.js?v=221"></script>
-  <script src="/static/js/modules/40-sim-widgets.js?v=221"></script>
-  <script src="/static/js/modules/50-grid-system.js?v=221"></script>
-  <script src="/static/js/modules/60-alerts-global.js?v=221"></script>
-  <script src="/static/js/modules/70-carteira-page.js?v=221"></script>
-  <script src="/static/js/modules/80-settings-boot.js?v=221"></script>
+  <script src="/static/js/modules/00-bootstrap.js?v=222"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=222"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=222"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=222"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=222"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=222"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=222"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=222"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=222"></script>
 </body>
 </html>

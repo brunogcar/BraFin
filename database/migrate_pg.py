@@ -639,10 +639,31 @@ def ensure_server_indexes(url: str) -> str:
                                     # under imported ids; idempotent,
                                     # one MAX over the PK index
                                     try:
+                                        # [1.0.0.47] z.ai's F8 — THE
+                                        # BELT: a refused setval (a
+                                        # sequence permission, a dead
+                                        # savepoint) poisoned the
+                                        # walk's transaction and every
+                                        # later table in that boot
+                                        # failed with it; under its
+                                        # own savepoint the pass heals
+                                        # itself and the walk moves on
+                                        cc.execute("SAVEPOINT "
+                                                   "walk_setval")
                                         _sync_identity_sequence(
                                             cc, schema, _t, col)
+                                        cc.execute("RELEASE SAVEPOINT "
+                                                   "walk_setval")
                                     except Exception:
-                                        pass
+                                        try:
+                                            cc.execute(
+                                                "ROLLBACK TO SAVEPOINT "
+                                                "walk_setval")
+                                            cc.execute(
+                                                "RELEASE SAVEPOINT "
+                                                "walk_setval")
+                                        except Exception:
+                                            pass
                         except Exception:
                             failed += 1   # retried next boot
                 except Exception:

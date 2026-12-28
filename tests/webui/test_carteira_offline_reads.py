@@ -100,6 +100,23 @@ def test_directory_and_positions_never_fire_the_self_heal(
         "webui.services.empresa.proventos.ProventosService.events_for",
         _no_network, raising=True)
 
+    # [1.0.0.47] THE BATCH TWIN JOINS THE PIN — the grid paths read
+    # events_for_many now (the batched walk), so the offline contract
+    # covers both doors: either door firing with offline=False fails
+    # the same way, and the fired counter proves at least one join ran.
+    def _no_network_many(self, tickers, offline=True,
+                         with_prices=False):
+        assert offline is True, (
+            "events_for_many fired with offline=False on a carteira "
+            f"read path ({tickers}) — the b3-dividends self-heal "
+            "network sync is the user's 40-second page load")
+        fired["n"] += 1
+        return {tk: [] for tk in (tickers or [])}
+
+    monkeypatch.setattr(
+        "webui.services.empresa.proventos.ProventosService."
+        "events_for_many", _no_network_many, raising=True)
+
     d = svc.directory()
     assert d.get("status") == "ok"
     p = svc.positions("user:u1")
@@ -115,8 +132,9 @@ def test_directory_and_positions_never_fire_the_self_heal(
     # the walk really rode the offline joins — a silent call-removal
     # fails HERE now (the 41 pin could not see it)
     assert fired["n"] > 0, (
-        "events_for never fired — the read paths stopped joining the "
-        "provents ledger at all (the pin was vacuous)")
+        "events_for/events_for_many never fired — the read paths "
+        "stopped joining the provents ledger at all (the pin was "
+        "vacuous)")
 
 
 def test_the_ledger_default_is_offline():

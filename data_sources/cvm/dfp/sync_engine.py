@@ -45,7 +45,7 @@ from core.tracer import tracer
 from data_sources.cvm._db import connect_dfp, dfp_db_path, cnpj_digits  # [v1.2.1] cnpj_digits added
 from data_sources.cvm._meses import compute_meses, should_keep_row, is_valid_meses
 from data_sources.cvm._incremental import (
-    zip_unchanged, stamp_zip_hash,
+    zip_unchanged, stamp_zip_hash, refresh_synced_at,
 )
 from data_sources.cvm.dfp.catalog import (
     URL_PATTERN, FIRST_YEAR, CSV_ENCODING, CSV_DELIMITER,
@@ -126,6 +126,20 @@ def sync(
                 if raw and zip_unchanged(conn, "DFP", year, raw):
                     _log("  skip (o arquivo do CVM não mudou desde o "
                          "último sync — use force=True para reprocessar)")
+                    # [1.0.0.47] deepseek's P2-1 — A VERIFIED-UNCHANGED
+                    # CHECK IS A SUCCESSFUL SYNC: the 46 skip branch
+                    # wrote nothing, so synced_at froze at the last
+                    # PARSE and the Sincronização page called the
+                    # source "desatualizado" the day after the ZIP
+                    # stopped moving, the boot auto-sync re-fired it
+                    # and every skill's ensure_fresh saw it stale —
+                    # for a file verified current seconds ago.
+                    try:
+                        refresh_synced_at(conn, "DFP", year,
+                                         datetime.now().isoformat())
+                        conn.commit()
+                    except Exception:
+                        pass    # best-effort — the skip verdict stands
                     results["skipped"].append({"year": year,
                                                "reason": "unchanged"})
                     continue

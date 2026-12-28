@@ -5128,6 +5128,11 @@ class TestThe10020DividendCashflowsWalk:
         monkeypatch.setattr(pp, "_events",
                             lambda ticker, offline=False:
                             events if ticker == tk else [], raising=True)
+        monkeypatch.setattr(
+            pp, "_events_many",
+            lambda tickers, offline=False:
+                {t: (events if t == tk else []) for t in tickers},
+            raising=True)
         out, meta = _dividend_cashflows(
             accounts, snap["txs"], "2024-12-31", offline=True,
             txs_rev=snap.get("rev") or 0)
@@ -5159,6 +5164,10 @@ class TestThe10020DividendCashflowsWalk:
         monkeypatch.setattr(pp, "_events",
                             lambda ticker, offline=False: [],
                             raising=True)
+        monkeypatch.setattr(
+            pp, "_events_many",
+            lambda tickers, offline=False: {t: [] for t in tickers},
+            raising=True)
         svc = pfmod.PortfolioService()
         from webui.services.carteira.portfolio_perf import _dividend_cashflows
         snap = svc._snapshot()

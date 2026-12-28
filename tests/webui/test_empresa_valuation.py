@@ -887,19 +887,20 @@ def test_bank_payload_fences_the_corporate_multiples(database_root,
     intr = svc._build_intrinsic("ITUB4")
     # [1.0.0.45] the summary TABLE is back (the user's own report:
     # "you deleted the table Valor Intrínseco — DCF + TIR and datas,
-    # restore it"); the fence blanks the EV/EBITDA pair in the
-    # Âncoras set, the bank-safe anchors stay
+    # restore it"); [1.0.0.47] the three column-sets are EACH ITS OWN
+    # BOX (the user's clarification — the same heatmap_boxes shape the
+    # four-group heatmap wears); the fence blanks the EV/EBITDA pair
+    # in the Âncoras box, the bank-safe anchors stay
     summary = next(s for s in intr["sections"]
                    if s.get("title") == "Valor Intrínseco — DCF + TIR")
-    anchor_labels = []
-    dcf_labels = []
-    for row in summary["rows"]:
-        a = row[4]
-        d = row[0]
-        anchor_labels.append(a["text"] if isinstance(a, dict)
-                             else str(a))
-        dcf_labels.append(d["text"] if isinstance(d, dict)
-                          else str(d))
+    assert summary["type"] == "heatmap_boxes"
+    box_labels = {b["label"]: b for b in summary["boxes"]}
+    assert [b["label"] for b in summary["boxes"]] == [
+        "Intrínseco vs Preço", "Retorno", "Âncoras"]
+    anchor_labels = [row[0]["text"]
+                     for row in box_labels["Âncoras"]["rows"]]
+    dcf_labels = [row[0]["text"]
+                  for row in box_labels["Intrínseco vs Preço"]["rows"]]
     assert "EV/EBITDA" not in anchor_labels and "P/L" in anchor_labels
     assert "DCF Valor Intrínseco" in dcf_labels
     # the honest policy note rides FIRST in the sections
@@ -1081,7 +1082,7 @@ def test_the_policy_wiring_contracts():
     val = _read("webui/services/empresa/valuation.py")
     assert "from webui.services.empresa.issuer_policy import" in val
     for ns in ("valuation_overview_v6", "valuation_multiples_v5",
-               "valuation_intrinsic_v4", "valuation_fundamentals_v5",
+               "valuation_intrinsic_v5", "valuation_fundamentals_v5",
                "valuation_all_v8", "valuation_red_flags_v5"):
         assert ns in val, ns
     pol = _read("webui/services/empresa/issuer_policy.py")
@@ -1159,3 +1160,45 @@ def test_the_grouped_heatmap_fence_blanks_the_pair_not_the_row():
     assert rows[2][2]["text"] == "ROIC"
     assert rows[2][4]["text"] == "Margem EBITDA"
     assert rows[2][6]["text"] == "Dividend Yield"
+
+
+def test_the_dcf_tir_table_wears_the_heatmap_boxes():
+    """[1.0.0.47] THE USER'S CLARIFICATION ("when i asked to make it
+    look like what you did in Heatmap de Valuação i meant the BOXES
+    that were added to that table on each of those sets of columns"):
+    the Valor Intrínseco — DCF + TIR table is THREE BOXES now (the
+    heatmap_boxes shape the four-group heatmap owns), each column-set
+    its own bordered card — and the 46 verdict coloring rides the
+    boxed shape flattened ({bg, color} on the value cell, never the
+    old {heat} wrapper), the anchors keep their chips."""
+    from webui.services.empresa.valuation import ValuationService
+    svc = ValuationService()
+    r = {
+        "dcf_intrinsic_value": 50.0, "price": 25.0,
+        "dcf_margin_of_safety": 0.50,          # ≥ 20% → green
+        "irr": 0.18, "wacc": 0.10,             # beats WACC → green
+        "earnings_yield": 0.09,                # ≥ 8% → green
+        "graham_number": 42.0, "p_l": 11.0, "ev_ebitda": 6.0,
+    }
+    sec = svc._intrinsic_summary(r)
+    assert sec and sec["type"] == "heatmap_boxes"
+    assert [b["label"] for b in sec["boxes"]] == [
+        "Intrínseco vs Preço", "Retorno", "Âncoras"]
+    # the verdict cells: {text, bg, color} FLATTENED (the renderer's
+    # own heatmap cell shape — no {heat} wrapper anywhere)
+    ret = sec["boxes"][1]["rows"]
+    mos = sec["boxes"][0]["rows"][2]
+    assert mos[1]["text"] == "50,00%"
+    assert (mos[1]["bg"] or "").startswith("rgba(34,197,94")
+    assert (mos[1]["color"] or "") == "#16a34a"
+    assert "heat" not in mos[1]
+    # every box: the metric cell carries the label + tooltip
+    for b in sec["boxes"]:
+        for row in b["rows"]:
+            assert row[0]["metric"] is True and row[0]["tooltip"]
+    # the fence blanks the pair IN PLACE (the grouped heatmap's rule)
+    fenced = ValuationService._fence_sections(
+        [sec], frozenset({"EV/EBITDA"}))
+    anchors = fenced[0]["boxes"][2]["rows"]
+    assert anchors[2] == [{"text": "—", "metric": True}, "—"]
+    assert anchors[0][0]["text"] == "Graham Number"   # siblings stay

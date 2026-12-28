@@ -429,7 +429,8 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
     own ``_snapshot`` keys its memo on it); a missing revision is a
     TypeError at the call site, never a silent zero colliding with
     another rev-0 entry."""
-    from webui.services.carteira.portfolio_provents import _events as _prov_events
+    from webui.services.carteira.portfolio_provents import (
+        _events_many as _prov_events_many)
     out: list[tuple[str, float, str]] = []
     meta = {"events": 0, "no_pay_date": 0, "net_total": 0.0}
     # [1.0.0.20] THE QUADRATIC TWIN — the walk used to re-scan the
@@ -455,6 +456,17 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
                 if nt and nt != tk0:
                     pairs.add((aid, nt))
     tickers = sorted({p[1] for p in pairs})
+    # [1.0.0.47] THE BATCHED EVENTS READ — the walk paid dividends +
+    # cotahist-ISIN + DDM per held ticker per card rebuild (the cold
+    # 💼 ledger leg the user's log timed at 29.5s); ONE round trip per
+    # catalog serves every name now, riding the same per-ticker cache
+    # the single reads own. The per-ticker failure semantics keep
+    # their shape: a ticker with no events walks nothing (the old
+    # ``except: continue``), a machinery failure answers empty for all.
+    try:
+        events_many = _prov_events_many(tickers, offline=offline)
+    except Exception:
+        events_many = {}
     for tk in tickers:
         ladders: list[tuple[list[dict], list[str], str]] = []
         for acc in accounts:
@@ -475,10 +487,7 @@ def _dividend_cashflows(accounts: list[dict], txs: list[dict],
                 ladders.append((rows, [r["date"] for r in rows], acc["id"]))
         if not ladders:
             continue
-        try:
-            events = _prov_events(tk, offline=offline)
-        except Exception:
-            continue
+        events = events_many.get(tk) or []
         for ev in events:
             ex = ev.get("ex_date") or ""
             rate = ev.get("rate")
@@ -1880,9 +1889,16 @@ def cash_projection(scope: str, days: int = 90,
                 tk: float(p.get("qty") or 0.0)
                 for tk, p in pos.items()
                 if abs(float(p.get("qty") or 0.0)) > 1e-9}
-        from webui.services.carteira.portfolio_provents import \
-            _events as _prov_events
+        from webui.services.carteira.portfolio_provents import (
+            _events_many as _prov_events_many)
         from webui.services.carteira.portfolio_provents import _qty_at as _qat
+        # [1.0.0.47] the batched events read (ONE round trip per
+        # catalog for the whole set — the per-ticker walk was the
+        # cold-card cost the painel round closes)
+        try:
+            _evs_many = _prov_events_many(tickers, offline=offline)
+        except Exception:
+            _evs_many = {}
         for tk in tickers:
             # liveness: some account still HELD the paper today —
             # |qty|, because a short-only book is live too (the old
@@ -1890,10 +1906,7 @@ def cash_projection(scope: str, days: int = 90,
             if not any(abs(q.get(tk, 0.0)) > 1e-9
                        for q in acc_today.values()):
                 continue
-            try:
-                evs = _prov_events(tk, offline=offline)
-            except Exception:
-                continue
+            evs = _evs_many.get(tk) or []
             # the per-account ladders, ONCE per ticker (the same
             # entitlement source _dividend_cashflows rides — the qty
             # at the data com is this account's own run_qty).
@@ -2948,10 +2961,18 @@ def attribution_report(scope: str) -> dict[str, Any]:
 
     # the received proventos per ticker (the same entitlement join the
     # 🪙 Proventos view walks — payment-date window, long legs)
-    from webui.services.carteira.portfolio_provents import _events as _prov_events
     from webui.services.carteira.portfolio_provents import _qty_at as _prov_qty_at
     recv_by_tk: dict[str, float] = {}
     today = _brazil_today().isoformat()   # [v2.1.15.7] mistral F3
+    # [1.0.0.47] the batched events read — ONE round trip per catalog
+    # for the whole attribution set (the per-ticker walk re-paid the
+    # 3-leg canonical build per name on a page the user times)
+    from webui.services.carteira.portfolio_provents import (
+        _events_many as _prov_events_many)
+    try:
+        _attr_evs = _prov_events_many(sorted(merged), offline=True)
+    except Exception:
+        _attr_evs = {}
     for tk in merged:
         total = 0.0
         for acc in accounts:
@@ -2966,7 +2987,7 @@ def attribution_report(scope: str) -> dict[str, Any]:
             # a cold Atribuição deep link re-paid the 40s the round
             # had just closed. Offline like every sibling join (the
             # v2.1.9 contract: the sync happens where the user asks).
-            for ev in _prov_events(tk, offline=True):
+            for ev in (_attr_evs.get(tk) or []):
                 ex = ev.get("ex_date") or ""
                 pay = ev.get("pay_date") or ""
                 rate = ev.get("rate")

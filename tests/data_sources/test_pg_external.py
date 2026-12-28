@@ -1680,3 +1680,198 @@ def test_the_heal_keeps_column_metadata_and_case(rig_env):
             conn.close()
         except Exception:
             pass
+
+
+# ── [1.0.0.47] the frontier reviews' executed set ────────────────────────────
+
+def test_the_healed_compat_keeps_the_folded_server_landmine_case(rig_env):
+    """[1.0.0.47] z.ai's F1 — THE ONE-WORD FIX, PINNED IN THE LANDMINE
+    SHAPE: the 46 heal iterated ``old_info`` (the dict being built,
+    always empty) instead of ``old_row``, so the "keeps metadata +
+    case" half was DEAD CODE — the 46 pin passed only because its
+    fixture quoted the CamelCase server-side (information_schema
+    preserves that natively and the dead path never ran). The real
+    landmine: a FOLDED server table (the migration's own canonical
+    shape — _clean_ident lowercases) under an EXISTING compat row
+    whose spelling is CamelCase. After the heal, PRAGMA must answer
+    the compat row's own spelling, type and default."""
+    import psycopg
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            # the server table, FOLDED (the migration's own shape)
+            cur.execute(
+                'CREATE TABLE "cvm_fre"."t47_fold" ('
+                '"lastpric" double precision NOT NULL '
+                "DEFAULT 0, \"symb\" text NOT NULL)")
+            cur.execute(
+                'INSERT INTO "cvm_fre"."t47_fold" '
+                '("lastpric", "symb") VALUES (1.5, \'a\')')
+            # the EXISTING compat row spells CamelCase with a
+            # SQLite-typed declaration the server can't know
+            cur.execute(
+                'INSERT INTO "cvm_fre"."sqlite_master" '
+                "(type, name, tbl_name, rootpage, sql) VALUES "
+                "('table', 't47_fold', 't47_fold', 0, "
+                "'CREATE TABLE t47_fold (LastPric NUMERIC(18,4) NOT "
+                "NULL DEFAULT 0, Symb TEXT NOT NULL)')")
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        conn.executescript(
+            "CREATE TABLE IF NOT EXISTS t47_fold "
+            "(LastPric NUMERIC(18,4) NOT NULL DEFAULT 0, "
+            "Symb TEXT NOT NULL)")
+        conn.commit()
+        info = {r[1]: r for r in conn.execute(
+            "PRAGMA table_info(t47_fold)")}
+        # the compat row's CamelCase spelling wins wherever the
+        # server confirms the column case-insensitively (the b3
+        # readers' case-sensitive gates read this)
+        assert "LastPric" in info, info
+        assert "Symb" in info, info
+        # the compat row's own sqlite type spelling + default kept
+        assert info["LastPric"][2].upper() == "NUMERIC(18,4)", info
+        assert str(info["LastPric"][4]).strip() == "0", info
+        assert info["LastPric"][3] == 1, info     # NOT NULL kept
+    finally:
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_a_dead_handle_answers_the_sqlite_twin(rig_env):
+    """[1.0.0.47] z.ai's F2 — the cursor FACTORY moved inside the try:
+    a handle that died between statements used to raise the RAW
+    psycopg class at the factory line itself (45 converted it; 46's
+    restructuring moved the statement inside but left the factory
+    out), and no ``except sqlite3.Error`` owns a psycopg class."""
+    import sqlite3 as _sq
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        conn.executescript(
+            "CREATE TABLE IF NOT EXISTS t47_dead (id INTEGER PRIMARY "
+            "KEY, v TEXT)")
+        conn.commit()
+        conn._pg.close()
+        try:
+            conn.execute("INSERT INTO t47_dead (v) VALUES ('x')")
+        except _sq.Error:
+            pass            # the converted twin — the pin's whole point
+        except Exception as e:       # pragma: no cover — the failure
+            raise AssertionError(
+                f"a dead handle escaped the conversion boundary: "
+                f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_a_plain_insert_that_supplies_the_identity_arms_the_guard(rig_env):
+    """[1.0.0.47] openai's P2-4 — the 46 comment claimed "any write
+    that supplies the identity column by hand", but the rewrite gate
+    returned early for every INSERT that is not OR REPLACE/OR IGNORE:
+    a plain ``INSERT (id, ...)`` left the sequence behind the hand
+    id, and the NEXT id-less INSERT answered duplicate key. The plain
+    INSERT arms the guard-bump now."""
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        conn.executescript(
+            "CREATE TABLE IF NOT EXISTS t47_plain ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT UNIQUE)")
+        conn.commit()
+        # a hand-written id of 100 — the sequence must move past it
+        conn.execute("INSERT INTO t47_plain (id, k) VALUES (100, 'a')")
+        conn.commit()
+        # the NEXT id-less insert answers 101, never duplicate key
+        conn.execute("INSERT INTO t47_plain (k) VALUES ('b')")
+        row = conn.execute(
+            "SELECT id FROM t47_plain WHERE k = 'b'").fetchone()
+        assert row and row[0] == 101, row
+    finally:
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_an_empty_identity_table_resets_to_the_sequences_own_start(
+        rig_env):
+    """[1.0.0.47] openai's P2-5 — the 46 empty-table arm hardcoded
+    ``setval(seq, 1, false)``, silently RESETTING a sequence that
+    legitimately started at 100 (or one an operator advanced). The
+    start reads the sequence's own metadata now: a START WITH 100
+    table heals to 100, never to 1."""
+    import psycopg
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            # the sequence's OWN START is 100 — the 46 hardcode would
+            # reset an emptied table to id 1 and re-issue ids the
+            # sequence had already handed out
+            cur.execute(
+                'CREATE TABLE "cvm_fre"."t47_start" ('
+                '"id" integer GENERATED BY DEFAULT AS IDENTITY '
+                "(START WITH 100) PRIMARY KEY, k text)")
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        # the no-op CREATE TABLE IF NOT EXISTS is the heal's own door
+        # (the 46 contract): the empty table's sequence repair walks
+        conn.executescript(
+            "CREATE TABLE IF NOT EXISTS t47_start "
+            "(id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT)")
+        conn.commit()
+        conn.execute("INSERT INTO t47_start (k) VALUES ('a')")
+        row = conn.execute(
+            "SELECT id FROM t47_start WHERE k = 'a'").fetchone()
+        assert row and row[0] == 100, row
+    finally:
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_the_fn_call_walker_never_rewrites_a_table_named_like_a_function(
+        rig_env):
+    """[1.0.0.47] deepseek's P3-1 — the SQL-CONTEXT GUARD: a table or
+    column named like a function (``INSERT INTO total(a)``, a
+    ``t.total`` member) must never be rewritten to the translated
+    call. The 46 walker matched any identifier followed by ``(``."""
+    from data_sources._base.pg import _translate
+    # INSERT INTO total(...) — "total" is the TABLE here
+    got = _translate(
+        "INSERT INTO total (a, v) VALUES (?, ?)", True, False)
+    assert "COALESCE" not in got.upper(), got
+    assert "SUM(" not in got.upper(), got
+    assert "total" in got.lower(), got
+    # CREATE TABLE date(x) — "date" is the TABLE
+    got = _translate(
+        "CREATE TABLE date (x INTEGER)", False, False)
+    assert "to_char" not in got.lower(), got
+    assert "now()" not in got.lower(), got
+    # a member access t.total stays a member
+    got = _translate(
+        "SELECT t.total(a) FROM t", False, False)
+    assert "COALESCE" not in got.upper(), got
+    # a REAL call still translates (the family keeps working)
+    got = _translate(
+        "SELECT total(v) FROM t", False, False)
+    assert "COALESCE" in got.upper() and "SUM" in got.upper(), got
+
+
+def test_julianday_passes_a_numeric_argument_through(rig_env):
+    """[1.0.0.47] deepseek's P3-3 — SQLite's julianday(number) answers
+    the number itself; the 46 range guard read it as text, never
+    matched and answered NULL for every numeric call."""
+    from data_sources._base.pg import _translate
+    got = _translate(
+        "SELECT julianday(2451545)", False, False)
+    assert "NULL" not in got or "CASE WHEN" in got.upper(), got
+    assert "2451545" in got, got
+    # the numeric reads as a numeric (never the text-range ladder)
+    assert "::text ~" not in got, got

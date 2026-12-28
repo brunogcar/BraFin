@@ -611,7 +611,8 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
                             setor_ativ=cad_row.get("SETOR_ATIV", ""),
                             tp_merc=cad_row.get("TP_MERC", ""), now=now)
                     _log(conn, now, ticker, "linked_isin", cd_cvm, cnpj,
-                         f"via ISIN fallback: {fallback.get('isin','')}")
+                         f"via ISIN fallback ({fallback.get('via', 'dividends')}): "
+                         f"{fallback.get('isin','')}")
                     conn.commit()
                     _progress(f"[bridge] {ticker}: ISIN fallback linked cnpj={cnpj} cd_cvm={cd_cvm}")
                     return {
@@ -956,10 +957,33 @@ def _try_isin_fallback(ticker: str, trace_id: str = "",
         {"cnpj": "33000167000101", "isin": "BRPETRACNPR6"} on success
         {"cnpj": "", "detail": "..."} on failure
     """
-    # 1. Get ISIN from dividends.db (cash_dividends table)
+    # 1. Get ISIN from dividends.db (cash_dividends table) — then the
+    #    two [1.0.0.47] additions: cotahist's own ISIN for the paper
+    #    (a name that trades but never paid — or the b3 provents API's
+    #    coverage hole — still answers), and the SIBLING pass (the
+    #    user's RAPP4/RAPPA4 report: "i never even checked RAPPA4 as
+    #    well" — a code the provents API does not carry may be a
+    #    sibling spelling of one it does; the instruments catalog's
+    #    prefix family answers the candidates and each sibling's ISIN
+    #    rides the same isin→cnpj index).
     isin = _get_isin_from_dividends(ticker)
+    _via = "dividends"
     if not isin:
-        return {"cnpj": "", "detail": "no ISIN in dividends.db for this ticker"}
+        isin = _get_isin_from_cotahist(ticker)
+        if isin:
+            _via = "cotahist"
+    if not isin:
+        for sib, sib_isin in _sibling_isin_candidates(ticker):
+            if sib_isin:
+                isin = sib_isin
+                _via = f"sibling {sib}"
+                _progress(f"[bridge] {ticker}: sem ISIN própria — "
+                          f"usando a irmã {sib} ({sib_isin})")
+                break
+    if not isin:
+        return {"cnpj": "",
+                "detail": "no ISIN for this ticker (dividends · "
+                          "cotahist · siblings)"}
 
     # 2. Ensure ISIN index is cached (downloads ZIP if stale/missing —
     #    unless the light read-path budget says otherwise)
@@ -987,7 +1011,75 @@ def _try_isin_fallback(ticker: str, trace_id: str = "",
         return {"cnpj": "", "isin": isin,
                 "detail": f"ISIN {isin} not found in B3 ISIN index"}
 
-    return {"cnpj": cnpj, "isin": isin}
+    return {"cnpj": cnpj, "isin": isin, "via": _via}
+
+
+def _get_isin_from_cotahist(ticker: str) -> str:
+    """[1.0.0.47] The ticker's own ISIN straight from cotahist — the
+    paper's trading history answers even when the b3 provents API
+    never carried it (a non-payer, a coverage hole). Read-only, one
+    indexed query, "" on any failure."""
+    try:
+        from data_sources.b3.cotahist.catalog import connect
+        conn = connect(read_only=True)
+        try:
+            row = conn.execute(
+                "SELECT DISTINCT isin FROM cotahist "
+                "WHERE symbol = ? AND isin IS NOT NULL AND isin != '' "
+                "LIMIT 1", (str(ticker or "").strip().upper(),),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row:
+            return str(row[0] or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _sibling_isin_candidates(ticker: str) -> list[tuple[str, str]]:
+    """[1.0.0.47] The sibling-spelling candidates for a ticker the
+    provents API does not carry — [(ticker, isin), ...], shortest
+    (closest) spelling first, the asked ticker itself excluded.
+
+    THE USER'S REPORT (RAPP4): the bridge's ISIN fallback read ONE
+    source (the dividends db) and gave up — but a code like RAPP4 can
+    be a sibling spelling of a code the sources DO carry (RAPPA4 —
+    same issuing family, different letters). The B3 instruments
+    catalog's prefix family (RAPP*) answers the candidates; each
+    sibling's ISIN reads cotahist first (the paper's own history),
+    dividends second. Capped at 12 — the catalog's prefix family is
+    small by construction and the pass is a last resort."""
+    tk = str(ticker or "").strip().upper()
+    if not tk:
+        return []
+    try:
+        from data_sources.b3.api.catalog import (
+            connect as _api_connect, db_path as _api_db_path)
+        p = _api_db_path("instruments")
+        conn = _api_connect(p, "Instruments", read_only=True)
+        try:
+            rows = conn.execute(
+                "SELECT TckrSymb FROM instruments "
+                "WHERE TckrSymb LIKE ? ORDER BY LENGTH(TckrSymb), "
+                "TckrSymb LIMIT 13",
+                (tk[:4] + "%",)).fetchall()
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        sibs = [str(r[0] or "").strip().upper() for r in rows]
+    except Exception:
+        return []
+    out: list[tuple[str, str]] = []
+    for sib in sibs:
+        if sib and sib != tk and len(out) < 12:
+            isin = (_get_isin_from_cotahist(sib)
+                    or _get_isin_from_dividends(sib))
+            if isin:
+                out.append((sib, isin))
+    return out
 
 
 def _get_isin_from_dividends(ticker: str) -> str:

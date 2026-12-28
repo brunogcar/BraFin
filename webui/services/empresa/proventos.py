@@ -116,6 +116,7 @@ def _today() -> date:
 # resolves groups with.
 from skills.cvm.calculations.engines.dividends import (  # noqa: E402
     build_canonical_events as _engine_build_events,
+    build_canonical_events_many as _engine_build_events_many,
     _pick_class_row as _engine_pick_class_row,
     _split_adjusted_rate,
     _split_factor_chain,
@@ -142,6 +143,22 @@ _EVENTS_NEG_TTL = 60.0
 # whose mtime a sync rewrote in place without changing — the
 # defensive backstop, never the primary rule).
 _EVENTS_STABLE_TTL = 1800.0
+# [1.0.0.47] THE EXTERNAL GENERATION COUNTER — in external mode the
+# sig's file mtimes do not move when a sync writes the SERVER, so the
+# events cache had no honest invalidation (a stable-looking sig served
+# 30-minute-old events right through a dividends sync). Any finished
+# sync (webui/services/sync.py's own _finish_job) bumps the counter;
+# the counter rides the sig, so the next read walks fresh. In file
+# mode the mtime is still the primary rule — the counter only adds a
+# harmless extra miss on the sync that just rewrote the files anyway.
+_EXTERNAL_EVENTS_GEN = 0
+
+
+def bump_external_events() -> None:
+    """[1.0.0.47] One finished sync = one generation bump (see
+    _EXTERNAL_EVENTS_GEN). Cheap, idempotent, never raises."""
+    global _EXTERNAL_EVENTS_GEN
+    _EXTERNAL_EVENTS_GEN += 1
 
 
 def _log_err(where: str, e: Exception) -> None:
@@ -341,6 +358,13 @@ def _events_source_sig() -> str:
     except Exception:                       # pragma: no cover — the seam is local
         wal_aware_mtime_ns = None
     parts: list[str] = []
+    # [1.0.0.47] THE EXTERNAL LEG — when the server IS the data, the
+    # local mtimes below are stale at best and "?" at worst (an
+    # external-only install keeps no local files), so the generation
+    # counter is the honest change signal: a finished sync bumps it,
+    # the sig moves, every events key misses fresh.
+    if os.environ.get("WEBUI_DB_SOURCE", "").strip().lower() == "external":
+        parts.append(f"ext{_EXTERNAL_EVENTS_GEN}")
     for mod in ("data_sources.b3.dividends.catalog",
                 "data_sources.ddm.dividends.catalog",
                 "data_sources.b3.cotahist.catalog"):
@@ -415,6 +439,79 @@ class ProventosService:
             _log_err("proventos events_for", e)
             return []
 
+    def events_for_many(self, tickers,
+                        offline: bool = True,
+                        with_prices: bool = False
+                        ) -> dict[str, list[dict]]:
+        """[1.0.0.47] THE BATCH WALK — one dividends read + one
+        cotahist-ISIN read + one DDM read for the WHOLE set, the
+        per-ticker cache answered first (the same keys, the same TTL
+        rules, the same entry shape ``events_for`` owns — a ticker
+        warmed here is warm for every single-ticker read too).
+
+        THE WHY: the cold painel paid the per-ticker walk through
+        every card family (💰 Últimos proventos · ⏸️ · ✂️ · 🔥 · the
+        💼 ledger leg) — 3 server legs × N held tickers × two cache
+        families (with_prices True/False), sequentially inside the
+        card loop; over the external DB that was the 29.5s ledger +
+        22.8s prov_last the user's own log timed. The batch is ONE
+        walk for all names, and the cards all ride with_prices=False
+        now (no card renders yield-at-ex) — ONE family, ONE walk.
+
+        Contract: ``offline`` by default (the grid contract — the
+        batch family never fires the network self-heal; the
+        single-ticker page keeps its own heal); answers
+        {ticker: events} for every ticker asked (upper-normalized; a
+        ticker with no data answers [], parked in the cache under
+        the same negative window the single walk owns).
+        """
+        out: dict[str, list[dict]] = {}
+        miss: list[str] = []
+        now = time.monotonic()
+        sig = _events_source_sig()
+        external = (os.environ.get(
+            "WEBUI_DB_SOURCE", "").strip().lower() == "external")
+        _ttl = (_EVENTS_STABLE_TTL
+                if ("?" not in sig or external) else _EVENTS_TTL)
+        root = _data_root_key()
+        for t in tickers or []:
+            tk = str(t or "").strip().upper()
+            if not tk:
+                continue
+            key = (root, tk, sig, with_prices)
+            hit = self._events_cache.get(key)
+            if (hit and now - hit[0] < _ttl
+                    and (hit[1] or not hit[2] or offline)
+                    and (hit[1] or not hit[2]
+                         or now - hit[0] < _EVENTS_NEG_TTL)):
+                out[tk] = hit[1]
+            else:
+                miss.append(tk)
+        if miss:
+            many = self._fetch_events_many(miss, with_prices=with_prices)
+            stamp = time.monotonic()
+            for tk in miss:
+                key = (root, tk, sig, with_prices)
+                evs = many.get(tk) or []
+                self._events_cache[key] = (stamp, evs, offline)
+                out[tk] = evs
+        return out
+
+    def _fetch_events_many(self, tickers: list[str],
+                           with_prices: bool = False
+                           ) -> dict[str, list[dict]]:
+        """[1.0.0.47] the batched twin of _fetch_events — the engine's
+        ONE-round-trip-per-catalog walk + the webui chip pair on every
+        event (rate_color/yield_color, the same fields the single
+        walk's consumers read)."""
+        price_map = (self._price_map if with_prices else None)
+        many = _engine_build_events_many(tickers, price_map=price_map)
+        for events in many.values():
+            for e in events:
+                e["rate_color"] = _dpa_color(e.get("rate"))
+                e["yield_color"] = _divyield_chip(e.get("yield_ex"))
+        return many
+
     def _events(self, ticker: str, offline: bool = False,
                 with_prices: bool = True) -> list[dict]:
         """All cash provents for `ticker` — deduped, normalized, enriched.
@@ -462,7 +559,18 @@ class ProventosService:
         # moved), so the long stable TTL serves it; the 60s TTL bounds
         # only the unknown-signature entries ("?" legs — a missing
         # source the mtime can't read).
-        _ttl = (_EVENTS_STABLE_TTL if "?" not in sig else _EVENTS_TTL)
+        # [1.0.0.47] EXTERNAL MODE NEVER DOWNGRADES — an external-only
+        # install keeps no local files, so every mtime leg reads "?"
+        # and the old rule served the whole events cache under a 60s
+        # TTL: the painel re-paid the per-ticker walk every minute (the
+        # user's "second load takes 15-20 seconds"). The generation
+        # counter is the external invalidation; the TTL is only the
+        # cap.
+        _ttl = (_EVENTS_STABLE_TTL
+                if ("?" not in sig
+                    or os.environ.get(
+                        "WEBUI_DB_SOURCE", "").strip().lower() == "external")
+                else _EVENTS_TTL)
         if hit and time.monotonic() - hit[0] < _ttl:
             # [v2.1.10] claude 2 — an OFFLINE-EMPTY result never blocks
             # the self-heal path: the Painel grid (offline=True) cached

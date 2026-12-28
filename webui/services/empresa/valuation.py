@@ -233,6 +233,28 @@ class ValuationService:
                 if len(rows) != len(sec["rows"]) or any(
                         a is not b for a, b in zip(rows, sec["rows"])):
                     sec = {**sec, "rows": rows}
+            elif t == "heatmap_boxes" and isinstance(
+                    sec.get("boxes"), list):
+                # [1.0.0.47] THE DCF+TIR TABLE'S OWN BOXES — a fenced
+                # label blanks ITS OWN pair in place (the grouped
+                # heatmap's rule, ported to the boxed shape)
+                boxes = []
+                for b in sec["boxes"]:
+                    if not isinstance(b, dict):
+                        boxes.append(b)
+                        continue
+                    brows = []
+                    for row in (b.get("rows") or []):
+                        if (isinstance(row, list) and row
+                                and isinstance(row[0], dict)
+                                and cls._cell_label(
+                                    row[0].get("text")) in fence):
+                            brows.append([{"text": "—",
+                                           "metric": True}, "—"])
+                        else:
+                            brows.append(row)
+                    boxes.append({**b, "rows": brows})
+                sec = {**sec, "boxes": boxes}
             elif t == "ratio_grid" and isinstance(
                     sec.get("categories"), list):
                 cats = []
@@ -933,7 +955,7 @@ class ValuationService:
         """
         # [1.0.0.46] bumped (_v3 → _v4): the Margem de Segurança · TIR ·
         # Earnings Yield cells gained the heatmap heat contract
-        return self._cached_payload("valuation_intrinsic_v4", ticker,
+        return self._cached_payload("valuation_intrinsic_v5", ticker,
                                     lambda: self._build_intrinsic(ticker))
 
     def _build_intrinsic(self, ticker: str) -> dict[str, Any]:
@@ -1041,7 +1063,11 @@ class ValuationService:
 
         def _heat_cell(text: str, heat: dict | None,
                        tooltip: str = "") -> dict:
-            out = {"text": text, "heat": heat or {}}
+            # [1.0.0.47] FLATTENED to the heatmap cell's own
+            # {text, bg, color, tooltip} shape — the boxes render
+            # through the SAME renderer the heatmap's four boxes own
+            out = {**{"bg": "", "color": ""}, **(heat or {}),
+                   "text": text}
             if tooltip:
                 out["tooltip"] = tooltip
             return out
@@ -1096,33 +1122,38 @@ class ValuationService:
                         return sp
             return "num"
 
-        n_rows = max(len(specs) for _, specs in groups)
-        for i in range(n_rows):
-            row: list = []
-            for _, specs in groups:
-                if i >= len(specs):
-                    row.append({"text": "—", "metric": True})
-                    row.append("—")
-                    continue
-                label, key, spec, (tip_kind, tip_src) = specs[i]
-                v = _safe_get(r, key)
-                if v is not None:
-                    any_val = True
+        # [1.0.0.47] THE THREE BOXES (the user's clarification: "when i
+        # asked to make it look like what you did in Heatmap de Valuação
+        # i meant the BOXES that were added to that table on each of
+        # those sets of columns") — the same heatmap_boxes shape the
+        # four-group heatmap wears: each column-set is its own bordered
+        # card, gridded side by side. The cells keep the 46 verdict
+        # coloring ({bg, color} on the whole cell) and the anchors keep
+        # their chips; the fence blanks a pair in place, exactly the
+        # grouped heatmap's own rule.
+        def _pair(label: str, key: str, spec: str, tip: str):
+            v = _safe_get(r, key)
+            nonlocal any_val
+            if v is not None:
+                any_val = True
+            if key in ("dcf_margin_of_safety", "irr", "earnings_yield"):
+                cell = _verdict_cell(key, v)
+            elif v is not None:
+                chip = self._multiples_chip_for(key, v)
+                cell = ({"text": _fmt(v, spec), "chip": chip}
+                        if chip else _fmt(v, spec))
+            else:
+                cell = "—"
+            return ({"text": label, "tooltip": tip, "metric": True},
+                    cell)
+
+        boxes = []
+        for glabel, specs in groups:
+            brows = []
+            for label, key, spec, (tip_kind, tip_src) in specs:
                 tip = _gt(tip_src) if tip_kind == "k" else tip_src
-                # [WebUI 2.0.3] The P/L · EV/EBITDA rows wear their
-                # ladders (the same chips every multiples view wears).
-                cell: Any = _fmt(v, spec)
-                if key in ("dcf_margin_of_safety", "irr",
-                           "earnings_yield"):
-                    cell = _verdict_cell(key, v)
-                elif v is not None:
-                    chip = self._multiples_chip_for(key, v)
-                    if chip:
-                        cell = {"text": _fmt(v, spec), "chip": chip}
-                row.append({"text": label, "tooltip": tip,
-                            "metric": True})
-                row.append(cell)
-            rows.append(row)
+                brows.append(list(_pair(label, key, spec, tip)))
+            boxes.append({"label": glabel, "rows": brows})
         if not any_val:
             return None
         return {
@@ -1132,11 +1163,8 @@ class ValuationService:
                 "(crescimento = IPCA). TIR: taxa de retorno anualizada ao "
                 "preço atual."
             ),
-            "type": "table",
-            "cls": "val-grouped",
-            "columns": ["Intrínseco vs Preço", "Valor", "Retorno",
-                        "Valor", "Âncoras", "Valor"],
-            "rows": rows,
+            "type": "heatmap_boxes",
+            "boxes": boxes,
         }
 
     def fundamentals(self, ticker: str) -> dict[str, Any]:

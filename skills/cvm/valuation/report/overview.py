@@ -385,6 +385,36 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
     if not isinstance(ratios_dict, dict):
         return None
 
+    # [1.0.0.47] THE BLANK-CELL DISCLOSURE (the user's PGMN3 report:
+    # "Margens and Solvência · Renda are blank — you removed the data
+    # from those"): the metrics are TTM derivations — a metric reads
+    # None when ITS OWN account rows (the prior-year DFP annual + the
+    # ITR quarters of that account) are missing for the years the
+    # derivation needs, even while its sibling metrics (the snapshot
+    # reads — PL, ativo, lucro) answer over the same filing. The
+    # probe (scripts/r47_valuation_probe.py) proved the external
+    # layer answers byte-identical metrics over identical data, so a
+    # blank cell is a DATA shape, never a removed feature — the cell
+    # now SAYS which input it misses and where to get it.
+    _BLANK_INPUTS = {
+        "P/L": "lucro líquido TTM (DRE 3.09/3.11 · DFP+ITR)",
+        "P/VPA": "patrimônio líquido (BPE 2.03)",
+        "EV/EBITDA": "EBITDA (EBIT + D&A · DRE 3.05 + DFC/DVA)",
+        "ROE": "lucro líquido TTM + patrimônio líquido",
+        "ROA": "lucro líquido TTM + ativo total (BPA 1)",
+        "ROIC": "NOPAT + capital investido",
+        "Margem Líquida": ("receita líquida TTM (DRE 3.01 · "
+                           "DFP do ano anterior + ITR do ano)"),
+        "Margem Bruta": ("lucro bruto TTM (DRE 3.03 · DFP do ano "
+                         "anterior + ITR do ano)"),
+        "Margem EBITDA": ("receita líquida TTM (3.01) + EBITDA "
+                          "(3.05 + D&A)"),
+        "D/E": "dívida bruta (BPE 2.01.04 + 2.02.01)",
+        "Liquidez Corrente": ("ativo circulante (BPA 1.01) + passivo "
+                             "circulante (BPE 2.01)"),
+        "Dividend Yield": "proventos pagos nos últimos 12 meses",
+    }
+
     _HEATMAP_TOOLTIPS = {
         "P/L": "Preço / Lucro por Ação. <10 barato, >25 caro.",
         "P/VPA": "Preço / Valor Patrimonial por Ação. <1 barato, >3 caro.",
@@ -409,11 +439,22 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
         "Dividend Yield": "dpa",
     }
 
-    def _heat(val, good_max, bad_max, reverse=False, tooltip=""):
+    def _heat(val, good_max, bad_max, reverse=False, tooltip="",
+              label=""):
         """Return {text, bg, color} based on value vs thresholds.
         reverse=True means lower is better (e.g. P/L)."""
         if val is None:
-            return {"text": "—", "bg": "", "color": "", "tooltip": tooltip}
+            # [1.0.0.47] the blank cell SAYS what it misses (see
+            # _BLANK_INPUTS) — a "—" with no why read as "the feature
+            # was removed" on the user's own report
+            why = _BLANK_INPUTS.get(label)
+            tip = tooltip
+            if why:
+                tip = (f"Sem dados: precisa de {why}. Verifique a aba "
+                       "Fundamentos e a sincronização DFP/ITR (os anos "
+                       "que a derivação TTM lê) na página "
+                       "Sincronização.")
+            return {"text": "—", "bg": "", "color": "", "tooltip": tip}
         if reverse:
             if val <= good_max:
                 return {"text": f"{val:.2f}", "bg": "rgba(34,197,94,0.2)", "color": "#16a34a", "tooltip": tooltip}
@@ -429,10 +470,17 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
             else:
                 return {"text": f"{val*100:.1f}%", "bg": "rgba(220,38,38,0.2)", "color": "#dc2626", "tooltip": tooltip}
 
-    def _heat_ratio(val, good_min, bad_min, tooltip=""):
+    def _heat_ratio(val, good_min, bad_min, tooltip="", label=""):
         """For ratios where higher = better (e.g. current_ratio)."""
         if val is None:
-            return {"text": "—", "bg": "", "color": "", "tooltip": tooltip}
+            why = _BLANK_INPUTS.get(label)
+            tip = tooltip
+            if why:
+                tip = (f"Sem dados: precisa de {why}. Verifique a aba "
+                       "Fundamentos e a sincronização DFP/ITR (os anos "
+                       "que a derivação TTM lê) na página "
+                       "Sincronização.")
+            return {"text": "—", "bg": "", "color": "", "tooltip": tip}
         if val >= good_min:
             return {"text": f"{val:.2f}", "bg": "rgba(34,197,94,0.2)", "color": "#16a34a", "tooltip": tooltip}
         elif val >= bad_min:
@@ -464,38 +512,50 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
     _GROUPS: list[list[tuple[str, dict]]] = [
         [("P/L", _heat(_safe_get(ratios_dict, "p_l"), 10, 25,
                        reverse=True,
-                       tooltip=_HEATMAP_TOOLTIPS["P/L"])),
+                       tooltip=_HEATMAP_TOOLTIPS["P/L"],
+                       label="P/L")),
          ("P/VPA", _heat(_safe_get(ratios_dict, "p_vpa"), 1.0, 3.0,
                          reverse=True,
-                         tooltip=_HEATMAP_TOOLTIPS["P/VPA"])),
+                         tooltip=_HEATMAP_TOOLTIPS["P/VPA"],
+                         label="P/VPA")),
          ("EV/EBITDA", _heat(_safe_get(ratios_dict, "ev_ebitda"),
                              8, 15, reverse=True,
-                             tooltip=_HEATMAP_TOOLTIPS["EV/EBITDA"]))],
+                             tooltip=_HEATMAP_TOOLTIPS["EV/EBITDA"],
+                             label="EV/EBITDA"))],
         [("ROE", _heat(_safe_get(ratios_dict, "roe"), 0.20, 0.10,
-                       tooltip=_HEATMAP_TOOLTIPS["ROE"])),
+                       tooltip=_HEATMAP_TOOLTIPS["ROE"],
+                       label="ROE")),
          ("ROA", _heat(_safe_get(ratios_dict, "roa"), 0.08, 0.04,
-                       tooltip=_HEATMAP_TOOLTIPS["ROA"])),
+                       tooltip=_HEATMAP_TOOLTIPS["ROA"],
+                       label="ROA")),
          ("ROIC", _heat(_safe_get(ratios_dict, "roic"), 0.12, 0.07,
-                        tooltip=_HEATMAP_TOOLTIPS["ROIC"]))],
+                        tooltip=_HEATMAP_TOOLTIPS["ROIC"],
+                        label="ROIC"))],
         [("Margem Líquida", _heat(
             _safe_get(ratios_dict, "net_margin"), 0.15, 0.05,
-            tooltip=_HEATMAP_TOOLTIPS["Margem Líquida"])),
+            tooltip=_HEATMAP_TOOLTIPS["Margem Líquida"],
+            label="Margem Líquida")),
          ("Margem Bruta", _heat(
              _safe_get(ratios_dict, "gross_margin"), 0.35, 0.10,
              tooltip="Lucro Bruto / Receita Líquida. "
-                     ">35% bom, <10% ruim.")),
+                     ">35% bom, <10% ruim.",
+             label="Margem Bruta")),
          ("Margem EBITDA", _heat(
              _safe_get(ratios_dict, "ebitda_margin"), 0.25, 0.10,
-             tooltip=_HEATMAP_TOOLTIPS["Margem EBITDA"]))],
+             tooltip=_HEATMAP_TOOLTIPS["Margem EBITDA"],
+             label="Margem EBITDA"))],
         [("D/E", _heat(_safe_get(ratios_dict, "debt_equity"), 0.5,
                        2.0, reverse=True,
-                       tooltip=_HEATMAP_TOOLTIPS["D/E"])),
+                       tooltip=_HEATMAP_TOOLTIPS["D/E"],
+                       label="D/E")),
          ("Liquidez Corrente", _heat_ratio(
              _safe_get(ratios_dict, "current_ratio"), 1.5, 1.0,
-             tooltip=_HEATMAP_TOOLTIPS["Liquidez Corrente"])),
+             tooltip=_HEATMAP_TOOLTIPS["Liquidez Corrente"],
+             label="Liquidez Corrente")),
          ("Dividend Yield", _heat(
              _safe_get(ratios_dict, "dividend_yield"), 0.05, 0.02,
-             tooltip=_HEATMAP_TOOLTIPS["Dividend Yield"]))],
+             tooltip=_HEATMAP_TOOLTIPS["Dividend Yield"],
+             label="Dividend Yield"))],
     ]
     # three rows across the four groups (the groups are all length 3;
     # a shorter future group pads with the honest "—")

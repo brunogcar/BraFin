@@ -473,6 +473,16 @@ def _unit_composition(ticker: str) -> tuple[float, float] | None:
     return (1.0, round(ratio, 4))
 
 
+# [1.0.0.47] THE ISIN CACHE — a ticker's ISIN is a stable property of
+# the paper (it only moves on a corporate action, which lands with a
+# new symbol anyway), and the cold painel paid ONE cotahist read per
+# held ticker per events walk just to learn a value that never
+# changes. The cache is process-wide, unbounded in practice (the
+# universe is the tickers the app ever asked about — the B3 list),
+# and a restart always re-reads the truth.
+_ISIN_CACHE: dict[str, str | None] = {}
+
+
 def _ticker_isin(ticker: str) -> str | None:
     """The ticker's ISIN from cotahist (None when unavailable).
 
@@ -482,26 +492,40 @@ def _ticker_isin(ticker: str) -> str | None:
     heuristic — a multi-PN-class group under the same ticker resolves
     to the ticker's OWN class row, never the first row with the right
     marker).
+    [1.0.0.47] process-cached (see _ISIN_CACHE) — the second read of
+    the same ticker never re-opens cotahist.
     """
+    tk = ticker.strip().upper()
+    if tk in _ISIN_CACHE:
+        return _ISIN_CACHE[tk]
     try:
         import sqlite3
         from data_sources.b3.cotahist.catalog import connect as _connect
     except ImportError:
+        _ISIN_CACHE[tk] = None
         return None
     try:
         conn = _connect(read_only=True)
         try:
+            # [1.0.0.47] ORDERED — a symbol that changed its ISIN over
+            # the years must answer the SAME isin in the single walk
+            # and the batch walk (an unordered DISTINCT + LIMIT could
+            # answer either one; the batch orders the same way)
             row = conn.execute(
                 "SELECT DISTINCT isin FROM cotahist "
-                "WHERE symbol = ? AND isin IS NOT NULL AND isin != '' LIMIT 1",
-                (ticker.strip().upper(),),
+                "WHERE symbol = ? AND isin IS NOT NULL AND isin != '' "
+                "ORDER BY isin LIMIT 1",
+                (tk,),
             ).fetchone()
         finally:
             conn.close()
         if row:
-            return row["isin"] if isinstance(row, sqlite3.Row) else row[0]
+            got = row["isin"] if isinstance(row, sqlite3.Row) else row[0]
+            _ISIN_CACHE[tk] = got
+            return got
     except Exception:
         pass
+    _ISIN_CACHE[tk] = None
     return None
 
 
@@ -642,61 +666,134 @@ def _last_close_before(dates: list[str], closes: list[float],
 
 # ── THE CANONICAL BUILDER ──────────────────────────────────────────────────
 
-def build_canonical_events(ticker: str,
-                            price_map: Callable[[str, str, str],
-                                                 tuple[list, list]]
-                            | None = None) -> list[dict]:
-    """[v2.2.1.16] THE ONE event normalizer — the pipeline the Proventos
-    tab, the DPA engine and the Carteira's credit all read.
+def _batched_source_rows(tickers: list[str]) -> tuple[
+        dict[str, list[dict]], dict[str, str | None], dict[str, list[dict]]]:
+    """[1.0.0.47] THE BATCHED SOURCE READ — ONE round trip per catalog
+    for the WHOLE set (the cold painel's ledger leg paid dividends +
+    cotahist-ISIN + DDM per held ticker per events walk — three server
+    legs x N tickers x two cache families; over the external DB that
+    was the 29.5s the user's own log timed). Returns:
 
-    ``price_map(tk, date_from, date_to) -> (dates, closes)`` is INJECTED
-    (the webui layer hands its own cotahist-backed map — including the
-    test fakes that patch ProventosService._price_map; None -> no
-    yield-at-ex enrichment, the pure engine path that needs no price
-    read at all). Everything else rides the local catalogs:
-    b3 cash_dividends (class-deduped, UNIT-combined) UNION the DDM
-    agenda (no duplicates), every event carrying the model in the module
-    docstring. Offline-safe: pure SQL, no self-heal, no network.
+      - div_rows  — {ticker: [cash_dividends row dicts]} (the rows
+        carry NO ticker key — the byte-shape the single-ticker walk owns)
+      - isins     — {ticker: ISIN | None} (cotahist's answer; the
+        _ISIN_CACHE is prefilled for every ticker the batch asked)
+      - ddm_rows  — {ticker: [DDM agenda row dicts]}
+
+    Every leg degrades exactly the way the single-ticker walk did: a
+    missing catalog answers empty (the DDM merge below still fills
+    what it knows), a failed leg logs and answers empty — never a
+    partial-event fabrication.
     """
-    tk = str(ticker or "").strip().upper()
+    div_rows: dict[str, list[dict]] = {tk: [] for tk in tickers}
+    isins: dict[str, str | None] = {tk: None for tk in tickers}
+    ddm_rows: dict[str, list[dict]] = {tk: [] for tk in tickers}
 
-    def _pm() -> tuple[list, list]:
-        if price_map is None:
-            return [], []
-        try:
-            return price_map(tk, "1990-01-01", _today_iso())
-        except Exception as e:
-            _log_err("canonical price map", e)
-            return [], []
+    def _chunks(seq: list[str], size: int = 400):
+        for i in range(0, len(seq), size):
+            yield seq[i:i + size]
 
-    rows: list[dict] = []
+    # — leg 1: b3 cash_dividends, one IN() query per chunk —
     try:
         from data_sources.b3.dividends.catalog import connect
-        conn = connect(read_only=True)
-        try:
-            rows = [dict(r) for r in conn.execute(
-                "SELECT label, isin_code, approved_on, last_date_prior, "
-                "       rate, related_to, payment_date, remarks "
-                "FROM cash_dividends WHERE ticker=? "
-                "ORDER BY COALESCE(last_date_prior, payment_date, approved_on) ASC",
-                (tk,),
-            ).fetchall()]
-        finally:
-            conn.close()
+        for chunk in _chunks(tickers):
+            conn = connect(read_only=True)
+            try:
+                # [1.0.0.47] THE FULL TIEBREAK — the group resolution
+                # reads the rows in arrival order (grp[0] · the ISIN
+                # lane · the unit pair), and PostgreSQL's sort is not
+                # stable across plans: ties on the COALESCE key must
+                # not decide which row a group keeps. The same full
+                # order rides the single-ticker query below.
+                q = ("SELECT ticker, label, isin_code, approved_on, "
+                     "last_date_prior, rate, related_to, payment_date, "
+                     "remarks FROM cash_dividends WHERE ticker IN "
+                     f"({','.join('?' * len(chunk))}) "
+                     "ORDER BY ticker, COALESCE(last_date_prior, "
+                     "payment_date, approved_on) ASC, label ASC, "
+                     "approved_on ASC, payment_date ASC, isin_code ASC")
+                for r in conn.execute(q, list(chunk)).fetchall():
+                    d = dict(r)
+                    tk = str(d.pop("ticker") or "").strip().upper()
+                    if tk in div_rows:
+                        div_rows[tk].append(d)
+            finally:
+                conn.close()
     except FileNotFoundError:
-        # [v1.22.4] No B3 dividends.db at all — the DDM merge below
-        # still fills what the agenda source knows (graceful, not an
-        # empty answer).
-        rows = []
+        # [v1.22.4] the single walk's own contract — no dividends.db at
+        # all: the DDM leg below still fills what the agenda knows.
+        pass
     except Exception as e:
-        _log_err("canonical cash_dividends", e)
-        rows = []
+        _log_err("canonical cash_dividends (lote)", e)
 
-    dates: list[str]
-    closes: list[float]
+    # — leg 2: the cotahist ISINs, one IN() query — cache-first: only
+    # the tickers _ISIN_CACHE does not know are asked at all —
+    need = [tk for tk in tickers if tk not in _ISIN_CACHE]
+    if need:
+        got: dict[str, str] = {}
+        try:
+            from data_sources.b3.cotahist.catalog import connect as _connect
+            for chunk in _chunks(need):
+                conn = _connect(read_only=True)
+                try:
+                    # [1.0.0.47] ORDERED the SAME WAY the single
+                    # walk orders (symbol, isin) — a symbol that
+                    # changed its ISIN answers ONE deterministic value
+                    # in both doors (the bench caught the two unordered
+                    # queries answering different isins for the same
+                    # symbol — different class lanes, different kept
+                    # rows)
+                    q = ("SELECT DISTINCT symbol, isin FROM cotahist "
+                         "WHERE symbol IN "
+                         f"({','.join('?' * len(chunk))}) "
+                         "AND isin IS NOT NULL AND isin != '' "
+                         "ORDER BY symbol, isin")
+                    for r in conn.execute(q, list(chunk)).fetchall():
+                        sym = str(r["symbol"]).strip().upper()
+                        if sym and sym not in got:
+                            got[sym] = str(r["isin"])
+                finally:
+                    conn.close()
+        except Exception:
+            got = {}
+        for tk in need:
+            _ISIN_CACHE[tk] = got.get(tk)
+    for tk in tickers:
+        isins[tk] = _ISIN_CACHE.get(tk)
+
+    # — leg 3: the DDM agenda, one IN() query per chunk —
+    try:
+        from data_sources.ddm.dividends.catalog import connect as ddm_connect
+        for chunk in _chunks(tickers):
+            conn = ddm_connect(read_only=True)
+            try:
+                q = ("SELECT ticker, tipo, value, record_date, ex_date, "
+                     "payment_date FROM dividends WHERE ticker IN "
+                     f"({','.join('?' * len(chunk))}) "
+                     "ORDER BY ticker, record_date, tipo, payment_date")
+                for r in conn.execute(q, list(chunk)).fetchall():
+                    d = dict(r)
+                    tk = str(d.pop("ticker") or "").strip().upper()
+                    if tk in ddm_rows:
+                        ddm_rows[tk].append(d)
+            finally:
+                conn.close()
+    except Exception:
+        pass          # the single walk's own contract — merge no-ops
+    return div_rows, isins, ddm_rows
+
+
+def _canonical_pipeline(tk: str, rows: list[dict], isin: str | None,
+                        ddm_rows: list[dict], dates: list,
+                        closes: list, today_iso: str) -> list[dict]:
+    """[1.0.0.47] The ONE ticker's pipeline over PRE-FETCHED rows — the
+    extracted body of build_canonical_events (the same decisions:
+    group dedupe -> ISIN lane -> class pick -> normalize -> DDM merge
+    -> sort), so the single-ticker and the batched walks can never
+    drift.
+    """
     if not rows:
-        dates, closes = _pm()
-        events = _merge_ddm(tk, [], dates, closes, _today_iso())
+        events = _merge_ddm_rows(tk, ddm_rows, [], dates, closes, today_iso)
         events.sort(key=lambda e: e["event_date"] or "")
         return events
 
@@ -717,7 +814,6 @@ def build_canonical_events(ticker: str,
     # ticker's ISIN, the group's EXACT class row wins (a ...4 ticker
     # whose group carries PRA + PRB rows resolves to the ticker's own
     # row; the suffix heuristic alone would keep the first marker match).
-    isin = _ticker_isin(tk)
     for key in order:
         grp = groups[key]
         rates = {_num_or_none(r.get("rate")) for r in grp}
@@ -740,9 +836,6 @@ def build_canonical_events(ticker: str,
             keep, classes = _pick_class_row(grp, tk), 1
         merged.append((keep, classes))
 
-    # — price context for yield-at-ex (one scan, only when injected) —
-    dates, closes = _pm()
-
     # — normalize: the ONE model (see the module docstring) —
     share_class = _ticker_share_class(tk)
     events: list[dict] = []
@@ -764,9 +857,75 @@ def build_canonical_events(ticker: str,
             tk, "b3", type_key, type_pt, rate, data_com, pay_date,
             approved, event_date, yield_ex, keep, classes,
             share_class=share_class))
-    events = _merge_ddm(tk, events, dates, closes, _today_iso())
+    events = _merge_ddm_rows(tk, ddm_rows, events, dates, closes, today_iso)
     events.sort(key=lambda e: e["event_date"] or "")
     return events
+
+
+def build_canonical_events_many(tickers,
+                                price_map: Callable[[str, str, str],
+                                                     tuple[list, list]]
+                                | None = None) -> dict[str, list[dict]]:
+    """[1.0.0.47] THE BATCHED CANONICAL WALK — one dividends read, one
+    cotahist-ISIN read and one DDM read for the WHOLE set (see
+    _batched_source_rows). Answers {ticker: events} for every ticker
+    asked (normalized upper keys; a ticker with no data answers []).
+    The per-ticker decisions are _canonical_pipeline's — the same body
+    the single-ticker walk owns, so the two walks cannot drift.
+
+    ``price_map`` keeps the single walk's contract (a per-ticker full
+    window read, only when injected); the painel/carteira grid family
+    rides ``price_map=None`` (the pure engine path — no price reads).
+    """
+    norm: list[str] = []
+    seen: set[str] = set()
+    for t in tickers or []:
+        tk = str(t or "").strip().upper()
+        if tk and tk not in seen:
+            seen.add(tk)
+            norm.append(tk)
+    out: dict[str, list[dict]] = {tk: [] for tk in norm}
+    if not norm:
+        return out
+    div_rows, isins, ddm_rows = _batched_source_rows(norm)
+    today_iso = _today_iso()
+    for tk in norm:
+        dates: list = []
+        closes: list = []
+        if price_map is not None:
+            try:
+                dates, closes = price_map(tk, "1990-01-01", today_iso)
+            except Exception as e:
+                _log_err("canonical price map", e)
+                dates, closes = [], []
+        out[tk] = _canonical_pipeline(
+            tk, div_rows.get(tk) or [], isins.get(tk),
+            ddm_rows.get(tk) or [], dates, closes, today_iso)
+    return out
+
+
+def build_canonical_events(ticker: str,
+                           price_map: Callable[[str, str, str],
+                                                tuple[list, list]]
+                           | None = None) -> list[dict]:
+    """[v2.2.1.16] THE ONE event normalizer — the pipeline the Proventos
+    tab, the DPA engine and the Carteira's credit all read.
+
+    ``price_map(tk, date_from, date_to) -> (dates, closes)`` is INJECTED
+    (the webui layer hands its own cotahist-backed map — including the
+    test fakes that patch ProventosService._price_map; None -> no
+    yield-at-ex enrichment, the pure engine path that needs no price
+    read at all). Everything else rides the local catalogs:
+    b3 cash_dividends (class-deduped, UNIT-combined) UNION the DDM
+    agenda (no duplicates), every event carrying the model in the module
+    docstring. Offline-safe: pure SQL, no self-heal, no network.
+
+    [1.0.0.47] delegates to build_canonical_events_many — the
+    single-ticker read and the batched walk share ONE pipeline.
+    """
+    tk = str(ticker or "").strip().upper()
+    return build_canonical_events_many(
+        [tk] if tk else [], price_map=price_map).get(tk, [])
 
 
 def _norm_event(tk: str, src: str, type_key: str, type_pt: str,
@@ -879,67 +1038,37 @@ def _twin_evidence(rows: list[dict], cand: dict, ev: dict,
     return False
 
 
-def _merge_ddm(tk: str, events: list[dict],
-               dates: list[str], closes: list[float],
-               today_iso: str) -> list[dict]:
-    """Merge the DDM agenda rows into the B3 events — no duplicates.
-
-    The two sources disagree on coverage (the B3 provents API misses
-    recent/odd events the agenda publishes and vice-versa — the
-    user-visible "proventos limitados"). B3 rows WIN on collision (they
-    carry approved_on + remarks + the share-class detail); a DDM row is
-    a duplicate when the type matches AND the ex-dates are within 5 days
-    AND the per-share rates are within 2% (the sources follow slightly
-    different date conventions — data com vs ex-date — and rounding).
-
-    [v2.2.1.16] DDM rows carry their own ex_date (the agenda's own
-    truth — data_ex IS it, no calendar resolution needed; data_com
-    reads record_date when shipped).
-
-    [1.0.0.1] THE MERGE'S OWN CONTRACT (the five external reviews'
-    residuals closed together):
-      - comparisons are PER-FIELD (ex↔ex, com↔com, pay↔pay) — the old
-        generic event_date fallback could dress a pay date as an ex;
-      - DDM-vs-DDM pairs that DISAGREE (both ex >5 days apart, or both
-        pay different) are DISTINCT declarations — the com/proximity
-        bridges belong to B3-vs-DDM pairs only (same-source pairs do
-        not drift by convention); [1.0.0.27] the same-source com bridge
-        is the identity ONLY on EQUAL com dates whenever either side
-        of the pair ships no scheduled date — the record-date-only
-        declaration survives against a scheduled twin in BOTH orders
-        (openai's P2 + claude 2's mirror), and two com-only rows with
-        different record dates stay two events (claude 1's P3 — the
-        source's own PK (ticker, record_date, tipo) says they are);
-      - a missing field NEVER disagrees (the partial-field rule) and
-        the RICHER row's missing-half is back-filled (pay, ex) — the
-        first-vs-last asymmetry is gone;
-      - the B3 twin signature is EXACT (pay equal or ex equal); a
-        candidate that is NOT the twin survives when another row
-        PROVES the twin (_twin_evidence) — order-independent by
-        construction (the scan reads the raw rows);
-      - the B3 row GAINS the agenda's payment date when the
-        announcement shipped none (the old enrich filled rate only
-        and silently lost the real pay date);
-      - the read is ORDERED (com, tipo, pay) — the answer is a
-        property of the data, never of the rowid order.
-    """
+def _ddm_rows_for(tk: str) -> list[dict]:
+    """[1.0.0.47] The ticker's DDM agenda rows — the single-ticker
+    fetch (the batched twin lives in _batched_source_rows; both feed
+    _merge_ddm_rows, the ONE merge body)."""
     try:
         from data_sources.ddm.dividends.catalog import connect as ddm_connect
     except Exception:
-        return events
+        return []
     try:
         conn = ddm_connect(read_only=True)
         # [1.0.0.1] ORDER BY — the merge's decision must not ride the
         # table's rowid order (minimax P1-7: same inputs, two answers
         # depending on insertion order). Com, then type, then pay.
-        rows = [dict(r) for r in conn.execute(
-            "SELECT tipo, value, record_date, ex_date, payment_date "
-            "FROM dividends WHERE ticker = ? "
-            "ORDER BY record_date, tipo, payment_date",
-            (tk,)).fetchall()]
-        conn.close()
+        try:
+            return [dict(r) for r in conn.execute(
+                "SELECT tipo, value, record_date, ex_date, payment_date "
+                "FROM dividends WHERE ticker = ? "
+                "ORDER BY record_date, tipo, payment_date",
+                (tk,)).fetchall()]
+        finally:
+            conn.close()
     except Exception:
-        return events
+        return []
+
+
+def _merge_ddm_rows(tk: str, rows: list[dict], events: list[dict],
+                    dates: list[str], closes: list[float],
+                    today_iso: str) -> list[dict]:
+    """[1.0.0.47] _merge_ddm's own body over PRE-FETCHED rows — the
+    single walk (via _ddm_rows_for) and the batched walk share this
+    ONE merge, byte-for-byte the same decisions."""
     if not rows:
         return events
 
@@ -1129,6 +1258,16 @@ def _merge_ddm(tk: str, events: list[dict],
             "future": bool(pay_date and pay_date > today_iso),
         })
     return events
+def _merge_ddm(tk: str, events: list[dict],
+               dates: list[str], closes: list[float],
+               today_iso: str) -> list[dict]:
+    """Merge the DDM agenda rows into the B3 events — no duplicates
+    (the single-ticker door: fetch via _ddm_rows_for, then the ONE
+    merge body, _merge_ddm_rows — [1.0.0.47] the batched walk and this
+    single walk share it, so the two can never drift).
+    """
+    return _merge_ddm_rows(tk, _ddm_rows_for(tk), events, dates,
+                           closes, today_iso)
 
 
 # [v2.2.1.16] Module-level merged-events memo — dividends_periods iterates
