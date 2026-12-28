@@ -98,11 +98,20 @@ def db_source() -> tuple[str, str | None]:
                 "(postgresql://…) — veja SPINOFF.md §9b.")
         if not url.startswith(_EXTERNAL_URL_PREFIXES):
             got = url.split("://", 1)[0]
-            raise ValueError(
+            raise EnvKnobError(
                 "WEBUI_DB_URL deve ser PostgreSQL (postgresql://…) — a "
                 "decisão de engine está registrada no SPINOFF.md §9b "
                 f"(recebido: {got}://…).")
     return raw, url
+
+
+class EnvKnobError(sqlite3.OperationalError, ValueError):
+    """[1.0.0.46] z.ai's P3 on 45: a misspelled WEBUI_DB_WRITE /
+    WEBUI_DB_SOURCE knob raised a bare ValueError that escaped every
+    ``except sqlite3.Error`` handler the engines own — the sync
+    trigger 500'd instead of surfacing the PT-BR message in the app's
+    own error UX. Dual-base keeps BOTH worlds: the sqlite-shaped
+    catches own it now, and any ValueError reader keeps working."""
 
 
 def external_write_target() -> str:
@@ -124,7 +133,7 @@ def external_write_target() -> str:
         return "postgres"
     if raw in ("file", "0", "false", "no", "off"):
         return "file"
-    raise ValueError(
+    raise EnvKnobError(
         f"WEBUI_DB_WRITE inválido: {raw!r} — use 'postgres' (os syncs "
         "escrevem o servidor direto — o padrão) ou 'file' (o contrato "
         "1.0.0.43: os arquivos seguem o buffer e o push copia; a porta "

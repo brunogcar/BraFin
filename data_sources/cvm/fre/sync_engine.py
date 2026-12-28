@@ -33,6 +33,9 @@ import requests
 
 from core.tracer import tracer
 from data_sources.cvm._db import connect_fre, fre_db_path, cnpj_digits
+from data_sources.cvm._incremental import (
+    zip_unchanged, stamp_zip_hash,
+)
 from data_sources.cvm.fre.catalog import (
     URL_PATTERN, FIRST_YEAR, CSV_ENCODING, CSV_DELIMITER, SCHEMA_SQL, FRE_TABLES,
 )
@@ -83,29 +86,52 @@ def sync(
 
     for idx, year in enumerate(years_to_sync, 1):
         _log(f"[{idx}/{len(years_to_sync)}] Year {year} ...")
+        # [1.0.0.46] THE RAPINA-STYLE CONTENT DOOR (the user's
+        # report: a plain "Sincronizar" re-parsed whole years CVM had
+        # not touched): the ZIP still downloads (the cheap part), its
+        # sha256 compares against the LAST SUCCESSFUL parse, and an
+        # unchanged file skips the parse+store whole. force=True keeps
+        # the unconditional re-parse.
+        raw: bytes | None = None
         if not force:
             existing = conn.execute(
-                "SELECT * FROM sync_state WHERE year=?", (year,),
+                "SELECT synced_at FROM sync_state WHERE year=?", (year,),
             ).fetchone()
             if existing:
-                _log(f"  skip (already synced, use force=True to re-download)")
-                results["skipped"].append(year)
-                continue
+                try:
+                    raw = _download_zip(URL_PATTERN.format(year=year))
+                except Exception as e:
+                    _log(f"  download failed ({e}) — re-trying next sync")
+                    results["errors"].append(
+                        {"year": year, "error": str(e)})
+                    continue
+                if raw and zip_unchanged(conn, None, year, raw):
+                    _log("  skip (o arquivo do CVM não mudou desde o "
+                         "último sync — use force=True para reprocessar)")
+                    results["skipped"].append({"year": year,
+                                               "reason": "unchanged"})
+                    continue
 
         url = URL_PATTERN.format(year=year)
-        _log(f"  downloading {url}")
-        tracer.step(tid, "fre_sync", f"Downloading FRE {year}: {url}")
+        if raw is None:
+            _log(f"  downloading {url}")
+            tracer.step(tid, "fre_sync", f"Downloading FRE {year}: {url}")
+            try:
+                t0 = time.time()
+                raw = _download_zip(url)
+                dl_secs = time.time() - t0
+                if not raw:
+                    _log(f"  FAILED: empty response")
+                    results["errors"].append({"year": year, "error": "Download failed (empty response)"})
+                    continue
+                _log(f"  downloaded {len(raw) / 1024 / 1024:.1f} MB in {dl_secs:.1f}s")
+            except Exception as e:
+                _log(f"  FAILED: {e}")
+                results["errors"].append({"year": year, "error": str(e)})
+                tracer.warning(tid, "fre_sync", f"FRE {year} failed: {e}")
+                continue
 
         try:
-            t0 = time.time()
-            raw = _download_zip(url)
-            dl_secs = time.time() - t0
-            if not raw:
-                _log(f"  FAILED: empty response")
-                results["errors"].append({"year": year, "error": "Download failed (empty response)"})
-                continue
-            _log(f"  downloaded {len(raw) / 1024 / 1024:.1f} MB in {dl_secs:.1f}s")
-
             t1 = time.time()
             counts = _parse_and_store(conn, raw, year, tid)
             parse_secs = time.time() - t1
@@ -123,6 +149,8 @@ def sync(
                  counts.get("distribuicao_capital", 0), counts.get("remuneracao_orgao", 0),
                  counts.get("capital_social", 0), duration),
             )
+            # [1.0.0.46] the content stamp rides the same transaction
+            stamp_zip_hash(conn, None, year, raw)
             conn.commit()
 
             results["synced"].append({"year": year, "rows": counts})

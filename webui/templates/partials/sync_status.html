@@ -40,12 +40,22 @@ are this partial's own render — a namespace tracks the running group.
       <td class="sync-coverage">{{ row.coverage or "—" }}</td>
       <td class="sync-ts">{{ row.last_sync }}</td>
       <td>
+        {# [1.0.0.46] THE RUNNING BADGE — a mid-flight sync (the first
+           year's sync_state may already sit in the DB while the second
+           still parses) never reads "atualizado" over a generation
+           that is not done yet #}
+        {% if row.running %}
+        <span class="badge badge-running" title="A sincronização desta fonte está em andamento">⏳ sincronizando…</span>
+        {% else %}
         <span class="badge {{ 'badge-stale' if row.stale else 'badge-fresh' }}">
           {{ 'desatualizado' if row.stale else 'atualizado' }}
         </span>
+        {% endif %}
       </td>
       <td>
-        {% if row.can_sync %}
+        {% if row.running %}
+        <span class="muted" title="A sincronização em curso já está registrada — um clique não inicia outra">em curso…</span>
+        {% elif row.can_sync %}
         <button class="sync-btn" data-source="{{ row.source }}"
                 title="Sincronizar {{ row.source }}">Sincronizar</button>
         {% else %}

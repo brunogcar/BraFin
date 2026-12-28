@@ -931,7 +931,9 @@ class ValuationService:
         on the summary's EV/EBITDA row (a FII/BDR answers its own
         question set here too).
         """
-        return self._cached_payload("valuation_intrinsic_v3", ticker,
+        # [1.0.0.46] bumped (_v3 → _v4): the Margem de Segurança · TIR ·
+        # Earnings Yield cells gained the heatmap heat contract
+        return self._cached_payload("valuation_intrinsic_v4", ticker,
                                     lambda: self._build_intrinsic(ticker))
 
     def _build_intrinsic(self, ticker: str) -> dict[str, Any]:
@@ -1023,6 +1025,77 @@ class ValuationService:
         ]
         any_val = False
         rows: list[list] = []
+
+        # [1.0.0.46] THE HEAT CELLS — the user's ask ("make it look
+        # like what you did in Heatmap de Valuação — Indicadores
+        # Coloridos"): the VALUE cells paint their whole background
+        # the same {bg, color} way the heatmap's do, one verdict per
+        # row (the same palette the heatmap's _heat uses — green
+        # good · yellow neutral · red bad). The prices stay uncolored
+        # (a price is not a verdict); the ANCHORS keep their chips;
+        # every VERDICT cell — Margem de Segurança, TIR vs WACC,
+        # Earnings Yield — reads its own threshold.
+        _HEAT_G = {"bg": "rgba(34,197,94,0.2)", "color": "#16a34a"}
+        _HEAT_Y = {"bg": "rgba(245,158,11,0.2)", "color": "#d97706"}
+        _HEAT_R = {"bg": "rgba(220,38,38,0.2)", "color": "#dc2626"}
+
+        def _heat_cell(text: str, heat: dict | None,
+                       tooltip: str = "") -> dict:
+            out = {"text": text, "heat": heat or {}}
+            if tooltip:
+                out["tooltip"] = tooltip
+            return out
+
+        wacc = _safe_get(r, "wacc")
+
+        def _verdict_cell(key: str, v) -> Any:
+            """the row's colored VALUE — the heatmap's own rule,
+            per metric."""
+            if v is None:
+                return "—"
+            txt = _fmt(v, spec_of(key))
+            if key == "dcf_margin_of_safety":
+                if v >= 0.20:
+                    h = _HEAT_G
+                elif v > 0.0:
+                    h = _HEAT_Y
+                else:
+                    h = _HEAT_R
+                return _heat_cell(
+                    txt, h,
+                    "Margem de Segurança = (DCF − Preço) ÷ Preço — "
+                    "verde ≥ 20%, amarelo > 0, vermelho < 0 (o preço "
+                    "excede o intrínseco).")
+            if key == "irr":
+                if wacc is None:
+                    return txt
+                h = (_HEAT_G if v > float(wacc)
+                     else _HEAT_Y if abs(v - float(wacc)) < 0.02
+                     else _HEAT_R)
+                return _heat_cell(
+                    txt, h,
+                    "TIR ao preço atual vs WACC — verde: o retorno "
+                    "supera o custo de capital; vermelho: não supera.")
+            if key == "earnings_yield":
+                if v >= 0.08:
+                    h = _HEAT_G
+                elif v >= 0.04:
+                    h = _HEAT_Y
+                else:
+                    h = _HEAT_R
+                return _heat_cell(
+                    txt, h,
+                    "Earnings Yield = 1/(P/L) — verde ≥ 8%, amarelo "
+                    "≥ 4%, vermelho < 4% (comparável à renda fixa).")
+            return txt
+
+        def spec_of(key: str) -> str:
+            for _, specs in groups:
+                for lbl, k, sp, _t in specs:
+                    if k == key:
+                        return sp
+            return "num"
+
         n_rows = max(len(specs) for _, specs in groups)
         for i in range(n_rows):
             row: list = []
@@ -1039,7 +1112,10 @@ class ValuationService:
                 # [WebUI 2.0.3] The P/L · EV/EBITDA rows wear their
                 # ladders (the same chips every multiples view wears).
                 cell: Any = _fmt(v, spec)
-                if v is not None:
+                if key in ("dcf_margin_of_safety", "irr",
+                           "earnings_yield"):
+                    cell = _verdict_cell(key, v)
+                elif v is not None:
                     chip = self._multiples_chip_for(key, v)
                     if chip:
                         cell = {"text": _fmt(v, spec), "chip": chip}

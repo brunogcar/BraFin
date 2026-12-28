@@ -198,6 +198,19 @@ class SyncService:
         except (TypeError, ValueError):
             hours = SYNC_FRESHNESS_HOURS
         max_age = timedelta(hours=hours)
+        # [1.0.0.46] THE RUNNING STATE (the user's own report: the
+        # table answered "atualizado" for itr WHILE its 29-minute sync
+        # was still parsing — the first year's sync_state had landed
+        # and the mid-flight generation read as done). A source with a
+        # running/queued job carries ``running`` now; the status
+        # surfaces render "sincronizando…" instead of a freshness
+        # verdict that is not true yet.
+        with self._lock:
+            running = {src for src, job_id
+                       in self._running_by_source.items()
+                       if job_id in self._jobs
+                       and self._jobs[job_id].get("status")
+                       in ("running", "queued")}
         out: dict[str, dict] = {}
         for source, ts_str in fresh.items():
             stale = True
@@ -209,7 +222,9 @@ class SyncService:
             out[source] = {
                 "last_sync": ts_str or "",
                 "stale": stale,
-                "status": "stale" if stale else "fresh",
+                "running": source in running,
+                "status": ("running" if source in running
+                           else "stale" if stale else "fresh"),
             }
         return out
 

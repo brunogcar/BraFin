@@ -294,6 +294,22 @@ def main() -> None:
             except Exception as e:
                 print(f"[startup] AVISO: o pass externo falhou ({e})",
                       file=sys.stderr)
+            # [1.0.0.46] THE PAINEL WARM PASS (the user's own slow-card
+            # pair: 💰 Últimos proventos 22.2s · 💼 Carteira's ledger
+            # leg 11.9s — the cold per-ticker events walk paid on the
+            # FIRST render): the boot thread warms the proventos cache
+            # in the background so the first Painel of the day answers
+            # from memory. Never blocks the boot; file mode reads fast
+            # enough that the pass is external-only.
+            try:
+                from webui.services.painel.home import HomeService
+                note = HomeService.warm_proventos_cache()
+                if note:
+                    print(f"[startup] {note}", file=sys.stderr,
+                          flush=True)
+            except Exception as e:
+                print(f"[startup] AVISO: o aquecimento do Painel "
+                      f"falhou ({e})", file=sys.stderr)
 
         threading.Thread(target=_server_boot, daemon=True,
                          name="external-boot").start()

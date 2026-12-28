@@ -43,6 +43,9 @@ from data_sources.cvm._meses import compute_meses, should_keep_row, is_valid_mes
 from data_sources.cvm.itr.catalog import (
     URL_PATTERN, FIRST_YEAR, CSV_ENCODING, CSV_DELIMITER,
 )
+from data_sources.cvm._incremental import (
+    zip_unchanged, stamp_zip_hash,
+)
 
 
 def sync(
@@ -89,30 +92,58 @@ def sync(
 
     for idx, year in enumerate(years_to_sync, 1):
         _log(f"[{idx}/{len(years_to_sync)}] Year {year} ...")
+        # [1.0.0.46] THE RAPINA-STYLE CONTENT DOOR (the user's own
+        # report: a plain "Sincronizar" re-downloaded and re-parsed
+        # 2 years — 2.2M rows, 29 minutes — for files CVM had not
+        # touched): the ZIP still downloads (the cheap part, 0.8s),
+        # its sha256 compares against the LAST SUCCESSFUL parse, and
+        # an unchanged file skips the parse+store whole — rapinav2's
+        # own "este arquivo já foi processado anteriormente". The
+        # hash MOVES when CVM appends a quarter to the same ZIP
+        # (which a lagging Last-Modified header never honestly
+        # signaled), so late-published quarters still land. Only
+        # force=True re-parses unconditionally.
+        raw: bytes | None = None
         if not force:
             existing = conn.execute(
-                "SELECT * FROM sync_state WHERE form='ITR' AND year=?",
+                "SELECT synced_at FROM sync_state WHERE form='ITR' AND year=?",
                 (year,),
             ).fetchone()
             if existing:
-                _log(f"  skip (already synced, use force=True to re-download)")
-                results["skipped"].append(year)
-                continue
+                url = URL_PATTERN.format(year=year)
+                try:
+                    raw = _download_zip(url)
+                except Exception as e:
+                    _log(f"  download failed ({e}) — re-trying next sync")
+                    results["errors"].append({"year": year, "error": str(e)})
+                    continue
+                if raw and zip_unchanged(conn, "ITR", year, raw):
+                    _log("  skip (o arquivo do CVM não mudou desde o último"
+                         " sync — use force=True para reprocessar)")
+                    results["skipped"].append({"year": year,
+                                               "reason": "unchanged"})
+                    continue
 
         url = URL_PATTERN.format(year=year)
-        _log(f"  downloading {url}")
-        tracer.step(tid, "itr_sync", f"Downloading ITR {year}: {url}")
+        if raw is None:
+            _log(f"  downloading {url}")
+            tracer.step(tid, "itr_sync", f"Downloading ITR {year}: {url}")
+            try:
+                t0 = time.time()
+                raw = _download_zip(url)
+                dl_secs = time.time() - t0
+                if not raw:
+                    _log(f"  FAILED: empty response")
+                    results["errors"].append({"year": year, "error": "Download failed (empty response)"})
+                    continue
+                _log(f"  downloaded {len(raw) / 1024 / 1024:.1f} MB in {dl_secs:.1f}s")
+            except Exception as e:
+                _log(f"  FAILED: {e}")
+                results["errors"].append({"year": year, "error": str(e)})
+                tracer.warning(tid, "itr_sync", f"ITR {year} failed: {e}")
+                continue
 
         try:
-            t0 = time.time()
-            raw = _download_zip(url)
-            dl_secs = time.time() - t0
-            if not raw:
-                _log(f"  FAILED: empty response")
-                results["errors"].append({"year": year, "error": "Download failed (empty response)"})
-                continue
-            _log(f"  downloaded {len(raw) / 1024 / 1024:.1f} MB in {dl_secs:.1f}s")
-
             t1 = time.time()
             row_count = _parse_and_store(conn, raw, year, tid, verbose=verbose)
             parse_secs = time.time() - t1
@@ -124,6 +155,8 @@ def sync(
                 "VALUES ('ITR', ?, ?, ?, ?)",
                 (year, datetime.now().isoformat(), row_count, len(raw)),
             )
+            # [1.0.0.46] the content stamp rides the same transaction
+            stamp_zip_hash(conn, "ITR", year, raw)
             conn.commit()
 
             results["synced"].append({"year": year, "rows": row_count})

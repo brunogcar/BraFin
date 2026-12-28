@@ -2057,6 +2057,19 @@ class HomeService:
         # never behind the rank pools).
         for tk in (star_ids or []):
             _add(tk, "⭐ carteiras")
+        # [1.0.0.46] THE TERMINAL-FAILURE FILTER (the user's GARE12
+        # follow-up: "i dont have it on painel anywhere" and the walk
+        # still asked for it every refresh): a name whose LATEST
+        # live-quote verdict is terminal — nenhuma fonte cota este
+        # código, inside the negative ladder's own day window — never
+        # re-enters the RE-PRICE pools (it re-ranks nothing; the
+        # displayed cards above keep their own asks).
+        _terminal: set[str] = set()
+        try:
+            from data_sources.quotes.live import terminal_quote_failures
+            _terminal = terminal_quote_failures()
+        except Exception:
+            pass
         # [1.0.0.39] THE LABEL READS THE SETTING (z.ai's P3-5 on the
         # 1.0.0.38 reviews): the pool size rides home.card_rows (clamped
         # 5-25) — a diagnostic that hard-codes "Top 10" lies every time
@@ -2086,7 +2099,9 @@ class HomeService:
         for pool in universes:
             liquid = [s for s in pool
                       if s.get("variation_pct") is not None
-                      and s.get("trade_count", 0) >= _MIN_TRADES]
+                      and s.get("trade_count", 0) >= _MIN_TRADES
+                      and str(s.get("ticker") or "").upper()
+                      not in _terminal]
             for s in sorted(liquid,
                             key=lambda x: -abs(x["variation_pct"])
                             )[:cls._LIVE_MOVER_POOL]:
@@ -2095,6 +2110,8 @@ class HomeService:
             for s in sorted(pool,
                             key=lambda x: -x.get("trade_count", 0)
                             )[:cls._LIVE_RANK_POOL]:
+                if str(s.get("ticker") or "").upper() in _terminal:
+                    continue    # [1.0.0.46] the terminal filter
                 _add(s["ticker"], "pool de re-preço: negócios/volumes")
             for s in sorted(pool,
                             # [1.0.0.39] THE NONE CRASH (claude 2's P3
@@ -2106,8 +2123,52 @@ class HomeService:
                             # form defaults INSIDE the minus: None → 0.0.
                             key=lambda x: -(x.get("volume") or 0.0)
                             )[:cls._LIVE_RANK_POOL]:
+                if str(s.get("ticker") or "").upper() in _terminal:
+                    continue    # [1.0.0.46] the terminal filter
                 _add(s["ticker"], "pool de re-preço: negócios/volumes")
         return ordered, origins
+
+    @classmethod
+    def warm_proventos_cache(cls) -> str:
+        """[1.0.0.46] THE COLD-CACHE WARM PASS — the user's own
+        slow-card pair (💰 Últimos proventos 22.2s · 💼 Carteira's
+        ledger leg 11.9s, both ~instant on the second load): the
+        per-ticker canonical events walk (dividends + ISIN + DDM,
+        one connection per leg) is paid ONCE per process and then
+        rides the events cache — but the payer was the first Painel
+        render of the day. The boot walk pays it in the background
+        instead (external mode especially: each leg is a server round
+        trip), so the first card read answers from the warm cache.
+        Offline by design (no network self-heal at boot), 3 workers
+        (the read pool shares the budget with the pages), never
+        raises, and answers a one-line PT-BR note for the boot log.
+        """
+        import time as _time
+        from concurrent.futures import ThreadPoolExecutor
+        t0 = _time.monotonic()
+        try:
+            held = list(cls._held_tickers())
+        except Exception:
+            return ""
+        if not held:
+            return ""
+        svc = _proventos_service()
+
+        def _warm(tk: str) -> int:
+            try:
+                return len(svc.events_for(tk, offline=True,
+                                          with_prices=False))
+            except Exception:
+                return 0
+        try:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                rows = list(pool.map(_warm, held))
+        except Exception:
+            return ""
+        n = sum(1 for r in rows if r)
+        return (f"proventos pré-aquecidos: {n}/{len(held)} emissor(es) "
+                f"({_time.monotonic() - t0:.1f}s — o primeiro Painel "
+                "lê do cache)")
 
     @classmethod
     def reprice_pool_report(cls, tk: str) -> dict:

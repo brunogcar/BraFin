@@ -1027,47 +1027,37 @@ class TestChangesBlock:
         assert sec is not None
         assert sec["title"].startswith("Mudanças vs o formulário anterior")
         sit = {r[0]["text"]: r for r in sec["rows"]}
-        # Aumentou +2.0 p.p. — the masked/raw CNPJ normalization worked
-        # [1.0.0.44] the Δ p.p. cell rides the SIGNED contract ({text,
-        # signed}) — positive green, negative red (the user's ask)
+        # [1.0.0.46] THE NEW COLUMN SET: % Total · Δ (Total) · % ON ·
+        # Δ (ON) · % PN · Δ (PN) — the current % and the signed Δ per
+        # class; the De→Para/Leitura columns retired
         assert "Previ" in sit
         assert "Aumentou" in sit["Previ"][1]
+        assert sit["Previ"][2] == "10,00%"
         assert sit["Previ"][3]["text"] == "+2,00 p.p."
         assert sit["Previ"][3]["signed"] == "pos"
+        # no ON/PN split in the fixture — the class pairs answer "—"
+        assert sit["Previ"][4] == "—" and sit["Previ"][5] == "—"
+        assert sit["Previ"][6] == "—" and sit["Previ"][7] == "—"
         assert "Fundos Itaú" in sit
         assert "Aumentou" in sit["Fundos Itaú"][1]
         assert sit["Fundos Itaú"][3]["text"] == "+0,50 p.p."
-        # Entrou (no previous row for the key)
+        # Entrou (no previous row for the key): the current % rides,
+        # the Δ answers the honest "—" (the previous position was
+        # below the threshold — never zero)
         assert "Novo Fundo" in sit
         assert "Entrou" in sit["Novo Fundo"][1]
+        assert sit["Novo Fundo"][2] == "3,00%"
         assert sit["Novo Fundo"][3] == "—"
-        # Saiu — "saiu da lista", never "vendeu tudo"
+        # Saiu — the whole −was Δ lands signed neg, no current %
         assert "Saiu do Rank" in sit
         assert "Saiu" in sit["Saiu do Rank"][1]
+        assert sit["Saiu do Rank"][2] == "—"
         assert sit["Saiu do Rank"][3]["signed"] == "neg"
-        # [1.0.0.45] THE De→Para SPLIT INTO THREE — % Total · % ON ·
-        # % PN each get their own column; only the PARÁ value wears
-        # the direction color (the renderer's transition contract)
-        tot = sit["Previ"][4]
-        assert tot["transition"]["was"] == "8,00%"
-        assert tot["transition"]["now"] == "10,00%"
-        assert tot["transition"]["dir"] == "pos"
-        # no ON/PN split in the fixture — the pair cells answer "—"
-        assert sit["Previ"][5] == "—" and sit["Previ"][6] == "—"
-        # Entrou (no previous row for the key): the % Total cell reads
-        # the entrance, direction pos
-        ent = sit["Novo Fundo"][4]["transition"]
-        assert ent["was"] == "—" and ent["now"] == "3,00%"
-        assert ent["dir"] == "pos"
-        # Saiu — "saiu da lista", never "vendeu tudo"
-        sai = sit["Saiu do Rank"][4]["transition"]
-        assert sai["was"] == "4,00%" and sai["now"] == "saiu"
-        assert sai["dir"] == "neg"
-        # [1.0.0.42] the Leitura cell rides the {left: true} prose
-        # contract — the text unwraps, the marker rides beside it
-        _saiu = sit["Saiu do Rank"][7]
-        assert _saiu["left"] is True
-        assert "não necessariamente" in _saiu["text"]
+        assert sit["Saiu do Rank"][3]["text"] == "−4,00 p.p."
+        # the headers own the class-pair set
+        assert sec["columns"] == ["Acionista", "Situação", "% Total",
+                                  "Δ p.p. (Total)", "% ON",
+                                  "Δ p.p. (ON)", "% PN", "Δ p.p. (PN)"]
         # the description carries the inplit guard + threshold caveat
         assert "nunca quantidades absolutas" in sec["description"]
         assert "não significa que vendeu tudo" in sec["description"]

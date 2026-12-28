@@ -437,32 +437,44 @@ class ShareholdersService:
                     .replace(".", ",").replace("X", ".")) + " p.p."
 
         # [1.0.0.45] THE SPLIT De→Para CELL — the user's ask on the
-        # "Mudanças" table: the single "26,49% → 29,45% · % ON: … ·
-        # % PN: …" column becomes THREE columns (% Total · % ON ·
-        # % PN), and ONLY the PARÁ value wears the direction color
-        # (positive green · negative red · flat the default text —
-        # the old single cell painted the labels and arrows green)
-        def _tr(was, now, tip, now_label=None) -> Any:
-            if was is None and now is None:
+        def _signed_pp(d: float | None) -> Any:
+            """[1.0.0.46] the Δ p.p. cell — the {text, signed}
+            contract (positive green, negative red; "—" when the
+            honest delta is unknowable — an ENTRADA's previous
+            position was below the declaration threshold, never
+            zero)."""
+            if d is None:
                 return "—"
-            w = _pct(was) if was is not None else "—"
-            n = (now_label if now_label is not None
-                 else (_pct(now) if now is not None else "—"))
-            dd = ((float(now) - float(was))
-                  if (was is not None and now is not None) else None)
-            if was is None and now is not None:
-                direction = "pos"      # entered the declared list
-            elif now is None and was is not None:
-                direction = "neg"      # left the declared list
-            elif dd and dd > 0:
-                direction = "pos"
-            elif dd and dd < 0:
-                direction = "neg"
-            else:
-                direction = ""
-            return {"transition": {"was": w, "now": n,
-                                   "dir": direction},
-                    "tooltip": tip}
+            return {"text": ("+" if d > 0 else "−") + _fmt_pp(d),
+                    "signed": "pos" if d > 0 else "neg"}
+
+        def _now_pct(v: float | None) -> Any:
+            """the current % cell — the plain formatted read."""
+            return _pct(v)
+
+        def _cls_now(v: Any) -> Any:
+            """[1.0.0.46] the class cell — the FRE's own shape fills
+            an undeclared class with 0.0 (the engine's normalization),
+            so None/<=0 answers the honest "—" the old has_split gate
+            owned: no ON/PN split declared on this side."""
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                return "—"
+            return _pct(v) if v > 0 else "—"
+
+        def _cls_delta(now_v: Any, was_v: Any) -> Any:
+            """the class Δ — both sides must carry a DECLARED class
+            read (None/0 = undeclared); anything less is a fabricated
+            number."""
+            try:
+                a = float(now_v) if now_v is not None else 0.0
+                b = float(was_v) if was_v is not None else 0.0
+            except (TypeError, ValueError):
+                return "—"
+            if a <= 0 or b <= 0:
+                return "—"
+            return _signed_pp(a - b)
 
         for k, s in lmap.items():
             p = pmap.get(k)
@@ -471,30 +483,22 @@ class ShareholdersService:
             if p is None:
                 # above the declaration threshold now — was below (or
                 # absent) before: ENTERED the declared list
+                # [1.0.0.46] THE NEW COLUMN SET (the user's ask): the
+                # current %s + the Δ p.p. per CLASS — % Total · % ON ·
+                # % PN each with its own Δ; the old De→Para/Leitura
+                # columns retired. An entrada's Δ is "—" (the previous
+                # position was below the threshold — an honest delta
+                # is unknowable, never +the whole position).
                 packed.append((abs(float(pct_now or 0.0)), [
                     {"text": name,
                      "tooltip": str(s.get("name") or "")},
                     "🟢 Entrou",
-                    _pct(pct_now),
+                    _now_pct(pct_now),
                     "—",
-                    _tr(None, pct_now,
-                        "% Total — entrou na lista declarada nesta data "
-                        "de referência"),
+                    _cls_now(s.get("pct_on")),
                     "—",
+                    _cls_now(s.get("pct_pn")),
                     "—",
-                    # [1.0.0.42] the Leitura cells ride the {left:
-                    # true} contract (the user's ask — right-aligned
-                    # prose on a wide screen); [1.0.0.44] the MOVEMENT
-                    # DATA rides its own "De → Para" column (the
-                    # user's ask: "Leitura column split it into 2
-                    # columns") — the prose explains, the numbers
-                    # sit beside it; [1.0.0.45] the column is THREE now
-                    # (% Total · % ON · % PN)
-                    {"text": "novo na lista declarada do FRE nesta data "
-                             "de referência (antes abaixo do limite de "
-                             "declaração ou ausente) — não significa "
-                             "que comprou tudo de uma vez.",
-                     "left": True},
                 ]))
                 continue
             pct_was = p["pct"] if p["any_pct"] else None
@@ -507,36 +511,26 @@ class ShareholdersService:
             # tooltip (a holder swapping ON↔PN at constant % Total
             # reads as "no change" by pct_total alone — the split's own
             # move is the story there).
-            cls_tip = ""
-            has_split = bool(s["pct_on"] or s["pct_pn"]
-                             or p["pct_on"] or p["pct_pn"])
-            if has_split:
-                cls_tip = ("a coluna % ON / % PN abaixo carrega a classe "
-                           "de ações do acionista nos dois formulários")
+            # [1.0.0.46] THE NEW COLUMN SET (the user's ask): the
+            # current % and the Δ p.p. for EACH class side by side —
+            # % Total · Δ (Total) · % ON · Δ (ON) · % PN · Δ (PN). A
+            # class either side never declared answers the honest
+            # "—" pair (an ON/PN delta without both sides' reads is a
+            # fabricated number); a CONSTANT class (Δ == 0) still
+            # shows its pair — the class-level move is the story a
+            # % Total alone cannot tell (a holder swapping ON↔PN at a
+            # constant % Total reads as "no change" by pct_total
+            # alone — the [v2.1.13] R14 rule, now visible in its own
+            # columns).
             packed.append((abs(d), [
                 {"text": name, "tooltip": str(s.get("name") or "")},
                 ("🟢 Aumentou" if d > 0 else "🔴 Reduziu"),
-                _pct(pct_now),
-                # [1.0.0.44] THE Δ READS ITS SIGN (the user's ask:
-                # positive green, negative red)
-                {"text": ("+" if d > 0 else "−") + _fmt_pp(d),
-                 "signed": "pos" if d > 0 else "neg"},
-                # [1.0.0.45] THE De→Para SPLIT INTO THREE — % Total ·
-                # % ON · % PN, each its own column; no ON/PN split
-                # declared on either side answers the honest "—"
-                _tr(pct_was, pct_now,
-                    "% Total no formulário anterior → no atual"
-                    + (f" ({cls_tip})" if cls_tip else "")),
-                (_tr(p["pct_on"], s["pct_on"],
-                     "% ON no formulário anterior → no atual")
-                 if has_split else "—"),
-                (_tr(p["pct_pn"], s["pct_pn"],
-                     "% PN no formulário anterior → no atual")
-                 if has_split else "—"),
-                {"text": "variação em PONTOS PERCENTUAIS do total de "
-                         "ações ON+PN — nunca quantidades absolutas "
-                         "entre formulários.",
-                 "left": True},
+                _now_pct(pct_now),
+                _signed_pp(d),
+                _cls_now(s.get("pct_on")),
+                _cls_delta(s.get("pct_on"), p.get("pct_on")),
+                _cls_now(s.get("pct_pn")),
+                _cls_delta(s.get("pct_pn"), p.get("pct_pn")),
             ]))
         for k, s in pmap.items():
             if k in lmap:
@@ -549,20 +543,12 @@ class ShareholdersService:
                  "tooltip": str(s.get("name") or "")},
                 "🔴 Saiu",
                 "—",
-                ({"text": "−" + _fmt_pp(float(pct_was)),
-                  "signed": "neg"}
-                 if pct_was is not None else "—"),
-                (_tr(pct_was, None,
-                     "% Total — não consta mais no formulário atual",
-                     now_label="saiu")
+                (_signed_pp(-float(pct_was))
                  if pct_was is not None else "—"),
                 "—",
                 "—",
-                {"text": "saiu da LISTA DECLARADA — o FRE só lista quem "
-                         "está acima do próprio limite de declaração: "
-                         "pode ter reduzido abaixo do limite, não "
-                         "necessariamente vendido tudo.",
-                 "left": True},
+                "—",
+                "—",
             ]))
         if not packed:
             return None
@@ -572,23 +558,25 @@ class ShareholdersService:
         rows = [r for _m, r in packed]
         sec = table_section(
             f"Mudanças vs o formulário anterior ({_fmt_date(latest.get('data_referencia'))})",
-            ["Acionista", "Situação", "% Total agora", "Δ p.p.",
-             "De → Para", "Leitura"],
+            ["Acionista", "Situação", "% Total", "Δ p.p. (Total)",
+             "% ON", "Δ p.p. (ON)", "% PN", "Δ p.p. (PN)"],
             rows,
             description=(
                 "O diff ENTRE os dois últimos formulários de referência "
                 f"({_fmt_date(prev.get('data_referencia'))} → "
                 f"{_fmt_date(latest.get('data_referencia'))}), por "
                 "CPF/CNPJ normalizado: quem entrou, saiu, aumentou ou "
-                "reduziu — a variação em PONTOS PERCENTUAIS do % Total "
-                "(nunca quantidades absolutas: um inplit entre "
-                "formulários fabricaria uma saída em massa). Saiu "
-                "significa saiu da LISTA declarada (o FRE só lista "
-                "quem passa do próprio limite de declaração) — não "
-                "significa que vendeu tudo. Uma emissão ou recompra "
-                "entre os formulários também move o % sem negociação "
-                "alguma (diluição — o detentor nem precisou negociar "
-                "para o % mudar)."
+                "reduziu — o Δ é em PONTOS PERCENTUAIS, por classe "
+                "(Total · ON · PN), nunca quantidades absolutas: um "
+                "inplit entre formulários fabricaria uma saída em "
+                "massa. Uma classe não declarada em um dos lados "
+                "responde o honesto '—' (um Δ sem as duas leituras é "
+                "um número inventado). Saiu significa saiu da LISTA "
+                "declarada (o FRE só lista quem passa do próprio "
+                "limite de declaração) — não significa que vendeu "
+                "tudo. Uma emissão ou recompra entre os formulários "
+                "também move o % sem negociação alguma (diluição — o "
+                "detentor nem precisou negociar para o % mudar)."
             ),
             note=f"{len(rows)} mudança(s) entre {_fmt_date(prev.get('data_referencia'))} "
                  f"e {_fmt_date(latest.get('data_referencia'))} — FRE, "
@@ -1410,10 +1398,17 @@ class ShareholdersService:
         ]
 
         sections: list[dict[str, Any]] = []
-        # [v2.1.12] THE CHANGES BLOCK first (the story before the
-        # snapshot): the diff of the two latest filings — Entrou / Saiu
-        # / Aumentou / Reduziu in p.p. of % Total. Degrades silently on
-        # the first filing year (nothing to diff).
+        # [1.0.0.46] THE DISTRIBUTION CHART ON TOP (the user's ask:
+        # "make it display on top before Mudanças vs o formulário
+        # anterior") — the top-5 doughnut leads the tab, the changes
+        # diff follows, the full table closes.
+        doughnut = self._top5_doughnut(sh)
+        if doughnut:
+            sections.append(doughnut)
+        # [v2.1.12] the changes block (the story before the
+        # snapshot): the diff of the two latest filings — Entrou /
+        # Saiu / Aumentou / Reduziu in p.p. of % Total. Degrades
+        # silently on the first filing year (nothing to diff).
         # [v2.1.14] filings=4 — THE DEEPER EVIDENCE WINDOW: the table
         # still diffs only the two latest (_changes_block reads
         # filings[0] vs filings[1]), but the masked-doc key union needs
@@ -1438,9 +1433,6 @@ class ShareholdersService:
                 ff_pct = float(_ffp)
         sections.append(self._sh_table(sh, res.get("data_referencia"),
                                       ff_pct))
-        doughnut = self._top5_doughnut(sh)
-        if doughnut:
-            sections.append(doughnut)
 
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}

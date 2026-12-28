@@ -1081,7 +1081,7 @@ def test_the_policy_wiring_contracts():
     val = _read("webui/services/empresa/valuation.py")
     assert "from webui.services.empresa.issuer_policy import" in val
     for ns in ("valuation_overview_v6", "valuation_multiples_v5",
-               "valuation_intrinsic_v3", "valuation_fundamentals_v5",
+               "valuation_intrinsic_v4", "valuation_fundamentals_v5",
                "valuation_all_v8", "valuation_red_flags_v5"):
         assert ns in val, ns
     pol = _read("webui/services/empresa/issuer_policy.py")

@@ -222,6 +222,9 @@ def _status_rows() -> list[dict]:
             "coverage": _coverage_of(source),
             "last_sync": _fmt_ts(info.get("last_sync", "")),
             "stale": bool(info.get("stale")),
+            # [1.0.0.46] the RUNNING badge — a mid-flight sync never
+            # reads "atualizado" over a generation still parsing
+            "running": bool(info.get("running")),
             "can_sync": source in syncable,
         })
     # [1.0.0.6] the registry keys the freshness walk doesn't serve yet —

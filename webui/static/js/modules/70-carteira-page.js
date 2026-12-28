@@ -3355,14 +3355,27 @@ function initCarteiraPage() {
 
   // [1.0.0.42] A SIGNED BRL read — green when positive, red when
   // negative (the user's ask on the Proventos → Sustentabilidade
-  // table's Lucro 12m column). The sign reads the FORMATTED string
-  // (both the ASCII "-" and the typographic "−"); the value itself
-  // keeps valNumHtml's own treatment.
-  function signedBrHtml(s) {
+  // table's Lucro 12m column).
+  // [1.0.0.46] THE THIRD-TIME FIX — the root cause: the sign read the
+  // FORMATTED string, and the server formats negatives as
+  // "R$ -1.234,56" (minus INSIDE, after the R$) — no rule ever
+  // matched, so EVERY cell read green. 1.0.0.44 added the RAW number
+  // to the payload (lucro_liquido) but this renderer never consumed
+  // it. The RAW value owns the sign now; the string parse stays only
+  // as the fallback for older cached payloads.
+  function signedBrHtml(s, raw) {
     var t = String(s === null || s === undefined ? '' : s).trim();
     if (!t || t === '—') return valNumHtml(t);
-    var neg = t.charAt(0) === '-' || t.charAt(0) === '−' ||
-              t.indexOf('-R$') === 0 || t.indexOf('−R$') === 0;
+    var neg = false;
+    if (raw !== undefined && raw !== null && typeof raw !== 'boolean') {
+      var n = Number(raw);
+      if (!isNaN(n)) neg = n < 0;
+    }
+    if (raw === undefined || raw === null || isNaN(Number(raw))) {
+      neg = t.charAt(0) === '-' || t.charAt(0) === '−' ||
+            t.indexOf('-R$') === 0 || t.indexOf('−R$') === 0 ||
+            /R\$\s*[\-−]/.test(t);
+    }
     return '<span class="' + (neg ? 'val-neg' : 'val-pos') + '">' +
            valNumHtml(t) + '</span>';
   }
@@ -3423,8 +3436,11 @@ function initCarteiraPage() {
               : '<span class="muted">—</span>') + '</td>' +
             // [1.0.0.42] THE LUCRO 12M READS ITS SIGN (the user's ask:
             // "set font green if positive and red if negative") — a
-            // losing payer's 12m profit jumps out of the row now
-            '<td class="val-val">' + (r.lucro_liquido_br ? signedBrHtml(r.lucro_liquido_br)
+            // losing payer's 12m profit jumps out of the row now.
+            // [1.0.0.46] the RAW lucro_liquido owns the sign (see
+            // signedBrHtml — the formatted string's "R$ -1,23 mi"
+            // shape never parsed and every cell read green)
+            '<td class="val-val">' + (r.lucro_liquido_br ? signedBrHtml(r.lucro_liquido_br, r.lucro_liquido)
               : '<span class="muted">—</span>') + '</td>' +
             '<td class="val-val">' + (r.distribuicao_est_br ? valNumHtml(r.distribuicao_est_br)
               : '<span class="muted">—</span>') + '</td>' +

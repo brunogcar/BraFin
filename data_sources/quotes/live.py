@@ -915,6 +915,32 @@ _B3_NEG_TTL = 120.0
 _B3_NEG_STEPS = (120.0, 600.0, 1800.0, 7200.0, 86400.0)
 
 
+def terminal_quote_failures(max_age: float = 86400.0) -> set[str]:
+    """[1.0.0.46] the tickers whose LATEST live-quote verdict is
+    TERMINAL — ``nenhuma fonte cota este código`` (a rights token, a
+    delisted name: B3 lists it, no provider carries it) — inside the
+    negative ladder's own day window. The Painel's RE-PRICE POOLS
+    skip these names (the user's GARE12 report: "i dont have it on
+    painel anywhere, still trying to get quotes"): a name no card
+    displays, no provider quotes and the walk keeps asking for adds
+    pure log noise every refresh — the pool is deliberately wider
+    than the cards (it exists to re-rank movers), but a name the
+    sources can never serve re-ranks nothing."""
+    out: set[str] = set()
+    now = time.monotonic()
+    with _lock:
+        for tk, entry in _B3_NEG.items():
+            if not entry or len(entry) < 3:
+                continue
+            ts, diag, _fails = entry
+            if now - ts > max_age:
+                continue
+            d = str(diag)
+            if d.startswith("nenhuma fonte cota"):
+                out.add(str(tk).upper())
+    return out
+
+
 def _b3_neg_window(fails: int) -> float:
     """The park window for ``fails`` consecutive failures (1 → the
     flat 120s the v2.1.15 contract promised; ≥5 → a day)."""

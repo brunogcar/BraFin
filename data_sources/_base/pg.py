@@ -88,9 +88,16 @@ from pathlib import Path
 from typing import Any
 
 
-class WriteNotSupported(RuntimeError):
+class WriteNotSupported(sqlite3.OperationalError, RuntimeError):
     """The external read layer refuses writes — the syncs own the
-    files; the migration command owns the copy."""
+    files; the migration command owns the copy.
+
+    [1.0.0.46] deepseek's P3: it is a ``sqlite3.OperationalError`` now
+    too (the ``ExternalPoolExhausted`` dual-base pattern) — a write
+    attempt through a read handle used to escape every
+    ``except sqlite3.Error`` handler the engines own and 500 the page
+    with a raw RuntimeError; still a RuntimeError so every existing
+    catch keeps working."""
 
 
 class ExternalPoolExhausted(sqlite3.OperationalError, RuntimeError):
@@ -114,7 +121,7 @@ class ExternalPoolExhausted(sqlite3.OperationalError, RuntimeError):
     too."""
 
 
-def _to_sqlite_error(exc: Exception) -> Exception:
+def _to_sqlite_error(exc: Exception, sql: str = "") -> Exception:
     """[1.0.0.45] psycopg's own error classes → the sqlite3 twins.
 
     The engines and the webui services were written against the
@@ -162,6 +169,18 @@ def _to_sqlite_error(exc: Exception) -> Exception:
     if isinstance(exc, _pge.ForeignKeyViolation):
         return sqlite3.IntegrityError("FOREIGN KEY constraint failed")
     if isinstance(exc, _pge.InsufficientPrivilege):
+        # [1.0.0.46] deepseek's P2 — the READ side of the same class
+        # answers the read-shaped spelling: a SELECT a read-only ROLE
+        # cannot see was labeled "attempt to WRITE a readonly
+        # database" and the cooldown's own story lied about the page
+        # it armed for. The caller passes the statement's SQL head;
+        # a read-shaped verb (or no statement context) keeps sqlite's
+        # write-refusal spelling only where a write was attempted.
+        head = (sql or "").lstrip()[:24].upper()
+        if head.startswith(("SELECT", "WITH", "PRAGMA", "EXPLAIN",
+                             "SHOW", "TABLE")):
+            return sqlite3.OperationalError(
+                "permission denied reading: " + msg[:160])
         return sqlite3.OperationalError(
             "attempt to write a readonly database (" + msg[:160] + ")")
     if isinstance(exc, _pge.LockNotAvailable) or "lock_timeout" in msg:
@@ -288,9 +307,13 @@ def _strip_comments(s: str) -> str:
             while j + 1 < n and not (s[j] == "*" and s[j + 1] == "/"):
                 j += 1
             end = (j + 2) if (j + 1 < n and s[j] == "*") else n
-            # a newline inside the block keeps its own boundary (a
-            # statement split mid-block would otherwise fuse two
-            # keywords); the comment itself collapses to a space
+            # [1.0.0.46] deepseek's P3 — the OLD doc claimed a newline
+            # inside the block kept its own boundary while the code
+            # always collapsed the whole comment to ONE space; the doc
+            # lied (nothing ever needed the newline: this walker runs
+            # on single statements, never on scripts). The comment
+            # collapses to a space — token boundaries survive, and the
+            # doc now says what the code does.
             out.append(" ")
             i = end
             continue
@@ -353,6 +376,82 @@ def _map_outside_literals(s: str, fn) -> str:
                 j += 1
             out.append(fn(s[i:j]))
             i = j
+    return "".join(out)
+
+
+def _rewrite_fn_calls(s: str, name: str, build):
+    """[1.0.0.46] Rewrite every ``name(...)`` call whose FUNCTION NAME
+    sits OUTSIDE a string literal — deepseek's P2 on 45: the
+    total/julianday/group_concat/unaccent/strftime passes ran plain
+    regex scans over the WHOLE statement, so a ``LIKE '%total(%'``
+    (or a stored SQL text quoting ``julianday(``) had its LITERAL
+    rewritten from inside itself — the silent-wrong-answer class this
+    module's own contract bans. Only the keyword passes (rowid · LIKE
+    · DESC) were literal-aware; the function-shaped ones join them
+    now. The call's ARGUMENTS may legitimately carry literals
+    (strftime's '%Y-%m', date's 'now') — the balanced-paren capture
+    is literal-aware too, and the inner text hands to ``build`` for
+    the pass-specific rewrite. ``build`` returns None to leave the
+    call verbatim (unknown formats etc. — the loud PG error owns
+    that tail, as ever)."""
+    out: list[str] = []
+    i, n = 0, len(s)
+    low = name.lower()
+    while i < n:
+        ch = s[i]
+        if ch == "'":
+            j = i + 1
+            while j < n:
+                if s[j] == "'":
+                    if j + 1 < n and s[j + 1] == "'":
+                        j += 2
+                        continue
+                    break
+                j += 1
+            out.append(s[i:j + 1])
+            i = j + 1
+            continue
+        if ch.isalpha() or ch == "_":
+            m = re.match(r"[A-Za-z_][A-Za-z0-9_]*", s[i:])
+            if m and m.group(0).lower() == low:
+                k = s.find("(", i + m.end())
+                gap = s[i + m.end():k]
+                if k != -1 and gap.strip() == "":
+                    # the balanced, literal-aware paren capture
+                    depth = 0
+                    j = k
+                    in_str = False
+                    while j < n:
+                        c = s[j]
+                        if in_str:
+                            if c == "'":
+                                if j + 1 < n and s[j + 1] == "'":
+                                    j += 2
+                                    continue
+                                in_str = False
+                            j += 1
+                            continue
+                        if c == "'":
+                            in_str = True
+                        elif c == "(":
+                            depth += 1
+                        elif c == ")":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        j += 1
+                    if depth == 0:
+                        inner = s[k + 1:j]
+                        repl = build(inner)
+                        out.append(repl if repl is not None
+                                   else s[i:j + 1])
+                        i = j + 1
+                        continue
+            out.append(s[i:i + (m.end() if m else 1)])
+            i += (m.end() if m else 1)
+            continue
+        out.append(ch)
+        i += 1
     return "".join(out)
 
 
@@ -436,33 +535,22 @@ def _translate(sql: str, has_params: bool = True,
     # 1 · strftime → to_char (the observed formats; an unknown
     #     format stays literal and fails loudly in PostgreSQL)
 
-    def _rewrite_strftime(s: str) -> str:
-        idx = 0
-        while True:
-            m = re.search(
-                r"strftime\('([^']*)'\s*,\s*", s[idx:], re.I)
-            if not m:
-                return s
-            fmt = _STRPTIME_FMT.get(m.group(1))
-            if not fmt:
-                # unknown format: leave it for the loud PG error
-                idx += m.end()
-                continue
-            start = idx + m.start()
-            expr_start = idx + m.end()
-            depth = 1
-            i = expr_start
-            while i < len(s) and depth:
-                if s[i] == "(":
-                    depth += 1
-                elif s[i] == ")":
-                    depth -= 1
-                i += 1
-            inner = s[expr_start:i - 1]
-            repl = f"to_char(({inner})::date, '{fmt}')"
-            s = s[:start] + repl + s[i:]
-            idx = start + len(repl)
-    out = _rewrite_strftime(out)
+    def _rw_strftime(inner: str) -> str | None:
+        # [1.0.0.46] the call walks OUTSIDE literals (deepseek's P2)
+        # — the format literal is an ARGUMENT, so it rides the inner
+        # text the balanced capture hands us
+        parts = _split_top_level(inner)
+        if len(parts) < 2:
+            return None
+        fm = re.match(r"^\s*'%([^']*)'\s*$", parts[0])
+        if not fm:
+            return None
+        fmt = _STRPTIME_FMT.get("%" + fm.group(1))
+        if not fmt:
+            return None      # unknown format: loud PG error owns it
+        return (f"to_char(({parts[1].strip()})::date, '{fmt}')")
+
+    out = _rewrite_fn_calls(out, 'strftime', _rw_strftime)
     # [1.0.0.43] THE KEYWORD PASSES ARE LITERAL-AWARE (z.ai's P2-1
     #     on 42, RAN: ``WHERE kind = 'rowid'`` became 'ctid' INSIDE
     #     the literal and answered 0 rows — the silent-wrong-answer
@@ -494,76 +582,62 @@ def _translate(sql: str, has_params: bool = True,
     #     PGConnection + THIS rewrite keep the same query answering
     #     on the server copy, both sides of the comparison riding
     #     the same map so any residual accent stays CONSISTENT)
-    def _rewrite_unaccent(s: str) -> str:
-        idx = 0
-        while True:
-            m = re.search(r"unaccent\(\s*", s[idx:], re.I)
-            if not m:
-                return s
-            start = idx + m.start()
-            expr_start = idx + m.end()
-            depth = 1
-            i = expr_start
-            while i < len(s) and depth:
-                if s[i] == "(":
-                    depth += 1
-                elif s[i] == ")":
-                    depth -= 1
-                i += 1
-            inner = s[expr_start:i - 1]
-            repl = (f"translate({inner}, '{_UNACCENT_FROM}', "
-                   f"'{_UNACCENT_TO}')")
-            s = s[:start] + repl + s[i:]
-            idx = start + len(repl)
-    out = _rewrite_unaccent(out)
+    def _rw_unaccent(inner: str) -> str:
+        return (f"translate({inner}, '{_UNACCENT_FROM}', "
+                f"'{_UNACCENT_TO}')")
+
+    out = _rewrite_fn_calls(out, 'unaccent', _rw_unaccent)
     # 3 · the date('now', …) family → now() arithmetic (the four
-    #     observed shapes)
-    out = re.sub(
-        r"date\('now'\)",
-        "(now() AT TIME ZONE 'America/Sao_Paulo')::date",
-        out, flags=re.I)
-    out = re.sub(
-        r"datetime\('now'\)",
-        "(now() AT TIME ZONE 'America/Sao_Paulo')",
-        out, flags=re.I)
-    # date('now','-3 hours') — the codebase's own Brasília constant
-    out = re.sub(
-        r"date\('now'\s*,\s*'-3 hours'\)",
-        "((now() - interval '3 hours') AT TIME ZONE "
-        "'America/Sao_Paulo')::date",
-        out, flags=re.I)
-    # date('now','-3 hours','start of month','-23 months') — the
-    # rolling-23-months baseline (cvm/vlmo's own read)
-    out = re.sub(
-        r"date\('now'\s*,\s*'-3 hours'\s*,\s*'start of month'\s*,"
-        r"\s*'-23 months'\)",
-        "date_trunc('month', ((now() - interval '3 hours') AT TIME "
-        "ZONE 'America/Sao_Paulo')::date - interval '23 months')"
-        "::date",
-        out, flags=re.I)
-    # date('now', ?) — the parameterized form (deepseek's P2 on 42:
-    # the rewrite consumed the ``?`` but the parameter still rode —
-    # psycopg answered "the query has 0 placeholders but 1 parameters
-    # were passed" for EVERY modifier). The replacement now KEEPS a
-    # placeholder: the SQLite modifier string rides as the interval
-    # (``'-3 hours'::interval`` — psycopg passes the string, the
-    # cast is explicit), and the placeholder pass below rewrites it
-    # to %s the way every engine-written ``?`` rides. Latent today
-    # (the shipped readers bind the BRT day in Python) — pinned
-    # anyway: the first engine to use the parameterized form must
-    # ANSWER, not die.
-    out = re.sub(
-        r"date\('now'\s*,\s*\?\)",
-        "((now() AT TIME ZONE 'America/Sao_Paulo')"
-        " - ?::interval)::date",
-        out, flags=re.I)
-    # date('now','start of month') — month truncation (observed in
-    # the cvm family's monthly reads)
-    out = re.sub(
-        r"date\('now'\s*,\s*'start of month'\)",
-        "date_trunc('month', (now() AT TIME ZONE "
-        "'America/Sao_Paulo')::date)::date",
-        out, flags=re.I)
+    #     observed shapes). [1.0.0.46] the WHOLE family rides the
+    #     literal-aware call walker now — the 45 passes ran plain
+    #     re.subs over the whole statement (deepseek's P2: a literal
+    #     quoting ``date('now')`` rewrote itself), and a first 46
+    #     attempt at wrapping those re.subs in _map_outside_literals
+    #     broke the family itself: every pattern SPANS a literal (the
+    #     'now' and the modifiers are quoted), so no single
+    #     outside-literal segment ever contains one whole. The walker
+    #     matches the NAME outside literals and hands the FULL inner
+    #     text — quotes included — to the builder below.
+    def _rw_date_now(inner: str) -> str | None:
+        parts = _split_top_level(inner)
+        p0 = parts[0].strip() if parts else ""
+        if p0.lower() != "'now'":
+            return None
+        if len(parts) == 1:
+            return "(now() AT TIME ZONE 'America/Sao_Paulo')::date"
+        if len(parts) == 2:
+            p1 = parts[1].strip()
+            if p1.lower() == "'-3 hours'":
+                return ("((now() - interval '3 hours') AT TIME ZONE "
+                        "'America/Sao_Paulo')::date")
+            if p1.lower() == "'start of month'":
+                return ("date_trunc('month', (now() AT TIME ZONE "
+                        "'America/Sao_Paulo')::date)::date")
+            if p1 == "?":
+                # the parameterized form (deepseek's P2 on 42): the
+                # modifier string rides as the interval — the
+                # placeholder pass below rewrites the ? itself
+                return ("((now() AT TIME ZONE 'America/Sao_Paulo')"
+                        " - ?::interval)::date")
+            return None     # unknown 'now' modifier: loud PG error
+        if (len(parts) == 4
+                and parts[1].strip().lower() == "'-3 hours'"
+                and parts[2].strip().lower() == "'start of month'"
+                and parts[3].strip().lower() == "'-23 months'"):
+            # the rolling-23-months baseline (cvm/vlmo's own read)
+            return ("date_trunc('month', ((now() - interval '3 hours') "
+                    "AT TIME ZONE 'America/Sao_Paulo')::date - interval "
+                    "'23 months')::date")
+        return None
+
+    def _rw_datetime_now(inner: str) -> str | None:
+        if _split_top_level(inner.strip())[0].strip().lower() == "'now'":
+            return "(now() AT TIME ZONE 'America/Sao_Paulo')"
+        return None
+
+    out = _rewrite_fn_calls(out, 'datetime', _rw_datetime_now)
+    out = _rewrite_fn_calls(out, 'date', _rw_date_now)
+
     # 3b · [1.0.0.44] THE AGGREGATE/ARITHMETIC TWINS — the user's
     #     own external run caught the read family one construct short:
     #     the CVM company-search aggregates (dfp/itr/ipe/fre speak the
@@ -590,182 +664,111 @@ def _translate(sql: str, has_params: bool = True,
     #         read (date((SELECT MAX(refdate) FROM cotahist),
     #         '-100 days')) is the shipped shape; the 'now' family
     #         above already rode its own passes
-    def _rewrite_group_concat(s: str) -> str:
-        idx = 0
-        while True:
-            m = re.search(r"\bgroup_concat\s*\(", s[idx:], re.I)
-            if not m:
-                return s
-            start = idx + m.start()
-            expr_start = idx + m.end()
-            depth = 1
-            i = expr_start
-            while i < len(s) and depth:
-                if s[i] == "(":
-                    depth += 1
-                elif s[i] == ")":
-                    depth -= 1
-                i += 1
-            inner = s[expr_start:i - 1]
-            parts = _split_top_level(inner)
-            distinct = ""
-            first = parts[0].strip()
-            dm = re.match(r"(?i)^DISTINCT\s+(.+)$", first)
-            if dm:
-                distinct = "DISTINCT "
-                parts[0] = dm.group(1)
-            sep = (parts[1].strip() if len(parts) > 1
-                   else "','")
-            repl = (f"string_agg({distinct}({parts[0].strip()})"
-                    f"::text, {sep})")
-            s = s[:start] + repl + s[i:]
-            idx = start + len(repl)
+    def _rw_group_concat(inner: str) -> str | None:
+        parts = _split_top_level(inner)
+        distinct = ""
+        first = parts[0].strip()
+        dm = re.match(r"(?i)^DISTINCT\s+(.+)$", first)
+        if dm:
+            distinct = "DISTINCT "
+            parts[0] = dm.group(1)
+        sep = (parts[1].strip() if len(parts) > 1
+               else "','")
+        return (f"string_agg({distinct}({parts[0].strip()})"
+                f"::text, {sep})")
 
-    out = _rewrite_group_concat(out)
+    out = _rewrite_fn_calls(out, 'group_concat',
+                             _rw_group_concat)
 
-    def _rewrite_total(s: str) -> str:
-        # [1.0.0.45] SQLite's TOTAL() aggregate — the cotahist
-        # fingerprint's own stamp rides it (``COALESCE(TOTAL(
-        # COALESCE(close, 0)), 0)``; the user's own log: `function
-        # total(double precision) does not exist`). The twin sums
-        # the float cast and keeps SQLite's 0.0-for-empty grain.
-        idx = 0
-        while True:
-            m = re.search(r"\btotal\s*\(", s[idx:], re.I)
-            if not m:
-                return s
-            start = idx + m.start()
-            expr_start = idx + m.end()
-            depth = 1
-            i = expr_start
-            while i < len(s) and depth:
-                if s[i] == "(":
-                    depth += 1
-                elif s[i] == ")":
-                    depth -= 1
-                i += 1
-            inner = s[expr_start:i - 1]
-            repl = ("COALESCE(SUM((" + inner
-                    + ")::double precision), 0.0)")
-            s = s[:start] + repl + s[i:]
-            idx = start + len(repl)
+    def _rw_total(inner: str) -> str | None:
+        # [1.0.0.46] TOTAL(DISTINCT x) — SQLite accepts the DISTINCT
+        # grain (z.ai's P3: the emitted ``SUM((DISTINCT x)::double
+        # precision)`` was invalid PG); the prefix parses the same way
+        # _rw_group_concat's always has
+        distinct = ""
+        first = inner.strip()
+        dm = re.match(r"(?i)^DISTINCT\s+(.+)$", first)
+        if dm:
+            distinct = "DISTINCT "
+            first = dm.group(1)
+        return ("COALESCE(SUM(" + distinct + "(" + first
+                + ")::double precision), 0.0)")
 
-    out = _rewrite_total(out)
+    out = _rewrite_fn_calls(out, 'total', _rw_total)
 
-    def _rewrite_julianday(s: str) -> str:
-        idx = 0
-        while True:
-            m = re.search(r"\bjulianday\s*\(", s[idx:], re.I)
-            if not m:
-                return s
-            start = idx + m.start()
-            expr_start = idx + m.end()
-            depth = 1
-            i = expr_start
-            while i < len(s) and depth:
-                if s[i] == "(":
-                    depth += 1
-                elif s[i] == ")":
-                    depth -= 1
-                i += 1
-            inner = s[expr_start:i - 1].strip()
-            # [1.0.0.45] z.ai's P3: the spaced "'now', 'localtime'"
-            # tuple fell through the exact-match arm and reached the
-            # garbage guard as invalid SQL — the modifier list is a
-            # shape now, not one spelled string
-            if re.match(r"(?i)^'now'(?:\s*,\s*'localtime')?\s*$",
-                        inner):
-                # the bare-now twin (latent — no shipped call site):
-                # SQLite's julianday('now') is UTC; the 'J' format is
-                # the same Julian day number PostgreSQL counts
-                repl = ("to_char((now() AT TIME ZONE "
-                        "'America/Sao_Paulo')::date, 'J')::numeric")
-            else:
-                # [1.0.0.45] openai's P2: the old guard checked only
-                # the SHAPE — ``2026-13-40`` passed it and the ::date
-                # cast RAISED instead of answering NULL the SQLite
-                # grain promises (a crash, not a fingerprint miss).
-                # The month/day ranges joined the guard, and the
-                # regex reads ::text so a date-typed expression
-                # (deepseek's P3) never dies on the operator either.
-                # The known residual: a Feb-30 still passes the
-                # ranges — the fingerprint query's own try/except
-                # owns that tail (NULL, never a page death).
-                repl = (
-                    "CASE WHEN (" + inner + ")::text"
-                    " ~ '^[0-9]{4}-(0[1-9]|1[0-2])-"
-                    "(0[1-9]|[12][0-9]|3[01])'"
-                    " THEN to_char((" + inner + ")::date, 'J')"
-                    "::numeric ELSE NULL END")
-            s = s[:start] + repl + s[i:]
-            idx = start + len(repl)
+    def _rw_julianday(inner: str) -> str | None:
+        # [1.0.0.45] z.ai's P3: the spaced "'now', 'localtime'"
+        # tuple is a SHAPE now, not one spelled string
+        if re.match(r"(?i)^'now'(?:\s*,\s*'localtime')?\s*$",
+                    inner.strip()):
+            # the bare-now twin (latent — no shipped call site):
+            # SQLite's julianday('now') is UTC; the 'J' format is
+            # the same Julian day number PostgreSQL counts
+            return ("to_char((now() AT TIME ZONE "
+                    "'America/Sao_Paulo')::date, 'J')::numeric")
+        # [1.0.0.46] deepseek's P2 — ONE corrupt date row must answer
+        # NULL FOR THAT ROW, never abort the whole statement: the 45
+        # guard accepted Feb-30 (the ranges only) and the ::date cast
+        # RAISED, so a single -999 sentinel killed the fingerprint for
+        # every row (sqlite answers NULL and the aggregate moves on).
+        # The month-length ladder (leap years included) joined the
+        # guard; {x} is the expression read as text.
+        x = "(" + inner.strip() + ")::text"
+        return (
+            "CASE WHEN " + x + " ~ '^[0-9]{4}-(0[1-9]|1[0-2])-"
+            "(0[1-9]|[12][0-9]|3[01])'"
+            " AND substr(" + x + ",9,2)::int <= CASE substr(" + x
+            + ",6,2)::int WHEN 2 THEN (CASE WHEN (substr(" + x
+            + ",1,4)::int%4=0 AND substr(" + x
+            + ",1,4)::int%100<>0) OR substr(" + x
+            + ",1,4)::int%400=0 THEN 29 ELSE 28 END)"
+            " WHEN 4 THEN 30 WHEN 6 THEN 30 WHEN 9 THEN 30"
+            " WHEN 11 THEN 30 ELSE 31 END"
+            " THEN to_char((" + inner.strip() + ")::date, 'J')"
+            "::numeric ELSE NULL END")
 
-    out = _rewrite_julianday(out)
+    out = _rewrite_fn_calls(out, 'julianday',
+                             _rw_julianday)
 
-    def _rewrite_date_expr(s: str) -> str:
-        # date(<expr>, '±N unit') — the NON-'now' first argument (the
-        # 'now' shapes above already rewrote theirs; anything still
-        # carrying a modifier here rides a column/subquery argument).
-        # days → date ± integer (PostgreSQL's own fast path); months/
-        # years/hours → interval arithmetic, hours landing back on a
-        # ::date truncation (SQLite's own grain: the modifier
-        # arithmetic happens, THEN the date() truncates).
-        idx = 0
-        while True:
-            m = re.search(r"\bdate\s*\(", s[idx:], re.I)
-            if not m:
-                return s
-            start = idx + m.start()
-            expr_start = idx + m.end()
-            depth = 1
-            i = expr_start
-            while i < len(s) and depth:
-                if s[i] == "(":
-                    depth += 1
-                elif s[i] == ")":
-                    depth -= 1
-                i += 1
-            inner = s[expr_start:i - 1]
-            parts = _split_top_level(inner)
-            if len(parts) != 2:
-                idx = start + 4        # a plain date(X): PG's own cast
-                continue               # function answers it natively
-            arg = parts[0].strip()
-            if arg.lower() == "'now'":
-                idx = start + 5        # the 'now' family already rode
-                continue               # its own passes above
-            mod = re.match(
-                r"^\s*'([+-]?\d+)\s+(days?|months?|years?|hours?)'"
-                r"\s*$", parts[1], re.I)
-            if not mod:
-                idx = start + 5        # unknown modifier: left for
-                continue               # the loud PostgreSQL error
-            n = int(mod.group(1))
-            sign = "+" if n >= 0 else "-"
-            unit = mod.group(2).lower().rstrip("s")
-            # SQLite's date() answers TEXT (ISO 'YYYY-MM-DD') — the
-            # migrated columns are text, so the twin must land on the
-            # SAME type or the WHERE refdate >= … comparison dies on
-            # PostgreSQL's text-vs-date operator refusal (to_char
-            # round-trips the arithmetic back to ISO text)
-            if unit == "day":
-                repl = (f"to_char((({arg})::date {sign} {abs(n)}), "
-                        f"'YYYY-MM-DD')")
-            elif unit == "hour":
-                # [1.0.0.45] z.ai's P3: one paren too many — the
-                # emitted to_char( never closed (a guaranteed PG
-                # syntax error on the latent ±hours shape)
-                repl = (f"to_char((({arg})::timestamp {sign} "
-                        f"interval '{abs(n)} hours')::date, "
-                        f"'YYYY-MM-DD')")
-            else:
-                repl = (f"to_char((({arg})::date {sign} "
-                        f"interval '{abs(n)} {unit}s'), "
-                        f"'YYYY-MM-DD')")
-            s = s[:start] + repl + s[i:]
-            idx = start + len(repl)
+    def _rw_date_expr(inner: str) -> str | None:
+        # [1.0.0.46] the call walks OUTSIDE literals (deepseek's P2 —
+        # a ``LIKE '%date(...)%'`` literal no longer rewrites itself);
+        # the shapes keep their own passes: 1-part date(X) is PG's
+        # native cast, the 'now' family already rode above
+        parts = _split_top_level(inner)
+        if len(parts) != 2:
+            return None        # a plain date(X): PG's own cast
+        arg = parts[0].strip() # # noqa: E501 — the shapes below read it
+        if arg.lower() == "'now'":
+            return None        # the 'now' family already rode above
+        mod = re.match(
+            r"^\s*'([+-]?\d+)\s+(days?|months?|years?|hours?)'"
+            r"\s*$", parts[1], re.I)
+        if not mod:
+            return None        # unknown modifier: the loud PG error
+        n = int(mod.group(1))
+        sign = "+" if n >= 0 else "-"
+        unit = mod.group(2).lower().rstrip("s")
+        # SQLite's date() answers TEXT (ISO 'YYYY-MM-DD') — the
+        # migrated columns are text, so the twin must land on the
+        # SAME type or the WHERE refdate >= ... comparison dies on
+        # PostgreSQL's text-vs-date operator refusal (to_char
+        # round-trips the arithmetic back to ISO text)
+        if unit == "day":
+            return (f"to_char((({arg})::date {sign} {abs(n)}), "
+                    f"'YYYY-MM-DD')")
+        if unit == "hour":
+            # [1.0.0.45] z.ai's P3: one paren too many — the
+            # emitted to_char( never closed (a guaranteed PG
+            # syntax error on the latent ±hours shape)
+            return (f"to_char((({arg})::timestamp {sign} "
+                    f"interval '{abs(n)} hours')::date, "
+                    f"'YYYY-MM-DD')")
+        return (f"to_char((({arg})::date {sign} "
+                f"interval '{abs(n)} {unit}s'), "
+                f"'YYYY-MM-DD')")
 
-    out = _rewrite_date_expr(out)
+    out = _rewrite_fn_calls(out, 'date', _rw_date_expr)
     # 4 · placeholders + the literal-% escape (LAST — see
     #     _rewrite_placeholders)
     out = _rewrite_placeholders(out, has_params, named)
@@ -1428,13 +1431,20 @@ _POOL_GEN = 0                  # close_external_pools() bumps this
 
 
 def _pool_cap() -> int:
-    """WEBUI_DB_POOL_SIZE (default 10; read per call so the rig and
-    the env can turn it per test)."""
+    """WEBUI_DB_POOL_SIZE (default 20; read per call so the rig and
+    the env can turn it per test).
+
+    [1.0.0.46] 10 → 20 — the user's own saturated page
+    (proventos-sustentabilidade: the sustainability walk's 4 metric
+    workers × the valuation engines' reads, beside a live painel's
+    cards, answered ExternalPoolExhausted and the heatmap's Margens
+    + Solvência groups rendered blank). 20 read + 8 write + 1 push
+    still fits every default ``max_connections=100`` server."""
     import os
     try:
-        return max(1, int(os.environ.get("WEBUI_DB_POOL_SIZE", "10")))
+        return max(1, int(os.environ.get("WEBUI_DB_POOL_SIZE", "20")))
     except (TypeError, ValueError):
-        return 10
+        return 20
 
 
 def _pool_wait_s() -> float:
@@ -1492,6 +1502,12 @@ def _pool_acquire(url: str):
         # write, whatever a future translator miss lets through
         conn.execute("SET default_transaction_read_only = on")
         return conn
+    except ExternalPoolExhausted:
+        # [1.0.0.46] deepseek's P3 — the exhaustion is ALREADY the
+        # loud sqlite-shaped twin; the blanket conversion below
+        # flattened it to a plain OperationalError and the pages that
+        # distinguish the class (the 503 banner) lost it
+        raise
     except Exception as e:
         with _POOL_CV:
             _POOL_ACTIVE -= 1
@@ -1728,9 +1744,14 @@ def split_statements(script: str) -> list[str]:
             continue
         if not in_str and not in_dq and ch == "/" and i + 1 < n \
                 and script[i + 1] == "*":
+            # [1.0.0.46] deepseek's P3: the opener consumes BOTH
+            # chars — ``/*/`` re-read its own '*' as a close otherwise
+            # and split_statements/_strip_comments disagreed (one
+            # treated it closed, the other swallowed to the end)
             in_block = True
             buf.append(ch)
-            i += 1
+            buf.append(script[i + 1])
+            i += 2
             continue
         if in_str:
             buf.append(ch)
@@ -1788,6 +1809,51 @@ def _col_split_type(rest: str) -> tuple[str, str]:
     return rest.strip(), ""
 
 
+_ROWID_ALIAS_TYPE_RE = re.compile(r"(?i)^\s*INTEGER\s*$")
+
+
+def _rowid_alias_type(decl: str) -> bool:
+    """[1.0.0.46] SQLite's OWN rowid-alias rule, ONE place, every
+    door (openai's P2 + z.ai's P3 on 45): a single-column primary key
+    aliases the rowid ONLY when the declared type is EXACTLY
+    ``INTEGER`` — ``INT``/``BIGINT``/``SMALLINT`` never alias (an
+    id-less INSERT on those answers NULL in real sqlite, verified),
+    and a ``DEFAULT`` clause does NOT disqualify the alias (the
+    rowid wins; the default is dead text for the id — verified: the
+    insert still answers rowid 1, never the default's 5). The writer
+    door (translate_create_table), the heal and the migration's own
+    _bump all read THIS predicate now — one truth, no door drift."""
+    return _ROWID_ALIAS_TYPE_RE.match(decl or "") is not None
+
+
+def _sync_identity_sequence(cur, schema: str, table: str,
+                            col: str) -> None:
+    """[1.0.0.46] THE IDENTITY-SEQUENCE REPAIR — all three 45 reviews'
+    P1, converged: ``GENERATED BY DEFAULT AS IDENTITY`` happily accepts
+    an explicit id and NEVER advances its own sequence past it, so a
+    42/43-migrated table full of hand-imported ids 1..N raises
+    ``duplicate key value violates unique constraint`` on the FIRST
+    id-less INSERT the engines ever issue (openai RAN the SQLite twin;
+    deepseek named the exact failure; z.ai pinned it over the user's
+    own server shape). One ``setval`` puts the sequence where the data
+    already is: MAX(id) when the table carries rows (is_called=true →
+    next = MAX+1), the sequence's own start (1) when it is empty. Run
+    by every door that adds or meets an identity on existing data —
+    the heal, the boot walk and the migration import — and guarded by
+    the writer after an INSERT that supplied the identity column by
+    hand."""
+    q = '"{}"'.format(col.replace('"', '""'))
+    cur.execute(
+        "SELECT setval(pg_get_serial_sequence(%s, %s), "
+        "COALESCE((SELECT MAX(" + q + ") FROM "
+        + '"{}"."{}"'.format(schema.replace('"', '""'),
+                            table.replace('"', '""')) + "), 1), "
+        "EXISTS (SELECT 1 FROM "
+        + '"{}"."{}"'.format(schema.replace('"', '""'),
+                            table.replace('"', '""')) + "))",
+        (f'"{schema}"."{table}"', col))
+
+
 def translate_create_table(sql: str) -> str:
     """One SQLite ``CREATE TABLE`` → the PG twin the migration builds:
     identifiers lowercased (unquoted engine SQL folds server-side —
@@ -1814,6 +1880,7 @@ def translate_create_table(sql: str) -> str:
     col_defs: list[str] = []
     table_defs: list[str] = []
     pk_cols: list[str] = []
+    _pk_spec = ""
     # [1.0.0.45] the rowid-alias bookkeeping (the table-level PK
     # twin below reads it)
     col_int: set[str] = set()
@@ -1866,9 +1933,19 @@ def translate_create_table(sql: str) -> str:
                 pm = re.match(r"(?is)^\s*PRIMARY\s+KEY\s*\((.*)\)\s*$",
                               probe)
                 if pm:
-                    pks = [_clean_ident(c.strip())
+                    # [1.0.0.46] ASC/DESC collations ride inside the pk
+                    # spec — strip them BEFORE the ident clean (the old
+                    # split read "x DESC" as one ident and the folded
+                    # "x_desc" named a column that does not exist)
+                    pks = [_clean_ident(
+                               re.sub(r"(?is)\s+(ASC|DESC)\s*$", "",
+                                      c.strip()))
                            for c in pm.group(1).split(",")]
                     pk_cols.extend(pks)
+                    # [1.0.0.46] the RAW spec rides (the table-level
+                    # DESC guard below reads it — ``PRIMARY KEY(x DESC)``
+                    # breaks the rowid alias in SQLite too)
+                    _pk_spec = pm.group(1)
                     table_defs.append(
                         "PRIMARY KEY (" + ", ".join(
                             f'"{c}"' for c in pks) + ")")
@@ -1910,15 +1987,20 @@ def translate_create_table(sql: str) -> str:
         # whole file's schema rode the rollback). DESC breaks the
         # alias in SQLite — it stays a plain PK there and here; a
         # DEFAULT clause would fight PG's identity — plain PK.
+        # [1.0.0.46] THE ONE PREDICATE — _rowid_alias_type (openai's
+        # P2): exact ``INTEGER`` only (INT/BIGINT never alias in
+        # SQLite), and a DEFAULT clause no longer disqualifies the
+        # alias (the rowid wins over the default — z.ai verified the
+        # insert answers the rowid, never the default's value). The
+        # identity column cannot carry a DEFAULT in PostgreSQL, so
+        # the DEFAULT piece below is SKIPPED on the alias — SQLite
+        # itself ignores it for the id column.
         rowid_alias = bool(
             autoinc
             or (re.search(r"(?i)\bPRIMARY\s+KEY(?!\s+DESC)", tail)
-                and "INT" in decl.upper()
-                and not re.search(r"(?i)\bDEFAULT\b", tail)))
-        if "INT" in ptype.upper():
+                and _rowid_alias_type(decl)))
+        if _rowid_alias_type(decl):
             col_int.add(col)
-        if re.search(r"(?i)\bDEFAULT\b", tail):
-            col_default.add(col)
         pieces: list[str] = [f'"{col}"', ptype]
         if rowid_alias:
             pieces.append("GENERATED BY DEFAULT AS IDENTITY")
@@ -1942,9 +2024,9 @@ def translate_create_table(sql: str) -> str:
                 pieces.append("NOT NULL")
             if re.search(r"(?i)\bUNIQUE\b", tl):
                 pieces.append("UNIQUE")
-        dm = re.search(
+        dm = (None if rowid_alias else re.search(
             r"(?is)\bDEFAULT\s+((?:\([^\n]*\))|(?:'[^']*')"
-            r"|(?:[A-Za-z0-9_.+-]+))", tl)
+            r"|(?:[A-Za-z0-9_.+-]+))", tl))
         if dm:
             dval = dm.group(1)
             dval = _translate(dval, has_params=False)   # datetime('now')
@@ -1954,8 +2036,12 @@ def translate_create_table(sql: str) -> str:
     # is the SAME rowid alias in SQLite (any single-column INTEGER
     # primary key aliases, inline or table-level); the engines that
     # INSERT without the id on this shape get the identity too
+    # [1.0.0.46] the table-level DESC guard joined the inline one
+    # (z.ai's P3: ``x INTEGER, PRIMARY KEY(x DESC)`` still aliases in
+    # the 45 writer — the DESC twin breaks the alias in SQLite too,
+    # so it stays a plain PK on both engines)
     if len(pk_cols) == 1 and pk_cols[0] in col_int \
-            and pk_cols[0] not in col_default:
+            and not re.search(r"(?i)\bDESC\b", _pk_spec or ""):
         for i, d in enumerate(col_defs):
             if d.startswith(f'"{pk_cols[0]}" '):
                 if "IDENTITY" not in d:
@@ -2001,6 +2087,83 @@ class PGWriteCursor:
         self._cur = conn._pg.cursor()
         self._pre: tuple[list[str], list[tuple]] | None = None
         self.rowcount = -1
+
+    def _ident_guard_bump(self) -> None:
+        """[1.0.0.46] after a write that supplied the table's identity
+        column by hand: put the sequence where the data now is (the
+        runtime half of the sequence repair — best-effort, never
+        fails a write that already landed; a missed bump still heals
+        on the next one)."""
+        mark = self._conn._ident_mark
+        self._conn._ident_mark = None
+        if not mark:
+            return
+        table, col = mark
+        try:
+            self._conn._stmt(
+                lambda cur: _sync_identity_sequence(
+                    cur, self._conn._schema, table, col))
+        except Exception as e:
+            import sys
+            print(f"[pg-writer] AVISO: setval({table}.{col}) falhou "
+                  f"({e})", file=sys.stderr)
+
+    def _executemany_sqlite_grain(self, sql: str, seq,
+                                  chunk: int = 1000) -> None:
+        """[1.0.0.46] executemany under the statement grain — one
+        savepoint per CHUNK on the happy path (zero overhead over the
+        pipeline batch), and on failure the chunk rolls back and
+        REPLAYS ROW BY ROW until the failing row raises its own
+        converted error: sqlite's executemany keeps every row before
+        the failure and stops there — the 45 recovery ate the whole
+        batch silently where sqlite kept the prefix. The rows after
+        the failing one are never applied (sqlite stops at the first
+        error — the engines' PARTIAL verdicts are built on that).
+        The savepoint commands ride a CONTROL cursor (never the
+        batch's own — a RELEASE there clobbers rowcount)."""
+        i = 0
+        n = len(seq)
+        while i < n:
+            part = seq[i:i + chunk]
+            sp = self._conn._sp_name()
+            ctl = self._conn._pg.cursor()
+            try:
+                ctl.execute(f"SAVEPOINT {sp}")
+                self._cur.executemany(sql, part)
+                ctl.execute(f"RELEASE SAVEPOINT {sp}")
+            except Exception as e:
+                try:
+                    ctl.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    ctl.execute(f"RELEASE SAVEPOINT {sp}")
+                except Exception:
+                    self._conn._recover_after_error()
+                    raise
+                for row in part:
+                    # the prefix re-applies under its OWN savepoint —
+                    # the failing row raises its converted error and
+                    # undoes only itself (a raw poison here rode the
+                    # engine's next commit into a full rollback)
+                    sp2 = self._conn._sp_name()
+                    try:
+                        ctl.execute(f"SAVEPOINT {sp2}")
+                        self._cur.execute(sql, row)
+                        ctl.execute(f"RELEASE SAVEPOINT {sp2}")
+                    except Exception as e2:
+                        try:
+                            ctl.execute(
+                                f"ROLLBACK TO SAVEPOINT {sp2}")
+                            ctl.execute(
+                                f"RELEASE SAVEPOINT {sp2}")
+                        except Exception:
+                            pass
+                        raise _to_sqlite_error(e2, sql) from e2
+                raise _to_sqlite_error(e, sql) from e
+            finally:
+                try:
+                    ctl.close()
+                except Exception:
+                    pass
+            i += chunk
 
     def execute(self, sql: str, params=()):
         self._pre = None
@@ -2048,31 +2211,43 @@ class PGWriteCursor:
             # OR REPLACE replaces on ANY unique conflict; a single
             # ON CONFLICT target cannot say that). The delete rides
             # the statement's own parameter positions.
+            # [1.0.0.46] ONE savepoint owns the whole pair — the OR
+            # REPLACE is ONE sqlite statement and its failure must
+            # undo ITSELF, not the transaction's earlier work
             del_sql, ins_sql, order = out
             try:
-                dparams = tuple(params[i] for i in order)
-                self._cur.execute(del_sql,
-                                   dparams if dparams else None)
-                self._cur.execute(ins_sql, params)
-            except Exception as e:
-                self._conn._recover_after_error()
+                def _twin(c):
+                    dparams = tuple(params[i] for i in order)
+                    c.execute(del_sql, dparams if dparams else None)
+                    c.execute(ins_sql, params)
+                self._conn._stmt(_twin, sql, cur=self._cur)
+            except Exception:
                 self._conn._evict_if_broken()
-                raise _to_sqlite_error(e) from e
+                raise
             self.rowcount = self._cur.rowcount
+            self._ident_guard_bump()
             return self
         if out is None:
             named = isinstance(params, dict) and bool(params)
             out = _translate(sql, bool(params), named)
             if not params:
                 params = None
+        # [1.0.0.46] every statement rides the savepoint seam (see
+        # PGWriteConnection._stmt — one failed statement undoes
+        # itself; the sqlite3.Error conversion rides the same edge)
         try:
-            self._cur.execute(out, params) if params is not None \
-                else self._cur.execute(out)
-        except Exception as e:
-            self._conn._recover_after_error()
+            if params is not None:
+                self._conn._stmt(
+                    lambda c: c.execute(out, params), sql,
+                    cur=self._cur)
+            else:
+                self._conn._stmt(
+                    lambda c: c.execute(out), sql, cur=self._cur)
+        except Exception:
             self._conn._evict_if_broken()
-            raise _to_sqlite_error(e) from e
+            raise
         self.rowcount = self._cur.rowcount
+        self._ident_guard_bump()
         return self
 
     def executemany(self, sql: str, seq):
@@ -2091,27 +2266,81 @@ class PGWriteCursor:
             # (the rig proved it: `duplicate key … (a)=(k1)`)
             del_sql, ins_sql, order = out
             try:
-                for row in seq:
-                    dparams = tuple(row[i] for i in order)
-                    self._cur.execute(del_sql,
-                                      dparams if dparams else None)
-                    self._cur.execute(ins_sql, row)
-            except Exception as e:
-                self._conn._recover_after_error()
+                # [1.0.0.46] the row-by-row twin rides the chunked
+                # savepoint discipline — a failing row keeps every
+                # row before it and stops the batch (sqlite's own
+                # executemany grain)
+                i = 0
+                n = len(seq)
+                while i < n:
+                    part = seq[i:i + 1000]
+                    sp = self._conn._sp_name()
+                    ctl = self._conn._pg.cursor()
+                    try:
+                        ctl.execute(f"SAVEPOINT {sp}")
+                        for row in part:
+                            dparams = tuple(row[k] for k in order)
+                            self._cur.execute(
+                                del_sql, dparams if dparams else None)
+                            self._cur.execute(ins_sql, row)
+                        ctl.execute(f"RELEASE SAVEPOINT {sp}")
+                    except Exception as e:
+                        try:
+                            ctl.execute(
+                                f"ROLLBACK TO SAVEPOINT {sp}")
+                            ctl.execute(
+                                f"RELEASE SAVEPOINT {sp}")
+                        except Exception:
+                            self._conn._recover_after_error()
+                            raise
+                        for row in part:
+                            dparams = tuple(row[k] for k in order)
+                            sp2 = self._conn._sp_name()
+                            try:
+                                ctl.execute(f"SAVEPOINT {sp2}")
+                                self._cur.execute(
+                                    del_sql,
+                                    dparams if dparams else None)
+                                self._cur.execute(ins_sql, row)
+                                ctl.execute(
+                                    f"RELEASE SAVEPOINT {sp2}")
+                            except Exception as e2:
+                                try:
+                                    ctl.execute(
+                                        f"ROLLBACK TO SAVEPOINT {sp2}")
+                                    ctl.execute(
+                                        f"RELEASE SAVEPOINT {sp2}")
+                                except Exception:
+                                    pass
+                                raise _to_sqlite_error(
+                                    e2, sql) from e2
+                        raise _to_sqlite_error(e, sql) from e
+                    finally:
+                        try:
+                            ctl.close()
+                        except Exception:
+                            pass
+                    i += 1000
+            except Exception:
                 self._conn._evict_if_broken()
-                raise _to_sqlite_error(e) from e
+                raise
             self.rowcount = self._cur.rowcount
+            self._ident_guard_bump()
             return self
         if out is None:
             out = _translate(
                 sql, bool(seq), isinstance(first, dict) if seq else False)
         try:
-            self._cur.executemany(out, seq) if seq else None
-        except Exception as e:
-            self._conn._recover_after_error()
+            # [1.0.0.46] the chunked statement grain (see
+            # _executemany_sqlite_grain): a mid-batch failure keeps
+            # the prefix rows and stops at the offending row
+            if seq:
+                self._executemany_sqlite_grain(out, seq)
+        except Exception:
             self._conn._evict_if_broken()
-            raise _to_sqlite_error(e) from e
+            raise
         self.rowcount = self._cur.rowcount
+        self._ident_guard_bump()
         return self
 
     def fetchone(self):
@@ -2181,6 +2410,12 @@ class PGWriteConnection:
         self._pk_cache: dict[str, list[str]] = {}
         # [1.0.0.45] the unique-arbiter cache (OR REPLACE's own book)
         self._uniq_cache: dict[str, list[tuple[str, ...]]] = {}
+        # [1.0.0.46] the per-statement savepoint counter (see _stmt)
+        self._sp_seq = 0
+        # the identity-column cache + the pending explicit-id mark
+        # (the runtime sequence repair — see _identity_col)
+        self._ident_cache: dict[str, str | None] = {}
+        self._ident_mark: tuple[str, str] | None = None
         self._released = False
         state = [False]
 
@@ -2218,6 +2453,73 @@ class PGWriteConnection:
         cur = PGWriteCursor(self)
         cur.executemany(sql, seq)
         return cur
+
+    def _sp_name(self) -> str:
+        self._sp_seq = (self._sp_seq + 1) % 1_000_000
+        return f"brafin_sp_{self._sp_seq}"
+
+    def _stmt(self, fn, sql: str = "", cur=None):
+        """[1.0.0.46] SQLITE'S OWN STATEMENT GRAIN UNDER POSTGRESQL —
+        the z.ai/openai/deepseek converged P1 pair on 45, answered at
+        the architectural source instead of per-engine handlers:
+
+        · SAVEPOINT before EVERY writer statement, ROLLBACK TO +
+          RELEASE on failure — one failed statement undoes ITSELF,
+          never the transaction's earlier work (45's whole-
+          transaction rollback silently discarded every pre-error
+          write for any engine that catches-and-continues — openai's
+          RAN repro; the engines' own per-year PARTIAL verdicts are
+          built on exactly that survival).
+        · a SWALLOWED failure no longer poisons the transaction
+          (z.ai's P1: the heal's ``except Exception: pass`` left the
+          session in InFailedSqlTransaction and the next DDL died
+          with a raw psycopg class the sqlite-shaped handlers never
+          caught) — ROLLBACK TO SAVEPOINT clears only the failed
+          statement, the ``pass`` becomes honest.
+        · the psycopg → sqlite3.Error conversion rides the same
+          boundary (openai's P2: the DDL paths bypassed
+          _to_sqlite_error entirely).
+
+        ``fn`` receives the psycopg cursor and performs EXACTLY ONE
+        statement (or one statement-atomic unit — the OR REPLACE
+        twin's DELETE+INSERT pair is ONE sqlite statement). The old
+        ``_recover_after_error`` full rollback stays as the floor
+        when the savepoint machinery itself fails (a broken
+        connection evicts; the engines' own rollback() keeps its
+        whole-transaction grain — that is the ENGINE's choice, and
+        sqlite honors it the same way)."""
+        sp = self._sp_name()
+        # the CONTROL cursor owns SAVEPOINT/RELEASE — a savepoint is
+        # TRANSACTION-scoped, not cursor-scoped, so the statement's
+        # own result set (a SELECT the caller fetches, a rowcount the
+        # engines read) is never clobbered by the RELEASE command
+        # status ([1.0.0.46] rig-proven: fetchone() after a same-
+        # cursor RELEASE answered `the last operation didn't produce
+        # records (command status: RELEASE)`)
+        ctl = self._pg.cursor()
+        try:
+            ctl.execute(f"SAVEPOINT {sp}")
+            r = fn(cur if cur is not None else ctl)
+            ctl.execute(f"RELEASE SAVEPOINT {sp}")
+            return r
+        except Exception as e:
+            try:
+                ctl.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                ctl.execute(f"RELEASE SAVEPOINT {sp}")
+            except Exception:
+                # the machinery itself failed (dead/broken server) —
+                # the whole-transaction rollback is the floor, and
+                # _evict_if_broken (the cursor layer) owns the handle
+                self._recover_after_error()
+            if isinstance(e, (sqlite3.Error, WriteNotSupported,
+                              ExternalPoolExhausted)):
+                raise        # already the sqlite-shaped twin
+            raise _to_sqlite_error(e, sql) from e
+        finally:
+            try:
+                ctl.close()
+            except Exception:
+                pass
 
     def executescript(self, script: str):
         """The engines' ``ensure_schema`` door: every statement
@@ -2258,57 +2560,70 @@ class PGWriteConnection:
         DDL's wish — z.ai's P2: the overwrite let PRAGMA table_info
         claim columns the real table never had, the b3/api
         ensure_schema skipped the ALTER it should have run, and
-        every INSERT died loudly)."""
+        every INSERT died loudly).
+        [1.0.0.46] openai's P2 + z.ai's P1b: every psycopg call here
+        rides the savepoint seam (``_stmt``) — a DDL failure converts
+        to its sqlite3.Error twin and undoes only itself, never the
+        transaction's earlier work (the 45 paths ran raw psycopg
+        commands: a refused ALTER/CREATE escaped as a raw psycopg
+        class the engines' handlers never caught, and the heal's
+        swallowed ALTER left the transaction poisoned for the DDL
+        that followed)."""
         up = s.upper()
-        if up.startswith("CREATE TABLE"):
-            pg_ddl = translate_create_table(s)
-            m = _CREATE_TABLE_RE.match(s)
-            name = next(g for g in m.group(2, 3, 4, 5)
-                        if g is not None)
-            t = _clean_ident(name)
-            cur = self._pg.cursor()
-            existed = False
-            if m.group(1):
-                # IF NOT EXISTS: probe BEFORE the create — the no-op
-                # path must never overwrite the compat row with the
-                # engine's wish
-                cur.execute(
-                    "SELECT to_regclass(%s) IS NOT NULL",
-                    (f'"{self._schema}"."{t}"',))
-                existed = bool(cur.fetchone()[0])
-            cur.execute(pg_ddl)
-            cur.close()
-            if existed:
-                self._heal_table(t, s)
-            else:
-                self._compat_put("table", s)
-            return
-        if up.startswith("CREATE UNIQUE INDEX") or up.startswith(
-                "CREATE INDEX"):
-            pg_ddl = translate_create_index(s)
-            cur = self._pg.cursor()
-            cur.execute(pg_ddl)
-            cur.close()
-            self._compat_put("index", s)
-            return
-        if up.startswith("ALTER TABLE"):
-            self._alter_table(s)
-            return
-        if up.startswith("DROP TABLE"):
-            cur = self._pg.cursor()
-            cur.execute(_translate(s, False))
-            cur.close()
-            self._compat_delete("table", s)
-            return
-        if up.startswith("DROP INDEX"):
-            cur = self._pg.cursor()
-            cur.execute(_translate(s, False))
-            cur.close()
-            self._compat_delete("index", s)
-            return
-        raise WriteNotSupported(
-            f"a camada externa não traduz este DDL ({s[:60]}…) — "
-            "falha alto, nunca em silêncio")
+        try:
+            if up.startswith("CREATE TABLE"):
+                pg_ddl = translate_create_table(s)
+                m = _CREATE_TABLE_RE.match(s)
+                name = next(g for g in m.group(2, 3, 4, 5)
+                            if g is not None)
+                t = _clean_ident(name)
+                existed = False
+
+                def _probe(cur):
+                    nonlocal existed
+                    cur.execute(
+                        "SELECT to_regclass(%s) IS NOT NULL",
+                        (f'"{self._schema}"."{t}"',))
+                    existed = bool(cur.fetchone()[0])
+
+                self._stmt(_probe, s)
+                self._stmt(lambda cur: cur.execute(pg_ddl), s)
+                if existed:
+                    # the no-op path must never overwrite the compat
+                    # row with the engine's wish — the heal reads the
+                    # SERVER's own shape
+                    self._heal_table(t, s)
+                else:
+                    self._compat_put("table", s)
+                    # a fresh identity table starts empty — the
+                    # sequence is at its own start; nothing to repair
+                return
+            if up.startswith("CREATE UNIQUE INDEX") or up.startswith(
+                    "CREATE INDEX"):
+                pg_ddl = translate_create_index(s)
+                self._stmt(lambda cur: cur.execute(pg_ddl), s)
+                self._compat_put("index", s)
+                return
+            if up.startswith("ALTER TABLE"):
+                self._alter_table(s)
+                return
+            if up.startswith("DROP TABLE"):
+                self._stmt(
+                    lambda cur: cur.execute(_translate(s, False)), s)
+                self._compat_delete("table", s)
+                return
+            if up.startswith("DROP INDEX"):
+                self._stmt(
+                    lambda cur: cur.execute(_translate(s, False)), s)
+                self._compat_delete("index", s)
+                return
+            raise WriteNotSupported(
+                f"a camada externa não traduz este DDL ({s[:60]}…) — "
+                "falha alto, nunca em silêncio")
+        except (sqlite3.Error, WriteNotSupported):
+            raise            # already the sqlite-shaped twin
+        except Exception as e:
+            raise _to_sqlite_error(e, s) from e
 
     def commit(self):
         self._pg.commit()
@@ -2345,15 +2660,17 @@ class PGWriteConnection:
                    if tm else name)
         else:
             tbl = name
-        cur = self._pg.cursor()
-        cur.execute(
-            'DELETE FROM sqlite_master WHERE type = %s AND name = %s',
-            (kind, name))
-        cur.execute(
-            "INSERT INTO sqlite_master (type, name, tbl_name, "
-            "rootpage, sql) VALUES (%s, %s, %s, 0, %s)",
-            (kind, name, tbl, orig_sql.strip()))
-        cur.close()
+        # [1.0.0.46] the compat bookkeeping rides the savepoint seam
+        # (openai's P2 — DDL-shaped failures never escape as raw
+        # psycopg classes anymore)
+        self._stmt(lambda cur: (
+            cur.execute(
+                'DELETE FROM sqlite_master WHERE type = %s AND name = %s',
+                (kind, name)),
+            cur.execute(
+                "INSERT INTO sqlite_master (type, name, tbl_name, "
+                "rootpage, sql) VALUES (%s, %s, %s, 0, %s)",
+                (kind, name, tbl, orig_sql.strip()))))
 
     def _compat_delete(self, kind: str, stmt: str) -> None:
         m = re.match(
@@ -2363,11 +2680,9 @@ class PGWriteConnection:
         if not m:
             return
         name = next(g for g in m.groups() if g is not None)
-        cur = self._pg.cursor()
-        cur.execute(
+        self._stmt(lambda cur: cur.execute(
             "DELETE FROM sqlite_master WHERE type = %s AND name = %s",
-            (kind, name))
-        cur.close()
+            (kind, name)))
 
     def _alter_table(self, stmt: str) -> None:
         m = re.match(
@@ -2394,29 +2709,27 @@ class PGWriteConnection:
                        decl_full)
         if dm:
             pg_ddl += f" DEFAULT {dm.group(1)}"
-        cur = self._pg.cursor()
-        cur.execute(pg_ddl)
-        cur.close()
-        # the compat master rides the column too (the engines' next
-        # PRAGMA table_info diff must see it)
-        cur = self._pg.cursor()
-        cur.execute(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' "
-            "AND lower(name) = lower(%s)", (table,))
-        row = cur.fetchone()
-        cur.close()
-        if row and row[0]:
-            ddl = str(row[0]).rstrip().rstrip(";").rstrip()
-            if ddl.endswith(")"):
-                ddl = ddl[:-1].rstrip()
-                if not ddl.endswith(","):
-                    ddl += ","
-                ddl += f'\n    "{col}" {decl_full or "TEXT"}\n)'
-                cur = self._pg.cursor()
-                cur.execute(
-                    "UPDATE sqlite_master SET sql = %s WHERE type = "
-                    "'table' AND lower(name) = lower(%s)", (ddl, table))
-                cur.close()
+        # [1.0.0.46] the whole ALTER + the compat ride the savepoint
+        # seam (openai's P2: DDL failures escaped the adapter)
+        def _alter(cur):
+            cur.execute(pg_ddl)
+            # the compat master rides the column too (the engines'
+            # next PRAGMA table_info diff must see it)
+            cur.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' "
+                "AND lower(name) = lower(%s)", (table,))
+            row = cur.fetchone()
+            if row and row[0]:
+                ddl = str(row[0]).rstrip().rstrip(";").rstrip()
+                if ddl.endswith(")"):
+                    ddl = ddl[:-1].rstrip()
+                    if not ddl.endswith(","):
+                        ddl += ","
+                    ddl += f'\n    "{col}" {decl_full or "TEXT"}\n)'
+                    cur.execute(
+                        "UPDATE sqlite_master SET sql = %s WHERE type = "
+                        "'table' AND lower(name) = lower(%s)", (ddl, table))
+        self._stmt(_alter, stmt)
 
     # ── the upsert rewrites ──────────────────────────────────────────
     def _rewrite_insert(self, sql: str, params
@@ -2482,6 +2795,18 @@ class PGWriteConnection:
         translated = _translate(
             "INSERT INTO " + name + body, has_params,
             isinstance(params, dict))
+        # [1.0.0.46] the runtime sequence repair — an INSERT that
+        # supplies the table's IDENTITY column by hand leaves the
+        # sequence behind it (all three reviews' P1); the cursor
+        # guard-bumps it after the write lands
+        try:
+            _ident = self._identity_col(table)
+        except Exception:
+            _ident = None
+        self._ident_mark = (
+            (table, _ident)
+            if _ident and _ident.lower() in {c.lower() for c in cols}
+            else None)
         uniques = self._unique_sets(table)
         if kind == "IGNORE":
             # DO NOTHING with NO target covers every unique arbiter —
@@ -2490,26 +2815,66 @@ class PGWriteConnection:
                 return translated + " ON CONFLICT DO NOTHING", params
             return translated, params
         # OR REPLACE — the REACHABLE arbiters (unique sets whose
-        # columns the statement supplies; an omitted column is NULL
-        # on that side and NULLs never conflict in either engine)
+        # columns the statement supplies, or whose omitted columns
+        # carry a non-NULL DEFAULT — z.ai's P3 on 45: both engines
+        # fill the default on the inserted row, so the omitted side
+        # is NOT always NULL and a defaulted unique column CAN
+        # conflict)
         cset = set(cols)
+        info = self._table_info(table)
+        defaults: dict[str, str] = {}
+        if info:
+            for r in info:
+                if len(r) > 4 and r[4] not in (None, ""):
+                    defaults[str(r[1]).lower()] = str(r[4])
         reachable = [u for u in uniques if set(u) <= cset]
+        # defaulted arbiters: partially supplied, omitted columns all
+        # carrying defaults — the delete predicate reaches them by
+        # the same default value the insert will write
+        defaulted_arb_cols: dict[str, str] = {}
+        for u in uniques:
+            if u in reachable:
+                continue
+            missing = [c for c in u if c not in cset]
+            if not missing:
+                continue
+            if all(c.lower() in defaults for c in missing):
+                reachable.append(u)
+                defaulted_arb_cols.update(
+                    {c.lower(): defaults[c.lower()] for c in missing})
         if not reachable:
             # nothing reachable can conflict — the plain INSERT is
             # the honest twin
             return translated, params
-        if len(reachable) == 1:
+        # [1.0.0.46] openai's P2, RAN on real sqlite: OR REPLACE is
+        # DELETE+INSERT — an omitted column takes its DEFAULT, never
+        # the old row's value. The DO UPDATE twin preserves omitted
+        # columns' old values, so it is only honest when the INSERT
+        # supplies EVERY column the table carries; a partial column
+        # list (and the all-arbiter shape, whose omitted columns
+        # reset to their defaults) rides the delete-then-insert twin
+        # below instead.
+        full_cols = bool(info) and cset >= {
+            str(r[1]).lower() for r in info}
+        if len(reachable) == 1 and full_cols:
             arbiter = reachable[0]
             set_cols = [c for c in cols if c not in arbiter]
-            if not set_cols:
-                # an all-arbiter insert: OR REPLACE ≡ do nothing
-                return translated + " ON CONFLICT DO NOTHING", params
-            return (translated
-                    + " ON CONFLICT ("
-                    + ", ".join(f'"{c}"' for c in arbiter)
-                    + ") DO UPDATE SET "
-                    + ", ".join(f'"{c}" = EXCLUDED."{c}"'
-                                for c in set_cols)), params
+            if set_cols:
+                return (translated
+                        + " ON CONFLICT ("
+                        + ", ".join(f'"{c}"' for c in arbiter)
+                        + ") DO UPDATE SET "
+                        + ", ".join(f'"{c}" = EXCLUDED."{c}"'
+                                    for c in set_cols)), params
+        if not info:
+            # no compat DDL — the delete-then-insert twin needs the
+            # column/VALUE walk below; refuse LOUDLY rather than
+            # degrade to a shape that keeps the old row
+            raise WriteNotSupported(
+                "INSERT OR REPLACE parcial sem DDL compatível para "
+                f'"{table}" — a camada externa recusa (o upsert '
+                "preservaria colunas que o SQLite resetaria); falha "
+                "alto, nunca em silêncio")
         # ≥2 reachable arbiters — SQLite's OR REPLACE needs
         # delete-conflicting-then-insert, built from the statement's
         # own parameter positions (the delete re-feeds the same rows
@@ -2548,7 +2913,9 @@ class PGWriteConnection:
                 col_expr[c] = _translate(f, False)
         # the delete's own parameter order: the ARBITER columns'
         # positions, predicate by predicate (expression-valued
-        # columns inline their translated literal instead)
+        # columns inline their translated literal instead; a
+        # DEFAULTED omitted arbiter column inlines the same default
+        # the inserted row will fill — [1.0.0.46] z.ai's P3)
         del_order: list[int] = []
         conds = []
         for u in reachable:
@@ -2557,14 +2924,50 @@ class PGWriteConnection:
                 if c in col_pos:
                     del_order.append(col_pos[c])
                     parts.append(f'"{c}" = %s')
-                else:
+                elif c in col_expr:
                     parts.append(f'"{c}" = {col_expr[c]}')
+                elif c.lower() in defaulted_arb_cols:
+                    parts.append(
+                        f'"{c}" = '
+                        + _translate(defaulted_arb_cols[c.lower()],
+                                     False))
+                else:
+                    # unreachable by construction (reachable sets are
+                    # fully supplied or fully defaulted)
+                    parts.append("1 = 1")
             conds.append("(" + " AND ".join(parts) + ")")
         delete_sql = ('DELETE FROM "' + table + '" WHERE '
                       + " OR ".join(conds))
         # the plain INSERT after the delete can no longer conflict on
         # the reachable arbiters; the unreachable ones see NULLs
         return (delete_sql, translated, del_order), params
+
+    def _identity_col(self, table: str) -> str | None:
+        """[1.0.0.46] the table's identity column (pg_attribute's own
+        attidentity), cached — None when the table carries none. The
+        runtime half of the sequence repair: an INSERT that supplies
+        the identity column by hand leaves PostgreSQL's sequence
+        behind it, and the next id-less INSERT collides; the writer
+        guard-bumps the sequence after every such write."""
+        t = _clean_ident(table)
+        if t in self._ident_cache:
+            return self._ident_cache[t]
+        col: str | None = None
+        try:
+            cur = self._pg.cursor()
+            cur.execute(
+                "SELECT a.attname FROM pg_attribute a "
+                "WHERE a.attrelid = to_regclass(%s) "
+                "AND a.attidentity IS NOT NULL AND NOT a.attisdropped",
+                (f'"{self._schema}"."{t}"',))
+            row = cur.fetchone()
+            cur.close()
+            if row:
+                col = str(row[0])
+        except Exception:
+            col = None
+        self._ident_cache[t] = col
+        return col
 
     def _unique_sets(self, table: str) -> list[tuple[str, ...]]:
         """[1.0.0.45] EVERY unique arbiter the table carries (the
@@ -2617,7 +3020,16 @@ class PGWriteConnection:
         created schema rode the final rollback — the `relation
         "contas" does not exist` the pages answered afterwards).
         The poison is cleared here; the engine's own per-error
-        handling keeps moving."""
+        handling keeps moving.
+
+        [1.0.0.46] THE FLOOR, NOT THE DISCIPLINE: every statement now
+        rides its own savepoint (``_stmt`` — see there), which keeps
+        SQLite's REAL grain (the failed statement undoes only itself;
+        the transaction's earlier work survives). This whole-
+        transaction rollback remains for the machinery-failure floor
+        (a dead savepoint on a broken connection) and for the
+        engines' OWN ``rollback()`` calls — which match sqlite
+        exactly: rollback is the ENGINE's choice there."""
         try:
             if self._pg.pgconn.transaction_status != _TXN_IDLE:
                 self._pg.rollback()
@@ -2635,46 +3047,86 @@ class PGWriteConnection:
         PRAGMA table_info claim columns the real table never had,
         the b3/api ensure_schema skipped the ALTER it should have
         run, and every INSERT died loudly). Both idempotent, both
-        inside the sync's own transaction."""
-        cur = self._pg.cursor()
-        try:
+        inside the sync's own transaction.
+
+        [1.0.0.46] BOTH HALVES RIDE THE SAVEPOINT SEAM: the identity
+        ALTER's ``except: pass`` was z.ai's P1b — a swallowed PG
+        failure does NOT clear the aborted transaction, so the next
+        DDL died with a raw ``InFailedSqlTransaction`` no
+        ``except sqlite3.Error`` ever caught. Under ``_stmt`` the
+        refused ALTER rolls back ONLY itself and the pass becomes
+        honest; after a SUCCESSFUL ALTER the identity sequence is
+        synced to MAX(id) (all three reviews' P1 — a
+        ``GENERATED BY DEFAULT`` identity never advances past an
+        explicit id, and the migrated tables are FULL of them).
+
+        [1.0.0.46] the compat rebuild keeps the server's column
+        METADATA and the original CASE: notnull, defaults and the
+        sqlite type spellings survive (openai's P2 — the 45 rebuild
+        read column_name + data_type only, so ``numeric(18,4) NOT
+        NULL DEFAULT 0`` rebuilt as a bare REAL and PRAGMA
+        table_info lied); the column names prefer the EXISTING compat
+        row's spelling where the server confirms them
+        case-insensitively (z.ai's P2 — information_schema folds to
+        the server's lowercase and a CamelCase gate read ``lastpric``
+        where ``LastPric`` was the contract)."""
+        cols: list[tuple[str, str, str, str, str]] = []
+
+        def _cols(cur):
             cur.execute(
-                "SELECT column_name, data_type FROM "
+                "SELECT column_name, data_type, is_nullable, "
+                "column_default, udt_name FROM "
                 "information_schema.columns WHERE table_schema = %s "
                 "AND table_name = %s ORDER BY ordinal_position",
                 (self._schema, table))
-            cols = [(str(r[0]), str(r[1])) for r in cur.fetchall()]
-        finally:
-            cur.close()
+            cols.extend((str(r[0]), str(r[1]), str(r[2]),
+                         ("" if r[3] is None else str(r[3])),
+                         str(r[4] or "")) for r in cur.fetchall())
+
+        self._stmt(_cols)
         if not cols:
             return
-        # 1 · the identity heal (the declared rowid alias)
+        # 1 · the identity heal (the declared rowid alias) — under
+        # its OWN savepoint belt; a version/shape that refuses the
+        # ALTER clears only itself (the boot walk retries next boot)
         try:
             info = _table_info_from_ddl(_strip_comments(orig_sql))
         except Exception:
             info = []
         pk = [r for r in info if r[5]]
-        if len(pk) == 1 and "INT" in (pk[0][2] or "").upper():
+        # [1.0.0.46] the ONE predicate — _rowid_alias_type (openai's
+        # P2): exact INTEGER only; INT/BIGINT pks never alias the
+        # rowid in SQLite, so they stay plain PKs on both engines
+        if len(pk) == 1 and _rowid_alias_type(pk[0][2] or ""):
             col = _clean_ident(pk[0][1])
-            cur = self._pg.cursor()
+            schema = self._schema
             try:
-                cur.execute(
-                    "SELECT a.attidentity, t.typname FROM pg_attribute a "
-                    "JOIN pg_type t ON t.oid = a.atttypid "
-                    "WHERE a.attrelid = to_regclass(%s) "
-                    "AND a.attname = %s",
-                    (f'"{self._schema}"."{table}"', col))
-                row = cur.fetchone()
-                if row and not row[0] and "int" in str(row[1]):
+                def _identity(cur):
                     cur.execute(
-                        f'ALTER TABLE "{self._schema}"."{table}" '
-                        f'ALTER COLUMN "{col}" ADD GENERATED BY DEFAULT '
-                        "AS IDENTITY")
+                        "SELECT a.attidentity, t.typname FROM "
+                        "pg_attribute a "
+                        "JOIN pg_type t ON t.oid = a.atttypid "
+                        "WHERE a.attrelid = to_regclass(%s) "
+                        "AND a.attname = %s",
+                        (f'"{schema}"."{table}"', col))
+                    row = cur.fetchone()
+                    if row and not row[0] and "int" in str(row[1]):
+                        cur.execute(
+                            f'ALTER TABLE "{schema}"."{table}" '
+                            f'ALTER COLUMN "{col}" ADD GENERATED BY '
+                            "DEFAULT AS IDENTITY")
+                        # [1.0.0.46] the sequence rides the SAME
+                        # statement unit — a healed identity over
+                        # existing ids without setval answers a
+                        # duplicate-key on the first id-less INSERT
+                        _sync_identity_sequence(cur, schema, table,
+                                                col)
+                self._stmt(_identity)
             except Exception:
-                pass    # a shape/version that refuses the ALTER — the
-            finally:   # sync still moves; the boot walk retries
-                cur.close()
-        # 2 · the compat row rebuilt from the SERVER's own columns
+                pass    # the savepoint cleared the poison — the
+                        # sync still moves; the boot walk retries
+        # 2 · the compat row rebuilt from the SERVER's own columns,
+        #     metadata + case preserved
         try:
             pks = self._pk_cols(table)
         except Exception:
@@ -2686,15 +3138,65 @@ class PGWriteConnection:
             "character varying": "TEXT", "boolean": "INTEGER",
             "date": "TEXT", "timestamp with time zone": "TEXT",
             "timestamp without time zone": "TEXT", "bytea": "BLOB"}
+        # the EXISTING compat row's own claims — its CASE and its
+        # sqlite type spellings win wherever the server confirms the
+        # column (z.ai's P2: the folded name must never rewrite the
+        # CamelCase gate the b3 readers own)
+        old_info: dict[str, tuple] = {}
+        try:
+            old_row = self._table_info(table)
+            for r in (old_info or []):
+                old_info[str(r[1]).lower()] = tuple(r)
+        except Exception:
+            old_info = {}
+        identity_cols = {c.lower() for c in (pks and [pks[0]] or [])
+                         if len(pk) == 1
+                         and _rowid_alias_type(pk[0][2] or "")}
+
+        def _cell(name: str, dt: str, nullable: str,
+                  default: str) -> str:
+            # the column's sqlite declaration, the old row's spelling
+            # first (case + type text), the server's own shape second
+            prev = old_info.get(name.lower())
+            decl = ""
+            if prev:
+                decl = str(prev[2] or "")
+                dv = prev[4] if len(prev) > 4 else None
+            else:
+                decl = pg_to_lite.get(dt.lower(), "TEXT")
+                dv = None
+            # the default: the old compat row's own text wins (the
+                # sqlite spelling datetime('now')); a server default
+                # only rides when it is a plain literal (numbers and
+                # quoted strings — a nextval() or NULL::text cast is
+                # PG machinery, never a sqlite default)
+            if dv is None:
+                d = (default or "").strip()
+                if d.startswith("nextval("):
+                    d = ""       # an old serial/sequence — not ours
+                if d and (re.match(r"^-?\d+\.?\d*$", d)
+                          or re.match(r"^'[^']*'$", d)):
+                    dv = d
+            if dv is None:
+                dv = ""
+            notnull = (nullable == "NO"
+                       or (prev and len(prev) > 3 and prev[3]))
+            out = f'"{name}" {decl or "TEXT"}'
+            if name.lower() not in identity_cols:
+                if notnull:
+                    out += " NOT NULL"
+                if dv:
+                    out += f" DEFAULT {dv}"
+            return out
+
         ddl = ("CREATE TABLE " + table + " ("
-               + ", ".join(
-                   f'"{c}" {pg_to_lite.get(dt.lower(), "TEXT")}'
-                   for c, dt in cols)
+               + ", ".join(_cell(c, dt, nn, df)
+                           for c, dt, nn, df, _udt in cols)
                + (", PRIMARY KEY (" + ", ".join(f'"{p}"' for p in pks)
                   + ")" if pks else "")
                + ")")
-        cur = self._pg.cursor()
-        try:
+
+        def _compat(cur):
             cur.execute(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' "
                 "AND lower(name) = lower(%s)", (table,))
@@ -2707,8 +3209,8 @@ class PGWriteConnection:
                     "INSERT INTO sqlite_master (type, name, tbl_name, "
                     "rootpage, sql) VALUES ('table', %s, %s, 0, %s)",
                     (table, table, ddl))
-        finally:
-            cur.close()
+
+        self._stmt(_compat)
 
     def _pk_cols(self, table: str) -> list[str]:
         """The table's ACTUAL primary key columns, in constraint order
@@ -2858,12 +3360,25 @@ def external_write_connect(url: str, path: str | Path,
         # [1.0.0.44] the compat master ALWAYS exists on a writer — a
         # fresh server (never migrated) sees the engines' first
         # ``SELECT … FROM sqlite_master`` schema probe BEFORE any DDL
-        # would have created it. Idempotent, one catalog row, rides
-        # the sync's own first commit.
+        # would have created it. Idempotent, one catalog row.
         pg.execute(
             'CREATE TABLE IF NOT EXISTS "sqlite_master" '
             "(type text, name text, tbl_name text, rootpage bigint, "
             "sql text)")
+        # [1.0.0.46] THE BOOTSTRAP COMMITS ITSELF — z.ai's P1a, RAN
+        # over a real server: PostgreSQL's SET is TRANSACTIONAL, and
+        # 44/45 rode these three statements on the sync's own first
+        # commit. The first error-driven rollback (45's recovery, any
+        # engine's except → rollback) then reverted search_path and
+        # un-created the schema: every later unqualified statement
+        # answered `no such table` over tables the connection itself
+        # had written (migrated servers), or — on PG ≤ 14 — the whole
+        # sync silently landed in PUBLIC, believed healthy, and no
+        # read ever saw it. One commit right here: SET persists for
+        # the session, the schema and the compat master are durable,
+        # and every later rollback (45's recovery, the engines' own
+        # handlers) is harmless to the bootstrap.
+        pg.commit()
     except Exception as e:
         try:
             pg.close()

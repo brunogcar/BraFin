@@ -89,22 +89,29 @@ _SYNC_REGISTRY: dict[str, tuple[str, str, KwargsFn]] = {
     # saw "itr isn't synchronizing… no logs when updating"). cotahist /
     # sgs / fca already log unconditionally; now these do too — the
     # lines flow to the terminal, the 📜 drawer and the SSE sync log.
+    # [1.0.0.46] force=True → False (the user's own report: a plain
+    # "Sincronizar" re-downloaded and re-parsed TWO WHOLE YEARS —
+    # 2.2M rows, 29 minutes — for files CVM had not touched): the
+    # engines own the RAPINA-STYLE CONTENT DOOR now (the ZIP's
+    # sha256 vs the last successful parse; unchanged → skip in
+    # seconds, changed → the parse the year needs). force=True
+    # remains the engines' own kwarg for a real "Forçar".
     "dfp":          ("data_sources.cvm.dfp.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": True}),
+                     lambda cy, py, co, ti: {"years": [cy, py], "force": False, "trace_id": ti, "verbose": True}),
     "itr":          ("data_sources.cvm.itr.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": True}),
+                     lambda cy, py, co, ti: {"years": [cy, py], "force": False, "trace_id": ti, "verbose": True}),
     "fre":          ("data_sources.cvm.fre.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": True}),
+                     lambda cy, py, co, ti: {"years": [cy, py], "force": False, "trace_id": ti, "verbose": True}),
     "ipe":          ("data_sources.cvm.ipe.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"years": [cy, py], "force": True, "trace_id": ti, "verbose": True}),
+                     lambda cy, py, co, ti: {"years": [cy, py], "force": False, "trace_id": ti, "verbose": True}),
     "fca":          ("data_sources.cvm.fca.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"year": cy, "force": True}),
+                     lambda cy, py, co, ti: {"year": cy, "force": False}),
     "cad":          ("data_sources.cvm.cad.sync_engine", "sync",
                      lambda cy, py, co, ti: {"force": True, "trace_id": ti, "verbose": True}),
     "vlmo":         ("data_sources.cvm.vlmo.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"year": cy, "force": True}),
+                     lambda cy, py, co, ti: {"year": cy, "force": False}),
     "cgvn":         ("data_sources.cvm.cgvn.sync_engine", "sync",
-                     lambda cy, py, co, ti: {"year": cy, "force": True}),
+                     lambda cy, py, co, ti: {"year": cy, "force": False}),
     "bridge":       ("data_sources.cvm.bridge.sync_engine", "sync",
                      lambda cy, py, co, ti: {"ticker": co or "", "force": False, "trace_id": ti}),
     "cotahist":     ("data_sources.b3.cotahist.sync_engine", "sync",

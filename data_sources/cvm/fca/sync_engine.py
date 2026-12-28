@@ -17,6 +17,9 @@ from datetime import datetime
 from typing import Any
 
 from data_sources.cvm._db import connect_fca, fca_db_path, cnpj_digits
+from data_sources.cvm._incremental import (
+    zip_unchanged, stamp_zip_hash,
+)
 from data_sources.cvm.fca.catalog import ensure_schema
 
 
@@ -89,7 +92,13 @@ def _sync_full_history(force: bool = False) -> dict:
 
 def _sync_single_year(year: int, force: bool = False) -> dict:
     """Download + parse a single year of FCA data."""
-    # Check if already synced today
+    # [1.0.0.46] THE RAPINA-STYLE CONTENT DOOR — the old same-day
+    # gate only fired with force=False, and the registry passed
+    # force=True (a plain "Sincronizar" re-parsed the whole year);
+    # the door now compares the downloaded ZIP's sha256 against the
+    # LAST SUCCESSFUL parse — an unchanged file skips the parse, a
+    # changed one parses whole. force=True keeps the re-parse.
+    zip_data = None
     if not force:
         try:
             conn = connect_fca(read_only=True)
@@ -99,21 +108,28 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
             ).fetchone()
             conn.close()
             if row and row["synced_at"]:
-                synced_date = str(row["synced_at"])[:10]
-                today = datetime.now().strftime("%Y-%m-%d")
-                if synced_date == today:
-                    return {"status": "skipped", "reason": "already synced today",
+                url = f"{FCA_BASE_URL}/fca_cia_aberta_{year}.zip"
+                zip_data = _download_zip(url)
+                if zip_data and zip_unchanged(conn, None, year, zip_data):
+                    return {"status": "skipped",
+                            "reason": "o arquivo do CVM não mudou desde o último sync",
                             "year": year, "synced_at": row["synced_at"]}
         except FileNotFoundError:
             pass
+        except Exception as e:
+            # a failed content check must never block the sync —
+            # fall through to the full download below
+            print(f"[fca] content-check failed ({e}) — syncing anyway")
+            zip_data = None
 
-    # Download ZIP
+    # Download ZIP (skipped when the content door already fetched it)
     url = f"{FCA_BASE_URL}/fca_cia_aberta_{year}.zip"
-    print(f"[fca] Downloading {url}...")
-    try:
-        zip_data = _download_zip(url)
-    except Exception as e:
-        return {"status": "error", "error": f"Download failed: {e}", "url": url}
+    if zip_data is None:
+        print(f"[fca] Downloading {url}...")
+        try:
+            zip_data = _download_zip(url)
+        except Exception as e:
+            return {"status": "error", "error": f"Download failed: {e}", "url": url}
 
     if not zip_data:
         return {"status": "error", "error": "Empty download", "url": url}
@@ -200,6 +216,8 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
 
         # Record sync state
         total = geral_rows + vm_rows + pe_rows
+        # [1.0.0.46] the content stamp rides the same write
+        stamp_zip_hash(conn, None, year, zip_data)
         conn.execute(
             "INSERT INTO sync_state (synced_at, year, rows_synced) VALUES (?, ?, ?)",
             (datetime.now().isoformat(), year, total),

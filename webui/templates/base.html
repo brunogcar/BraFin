@@ -1,11 +1,19 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[1.0.0.46] THE FAMILY BUMP — ?v=221 (JS) + ?v=209 (css):
+70-carteira-page.js (the Lucro 12m RAW-VALUE sign read — the third
+ask: the formatted "R$ -1,23 mi" shape never parsed, every cell
+read green) · 20-company-charts.js (valNumHtml's R$ guard joins the
+US$ one — every "R$ -…" cell in the app colors red now) · app.css
+(the badge-running rule, the sincronizando badge). The discipline
+stays: ANY static-asset change bumps the family the same round.
+
 [1.0.0.45] THE MISSED BUMP — 43 and 44 changed app.css and four JS
 modules WITHOUT touching the ?v= params, so the browsers kept
 serving the 1.0.0.42 assets: every shipped UI fix of those rounds
 read as "you still didn't do this" (the pills under the title, the
 Δ p.p. signing, the Lucro 12m coloring — all present in the files,
-never refetched). The bump is ?v=220 (JS) + ?v=208 (css); the
+never refetched). The bump was ?v=221 (JS) + ?v=209 (css); the
 discipline: ANY static-asset change bumps the family the same round.
 
 [1.0.0.42] the JS family bump ?v=219 + app.css ?v=207: the
@@ -51,7 +59,7 @@ proventos-B3 + investidores-into-fluxo round (00-bootstrap's mercado
 loader — the classe param + the fluxo seat; 10-flight-charts's
 applyMercadoState — the classe pill row survives subtab switches;
 app.css's own .val-subnav2 dashed rule — the second pill row).
-[1.0.0.22] the JS family bump ?v=209 (the chart tooltip marker); [1.0.0.21] the JS family bump ?v=208 + app.css ?v=198: THE LAYOUT
+[1.0.0.22] the JS family bump ?v=209 (the chart tooltip marker); [1.0.0.21] the JS family bump ?v=209 + app.css ?v=198: THE LAYOUT
 ROUND (the chart+table column grid · the ranking row's ticker
 slot · the grid init fence) — the [1.0.0.19] bump was ?v=207 + ?v=196: THE GRID ROUND +
 THE SIM TWIN — (a) 50-grid-system.js: the company pages' 1×1 widget
@@ -1128,7 +1136,7 @@ options opening tabs" round):
   <!-- [1.0.0.13] THE CACHE-BUST REPAIR — the 1.0.0.12 round changed
        app.css without the bump (the tabs' air never reached the
        browsers); 194 refetches it + the partial-verdict amber. -->
-  <link rel="stylesheet" href="/static/css/app.css?v=208">
+  <link rel="stylesheet" href="/static/css/app.css?v=209">
 </head>
 <body>
   <div class="app-shell">
@@ -1978,14 +1986,14 @@ options opening tabs" round):
      loads it — base.html's script order). The next installments split
      the two remaining giants (20-company-charts 6.7k · 70-carteira-page
      9.4k — initCarteiraPage is the single biggest construct). ── #}
-  <script src="/static/js/modules/00-bootstrap.js?v=220"></script>
-  <script src="/static/js/modules/10-flight-charts.js?v=220"></script>
-  <script src="/static/js/modules/20-company-charts.js?v=220"></script>
-  <script src="/static/js/modules/30-ticker-tools.js?v=220"></script>
-  <script src="/static/js/modules/40-sim-widgets.js?v=220"></script>
-  <script src="/static/js/modules/50-grid-system.js?v=220"></script>
-  <script src="/static/js/modules/60-alerts-global.js?v=220"></script>
-  <script src="/static/js/modules/70-carteira-page.js?v=220"></script>
-  <script src="/static/js/modules/80-settings-boot.js?v=220"></script>
+  <script src="/static/js/modules/00-bootstrap.js?v=221"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=221"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=221"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=221"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=221"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=221"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=221"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=221"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=221"></script>
 </body>
 </html>

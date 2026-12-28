@@ -185,7 +185,7 @@ a fix (the gemini recommendation, executed):
 
 ```ini
 # .env — optional knobs (the defaults fit a 4-8 core home server)
-WEBUI_DB_POOL_SIZE=10      # read connections the app may hold
+WEBUI_DB_POOL_SIZE=20      # read connections the app may hold ([1.0.0.46] 10 → 20: a saturated proventos-sustentabilidade page answered ExternalPoolExhausted)
 WEBUI_DB_POOL_WAIT=15      # seconds a reader waits when they're all busy
 # [1.0.0.44] the write side
 WEBUI_DB_WRITE_POOL_SIZE=8 # concurrent direct-write sync slots

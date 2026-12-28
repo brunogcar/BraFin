@@ -1825,7 +1825,12 @@ function valNumHtml(s) {
   // numbers must read red on /webui/mercado and every subfolder) and
   // the U+2212 minus reads as a sign too (the app's own signed strings
   // carry it: "−0,23 p.p.").
-  if (!/^[\-−+]?\s*(?:US)?\$?\s*[\-−+]?\s*\d/.test(t)) return valEsc(t);
+  // [1.0.0.46] THE "R$" ITSELF JOINS — the old pattern required the
+  // string to START with a sign or $/US$ (the "R" of "R$" matched
+  // nothing), so EVERY "R$ -1.234,56" cell in the app rendered plain
+  // — the Lucro 12m column's own root cause (asked three times). The
+  // alternation reads R$-shaped strings now.
+  if (!/^[\-−+]?\s*(?:R\$|US\$|\$)?\s*[\-−+]?\s*\d/.test(t)) return valEsc(t);
   var isPct = t.indexOf('%') >= 0;
   // [v2.1.15] neg reads the PREFIX before the first digit: any minus
   // (ASCII or U+2212) between the start and the number is negative —

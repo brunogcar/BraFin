@@ -58,6 +58,27 @@ def test_every_registry_entry_dispatches_with_its_own_kwargs():
                 f"{module_path}.{fn_name}: {e}") from e
 
 
+def test_the_cvm_family_rides_the_content_door():
+    """[1.0.0.46] the user's own report: a plain "Sincronizar" on
+    itr/dfp re-downloaded and re-parsed TWO WHOLE YEARS (2.2M rows, 29
+    minutes) because the registry passed force=True. The CVM family
+    rides force=False now — the engines' own rapina-style CONTENT
+    DOOR (the ZIP's sha256 vs the last successful parse) owns the
+    skip/re-parse decision, and force=True stays the engines' own
+    kwarg for a real "Forçar reprocessar"."""
+    from skills._base.sync_guard import _SYNC_REGISTRY
+    for source in ("dfp", "itr", "fre", "ipe"):
+        entry = _SYNC_REGISTRY[source]
+        kwargs = entry[2](2026, 2025, None, "t")
+        assert kwargs.get("force") is False, (source, kwargs)
+        assert kwargs.get("years") == [2026, 2025], (source, kwargs)
+    for source in ("fca", "vlmo", "cgvn"):
+        entry = _SYNC_REGISTRY[source]
+        kwargs = entry[2](2026, 2025, None, "t")
+        assert kwargs.get("force") is False, (source, kwargs)
+        assert kwargs.get("year") == 2026, (source, kwargs)
+
+
 def test_the_b3_family_dispatches_the_exact_tables():
     """The 1.0.0.6 additions' own kwargs, pinned by name: the CSV-bulk
     family carries its table, b3-index/b3-isin ride the plain force
