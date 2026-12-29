@@ -3707,6 +3707,220 @@ _B3_LATE_OPEN: dict[str, str] = {
 }
 
 
+# ══ [1.0.0.48] THE MENSAL PANE'S INTRAMENSAL READ (the user's ask:
+# "an option to have intraday for the month like from diario, but for
+# everyday continuous") — the month's 15-minute bars, one call per
+# symbol (Yahoo range=1mo), sampled by the book's own qty-at-date
+# grid: the Carteira's value walk through the WHOLE month, plus the
+# gêmeos aplicados from the month's first bar ══
+_LIVEMONTH_MEMO: dict[tuple[str, str, int, str],
+                       tuple[float, dict[str, Any]]] = {}
+_LIVEMONTH_MEMO_TTL = 60.0
+
+
+def live_month_intraday_report(scope: str, force: bool = False
+                               ) -> dict[str, Any]:
+    """The month's CARTEIRA value walk at 15m granularity + the
+    IBOV/S&P 500 twins applied from the month's first bar.
+
+    THE HONEST CONTRACT (the notes own it): the per-bar quantity is
+    the book's qty AT that bar's date (the ladder's own replay — a
+    mid-month buy re-bases from its date); the twins are the same
+    money applied at the month's FIRST bar (the Mensal pane's per-
+    pregão twins follow the book's patrimônio changes — this read is
+    the flat-application comparison)."""
+    import time as _time
+
+    from webui.ports import brazil_now
+    _now = brazil_now()
+    today_iso = (_now.date() if _now is not None
+                 else date.today()).isoformat()
+    month_prefix = today_iso[:7]
+    try:
+        _rev = int(portfolio_service()._snapshot().get("rev") or 0)
+    except Exception:
+        _rev = 0
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        _root_id = str(resolve_data_root()[0])
+    except Exception:
+        _root_id = ""
+    memo_key = (scope, month_prefix, _rev, _root_id)
+    now = _time.monotonic()
+    hit = _LIVEMONTH_MEMO.get(memo_key)
+    if hit and not force and now - hit[0] < _LIVEMONTH_MEMO_TTL:
+        return _attach_session_clock(hit[1])
+
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    accounts = _scope_accounts(snap, scope)
+    if not snap["users"]:
+        return _attach_session_clock({"ok": True, "empty": "no_users"})
+    if not accounts:
+        return _attach_session_clock({"ok": True, "empty": "no_accounts"})
+    account_ids = {a["id"] for a in accounts}
+    txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
+    if not txs:
+        return _attach_session_clock({"ok": True, "empty": "no_txs"})
+
+    # the merged qty-per-date steps per ticker (the walk's own deltas
+    # approach, ladder-driven so corp actions fold into the run_qty)
+    steps: dict[str, dict[str, float]] = {}
+    tickers: set[str] = set()
+    for acc in accounts:
+        acc_txs = [t for t in txs if t.get("account_id") == acc["id"]]
+        if not acc_txs:
+            continue
+        for tk, pos in (svc._replay_for(
+                acc["id"], acc_txs, rev=snap["rev"])[0] or {}).items():
+            if abs(pos.get("qty", 0.0)) > 1e-9:
+                tickers.add(tk)
+        for tk in sorted(tickers):
+            prev_q = 0.0
+            for r in svc._ticker_ladder(acc_txs, tk,
+                                        account_id=acc["id"],
+                                        rev=snap["rev"]) or []:
+                d = r.get("date") or ""
+                q = float(r.get("run_qty") or 0.0)
+                if d:
+                    steps.setdefault(tk, {})
+                    steps[tk][d] = steps[tk].get(d, 0.0) + (q - prev_q)
+                prev_q = q
+    if not tickers:
+        return _attach_session_clock({"ok": True, "empty": "no_txs"})
+
+    from data_sources.quotes.live import intraday_series
+    # the twins ride the ETFs (BOVA11/IVVB11) — the APPLIED-money read
+    # the history family owns (the raw ^BVSP/^GSPC indexes carry no
+    # B3-money application and the ETF twins survive the FX mismatch
+    # the 1.0.0.42 rewrite closed)
+    syms = ([f"{tk}.SA" for tk in sorted(tickers)]
+            + ["BOVA11.SA", "IVVB11.SA"])
+    res = intraday_series(syms, interval="15m", rng="1mo")
+    series = res.get("series") or {}
+
+    # the per-tk (date, qty) cumulative grid — qty_at(date)
+    def _qty_at(tk: str, d: str) -> float:
+        st = steps.get(tk) or {}
+        run = 0.0
+        for dd in sorted(st):
+            if dd <= d:
+                run += st[dd]
+        return run
+
+    # the bars: the union calendar of every served series' (date,time)
+    bars: list[tuple[str, str]] = []
+    bar_set: set[tuple[str, str]] = set()
+    per_tk: dict[str, dict[tuple[str, str], float]] = {}
+    for tk in sorted(tickers):
+        s = series.get(f"{tk}.SA") or {}
+        if not (s.get("dates") and s.get("closes")):
+            continue
+        m: dict[tuple[str, str], float] = {}
+        for d, t, c in zip(s["dates"], s.get("times") or [],
+                           s["closes"]):
+            if not d.startswith(month_prefix):
+                continue          # the month's own bars only
+            k = (d, t)
+            m[k] = float(c)
+            if k not in bar_set:
+                bar_set.add(k)
+                bars.append(k)
+        if m:
+            per_tk[tk] = m
+    bars.sort()
+    if not bars:
+        return _attach_session_clock({
+            "ok": True, "no_data": True,
+            "note": ("O mês ainda não tem barras intraday para os "
+                     "papéis do livro — tente de novo em instantes."),
+            "month_ym": month_prefix})
+
+    # the book's value per bar: Σ qty_at(bar's date) × last close ≤ bar
+    # (per tk, its own last close AT or before the bar — the ffill read)
+    tk_bars = {tk: sorted(per_tk[tk]) for tk in per_tk}
+    values: list[float] = []
+    labels: list[str] = []
+    for k in bars:
+        d, t = k
+        v = 0.0
+        for tk in per_tk:
+            closes = per_tk[tk]
+            # the tk's own last close at-or-before this bar
+            px = None
+            for kk in tk_bars[tk]:
+                if kk > k:
+                    break
+                px = closes[kk]
+            if px is None:
+                continue
+            q = _qty_at(tk, d)
+            v += q * px
+        values.append(round(v, 2))
+        labels.append(f"{d[8:10]}/{d[5:7]} {t}")
+
+    # the gêmeos aplicados — the month's first bar is the base
+    def _twin_walk(sym: str) -> list[float | None] | None:
+        s = series.get(sym) or {}
+        if not (s.get("dates") and s.get("closes")):
+            return None
+        pts: list[tuple[tuple[str, str], float]] = []
+        for d, t, c in zip(s["dates"], s.get("times") or [],
+                           s["closes"]):
+            if d.startswith(month_prefix):
+                pts.append(((d, t), float(c)))
+        if len(pts) < 2:
+            return None
+        pts.sort()
+        base = pts[0][1]
+        if not base:
+            return None
+        walk: dict[tuple[str, str], float] = {k: c for k, c in pts}
+        last: float | None = None
+        out: list[float | None] = []
+        for k in bars:
+            c = walk.get(k, last)
+            if c is not None:
+                last = c
+            out.append(round(values[0] * (c / base), 2)
+                       if c is not None else None)
+        return out
+
+    ibov_walk = _twin_walk("BOVA11.SA")
+    sp_walk = _twin_walk("IVVB11.SA")
+
+    start_v = values[0] if values else 0.0
+    end_v = values[-1] if values else 0.0
+    rep = {
+        "ok": True,
+        "empty": None,
+        "month_ym": month_prefix,
+        "labels": labels,
+        "values": values,
+        "ibov_values": ibov_walk,
+        "sp_values": sp_walk,
+        "ibov_ok": ibov_walk is not None,
+        "sp_ok": sp_walk is not None,
+        "start_br": _brl2(start_v),
+        "end_br": _brl2(end_v),
+        "delta_br": _brl2(end_v - start_v),
+        "bars": len(values),
+        "notes": [
+            "A quantidade por barra é a do livro NA DATA da barra (a "
+            "própria escada — uma compra no meio do mês re-baseia da "
+            "sua data).",
+            "IBOV e S&P 500 aplicam o valor da PRIMEIRA barra do mês "
+            "(comparação de aplicação única — os gêmeos do gráfico "
+            "diário seguem as mudanças de patrimônio).",
+        ],
+    }
+    _LIVEMONTH_MEMO[memo_key] = (_time.monotonic(), rep)
+    if len(_LIVEMONTH_MEMO) > 12:
+        for k in [k for k, v in list(_LIVEMONTH_MEMO.items())
+                  if _time.monotonic() - v[0] > _LIVEMONTH_MEMO_TTL]:
+            _LIVEMONTH_MEMO.pop(k, None)
+    return _attach_session_clock(rep)
+
 def intraday_report(scope: str) -> dict[str, Any]:
     """The DAY's carteira: the day gain per 15-minute bar (columns) +
     the IBOV/S&P 500 stepped twins."""
@@ -4522,10 +4736,18 @@ def _attach_session_clock(rep: dict[str, Any]) -> dict[str, Any]:
     return rep
 
 
-def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
+def live_history_report(scope: str, force: bool = False,
+                       years: int = 1) -> dict[str, Any]:
     import threading
     import time as _time
     from datetime import timedelta
+    # [1.0.0.48] THE ANUAL PERIOD SELECTOR (the user's ask: Tudo · 10A ·
+    # 5A · 4A · 3A · 2A · 1A) — the window rides the memo key and the
+    # walk's own calendar; 1 keeps the year-at-a-time shape the pane
+    # always owned
+    years = int(years or 1)
+    if years not in (1, 2, 3, 4, 5, 10, 30):
+        years = 1
 
     # [v2.1.15.6] openai P3 #7 — ONE TODAY, FROM THE BRASÍLIA CLOCK: the
     # memo key and the walk's own calendar used to read date.today(),
@@ -4555,7 +4777,7 @@ def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
         _root_id = str(resolve_data_root()[0])
     except Exception:
         _root_id = ""
-    memo_key = (scope, today_iso, _rev, _root_id)
+    memo_key = (scope, today_iso, _rev, _root_id, years)
 
     # [v2.1.15.6] openai P3 #6 — the MEMOIZED clock never serves: a
     # memo-served payload can carry a b3_open up to 90s old while the
@@ -4597,7 +4819,7 @@ def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
                 # overlap case).
                 if hit and _time.monotonic() - hit[0] < _LIVEHIST_MEMO_TTL:
                     return _serve_fresh_clock(hit[1])
-            rep = _live_history_walk(scope, today_iso)
+            rep = _live_history_walk(scope, today_iso, years=years)
             # [v2.1.15.8] the memo write + both prunes ride the
             # registry guard, iterating SNAPSHOT lists (a concurrent
             # setdefault can no longer raise "dictionary changed size
@@ -4634,8 +4856,22 @@ def live_history_report(scope: str, force: bool = False) -> dict[str, Any]:
             return _serve_fresh_clock(rep)
 
 
-def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
+def _live_history_walk(scope: str, today: str,
+                      years: int = 1) -> dict[str, Any]:
     from datetime import timedelta
+
+    # [1.0.0.48] THE WINDOW — 1 reads the current year (the pane's own
+    # shape); N>1 reads from January 1st of (N−1) years back; 30 is the
+    # honest "Tudo" (cotahist itself bounds the tail)
+    _y = date.fromisoformat(today).year
+    years = max(1, min(int(years or 1), 30))
+    if years == 1:
+        window_start = f"{_y}-01-01"
+        window_label = str(_y)
+    else:
+        window_start = f"{_y - (years - 1)}-01-01"
+        window_label = (f"{_y - (years - 1)}–{_y}" if years < 30
+                        else "Tudo")
 
     svc = portfolio_service()
     snap = svc._snapshot()
@@ -4652,7 +4888,7 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
     # [v2.1.15.6] openai P3 #7 — the walk reads the ONE today it was
     # handed (the Brasília clock's own day — see live_history_report);
     # no internal date.today() re-reads the host clock.
-    year_start = f"{date.fromisoformat(today).year}-01-01"
+    year_start = window_start
     # the price window pads 20 days before the YEAR'S OWN START (not
     # before today — the map must span the whole year, or the walk
     # reads nothing on a book whose closes predate the last 20 days):
@@ -5131,11 +5367,12 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
     # as the MENSAL pane's own (the Diário's three-series family rides
     # the Mensal/Diário panes only — "the other 2 are ok").
     kpis = [
-        {"label": "Ano (acumulado)", "value": _sbrl(year_total),
+        {"label": (f"{window_label} (acumulado)"),
+         "value": _sbrl(year_total),
          "tone": _tone(year_total),
-         "tooltip": "O ganho acumulado do ano em R$ — a soma dos ganhos "
-                    "de cada pregão (Σ qty × (fechamento − fechamento "
-                    "anterior))."},
+         "tooltip": "O ganho acumulado da janela em R$ — a soma dos "
+                    "ganhos de cada pregão (Σ qty × (fechamento − "
+                    "fechamento anterior))."},
         {"label": "Mês (acumulado)", "value": _sbrl(month_total),
          "tone": _tone(month_total),
          "tooltip": "O ganho acumulado no mês corrente — a leitura "
@@ -5267,6 +5504,10 @@ def _live_history_walk(scope: str, today: str) -> dict[str, Any]:
         "ok": True,
         "empty": None,
         "year": date.fromisoformat(today).year,
+        # [1.0.0.48] the period selector's own contract — the label the
+        # pane's header reads (the year, the window, or "Tudo")
+        "window_label": window_label,
+        "years": years,
         # the current month as YYYY-MM (the Mensal pane's own header —
         # the client never guesses it from the labels).
         "month_ym": month_prefix,

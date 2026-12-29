@@ -243,22 +243,24 @@ def test_the_skip_moves_synced_at(fca_root, monkeypatch):
     """[1.0.0.47] deepseek's P2-1 — A VERIFIED-UNCHANGED CHECK IS A
     SUCCESSFUL SYNC: the 46 skip branch wrote nothing, so synced_at
     froze at the last PARSE and the Sincronização page called the
-    source desatualizado the day after the ZIP stopped moving. The
-    skip moves the stamp now (and the row counts stay the first
-    parse's)."""
+    source desatualizado the day after the ZIP stopped moving.
+
+    [1.0.0.48] z.ai's F5 — THE PIN IS NOT VACUOUS ANYMORE: the 47
+    shape BACKDATED the clock to 2020 ("now" < the first parse's
+    real stamp), so refresh_synced_at's own ``synced_at < ?`` guard
+    no-opped and the assert ``> 2020-01-01`` was satisfied by the
+    ORIGINAL parse stamp — the pin passed with the refresh removed
+    (break-proven by the review). The clock now moves FORWARD: the
+    first parse stamps T0, the skip runs at T1 > T0, and the stamp
+    must EQUAL T1 — a no-op refresh leaves T0 and fails."""
     se, payload = fca_root
     payload["2026"] = _fca_zip([
         ("33000167000101", "PETR4", "2026-12-31")])
-    assert se.sync(year=2026, force=False)["status"] == "ok"
 
-    (st1, vm1) = _fca_state()
-    assert st1 and vm1 > 0
-    # the stamp moves: yesterday's verified check must read as today's
     import data_sources.cvm.fca.sync_engine as se_mod
-    old = ("datetime", "now")
     real_dt = se_mod.datetime
 
-    class _Back:
+    class _T0:
         @staticmethod
         def now():
             class _N:
@@ -266,17 +268,38 @@ def test_the_skip_moves_synced_at(fca_root, monkeypatch):
 
                 @staticmethod
                 def isoformat():
-                    return "2020-01-01T00:00:00"
+                    return "2026-06-01T10:00:00"
             return _N()
-    # first parse stamps "now"; make "now" old so the skip's bump is
-    # provably NEWER
-    monkeypatch.setattr(se_mod, "datetime", _Back, raising=True)
-    r2 = se.sync(year=2026, force=False)
-    assert r2["status"] == "skipped", r2
+
+    monkeypatch.setattr(se_mod, "datetime", _T0, raising=True)
+    assert se.sync(year=2026, force=False)["status"] == "ok"
     monkeypatch.setattr(se_mod, "datetime", real_dt, raising=True)
+    (st1, vm1) = _fca_state()
+    assert st1 and vm1 > 0
+    assert str(st1[0]).startswith("2026-06-01T10:00:00"), st1
+
+    # the skip runs at T1 — strictly AFTER the parse's T0
+    class _T1:
+        @staticmethod
+        def now():
+            class _N:
+                year = 2026
+
+                @staticmethod
+                def isoformat():
+                    return "2026-06-02T10:00:00"
+            return _N()
+
+    monkeypatch.setattr(se_mod, "datetime", _T1, raising=True)
+    r2 = se.sync(year=2026, force=False)
+    monkeypatch.setattr(se_mod, "datetime", real_dt, raising=True)
+    assert r2["status"] == "skipped", r2
     (st2, vm2) = _fca_state()
     assert vm2 == vm1                      # the parse never ran
-    assert st2[0] > "2020-01-01", st2      # the check moved the stamp
+    assert str(st2[0]).startswith("2026-06-02T10:00:00"), (
+        st2, "o veredito de inalterado precisa carregar o selo do "
+             "MOMENTO da verificação — o refresh no-op do 46 deixa o "
+             "selo do PARSE (2026-06-01) e o pin morre")
 
 
 def test_the_rowcount_guard_reparses_a_hand_deleted_year(fca_root):
@@ -342,13 +365,32 @@ def test_an_empty_required_csv_never_erases_the_year(fca_root):
 def test_the_skip_refreshes_synced_at_on_itr_too(itr_root, monkeypatch):
     """[1.0.0.47] deepseek's P2-1 on the ITR family — the skip branch
     moves the stamp (a verified-unchanged check IS a successful
-    sync)."""
+    sync).
+
+    [1.0.0.48] z.ai's F5 — NOT VACUOUS ANYMORE: the 47 assert was
+    ``st2 >= st1``, and equality is exactly what the 46 no-refresh
+    shape leaves behind — the pin passed with the fix removed
+    (break-proven by the review). The clock moves FORWARD now (parse
+    at T0, skip at T1) and the stamp must EQUAL T1."""
     import data_sources.cvm.itr.sync_engine as se
     payload = {2026: _zip_bytes(
         [("33.000.167/0001-01", "PETRO", "2026-09-30", "1000.0")])}
     _mock_download(monkeypatch, payload, [])
+    real_dt = se.datetime
+
+    class _T0:
+        @staticmethod
+        def now():
+            class _N:
+                year = 2026
+                isoformat = staticmethod(
+                    lambda: "2026-06-01T10:00:00")
+            return _N()
+
+    monkeypatch.setattr(se, "datetime", _T0, raising=True)
     assert se.sync(years=[2026], force=False,
                    verbose=False)["status"] == "ok"
+    monkeypatch.setattr(se, "datetime", real_dt, raising=True)
     from data_sources.cvm._db import itr_db_path
     conn = sqlite3.connect(itr_db_path())
     try:
@@ -357,8 +399,21 @@ def test_the_skip_refreshes_synced_at_on_itr_too(itr_root, monkeypatch):
             "WHERE form='ITR' AND year=2026").fetchone()[0]
     finally:
         conn.close()
+    assert str(st1).startswith("2026-06-01T10:00:00"), st1
+
+    class _T1:
+        @staticmethod
+        def now():
+            class _N:
+                year = 2026
+                isoformat = staticmethod(
+                    lambda: "2026-06-02T10:00:00")
+            return _N()
+
+    monkeypatch.setattr(se, "datetime", _T1, raising=True)
     assert se.sync(years=[2026], force=False,
                    verbose=False)["status"] == "ok"
+    monkeypatch.setattr(se, "datetime", real_dt, raising=True)
     conn = sqlite3.connect(itr_db_path())
     try:
         st2 = conn.execute(
@@ -366,4 +421,137 @@ def test_the_skip_refreshes_synced_at_on_itr_too(itr_root, monkeypatch):
             "WHERE form='ITR' AND year=2026").fetchone()[0]
     finally:
         conn.close()
-    assert st2 >= st1, (st1, st2)
+    assert str(st2).startswith("2026-06-02T10:00:00"), (
+        st1, st2, "o skip do ITR precisa carregar o selo do MOMENTO "
+                  "da verificação — o no-op do 46 deixa T0 e o pin morre")
+
+
+# ══ [1.0.0.48] THE PER-TABLE GUARD + THE STAMP/GUARD ONE-DEFINITION SET ══
+# (openai's P2-2 + z.ai's F9 on the 47 reviews, executed)
+
+def _fca_conn():
+    from data_sources.cvm._db import fca_db_path
+    return sqlite3.connect(fca_db_path())
+
+
+def test_the_guard_fails_on_compensating_cross_table_damage(fca_root):
+    """[1.0.0.48] openai's P2-2 — the 47 row-count guard summed every
+    table into ONE number, so a year with fca_geral missing a row and
+    fca_valor_mobiliario carrying an EXTRA one passed the guard and
+    the door skipped over real damage. The per-table JSON stamp fails
+    the guard now: one damaged table never hides behind another."""
+    se, payload = fca_root
+    payload["2026"] = _fca_zip([
+        ("33000167000101", "PETR4", "2026-12-31"),
+        ("33000167000101", "PETR3", "2026-12-31")])
+    assert se.sync(year=2026, force=False)["status"] == "ok"
+    conn = _fca_conn()
+    try:
+        # the damage: one row GONE from fca_geral, one EXTRA row in
+        # fca_valor_mobiliario — the TOTAL the 47 guard read survives
+        conn.execute(
+            "INSERT INTO fca_geral (Categoria_Registro_CVM,"
+            " CNPJ_Companhia, Codigo_CVM, Data_Referencia,"
+            " Data_Situacao_Emissor, ID_Documento, Nome_Empresarial)"
+            " VALUES ('A','33000167000101','10234','2026-12-31',"
+            "'ATIVO','1','PETROLEO')")
+        conn.execute("DELETE FROM fca_valor_mobiliario "
+                    "WHERE Codigo_Negociacao = 'PETR3'")
+        conn.commit()
+        vm = conn.execute(
+            "SELECT COUNT(*) FROM fca_valor_mobiliario").fetchone()[0]
+        g = conn.execute(
+            "SELECT COUNT(*) FROM fca_geral").fetchone()[0]
+        assert vm == 1 and g == 1, (vm, g)   # the total really moved
+        # the per-table stamp must see the swap: re-parse, never skip
+        r2 = se.sync(year=2026, force=False)
+        assert r2["status"] == "ok", (
+            r2, "o guard somado do 47 passa por cima do dano cruzado — "
+                "uma tabela a menos, outra a mais, o total empata e o "
+                "door pula sobre o ano danificado")
+        conn.execute("DELETE FROM fca_geral")
+        conn.execute("DELETE FROM fca_valor_mobiliario")
+        conn.execute("DELETE FROM fca_pais_estrangeiro")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_a_prior_year_reference_row_never_disarms_the_door(fca_root):
+    """[1.0.0.48] z.ai's F9 — the 47 stamp counted EVERY row the parse
+    wrote while the guard counted only the year's filtered rows, so a
+    ZIP row carrying a PRIOR-year reference made count < stamped
+    forever and the engine re-parsed on every sync. The stamp now
+    reads the guard's own predicate: the door skips honestly."""
+    se, payload = fca_root
+    # one row carries a 2025 reference inside the 2026 ZIP (a
+    # comparative form — the real CVM shape)
+    payload["2026"] = _fca_zip([
+        ("33000167000101", "PETR4", "2026-12-31"),
+        ("33000167000101", "PETR3", "2025-12-31")])
+    assert se.sync(year=2026, force=False)["status"] == "ok"
+    # the second pass over the SAME bytes must SKIP — the stamp and
+    # the guard read one definition (the 47 shape re-parsed forever)
+    r2 = se.sync(year=2026, force=False)
+    assert r2["status"] == "skipped", (
+        r2, "o selo contou as linhas do parse sem o filtro do guard — "
+            "a linha com referência do ano anterior desarma o door "
+            "para sempre (re-parse em cada sync)")
+
+
+def test_refresh_synced_at_heals_a_null_stamp(deepseek_p3_1):
+    """[1.0.0.48] deepseek's P3-1 — ``WHERE synced_at < ?`` was never
+    true for a NULL stamp (NULL < ? is NULL), so a pre-column or
+    hand-inserted row read "never synced" forever and the boot
+    auto-sync kept re-downloading. The refresh heals NULL now."""
+    conn, form, year = deepseek_p3_1
+    from data_sources.cvm._incremental import refresh_synced_at
+    assert refresh_synced_at(conn, form, year, "2026-12-01T10:00:00")
+    row = conn.execute(
+        "SELECT synced_at FROM sync_state WHERE form=? AND year=?"
+        " AND zip_hash IS NOT NULL AND zip_hash != ''",
+        (form, year)).fetchone()
+    assert row and row[0] == "2026-12-01T10:00:00", row
+
+
+def test_stamp_zip_hash_answers_false_on_zero_rows(tmp_path, monkeypatch,
+                                                   capsys):
+    """[1.0.0.48] deepseek's P3-2 — the 47 stamp answered True even
+    when the UPDATE matched zero rows (the 46 stamp-before-INSERT
+    regression class), so the hash was silently never written and
+    every pass re-parsed with NO log line. A zero-row stamp answers
+    False and says why."""
+    import os
+    monkeypatch.setenv("WEBUI_DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("WEBUI_DB_SOURCE", raising=False)
+    p = tmp_path / "x.db"
+    conn = sqlite3.connect(p)
+    conn.execute("CREATE TABLE sync_state (synced_at TEXT,"
+                 " form TEXT, year INTEGER, rows_synced INTEGER)")
+    conn.commit()
+    from data_sources.cvm._incremental import stamp_zip_hash
+    # no row exists — the stamp must refuse, loudly
+    assert not stamp_zip_hash(conn, "DFP", 2026, b"zip")
+    out = capsys.readouterr()
+    assert "não tocou" in (out.out + out.err), (
+        "o stamp de zero linhas precisa ser VISÍVEL no log — o 47 "
+        "respondia True em silêncio e o hash nunca era gravado")
+    conn.close()
+
+
+@pytest.fixture()
+def deepseek_p3_1(tmp_path, monkeypatch):
+    """A sync_state with one verdict row carrying a NULL synced_at
+    (the pre-column / hand-inserted shape)."""
+    monkeypatch.setenv("WEBUI_DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("WEBUI_DB_SOURCE", raising=False)
+    p = tmp_path / "n.db"
+    conn = sqlite3.connect(p)
+    conn.execute("CREATE TABLE sync_state (synced_at TEXT,"
+                 " form TEXT, year INTEGER, rows_synced INTEGER,"
+                 " zip_hash TEXT)")
+    conn.execute("INSERT INTO sync_state VALUES (NULL,'DFP',2026,0,"
+                 "'abc')")
+    conn.commit()
+    yield conn, "DFP", 2026
+    conn.close()

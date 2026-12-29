@@ -141,6 +141,18 @@ def _dy_chip(v: float | None) -> dict[str, str] | None:
 
 # ── the entitlement ladder ───────────────────────────────────────────────────
 
+
+def _dpa_chip(rate: float | None) -> dict | None:
+    """[1.0.0.48] The DPA range chip for a per-share value — the same
+    salmon → blues scheme every proventos table wears (the user's ask:
+    "apply DPA color scheme to R$/ação" on the Agenda, the Recebimentos
+    and the Eventos recebidos tables)."""
+    try:
+        from skills._colors.dpa import dpa_range_color
+        return dpa_range_color(rate)
+    except Exception:
+        return None
+
 def _qty_at(ladder_rows: list[dict], dates: list[str], when: str) -> float:
     """Position after every tx dated ≤ ``when`` (0 when nothing yet).
 
@@ -373,13 +385,12 @@ def proventos_report(scope: str, year: str = "",
                 "rate": rate,
                 "rate_br": fmt_num(rate, decimals=4)
                 if rate < 1 else fmt_num(rate, decimals=2),
+                "dpa": _dpa_chip(rate),
                 "qty": entitled,
                 # [v2.0.19] round-tolerance (the phantom-,00 fix — see
                 # the per-ticker qty_br note): a factor-math residue
                 # like 3300.0000000005 is a whole lot, not a fraction.
-                "qty_br": fmt_num(entitled, decimals=0)
-                if abs(entitled - round(entitled)) < 0.005
-                else fmt_num(entitled, decimals=2),
+                "qty_br": fmt_num(entitled, decimals=0),
                 "short_qty": short_qty,
                 "valor": round(valor, 2),
                 "valor_br": _brl(valor),
@@ -473,9 +484,7 @@ def proventos_report(scope: str, year: str = "",
             # share renders WITHOUT decimals (B3 shares are integers;
             # only a true fraction — a fractional-market odd lot —
             # carries them).
-            "qty_br": fmt_num(qty, decimals=0)
-            if abs(qty - round(qty)) < 0.005
-            else fmt_num(qty, decimals=2),
+            "qty_br": fmt_num(qty, decimals=0),
             "pm_br": fmt_num(pm, decimals=4 if (pm or 0) < 1 else 2)
             if pm is not None else None,
             "open_cost": round(open_cost, 2),
@@ -1442,11 +1451,10 @@ def agenda_report(scope: str) -> dict[str, Any]:
                         "type_key": ev.get("type_key") or "",
                         "source": ev.get("source") or "b3",
                         "qty": qty,
-                        "qty_br": fmt_num(qty, decimals=0)
-                        if float(qty).is_integer() else
-                        fmt_num(qty, decimals=2),
+                        "qty_br": fmt_num(qty, decimals=0),
                         "rate_br": fmt_num(rate,
                                            decimals=4 if rate < 1 else 2),
+                        "dpa": _dpa_chip(rate),
                         "rate": float(rate),
                         "net": round(net, 2),
                         "gross_br": _brl(gross),
@@ -1528,11 +1536,13 @@ def agenda_report(scope: str) -> dict[str, Any]:
                     "type_key": ev.get("type_key") or "",
                     "source": ev.get("source") or "b3",
                     "qty": qty,
-                    "qty_br": fmt_num(qty, decimals=0)
-                    if float(qty).is_integer() else
-                    fmt_num(qty, decimals=2),
+                    # [1.0.0.48] B3 quantities are WHOLE shares —
+                    # decimals=0 always (the is_integer() shape read
+                    # "3.300,00" over a split-factor float residue)
+                    "qty_br": fmt_num(qty, decimals=0),
                     "rate_br": fmt_num(rate, decimals=4 if rate < 1 else 2),
-                    "rate": float(rate),
+                    "dpa": _dpa_chip(rate),
+                        "rate": float(rate),
                     "net": round(net, 2),
                     "gross_br": _brl(gross),
                     "net_br": _brl(net),
@@ -1855,6 +1865,7 @@ def agenda_report(scope: str) -> dict[str, Any]:
             "type_key": r["type_key"],
             "qty_br": r["qty_br"],
             "rate_br": r["rate_br"],
+            "dpa": r.get("dpa"),
             "net_br": r["net_br"],
             "net": r["net"],
             "receipt": r.get("receipt"),
@@ -2203,9 +2214,7 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
             "pay_br": _fmt_date(ev.get("pay_date") or "") or None,
             "type": ev.get("type") or "—",
             "rate_br": fmt_num(rate, decimals=4 if rate < 1 else 2),
-            "qty_br": fmt_num(entitled, decimals=0)
-            if float(entitled).is_integer() else
-            fmt_num(entitled, decimals=2),
+            "qty_br": fmt_num(entitled, decimals=0),
             "valor": round(rate * entitled, 2),
             "valor_br": _brl(rate * entitled),
             # [v2.0.10] same no-pay honesty as the report: a missing
@@ -2251,9 +2260,7 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
         "ticker": tk,
         "name": meta.get("name") or (q.get("name") if q else "") or tk,
         "sector": meta.get("sector") or "—",
-        "qty_br": fmt_num(merged["qty"], decimals=0)
-        if float(merged["qty"]).is_integer() else
-        fmt_num(merged["qty"], decimals=2),
+        "qty_br": fmt_num(merged["qty"], decimals=0),
         "short": merged["qty"] < -1e-9,
         "pm_br": fmt_num(pm, decimals=4 if (pm or 0) < 1 else 2)
         if pm is not None else None,

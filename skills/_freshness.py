@@ -129,13 +129,19 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state",
                     row = conn.execute(
                         f"SELECT {col} as ts FROM {table}"
                         " WHERE table_name = ?"
-                        " ORDER BY rowid DESC LIMIT 1",
+                        " ORDER BY ts DESC LIMIT 1",
                         (table_name,),
                     ).fetchone()
                 else:
+                    # [1.0.0.48] deepseek's P2-1 — THE NEWEST STAMP, not
+                    # the newest rowid: under the external layer rowid
+                    # translates to ctid, ctid moves on every UPDATE
+                    # (the CVM skip refresh UPDATEs exactly these rows)
+                    # and an older refreshed row could sort first — the
+                    # stamp order is UPDATE-immune on both doors
                     row = conn.execute(
                         f"SELECT {col} as ts FROM {table}"
-                        " ORDER BY rowid DESC LIMIT 1"
+                        " ORDER BY ts DESC LIMIT 1"
                     ).fetchone()
                 if row and row["ts"]:
                     conn.close()

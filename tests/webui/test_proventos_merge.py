@@ -18,8 +18,15 @@ from tests.webui.conftest import PETR, _seed_b3_events, fake_ddm
 
 _DUAL_B3 = [
     # (label, isin, approved, ldp, rate, payment)
+    # [1.0.0.48] the ON row joined the JCP group (z.ai's F4 shape): the
+    # 47 alphabetical ISIN pick answered the ON lane for the ...4
+    # ticker (…ACNOR3 sorts before …ACNPR6), the group kept the ON row's
+    # 0.50, and the DDM dedupe (2% tolerance) then counted the JCP
+    # TWICE (0.50 + 0.81). The class-affine pick keeps the PN 0.80 and
+    # the DDM 0.81 dedupes against it.
     ("DIVIDENDO", "BRDUALACNPR3", "2024-01-15", "2024-02-01", 1.00, "2024-03-01"),
     ("DIVIDENDO", "BRDUALACNPR6", "2024-01-15", "2024-02-01", 1.00, "2024-03-01"),
+    ("JRS CAP PROPRIO", "BRDUALACNOR3", "2025-01-10", "2025-02-01", 0.50, "2025-03-01"),
     ("JRS CAP PROPRIO", "BRDUALACNPR3", "2025-01-10", "2025-02-01", 0.50, "2025-03-01"),
     ("JRS CAP PROPRIO", "BRDUALACNPR6", "2025-01-10", "2025-02-01", 0.80, "2025-03-01"),
 ]
@@ -63,10 +70,20 @@ def div_root(tmp_path, monkeypatch):
     c.commit()
     c.close()
 
-    # cotahist — DUAL4's class ISIN (the PR6 preferred share)
+    # cotahist — DUAL4's class ISINs (the PR6 preferred share is the
+    # LIVE lane: its refdate is the newest — the PR3 row is the
+    # retired lane a class migration left behind)
+    # [1.0.0.48] refdate joined the shape (z.ai's F4 — the class-affine
+    # pick reads it): the ON-lane ISIN sorts FIRST alphabetically, so
+    # the 47 alphabetical pick answered the WRONG lane for the ...4
+    # ticker; the newest-refdate + marker rules own the answer now.
     k = sqlite3.connect(str(b3 / "cotahist.db"))
-    k.execute("CREATE TABLE cotahist (symbol TEXT, isin TEXT)")
-    k.execute("INSERT INTO cotahist VALUES ('DUAL4', 'BRDUALACNPR6')")
+    k.execute("CREATE TABLE cotahist (symbol TEXT, isin TEXT, "
+              "refdate TEXT)")
+    k.execute("INSERT INTO cotahist VALUES "
+              "('DUAL4', 'BRDUALACNOR3', '2023-12-20')")
+    k.execute("INSERT INTO cotahist VALUES "
+              "('DUAL4', 'BRDUALACNPR6', '2026-06-30')")
     k.commit()
     k.close()
 
@@ -921,22 +938,72 @@ def test_the_live_ddm_agenda_has_no_near_com_equal_rate_republications():
 
 # ── [1.0.0.47] THE BATCHED CANONICAL WALK — its own pins ─────────────────────
 
-def test_the_batched_walk_answers_the_single_walk(div_root):
-    """[1.0.0.47] THE EQUIVALENCE PIN — build_canonical_events_many is
-    the SAME pipeline the single-ticker walk owns: for every ticker in
-    the set (dual-class B3 rows + DDM rows + a name with no data), the
-    batch's answer is byte-equal to the single walk's answer (the same
-    group resolution, the same ISIN lane, the same merge, the same
-    sort). A drift between the two doors is a fabricated difference in
-    what the Painel shows versus what the company page shows."""
-    from skills.cvm.calculations.engines.dividends import (
-        build_canonical_events, build_canonical_events_many)
-    names = ["PETR4", "VALE3", "NODATA4"]
-    many = build_canonical_events_many(names)
+def test_the_batched_walk_answers_the_single_walk(div_root, monkeypatch):
+    """[1.0.0.47→1.0.0.48] THE EQUIVALENCE PIN — build_canonical_events_many
+    is the SAME pipeline the single-ticker walk owns. [1.0.0.48] z.ai's
+    F7 — the 47 pin walked PETR4/VALE3/NODATA4 over THIS fixture, which
+    seeds only DUAL4: every walked name answered [], the pin compared
+    [] == [] (and the single walk now delegates to the batch, so it was
+    a tautology besides). The pin drives the SEEDED dual-class shape
+    now — the walk where the two doors genuinely differ — and the
+    concrete events (rate · class · source) are pinned alongside, so
+    the lane choice itself is a contract (z.ai's F4 companion)."""
+    from skills.cvm.calculations.engines import dividends as eng
+    monkeypatch.setattr(eng, "_ISIN_CACHE", {}, raising=True)
+    monkeypatch.setattr(eng, "_ISIN_NEG", {}, raising=True)
+    names = ["DUAL4", "PETR4", "NODATA4"]
+    many = eng.build_canonical_events_many(names)
     assert set(many.keys()) == set(names)
     for tk in names:
-        assert many[tk] == build_canonical_events(tk), (
+        assert many[tk] == eng.build_canonical_events(tk), (
             f"a leitura em lote divergiu da leitura única em {tk}")
+    # the concrete events — the lane choice is part of the answer:
+    # DUAL4 is a PN ticker (suffix 4 → 'PR'), so its group keeps the
+    # PR6 row (rate 0.80), NEVER the alphabetically-first ON row (0.50
+    # — the 47 systematic wrong-lane answer), and the DDM JCP 0.81
+    # dedupes against it (one JCP, not two)
+    evs = many["DUAL4"]
+    jcp = [e for e in evs if e["type_key"] == "jcp"]
+    assert len(jcp) == 1, evs
+    assert abs(jcp[0]["rate"] - 0.80) < 1e-9, (
+        f"o JCP manteve a lane errada ({jcp[0]['rate']}) — a escolha "
+        "alfabética do 47 responde a lane ON (0.50); a afinidade de "
+        "classe deve responder a PN (0.80)")
+    assert jcp[0]["source"] == "b3"
+    assert (sum(1 for e in evs if e["type_key"] == "div") == 2), evs
+
+
+def test_the_isin_pick_is_class_affine_not_alphabetical(
+        div_root, monkeypatch):
+    """[1.0.0.48] z.ai's F4 — THE ONE THING TO SHIP DIFFERENTLY: the
+    47 determinism fix ordered the DISTINCT ISIN reads alphabetically,
+    and the alphabetically-first ISIN of a dual-class symbol is
+    systematically the ON lane (class digit 3 sorts before 4/5/6). A
+    ...4 (PN) ticker then kept the ON row's rate and the DDM merge
+    double-counted the JCP declaration — money-visible in every
+    12m-received / TTM DPA / cash projection surface. The pick owns
+    the _pick_class_row discipline now: the ticker's own class lane
+    first, the most recent refdate among equals, the alphabet only as
+    the final tiebreak."""
+    from skills.cvm.calculations.engines import dividends as eng
+    monkeypatch.setattr(eng, "_ISIN_CACHE", {}, raising=True)
+    monkeypatch.setattr(eng, "_ISIN_NEG", {}, raising=True)
+    # the fixture's DUAL4 carries BRDUALACNOR3 (alphabetically first —
+    # the 47 answer) and BRDUALACNPR6 (the ticker's OWN PN lane) — the
+    # pick must answer the PN one
+    assert eng._ticker_isin("DUAL4") == "BRDUALACNPR6"
+    # the ON ticker's own answer is the ON lane (symmetric)
+    assert eng._wanted_isin_marker("DUAL3") == "OR"
+    # a unit wants the UN lane; an odd tail wants no lane at all
+    assert eng._wanted_isin_marker("BOVA11") == "UN"
+    assert eng._wanted_isin_marker("GARE12") is None
+    # the recency rule among EQUAL markers: two PR isins — the newest
+    # refdate wins, the alphabet only breaks true ties
+    pairs = [("BRDUALACNPR4", "2024-01-01"),
+             ("BRDUALACNPR6", "2026-01-01")]
+    assert eng._choose_isin("DUAL4", pairs) == "BRDUALACNPR6"
+    pairs2 = [("BRDUALACNPR4", None), ("BRDUALACNPR6", None)]
+    assert eng._choose_isin("DUAL4", pairs2) == "BRDUALACNPR4"
 
 
 def test_the_batch_walk_rides_one_round_trip_per_catalog(
@@ -1030,3 +1097,167 @@ def test_the_isin_cache_serves_the_second_read(div_root, monkeypatch):
     assert opens["n"] == 1, (
         f"_ticker_isin abriu o cotahist {opens['n']}× para o mesmo "
         "ticker — o cache de ISIN não está servindo")
+
+
+# ══ [1.0.0.48] THE CONCURRENCY + INVALIDATION SET (openai's P2-3 ·
+# claude 1's P2-3 · deepseek's P2-2 · openai's P2-4, executed) ══
+
+def test_one_cold_batch_serves_the_parallel_card_workers(
+        div_root, monkeypatch):
+    """[1.0.0.48] openai's P2-3 — the 47 parallel card dispatch runs
+    events_for_many from several workers at once, and the batch
+    population had no lock: on a cold painel every worker paid its
+    OWN three-catalog walk before any of them populated the cache.
+    A barrier puts four workers in the branch at once; the underlying
+    builder must run EXACTLY ONCE."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from webui.services.empresa.proventos import ProventosService
+    svc = ProventosService()
+    calls = {"n": 0}
+    _orig = svc._fetch_events_many
+    lock = threading.Lock()
+
+    def _counting(tickers, with_prices=False):
+        with lock:
+            calls["n"] += 1
+        return _orig(tickers, with_prices=with_prices)
+    svc._fetch_events_many = _counting
+
+    names = ["DUAL4", "PETR4", "NODATA4"]
+    barrier = threading.Barrier(4, timeout=10)
+
+    def _worker():
+        barrier.wait()          # every worker hits the miss branch
+        return svc.events_for_many(names, offline=True,
+                                   with_prices=False)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        outs = list(pool.map(lambda _i: _worker(), range(4)))
+    assert calls["n"] == 1, (
+        f"o builder rodou {calls['n']}× sobre o mesmo cache frio — o "
+        "single-flight tem que servir os workers que esperaram")
+    first = outs[0]
+    for out in outs:
+        assert {k: v for k, v in out.items()} == first
+
+
+def test_one_broken_ticker_never_empties_the_whole_batch(
+        div_root, monkeypatch):
+    """[1.0.0.48] claude 1's P2-3 — the 47 loop had no per-ticker try,
+    and every caller's catch-all answered ZERO events for the WHOLE
+    held set when ONE ticker's pipeline raised (the page read "no
+    dividends" over a single bad row). One ticker's failure answers []
+    for THAT ticker; the siblings keep their events."""
+    from skills.cvm.calculations.engines import dividends as eng
+    monkeypatch.setattr(eng, "_ISIN_CACHE", {}, raising=True)
+    monkeypatch.setattr(eng, "_ISIN_NEG", {}, raising=True)
+    _orig = eng._canonical_pipeline
+
+    def _raising(tk, rows, isin, ddm_rows, dates, closes, today_iso):
+        if tk == "PETR4":
+            raise RuntimeError("uma linha ruim")
+        return _orig(tk, rows, isin, ddm_rows, dates, closes, today_iso)
+    monkeypatch.setattr(eng, "_canonical_pipeline", _raising)
+    many = eng.build_canonical_events_many(["DUAL4", "PETR4", "NODATA4"])
+    assert many["PETR4"] == [], many["PETR4"]
+    assert many["DUAL4"], "o ticker saudável perdeu os eventos — o " \
+                          "net por ticker do 47 devia ter deixado vazio"
+    assert many["NODATA4"] == []
+
+
+def test_the_external_events_sig_reads_the_server_and_the_generation(
+        div_root, monkeypatch):
+    """[1.0.0.48] deepseek's P2-2 + z.ai's F12 — the external-mode
+    events signature carries the in-process generation AND the
+    server's own newest synced_at (a sync from ANOTHER process
+    writing the same server is invisible to the counter; the server
+    stamp is the cross-process truth). The stamp moves when a
+    catalog's synced_at moves, and the generation moves on bump."""
+    import sqlite3
+    from pathlib import Path as _P
+    from core.config import cfg
+    import webui.services.empresa.proventos as prov
+    monkeypatch.setenv("WEBUI_DB_SOURCE", "external")
+    monkeypatch.setattr(prov, "_EXT_STAMP_MEMO", (0.0, ""),
+                        raising=True)
+    # the stamp reads through each catalog's own connect; the rig is
+    # file-mode, so the catalogs get the plain sqlite door (the stamp
+    # logic itself is the pin's target)
+    root = _P(str(cfg.database_root))
+
+    def _file_connect_for(relpath):
+        def _connect(read_only=True):
+            c = sqlite3.connect(
+                f"file:{root / relpath}?mode=ro" if read_only
+                else str(root / relpath), uri=read_only)
+            c.row_factory = sqlite3.Row
+            return c
+        return _connect
+
+    import data_sources.b3.dividends.catalog as _b3d
+    import data_sources.b3.cotahist.catalog as _cot
+    import data_sources.ddm.dividends.catalog as _ddm
+    monkeypatch.setattr(_b3d, "connect",
+                        _file_connect_for("b3/dividends.db"))
+    monkeypatch.setattr(_cot, "connect",
+                        _file_connect_for("b3/cotahist.db"))
+    monkeypatch.setattr(_ddm, "connect",
+                        _file_connect_for("ddm/dividends.db"))
+    sig1 = prov._events_source_sig()
+    assert "ext0|" in sig1, sig1
+    # the bump moves the generation leg
+    prov.bump_external_events()
+    sig2 = prov._events_source_sig()
+    assert "ext1|" in sig2, sig2
+    # a sync from ANOTHER process: the DDM agenda's synced_at moves on
+    # the server — the signature must move with it (the memo resets
+    # between reads, the way the 3s window expires)
+    ddm = sqlite3.connect(str(_P(str(cfg.database_root)) / "ddm" / "dividends.db"))
+    ddm.execute("CREATE TABLE IF NOT EXISTS sync_state ("
+                "slug TEXT PRIMARY KEY, last_date TEXT, synced_at TEXT,"
+                " row_count INTEGER)")
+    ddm.execute("DELETE FROM sync_state")
+    ddm.execute("INSERT INTO sync_state VALUES "
+                "('dividends','2026-12-15','2026-12-01T10:00:00',1)")
+    ddm.commit()
+    ddm.close()
+    monkeypatch.setattr(prov, "_EXT_STAMP_MEMO", (0.0, ""), raising=True)
+    sig3 = prov._events_source_sig()
+    assert "2026-12-01T10:00:00" in sig3, sig3
+    ddm = sqlite3.connect(str(_P(str(cfg.database_root)) / "ddm" / "dividends.db"))
+    ddm.execute("UPDATE sync_state SET synced_at='2026-12-29T10:00:00'")
+    ddm.commit()
+    ddm.close()
+    monkeypatch.setattr(prov, "_EXT_STAMP_MEMO", (0.0, ""), raising=True)
+    sig4 = prov._events_source_sig()
+    assert "2026-12-29T10:00:00" in sig4, sig4
+    assert sig4 != sig3
+
+
+def test_a_failed_isin_read_recovers_within_the_negative_window(
+        div_root, monkeypatch):
+    """[1.0.0.48] openai's P2-4 — the 47 ISIN cache wrote None for the
+    PROCESS LIFETIME on a failed read, so a catalog that came back a
+    minute later stayed silent until restart. The negative window
+    (10min) serves the miss; an EXPIRED window re-asks and caches the
+    recovered answer."""
+    import data_sources.b3.cotahist.catalog as cotcat
+    from skills.cvm.calculations.engines import dividends as eng
+    monkeypatch.setattr(eng, "_ISIN_CACHE", {}, raising=True)
+    monkeypatch.setattr(eng, "_ISIN_NEG", {}, raising=True)
+    _orig = cotcat.connect
+    broken = {"on": True}
+
+    def _flaky(read_only=True):
+        if broken["on"]:
+            raise FileNotFoundError("cotahist ausente")
+        return _orig(read_only=read_only)
+    monkeypatch.setattr(cotcat, "connect", _flaky, raising=True)
+    # the failed read answers None — but never as a process-lifetime
+    # verdict: the negative window owns the retry cadence
+    assert eng._ticker_isin("DUAL4") is None
+    assert eng._ISIN_NEG, "a falha não estacionou na janela negativa"
+    # the window expires — the catalog recovered, the answer caches
+    monkeypatch.setattr(eng, "_ISIN_NEG_TTL", 0.0, raising=True)
+    broken["on"] = False
+    assert eng._ticker_isin("DUAL4") == "BRDUALACNPR6"

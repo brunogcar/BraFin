@@ -5574,3 +5574,90 @@ def test_the_settings_store_keeps_a_bak(tmp_path, monkeypatch):
     bak = _json.loads((root / "webui_settings.json.bak")
                       .read_text(encoding="utf-8"))
     assert bak["ui.theme"] == "dark"   # the PREVIOUS good file
+
+
+# ══ [1.0.0.48] THE PERSISTED TERMINAL SET — its own pins (z.ai's F6
+# audit: the 47 mechanism shipped with NO pin; z.ai's F8 + deepseek's
+# P3-4 ride the same seams) ══
+
+class TestThePersistedTerminalSet:
+    """The 7-day JSON beside the data + the flush's done-set + the
+    success-forget tombstones — the GARE12 contract end to end."""
+
+    def test_a_terminal_verdict_persists_and_serves_a_restart(
+            self, monkeypatch, tmp_path):
+        """[1.0.0.47 mechanism → 1.0.0.48 pin] a terminal verdict rides
+        the disk set; a process with an EMPTY in-memory ladder (a
+        restart) still filters the dead code without re-asking it."""
+        import data_sources.quotes.live as livemod
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                            raising=False)
+        with livemod._lock:
+            assert livemod._b3_neg_publish_locked(
+                "GARE12", ["nenhuma fonte cota este código"], gen=1)
+        # the pool-build read flushes the verdict to the disk set
+        assert "GARE12" in livemod.terminal_quote_failures()
+        # the RESTART: the in-memory ladder starts empty again
+        with livemod._lock:
+            livemod._B3_NEG.clear()
+            livemod._B3_TERM.clear()
+        # the disk set still answers the pool — no first-ask noise
+        assert "GARE12" in livemod.terminal_quote_failures()
+
+    def test_the_flush_never_drops_a_racers_verdict(
+            self, monkeypatch, tmp_path):
+        """[1.0.0.48] z.ai's F8 — two concurrent pool builds could
+        interleave load → write, and the loser's
+        ``_B3_TERM_DIRTY.clear()`` discarded the winner's not-yet-
+        flushed entry. The flush owns EXACTLY the names it read when
+        it started (the done-set) — a name that lands while the flush
+        writes belongs to the NEXT flush."""
+        import data_sources.quotes.live as livemod
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                            raising=False)
+        with livemod._lock:
+            livemod._b3_neg_publish_locked(
+                "DEADA", ["nenhuma fonte cota este código"], gen=1)
+        livemod._B3_TERM_DIRTY.add("DEADA")
+        # the racer: a verdict that lands WHILE this flush runs (the
+        # load hook stands in for the interleaving)
+        orig_load = livemod._b3_term_load
+
+        def _racing_load():
+            livemod._B3_TERM_DIRTY.add("DEADB")
+            return orig_load()
+        monkeypatch.setattr(livemod, "_b3_term_load", _racing_load)
+        livemod._b3_term_flush_unlocked()
+        # the racer's entry SURVIVES the flush (the 47 .clear() ate
+        # it — a lost verdict re-asked the dead code after restart)
+        assert "DEADB" in livemod._B3_TERM_DIRTY
+        assert "DEADA" not in livemod._B3_TERM_DIRTY
+        # and the flushed name really rides the disk set
+        assert "DEADA" in livemod._b3_term_load()
+
+    def test_a_success_forgets_the_persisted_terminal_verdict(
+            self, monkeypatch, tmp_path):
+        """[1.0.0.48] deepseek's P3-4 — the 7-day verdict is
+        time-bound: a ticker that QUOTED again leaves the persisted
+        set in the same pass (the forget tombstones ride the flush;
+        the success path arms them — ``_B3_TERM_DEL``)."""
+        import data_sources.quotes.live as livemod
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                            raising=False)
+        with livemod._lock:
+            livemod._b3_neg_publish_locked(
+                "REVIV1", ["nenhuma fonte cota este código"], gen=1)
+        assert "REVIV1" in livemod.terminal_quote_failures()
+        # the SUCCESS half of the wiring: the tombstone set is armed
+        # by the publication path (_b3_done's success lane) — pinned
+        # here at the arm+consume seam: arm, flush, GONE
+        livemod._B3_TERM_DEL.add("REVIV1")
+        livemod._B3_TERM_DIRTY.discard("REVIV1")
+        livemod._b3_term_flush_unlocked()
+        assert "REVIV1" not in livemod._b3_term_load()
+        # and the tombstone set is consumed exactly once (a second
+        # flush with nothing dirty is a no-op, never raising)
+        livemod._b3_term_flush_unlocked()

@@ -19,6 +19,7 @@ from typing import Any
 from data_sources.cvm._db import connect_fca, fca_db_path, cnpj_digits
 from data_sources.cvm._incremental import (
     zip_unchanged, stamp_zip_hash, refresh_synced_at,
+    stamp_rows_json, year_rows_json, rows_json_matches,
 )
 from data_sources.cvm.fca.catalog import ensure_schema
 
@@ -119,9 +120,17 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
         conn = None
         try:
             conn = connect_fca(read_only=True)
+            # [1.0.0.48] deepseek's P2-1 — THE NEWEST VERDICT ROW, read
+            # by the STAMP (never rowid: under the external layer
+            # rowid→ctid and ctid moves on every UPDATE — exactly what
+            # this door's own refresh does), and only hash-carrying
+            # rows count (a degenerate stamp-less row never owns the
+            # door)
             row = conn.execute(
                 "SELECT synced_at, rows_synced FROM sync_state "
-                "WHERE year=? ORDER BY rowid DESC LIMIT 1",
+                "WHERE year=? AND zip_hash IS NOT NULL "
+                "AND zip_hash != '' "
+                "ORDER BY synced_at DESC, zip_hash DESC LIMIT 1",
                 (year,),
             ).fetchone()
             if row and row["synced_at"]:
@@ -277,6 +286,14 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
             (datetime.now().isoformat(), year, total),
         )
         stamp_zip_hash(conn, None, year, zip_data)
+        # [1.0.0.48] openai's P2-2 + z.ai's F9 — THE PER-TABLE STAMP,
+        # read with the guard's OWN filtered predicate (the unfiltered
+        # insert counts and the guard's year-filtered counts disagreed
+        # whenever a ZIP row carried a prior-year reference — the door
+        # re-parsed forever; and one damaged table compensated by
+        # another never failed the single total). Stamp and guard now
+        # read ONE definition, per table.
+        stamp_rows_json(conn, None, year, _fca_year_counts(conn, year))
         conn.commit()
 
         return {
@@ -295,22 +312,37 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
         conn.close()
 
 
+def _fca_year_counts(conn, year: int) -> dict[str, int]:
+    """[1.0.0.48] The year's per-table counts, the GUARD'S OWN
+    predicate (``substr(Data_Referencia, 1, 4) = year``) — the stamp
+    and the guard read ONE definition."""
+    out: dict[str, int] = {}
+    for t in ("fca_geral", "fca_valor_mobiliario",
+              "fca_pais_estrangeiro"):
+        out[t] = int(conn.execute(
+            f"SELECT COUNT(*) FROM {t} "
+            "WHERE substr(Data_Referencia, 1, 4) = ?",
+            (str(year),)).fetchone()[0])
+    return out
+
+
 def _fca_year_rows_match(conn, year: int, stamped) -> bool:
     """[1.0.0.47] THE ROW-COUNT GUARD — True when the year's tables
     still carry exactly the rows the last parse stored (the hash alone
     proves the ZIP was parsed, never that the rows survived). An
     unreadable count answers False: the door fails OPEN TO THE PARSE
     (the self-healing direction — a re-parse rebuilds what a partial
-    restore lost)."""
+    restore lost).
+    [1.0.0.48] openai's P2-2 — PER-TABLE FIRST: the per-table JSON
+    stamp fails the guard when ONE table is damaged and another
+    compensates (the single total passed over it); the legacy total
+    stays the pre-48 fallback."""
     try:
-        n = 0
-        for t in ("fca_geral", "fca_valor_mobiliario",
-                  "fca_pais_estrangeiro"):
-            n += int(conn.execute(
-                f"SELECT COUNT(*) FROM {t} "
-                "WHERE substr(Data_Referencia, 1, 4) = ?",
-                (str(year),)).fetchone()[0])
-        return int(stamped or 0) == n
+        counts = _fca_year_counts(conn, year)
+        stamped_json = year_rows_json(conn, None, year)
+        if stamped_json is not None:
+            return rows_json_matches(counts, stamped_json)
+        return int(stamped or 0) == sum(counts.values())
     except Exception:
         return False
 

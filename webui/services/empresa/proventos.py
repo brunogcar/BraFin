@@ -153,6 +153,52 @@ _EVENTS_STABLE_TTL = 1800.0
 # harmless extra miss on the sync that just rewrote the files anyway.
 _EXTERNAL_EVENTS_GEN = 0
 
+# [1.0.0.48] THE CROSS-PROCESS SERVER STAMP (deepseek's P2-2 +
+# claude 2's P2, converged): the counter is IN-PROCESS — a sync from
+# ANOTHER process or machine writing the same server (mcp_server.py,
+# a CLI run) never bumps it, and an external-only install keeps no
+# local mtime to fall back on, so the cache could serve a stale
+# generation until the 1800s TTL. The server's own newest synced_at
+# across the three events catalogs IS the change signal — every sync
+# that writes events data moves it, whatever process ran it. Memoized
+# 3s (the sig rides every events key; the memo keeps the extra round
+# trips at one per window, never one per call).
+_EXT_STAMP_MEMO: tuple[float, str] = (0.0, "")
+
+
+def _external_server_stamp() -> str:
+    """[1.0.0.48] The newest synced_at the three events catalogs carry
+    on the SERVER — the cross-process change signal for the external
+    leg of _events_source_sig. Best-effort by design: a catalog that
+    cannot be read answers "" for its leg (the generation counter
+    still owns the in-process story)."""
+    global _EXT_STAMP_MEMO
+    now = time.monotonic()
+    hit_at, hit = _EXT_STAMP_MEMO
+    if hit and now - hit_at < 3.0:
+        return hit
+    parts: list[str] = []
+    for mod_name in ("data_sources.b3.dividends.catalog",
+                     "data_sources.b3.cotahist.catalog",
+                     "data_sources.ddm.dividends.catalog"):
+        try:
+            import importlib
+            m = importlib.import_module(mod_name)
+            conn = m.connect(read_only=True)
+            try:
+                row = conn.execute(
+                    "SELECT MAX(synced_at) AS m FROM sync_state"
+                ).fetchone()
+            finally:
+                conn.close()
+            got = row["m"] if row is not None else None
+            parts.append(str(got or ""))
+        except Exception:
+            parts.append("")
+    stamp = ":".join(parts)
+    _EXT_STAMP_MEMO = (now, stamp)
+    return stamp
+
 
 def bump_external_events() -> None:
     """[1.0.0.47] One finished sync = one generation bump (see
@@ -364,7 +410,12 @@ def _events_source_sig() -> str:
     # counter is the honest change signal: a finished sync bumps it,
     # the sig moves, every events key misses fresh.
     if os.environ.get("WEBUI_DB_SOURCE", "").strip().lower() == "external":
-        parts.append(f"ext{_EXTERNAL_EVENTS_GEN}")
+        # [1.0.0.48] the SERVER stamp rides beside the counter — the
+        # in-process bump alone is invisible to a sync from another
+        # process (deepseek's P2-2); the 3s memo keeps it one read per
+        # window, never one per events key
+        parts.append(f"ext{_EXTERNAL_EVENTS_GEN}"
+                     f"|{_external_server_stamp()}")
     for mod in ("data_sources.b3.dividends.catalog",
                 "data_sources.ddm.dividends.catalog",
                 "data_sources.b3.cotahist.catalog"):
@@ -397,6 +448,15 @@ class ProventosService:
         # healed, so a data-root switch re-arms the heal for the new
         # root's own data-less tickers.
         self._selfheal_tried: dict[tuple[str, str], bool] = {}
+        # [1.0.0.48] openai's P2-3 — THE SINGLE-FLIGHT LOCK: the 47
+        # parallel card dispatch runs events_for_many from several
+        # workers at once, and the check-collect-fetch-populate sequence
+        # had no lock: on a cold painel every worker paid its OWN full
+        # batch walk (three catalog reads each) before any of them
+        # populated the cache. One coarse lock around the batch
+        # population — the first worker fetches, the rest re-check
+        # under the lock and serve what landed.
+        self._many_lock = threading.Lock()
 
     # ── shared: price map (cotahist, graceful) ──────────────────────────────
 
@@ -474,27 +534,46 @@ class ProventosService:
         _ttl = (_EVENTS_STABLE_TTL
                 if ("?" not in sig or external) else _EVENTS_TTL)
         root = _data_root_key()
+
+        def _serve(tk: str, at: float) -> bool:
+            """The cache-read rule, one place: True when the entry
+            serves (out is filled), False when the name is a miss."""
+            key = (root, tk, sig, with_prices)
+            hit = self._events_cache.get(key)
+            if (hit and at - hit[0] < _ttl
+                    and (hit[1] or not hit[2] or offline)
+                    and (hit[1] or not hit[2]
+                         or at - hit[0] < _EVENTS_NEG_TTL)):
+                out[tk] = hit[1]
+                return True
+            return False
+
         for t in tickers or []:
             tk = str(t or "").strip().upper()
             if not tk:
                 continue
-            key = (root, tk, sig, with_prices)
-            hit = self._events_cache.get(key)
-            if (hit and now - hit[0] < _ttl
-                    and (hit[1] or not hit[2] or offline)
-                    and (hit[1] or not hit[2]
-                         or now - hit[0] < _EVENTS_NEG_TTL)):
-                out[tk] = hit[1]
-            else:
+            if not _serve(tk, now):
                 miss.append(tk)
         if miss:
-            many = self._fetch_events_many(miss, with_prices=with_prices)
-            stamp = time.monotonic()
-            for tk in miss:
-                key = (root, tk, sig, with_prices)
-                evs = many.get(tk) or []
-                self._events_cache[key] = (stamp, evs, offline)
-                out[tk] = evs
+            # [1.0.0.48] openai's P2-3 — THE SINGLE-FLIGHT BATCH: the
+            # 47 parallel card dispatch could put several workers in
+            # this branch at once (each paying its own three-catalog
+            # walk over the same misses before any of them populated
+            # the cache). Under the lock the misses are RE-CHECKED — a
+            # worker that waited serves what the first one landed —
+            # and only the truly-cold names walk.
+            with self._many_lock:
+                miss = [tk for tk in miss
+                        if not _serve(tk, time.monotonic())]
+                if miss:
+                    many = self._fetch_events_many(
+                        miss, with_prices=with_prices)
+                    stamp = time.monotonic()
+                    for tk in miss:
+                        key = (root, tk, sig, with_prices)
+                        evs = many.get(tk) or []
+                        self._events_cache[key] = (stamp, evs, offline)
+                        out[tk] = evs
         return out
 
     def _fetch_events_many(self, tickers: list[str],

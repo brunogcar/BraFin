@@ -924,6 +924,11 @@ _B3_NEG_STEPS = (120.0, 600.0, 1800.0, 7200.0, 86400.0)
 # filtered, only the re-price pools).
 _B3_TERM_DISK_TTL = 7 * 86400.0
 _B3_TERM_DIRTY: set[str] = set()
+# [1.0.0.48] THE FORGET TOMBSTONES — a ticker that QUOTED again leaves
+# the persisted terminal set on the next flush (deepseek's P3-4: the
+# 7-day verdict is time-bound; the pool filter must never outlive the
+# code's own quotability).
+_B3_TERM_DEL: set[str] = set()
 _B3_TERM_DISK: dict[str, float] | None = None      # {ticker: epoch_s}
 _B3_TERM_MTIME: float | None = None
 
@@ -976,30 +981,64 @@ def _b3_term_flush_unlocked() -> None:
     """Best-effort write of the terminal verdicts that landed since
     the last flush (called from the pool-build read path — never from
     inside the lock; a failed write leaves the dirty set for the next
-    pass, never raises)."""
+    pass, never raises).
+
+    [1.0.0.48] z.ai's F8 — THE DONE-SET, NEVER .clear(): two
+    concurrent pool builds can interleave load → update → write, and
+    the loser's ``_B3_TERM_DIRTY.clear()`` discarded the winner's
+    not-yet-flushed entry — a lost verdict re-asked the dead code once
+    more after the next restart (fail-open, never a wrong filter, but
+    a dropped verdict). The flush owns EXACTLY the names it read when
+    it started: ``done = set(_B3_TERM_DIRTY)`` before the write and
+    ``difference_update(done)`` after — a name that landed while this
+    flush was writing belongs to the NEXT flush, never to nobody."""
     global _B3_TERM_DISK, _B3_TERM_MTIME
-    if not _B3_TERM_DIRTY:
+    # [1.0.0.48] the forget-set needs the flush too (a success with no
+    # pending verdicts still owes the disk its departure)
+    if not _B3_TERM_DIRTY and not _B3_TERM_DEL:
         return
+    done = set(_B3_TERM_DIRTY)
     try:
         p = _b3_term_path()
         if p is None:
-            _B3_TERM_DIRTY.clear()
+            _B3_TERM_DIRTY.difference_update(done)
             return
         disk = dict(_b3_term_load())
         now = time.time()
+        # [1.0.0.48] the forget-set rides the same write — a ticker
+        # that QUOTED again (a fresh success published) leaves the
+        # persisted terminal set in the same pass (deepseek's P3-4:
+        # the 7-day verdict is time-bound; a name that becomes
+        # quotable heals immediately, the displayed cards' own asks are
+        # never filtered)
+        for tk in _b3_term_forget_unlocked():
+            disk.pop(tk, None)
         # prune the expired tail while we own the file
         disk = {k: v for k, v in disk.items()
                 if now - v < _B3_TERM_DISK_TTL}
-        for tk in _B3_TERM_DIRTY:
+        for tk in done:
             disk[tk] = now
         tmp = p.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(disk), encoding="utf-8")
         tmp.replace(p)
-        _B3_TERM_DIRTY.clear()
+        _B3_TERM_DIRTY.difference_update(done)
         _B3_TERM_DISK = disk
         _B3_TERM_MTIME = None      # force a fresh stat on next load
     except Exception:
         pass
+
+
+def _b3_term_forget_unlocked() -> set[str]:
+    """[1.0.0.48] The forget tombstones the flush owns — the names a
+    SUCCESS published since the last flush (they leave the persisted
+    terminal set in the same pass that flushes). Takes exactly what it
+    reads (the done-set discipline — a name landing while the flush
+    writes belongs to the next flush)."""
+    if not _B3_TERM_DEL:
+        return set()
+    done = set(_B3_TERM_DEL)
+    _B3_TERM_DEL.difference_update(done)
+    return done
 
 
 def terminal_quote_failures(max_age: float = 86400.0) -> set[str]:
@@ -1193,10 +1232,18 @@ def _b3_catalog_hints(tickers: list[str]) -> dict[str, str | None]:
         return out
     try:
         # [1.0.0.44] the catalog seam — external mode reads the server
-        from data_sources.b3.api.catalog import (
-            connect as _api_connect, db_path as _api_db_path)
-        p = _api_db_path("instruments")
-        conn = _api_connect(p, "Instruments", read_only=True)
+        # [1.0.0.48] z.ai's F2 — THE ONE-ARG CONNECT (the 44 seam's own
+        # twin bug, dead since 44 and ten lines from the GARE12 work):
+        # the b3 api catalog's connect signature is
+        # ``connect(table_name, read_only)`` — it derives the db path
+        # itself — but this call handed it the THREE-arg base shape
+        # (path, source, read_only), so every ask raised
+        # ``connect() got multiple values for argument 'read_only'``
+        # and the except swallowed it: the ticker hints (CrpnNm/
+        # SgmtNm) never answered. The one-arg call is the catalog's
+        # own contract.
+        from data_sources.b3.api.catalog import connect as _api_connect
+        conn = _api_connect("instruments")
         try:
             found: dict[str, Any] = {}
             for i in range(0, len(want), 500):
@@ -1420,6 +1467,11 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                     # phase stamp (the phase order rides the failure
                     # chain — a fresh chain starts unconstrained).
                     _B3_TERM.pop(tk, None)
+                    # [1.0.0.48] …and the PERSISTED terminal verdict:
+                    # the disk set's 7-day filter never outlives the
+                    # code's own quotability (deepseek's P3-4 tail —
+                    # the forget rides the next flush)
+                    _B3_TERM_DEL.add(str(tk).upper())
                     _B3_REQ_ORIGIN.pop(tk, None)
                     # [v2.1.15.3] F1 (openai F1/mistral F1) — a SUCCESS
                     # also clears the ticker's negative-cache entry: the
@@ -1862,7 +1914,8 @@ _INTRADAY_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _INTRADAY_TTL = 60.0
 
 
-def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
+def intraday_series(symbols: list[str], interval: str = "15m",
+                     rng: str = "1d") -> dict:
     """Today's intraday close series per Yahoo symbol (never raises).
 
     Returns::
@@ -1879,7 +1932,19 @@ def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
     market-closed day still answers the LAST session's bars (Yahoo
     serves range=1d as the last trading day) — the caller names the
     session date from the payload's own ``date``.
+
+    [1.0.0.48] ``rng`` JOINS THE CONTRACT — the Mensal pane's
+    INTRAMENSAL read rides ``range=1mo`` (the whole month's 15m bars,
+    one call per symbol); the default ``1d`` keeps the Diário's own
+    today shape unchanged. Every series carries ``dates`` now (the
+    per-bar ISO date the month walk reads; a "1d" series answers the
+    one date it always did). The cache key is (sym, rng, interval) —
+    a "1mo" answer never serves a "1d" ask.
     """
+    _OK_RNG = ("1d", "5d", "1mo", "3mo", "6mo", "1y", "2y",
+               "5y", "10y", "ytd", "max")
+    if rng not in _OK_RNG:
+        rng = "1d"
     wanted: list[str] = []
     seen: set[str] = set()
     for s in symbols or []:
@@ -1897,7 +1962,7 @@ def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
         for host in ("query1", "query2"):
             url = (f"https://{host}.finance.yahoo.com/v8/finance/chart/"
                    + urllib.parse.quote(sym)
-                   + f"?range=1d&interval={interval}")
+                   + f"?range={rng}&interval={interval}")
             try:
                 data = json.loads(op.open(url, timeout=_TIMEOUT)
                                   .read().decode("utf-8", errors="replace"))
@@ -1910,12 +1975,14 @@ def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
                     return None, "sem barras intraday"
                 times: list[str] = []
                 vals: list[float] = []
+                dates: list[str] = []      # [1.0.0.48] the per-bar day
                 for ts, c in zip(stamps, closes):
                     if c is None:
                         continue
                     _dt = datetime.fromtimestamp(
                         float(ts), tz=timezone(timedelta(hours=-3)))
                     times.append(_dt.strftime("%H:%M"))
+                    dates.append(_dt.date().isoformat())
                     vals.append(float(c))
                 if not vals:
                     return None, "barras nulas"
@@ -1929,7 +1996,8 @@ def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
                 return ({"date": refdate,
                          "prev_close": (float(prev)
                                         if prev not in (None, 0) else None),
-                         "times": times, "closes": vals}, None)
+                         "times": times, "dates": dates,
+                         "closes": vals}, None)
             except Exception as e:
                 last = f"{type(e).__name__}: {e}"[:80]
         return None, last
@@ -1939,7 +2007,8 @@ def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
     to_fetch: list[str] = []
     with _lock:
         for sym in wanted:
-            hit = _INTRADAY_CACHE.get(sym)
+            ckey = (sym, rng, interval)   # [1.0.0.48] the range rides
+            hit = _INTRADAY_CACHE.get(ckey)
             if hit and now - hit[0] < _INTRADAY_TTL:
                 out[sym] = hit[1]
             else:
@@ -1961,7 +2030,8 @@ def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
                 row, _err = fut.result()
                 if row:
                     with _lock:
-                        _INTRADAY_CACHE[_sym] = (time.monotonic(), row)
+                        _INTRADAY_CACHE[(_sym, rng, interval)] = (
+                            time.monotonic(), row)
             except Exception:                # noqa: BLE001
                 pass
 
@@ -1979,7 +2049,8 @@ def intraday_series(symbols: list[str], interval: str = "15m") -> dict:
                 if row:
                     out[sym] = row
                     with _lock:
-                        _INTRADAY_CACHE[sym] = (time.monotonic(), row)
+                        _INTRADAY_CACHE[(sym, rng, interval)] = (
+                            time.monotonic(), row)
         except TimeoutError:
             # [v2.1.15.2] stragglers cache in the background via their
             # callback — a slow ^GSPC fetch no longer re-pays every 60s.

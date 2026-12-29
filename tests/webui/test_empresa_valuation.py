@@ -1202,3 +1202,97 @@ def test_the_dcf_tir_table_wears_the_heatmap_boxes():
     anchors = fenced[0]["boxes"][2]["rows"]
     assert anchors[2] == [{"text": "—", "metric": True}, "—"]
     assert anchors[0][0]["text"] == "Graham Number"   # siblings stay
+
+
+# ══ [1.0.0.48] THE HEATMAP'S LATEST-AVAILABLE FALLBACK (the user's
+# PGMN3 report — "STILL BLANK, no data, nothing, seems you deleted
+# when you created the boxes") ══
+
+def test_the_heatmap_falls_back_to_the_latest_available_period(
+        tmp_path, monkeypatch):
+    """[1.0.0.48] The Margens + Solvência · Renda cells read the TTM
+    derivation; when the current-year ITR quarters are missing the 47
+    cell read "—" over data the CLOSED years carried (the tooltip
+    said what to sync — the user wants the DATA). The cell now fills
+    with the most recent period the metric answers, the tooltip
+    naming the period (the disclosed basis)."""
+    from skills.cvm.valuation.report.overview import (
+        build_valuation_heatmap)
+    r = {
+        "ticker": "PGMN3",
+        # the TTM reads answer NOTHING for the margin/solvency family
+        "p_l": 5.01, "p_vpa": 0.50, "ev_ebitda": 1.26,
+        "roe": 0.09, "roa": 0.05, "roic": 0.06,
+        "net_margin": None, "gross_margin": None, "ebitda_margin": None,
+        "debt_equity": None, "current_ratio": None,
+        "dividend_yield": None,
+    }
+    # the fallback: 2025's year-end answers for the margins, 2024's
+    # for the solvency pair (the walk reads newest-first)
+    import skills.cvm.valuation.report.overview as ov
+
+    class _At:
+        def __init__(self, by_date):
+            self.by_date = by_date
+
+        def __call__(self, tk, d):
+            return self.by_date.get(d)
+    import sys
+    fake_at = {
+        "net_margin": _At({"2025-12-31": 0.022}),
+        "gross_margin": _At({"2025-12-31": 0.324}),
+        "ebitda_margin": _At({"2025-12-31": 0.096}),
+        "debt_equity": _At({"2025-12-31": 0.42}),
+        "current_ratio": _At({"2024-12-31": 1.83}),
+        "dy": _At({"2025-12-31": 0.071}),
+    }
+    import types
+
+    def _mod(name, fn):
+        m = types.ModuleType(name)
+        m.__getattr__ = lambda k, fn=fn: fn
+        return m
+    # patch the import chain the fallback rides (the metric modules)
+    class _NS:
+        net_margin_at = fake_at["net_margin"]
+        gross_margin_at = fake_at["gross_margin"]
+        ebitda_margin_at = fake_at["ebitda_margin"]
+        debt_equity_at = fake_at["debt_equity"]
+        current_ratio_at = fake_at["current_ratio"]
+        dy_at = fake_at["dy"]
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.net_margin.net_margin_at",
+        fake_at["net_margin"], raising=False)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.gross_margin.gross_margin_at",
+        fake_at["gross_margin"], raising=False)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.ebitda_margin.ebitda_margin_at",
+        fake_at["ebitda_margin"], raising=False)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.debt_equity.debt_equity_at",
+        fake_at["debt_equity"], raising=False)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.current_ratio.current_ratio_at",
+        fake_at["current_ratio"], raising=False)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.dpa.dy_at",
+        fake_at["dy"], raising=False)
+
+    heat = build_valuation_heatmap(r)
+    assert heat and heat["type"] == "heatmap"
+    cells = {}
+    for row in heat["rows"]:
+        for i in range(0, len(row), 2):
+            cells[str(row[i]["text"])] = row[i + 1]
+    # the Margens box FILLS (the user's blank boxes)
+    assert cells["Margem Líquida"]["text"] == "2.2%", cells
+    assert cells["Margem Bruta"]["text"] == "32.4%", cells
+    assert cells["Margem EBITDA"]["text"] == "9.6%", cells
+    # the solvency pair fills too — 2024's read names ITS period
+    assert cells["D/E"]["text"] == "0.42", cells
+    assert "31/12/2025" in cells["Margem Líquida"]["tooltip"], cells
+    assert "31/12/2024" in cells["Liquidez Corrente"]["tooltip"], cells
+    # the TTM-answerable groups keep their plain basis (no period
+    # note on a today answer)
+    assert "Último balanço" not in cells["P/L"]["tooltip"], cells

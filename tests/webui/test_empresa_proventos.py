@@ -1261,9 +1261,14 @@ def div_root(tmp_path, monkeypatch):
     c.close()
 
     # cotahist — DUAL4's class ISIN (the PR6 preferred share)
+    # [1.0.0.48] refdate joined the shape (the class-affine ISIN pick
+    # reads it — z.ai's F4: among equal class lanes the most recent
+    # refdate wins)
     k = sqlite3.connect(str(b3 / "cotahist.db"))
-    k.execute("CREATE TABLE cotahist (symbol TEXT, isin TEXT)")
-    k.execute("INSERT INTO cotahist VALUES ('DUAL4', 'BRDUALACNPR6')")
+    k.execute("CREATE TABLE cotahist (symbol TEXT, isin TEXT, "
+              "refdate TEXT)")
+    k.execute("INSERT INTO cotahist VALUES "
+              "('DUAL4', 'BRDUALACNPR6', '2026-06-30')")
     k.commit()
     k.close()
 

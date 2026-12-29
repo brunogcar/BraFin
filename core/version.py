@@ -1,185 +1,193 @@
-"""core/version.py — [1.0.0.47] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.48] THE ONE VERSION STAMP.
 
-[1.0.0.47] THE PAINEL-SPEED + THE-REVIEWS-EXECUTED ROUND — the
-user's own reports (the Painel "usually timing out to load, getting
-worse and worse", the second load still 15-20s; the 💼 port card's
-ledger leg 29.5s and 💰 Últimos proventos 22.8s on the same boot; the
-bridge's RAPP4 fallthrough "i never even checked RAPPA4 as well";
-GARE12 asked again after every restart; PGMN3's heatmap Margens and
-Solvência · Renda boxes still blank) + the three frontier reviews of
-the 46 commit (openai REJECT · deepseek APPROVE-WITH-FIXES · z.ai
-APPROVE-WITH-FIXES — every finding executed and pinned over the real
-embedded PostgreSQL, green on all four legs).
+[1.0.0.48] THE REVIEWS-EXECUTED + THE-USER'S-CARTEIRA-LIST ROUND — the
+user's own reports (the startup's RAPP4 fetch "no idea why"; the Qtd
+decimals, the R$/ação colors, the sortable columns, the chart options)
++ FIVE frontier reviews of the 47 commit (claude 1 · deepseek ·
+openai REJECT · claude 2 · z.ai APPROVE-WITH-FIXES — every finding
+executed and pinned over the real embedded PostgreSQL, green on all
+four legs), with the external DB still the standing priority.
 
-THE BATCHED EVENTS WALK (the painel's own root cause — the user's
-priority: "priority is external DB for now, make it more efficient,
-faster"): the cold painel paid dividends + cotahist-ISIN + DDM per
-HELD TICKER per EVENTS WALK, through TWO cache families — the cards
-read events_for (with_prices=True default) while the 💼 ledger leg
-read with_prices=False, so the same walk was paid TWICE per cold
-painel, sequentially inside the card loop, and the cards that do not
-render yield-at-ex still paid the full-history cotahist price scan
-per ticker. The engine now owns ONE batched walk —
-build_canonical_events_many: ONE dividends read (ticker IN), ONE
-cotahist-ISIN read (symbol IN), ONE DDM read (ticker IN) for the
-WHOLE set, each row-group through the SAME pipeline the single walk
-owns (pinned byte-equal); ProventosService.events_for_many serves
-the per-ticker cache FIRST (a batch answer warms every single read
-and vice versa — pinned), every painel card + the ledger's
-_dividend_cashflows + the Proventos view's four joins + the warm
-pass ride the batch with with_prices=False (no card renders the
-yield), the ISIN read is process-cached (a stable property — the
-second read never re-opens cotahist), and the walk's two queries
-gained FULL deterministic ORDER BYs (the bench caught two unordered
-DISTINCT queries answering different ISINs for the same symbol —
-different class lanes, different kept rows). MEASURED over the real
-embedded PostgreSQL: the 10-name book's events walk 405ms → 25ms
-(16×) — and the user's WAN server pays 3 round trips instead of 3×N
-per card family. THE EXTERNAL EVENTS GENERATION: in external mode
-the events cache's signature read the LOCAL file mtimes (stale at
-best, "?" at worst — an external-only install keeps no files), so
-the whole cache served under a 60s TTL and the painel re-paid the
-walk every minute (the "second load takes 15-20 seconds"); a finished
-sync now bumps a generation counter (webui/services/sync.py's own
-finish funnel) that rides the signature — the honest invalidation —
-and external mode never downgrades to the 60s "?" TTL. THE CARDS
-DISPATCH IN PARALLEL (4 workers, the user's own 💼 order preserved):
-the 46 sequential loop answered 22s + 32s + 7s serially for one grid
-(the "usually timing out" report); the shared caches (events, ladder
-memos, quotes copy-and-swap, snapshots under lock) were already
-concurrent-route safe, and the per-card error net + the slow-card
-line keep their exact shapes. THE WARM PASS IS ONE BATCH now (the
-per-ticker 3-worker executor retired with the batching).
+THE 47 COMMIT'S OWN GATE REPAIRED (four reviews converged, one line):
+the 47 commit shipped the tracked top-level ``scripts/`` probes
+without teaching ``EXPECTED_TOP`` — every fresh clone of it went RED
+on the not-slow and full legs while the commit message claimed green
+(claude 1's P2-1 · openai's P1 · claude 2's P2 · z.ai's F3, all RAN
+their repros). The allowlist learns ``scripts`` — the probes are good
+diagnostics and stay. THE PARITY LEAK claude 1 named rides with it:
+``_B3_TERM_DISK``/``_B3_TERM_MTIME``/``_B3_TERM_DIRTY`` join the
+conftest reset tuple (the full-tier parity pin caught the leak and
+passed alone).
 
-THE CVM DOOR'S THREE 46 DEFECTS (openai's P2-2 + z.ai's F3, both
-repro'd): the single-year engines (fca · vlmo · cgvn) CLOSED the
-read connection BEFORE zip_unchanged ran (a closed-handle error
-swallowed into False — the door that never fires under pytest, and
-a use-after-pool-return in production), stamped the zip hash
-BEFORE the sync_state INSERT (a FIRST sync had no row to update and
-every pass re-parsed), and left the append-only state rows unordered
-(zip_unchanged could read the newest row's still-NULL hash). The
-door keeps its connection open through the comparison, the stamp
-follows the INSERT it belongs to, the reads order by rowid DESC, and
-the stamp itself is never fatal (a refused ALTER no longer rolls the
-engine's state write back while the parsed rows stay committed —
-deepseek's P2-3). DEEPSEEK'S P2-1 (the freshness contract): the 46
-skip branch wrote NOTHING, so synced_at froze at the last PARSE and
-the Sincronização page called a verified-unchanged year
-"desatualizado" the day after the ZIP stopped moving, the boot
-auto-sync re-fired it and every "Sincronizar" re-downloaded — a
-verified-unchanged check IS a successful sync now: the stamp moves
-with the check (all seven engines: dfp · itr · fre · ipe · fca ·
-vlmo · cgvn — pinned). OPENAI'S P1 (the destructive empty year): a
-structurally valid ZIP whose required CSV carried only a header
-parsed to ZERO rows, the engine DELETED the year's data first and
-then stamped the ZIP as processed — the year was gone and the door
-would skip over its own damage forever. The whole replacement rides
-ONE transaction with the zero-row gate: the required CSV either
-carries rows or the sync refuses (rollback preserves the old year,
-the old hash and the old stamp; the error names it — pinned over the
-real FCA engine). THE ROW-COUNT GUARD (openai's P2-6 + deepseek's
-P2-2 — the user's own ask: "make sure all the tables are saved
-properly to display info on the webui"): the hash proves the ZIP was
-parsed, never that the rows it wrote are still there; a hand-deleted
-or partially restored year now re-parses instead of skipping over
-missing data (the single-year engines stamp rows_synced for every
-table the parse wrote — the guard compares COUNTs; pinned).
+THE DEAD-CODE CLASS (z.ai's F1 + F2 — the round's own headline): the
+47 sibling pass for the user's RAPP4 report called the b3 api
+catalog's ONE-ARG ``connect(table_name)`` with the THREE-arg base
+shape, every ask raised ``connect() got multiple values for argument
+'read_only'``, and the except swallowed it — the fix the round
+SHIPPED never ran on any install. Same bug, same round, ten lines
+away: ``_b3_catalog_hints``'s ticker hints, dead since 44. Both fixed
+by the catalog's own one-arg contract, both pinned with seeded
+instruments dbs (the pin whose absence let the TypeError ship — the
+root family rule rides with it: deepseek's P3-3, a sibling is the
+same ROOT or a root EXTENSION with the same class digit, never a raw
+``LIKE 'RAPP%'`` that matches RAPTOR3). THE USER'S OWN STARTUP ASK
+(the "[b3_div] Fetching RAPP4… no idea why"): the boot's portfolio-
+metadata backfill resolves every held ticker through the bridge's
+light door, and a genuinely unresolvable code re-fetched on EVERY
+boot (the no_cvm verdict never stamped the map row fresh). The light
+door now owns a quiet skip — a no_cvm verdict from the last 24h
+answers the honest skip (the explicit Sincronizar and the bulk walk
+keep their retries; the sibling fix resolves RAPP4 on the first
+retry that matters).
 
-THE 46 WRITE-LAYER RESIDUALS: z.ai's F1 — the healed compat row's
-"keeps metadata + case" was DEAD CODE (the loop iterated the dict
-being built, never the fetched rows; the 46 pin passed because its
-fixture quoted the CamelCase server-side, which information_schema
-preserves natively) — one word (old_row), the folded-server
-landmine pinned (the compat row's spelling, NUMERIC(18,4) type text
-and default all survive the heal over a FOLDED server table now,
-including the column NAME emission); z.ai's F2 — the cursor FACTORY
-sat outside the conversion belt (_stmt · executemany's grain · the
-write connection's execute/cursor doors · _table_info), so a handle
-that died between statements answered the RAW psycopg class no
-``except sqlite3.Error`` owns — every factory rides the belt now
-(pinned: a closed handle answers the sqlite twin); openai's P2-4 —
-the identity guard's own comment claimed "any write that supplies
-the identity column by hand" but the rewrite gate returned early for
-every INSERT that is not OR REPLACE/OR IGNORE (a plain
-``INSERT (id, …)`` left the sequence behind and the NEXT id-less
-INSERT answered duplicate key) and the identity probe read
-``attidentity IS NOT NULL`` (an empty value is a NON-identity column
-in PostgreSQL — the probe could name the wrong column); plain
-INSERTs arm the guard, the probe reads attidentity IN ('a','d'), and
-both are pinned; openai's P2-5 — the empty-table sequence repair
-hardcoded setval(1, false), silently RESETTING a sequence that
-legitimately started at 100; the start reads the sequence's own
-metadata now (a START WITH 100 table heals to 100 — pinned).
-DEEPSEEK'S P3 SET: the fn-call walker never rewrites a table/column
-named like a function (INSERT INTO total(...) · t.total members —
-the context guard), the privilege head reads the comment-stripped
-statement (a ``-- ...`` opener read as a WRITE), julianday(number)
-passes the number through (SQLite's own contract), strftime never
-silently drops a third argument (the exact-2 gate — verbatim rides
-PG's loud error), and date('now', 'localtime') answers Brasília's
-today. Z.AI'S F8: the walk's already-healed setval rides its own
-savepoint (a refusal poisoned the whole boot's transaction before).
-OPENAI'S P3-7: the freshness walk snapshots the running set BEFORE
-the DB read too — a job that finished inside the walk re-reads once
-(verdicts belong to one generation).
+THE ONE THING TO SHIP DIFFERENTLY (z.ai's F4): the 47 determinism
+fix ordered the ISIN reads alphabetically — and the alphabetically-
+first ISIN of a dual-class symbol is systematically the ON lane
+(class digit 3 sorts before 4/5/6), so a -4 (PN) ticker kept the ON
+class row (wrong rate) and the DDM merge then counted the JCP
+declaration TWICE (0.50 + 0.81 over the honest 0.80 — money-visible
+in every 12m-received, TTM DPA and cash-projection surface). The
+pick owns the _pick_class_row discipline now: the ticker's own class
+lane first (OR/PR/UN), the most recent refdate among equals, the
+alphabet only as the final tiebreak — pinned with the dual-class
+fixture whose per-class rates differ. THE BATCH'S OWN NET (claude 1's
+P2-3): the 47 loop had no per-ticker try, and every caller's
+catch-all answered ZERO events for the WHOLE held set when one
+ticker's pipeline raised (the page read "no dividends" over a single
+bad row); one ticker's failure answers [] for THAT ticker, named in
+the log. THE SINGLE-FLIGHT BATCH (openai's P2-3): the 47 parallel
+card dispatch could put several workers in the miss branch at once —
+each paying its own three-catalog walk before any of them populated
+the cache; the misses are RE-CHECKED under a lock now (a barrier of
+four workers pays ONE walk — pinned). THE ISIN CACHE'S OWN HONESTY
+(three reviews, one seam — deepseek P2-4 · openai P2-4 · z.ai F10):
+the key carries the data root (the un-rooted module caches BraFin
+has already shipped twice), a FAILED read parks under a 10-minute
+NEGATIVE window instead of the process lifetime (a catalog that
+comes back a minute later answers — pinned), and a failed chunk
+never caches None for its names while earlier chunks' answers
+SURVIVE (the 47 shape threw them away with ``got = {}``).
 
-THE USER'S RUNTIME LIST: the BRIDGE's ISIN fallback reads cotahist's
-own ISIN for the paper (a name that trades but never paid still
-resolves) and the SIBLING pass (the RAPP4/RAPPA4 report: "i never
-even checked RAPPA4 as well") — the B3 instruments catalog's prefix
-family answers the candidate spellings and each sibling's ISIN rides
-the same isin→cnpj index, named in the log line; GARE12's terminal
-verdict now PERSISTS (a 7-day JSON beside the data — the 46 filter
-was in-memory, so every restart re-asked the dead codes once before
-the filter could see them; the re-price pools skip them from the
-boot now, the displayed cards keep their own asks); PGMN3's BLANK
-BOXES have their honest why — the probe (scripts/r47_valuation_probe
-.py) proved the external layer answers BYTE-IDENTICAL metrics over
-identical data over a real embedded PostgreSQL, so a blank Margens/
-Solvência cell is a DATA shape (the TTM derivation needs the PRIOR
-year's DFP annual + the year's ITR quarters for THAT account —
-receita = DRE 3.01, dívida = BPE 2.01.04+2.02.01 — while the snapshot
-metrics (ROE · ROA · P/L) answer over the same filing): every "—"
-cell carries its own tooltip naming the input it misses and where to
-sync it, and scripts/r47_pgnx_probe.py answers the whole per-input
-map for any ticker against the live server; THE DCF+TIR TABLE WEARS
-THE HEATMAP'S OWN BOXES (the user's clarification: "i meant the
-boxes that were added to that table on each of those sets of
-columns") — Intrínseco vs Preço · Retorno · Âncoras are each its own
-bordered card now (the same heatmap_boxes renderer + grid), the 46
-verdict coloring rides the flattened {bg, color} cell shape, the
-anchors keep their chips (the renderer's value cell learned chips),
-the bank fence blanks a pair in place, and the payload namespace
-bumped (valuation_intrinsic_v5). The JS family bumps to ?v=222
-(app.css stays ?v=209 — no css change this round). THE ⚖️ MUDANÇAS
-ZERO CELL (z.ai's F4): a Δ of exactly 0 (both sides declared, the
-class unchanged) reads NEUTRAL now, never "−0,00 p.p." in red; the
-base.html history comment tells 45's bump truth again (z.ai's F5).
+THE CROSS-PROCESS INVALIDATION (deepseek's P2-2 + claude 2's P2,
+converged): the 47 external events generation counter is IN-PROCESS
+— a sync from ANOTHER process or machine writing the same server
+(mcp_server.py, a CLI run) never bumped it, and an external-only
+install keeps no local mtime to fall back on. The signature now
+rides the SERVER's own newest synced_at across the three events
+catalogs (memoized 3s — one read per window, never one per key),
+and the finish bump rides EVERY verdict (z.ai's F12 — a job that
+dies mid-run may have landed real rows; "failed" without the bump
+served 30 minutes of stale over rows that just landed).
 
-The pg_external rig grew the 47 set (the folded-server compat
-landmine; the dead handle at every factory door; the plain-INSERT
-identity arm; the sequence's own START; the fn-call context guard;
-julianday's numeric pass-through) — 50 pins over the real server; the
-incremental file grew the single-year door's own set (the door
-fires under pytest; the skip moves synced_at; the row-count guard
-rebuilds a hand-deleted year; the header-only ZIP preserves the
-year; the ITR skip refresh) — 9 pins; the merge file grew the batch
-family (equivalence · one-open-per-catalog · the cache-share · the
-ISIN cache) — 29; the suite is 1722 green on the default tier, 1782
-on the not-slow tier, 50 on the pgserver tier, 12 tz-sensitive, ruff
-clean. NOT TAKEN, ON THE RECORD (z.ai's F6): the chunk-replay
-sub-chunking stays (the per-row savepoints are the CORRECTNESS
-contract — a failing chunk at row 999 on a WAN server is slow, never
-wrong; 64-row sub-chunks can ride a later round if the user ever
-sees it); openai's ITR/DFP row-count guard stays un-shipped (contas
-carries no year column — the count is neither cheap nor well-defined
-there; the repair door is "Forçar reprocessar", and the three
-single-year engines — the tables the WebUI reads directly — own the
-automatic guard); the two-cursors-one-connection identity-mark race
-(openai's P2-4 #3) stays as-is (statements on one psycopg connection
-are serialized by psycopg itself — a same-connection concurrent
-execute fails loudly in psycopg, it never interleaves; no engine
-shares a writer across threads — z.ai's verified analysis).
+THE ROWID→CTID SEAM (deepseek's P2-1 — the one architectural seam
+every SQLite pin passed while the user's WAN server misbehaved):
+under the external layer ``rowid`` translates to ``ctid``, and ctid
+MOVES ON EVERY UPDATE — this very module UPDATEs those rows (the
+skip's own stamp refresh), so an older refreshed row could answer
+its STALE hash as "the newest verdict". The newest-verdict reads
+order by the STAMP now (hash-carrying rows only — a degenerate
+stamp-less row never owns the door), the refresh moves ONLY the
+newest verdict row (the 47 blanket tied them and re-poisoned
+itself), a NULL synced_at heals (deepseek's P3-1 — ``NULL < ?`` was
+never true and the boot auto-sync kept re-downloading), a zero-row
+stamp answers False and SAYS why (deepseek's P3-2 — the 47 shape
+answered True in silence), and the freshness walk's own newest-row
+probes order by the stamp too. THE ROW-COUNT GUARD'S OWN ONE-
+DEFINITION (openai's P2-2 + z.ai's F9): the 47 guard summed every
+table into ONE number (a damaged table compensated by another
+passed it) while the STAMP counted every row the parse wrote and the
+GUARD counted only the year's rows (a ZIP row carrying a prior-year
+reference made count < stamped FOREVER — the engine re-parsed on
+every sync). The per-table JSON stamp (rows_json) rides the same
+transaction, both sides read the guard's own filtered predicate, and
+one damaged table fails the door open to the parse — pinned with
+the compensating-damage case. THE _stmt CONTROL-CURSOR HAZARD
+(deepseek's P2-3): a cur=None caller's SELECT executed on the
+control cursor and the RELEASE that followed answered ``command
+status: RELEASE`` — the result set was discarded before the caller
+could fetch it; a cur=None statement gets its OWN cursor now, pinned.
+CLAUDE 2's P3 BELT: ``with conn:`` owns sqlite's own semantics
+(commit on the clean exit, rollback on the raising one), the write
+cursor answers ``lastrowid`` (the session's last sequence value),
+and ``IFNULL`` translates to its COALESCE twin (no shipped read path
+needs either today — the doors exist so the next one that does does
+not find a missing attribute). THE TERMINAL SET'S OWN HYGIENE (z.ai's
+F8 + deepseek's P3-4): the flush owns EXACTLY the names it read when
+it started (the loser's ``.clear()`` of a concurrent pool build
+dropped the winner's unflushed verdict), a SUCCESS forgets the
+persisted 7-day verdict in the same pass (a code that becomes
+quotable heals immediately — the displayed cards were never
+filtered), and the whole mechanism now owns its pins (z.ai's F6
+audit: it shipped with none).
+
+THE VACUOUS-PIN REBUILD (z.ai's F5 — three of the 47 round's own
+"pinned" claims would not have caught their regressions): the two
+synced_at pins BACKDATED the clock so the refresh's own guard
+no-opped (the assert passed on the original parse stamp) — the
+clock moves FORWARD now (parse at T0, skip at T1, the stamp must
+EQUAL T1); the sequence-START pin never called the repair (the
+fixture's untouched start served id 100 — the 46 hardcode passed
+too) — the pin drives the boot walk over an EMPTIED table whose
+sequence legitimately sits past 100 and asserts the next id is 100.
+THE EQUIVALENCE PIN'S OWN FIXTURE (z.ai's F7): the 47 pin walked
+names the fixture never seeded ([] == [], a self-delegation besides)
+— it drives the SEEDED dual-class shape now, the lane choice itself
+a contract.
+
+THE USER'S CARTEIRA LIST: the Qtd columns render WHOLE shares
+(decimals=0 always — the is_integer()/tolerance shapes answered
+"3.300,00" over a split-factor float residue; "on brazilian exchange
+there no fraction of stock"); the R$/ação cells wear the DPA chip on
+the Agenda, the Recebimentos and the Eventos recebidos (the same
+salmon → blues range every proventos table wears); the Situação
+headers align RIGHT with their own data (the td:last-child rule they
+never matched); the presumido ✓ became the yellow ⚠️ (not confirmed
+yet — the green ✓ belongs to CONFERIDO and the conferir button's own
+checkmark); EVERY listed table gained sortable columns (the 📅
+Próximas datas, the 📥 Recebimentos, the 📅 Mês a mês, the 📋 Eventos
+recebidos, the 🪙 Por ativo, the Sustentabilidade, the Atribuição,
+the Insiders, the 💰 Caixa, the Projeção 90d — the generic
+val-sortable delegated listener with its PT-BR parsers, one class
+per header); the Maiores contribuições header aligns right and every
+ticker in the data wears the ticker pill. THE CHART OPTIONS: the
+evolução-live-mensal pane owns a granularity bar — 📅 Diário (the
+per-pregão series of always) and ⚡ Intradiário (the month's 15-minute
+bars, every day continuous — one Yahoo range=1mo call per symbol
+over the book's own qty-at-date grid, the gêmeos applied from the
+month's first bar, its own lazy payload and disclosed basis); the
+evolucao-live-anual pane owns the period selector (Tudo · 10A · 5A ·
+4A · 3A · 2A · 1A — the walk's own window, the header naming it).
+THE PGMN3 HEATMAP (the user's "STILL BLANK, no data, nothing, seems
+you deleted when you created the boxes"): the Margens and Solvência
+· Renda cells now fall back to the LATEST period where the metric
+answers — the TTM derivation reads the metric's own accounts across
+the prior-year DFP annual + the current ITR quarters, and when
+those quarters are not synced the 47 cell read "—" over data the
+CLOSED years carry; the box fills with the most recent period that
+answers, the cell's tooltip naming it (never a silent
+TTM-presented-as-current).
+
+The pg_external rig grew the 48 set (the ctid-proof verdict read
+under UPDATEs; the cur=None statement's own cursor; the boot walk's
+emptied-sequence start; the write connection's own surface; the
+IFNULL translation) — 55 pins over the real server; the incremental
+file grew the per-table guard set (the compensating damage; the
+prior-year reference; the NULL heal; the zero-row stamp) — 13; the
+merge file grew the concurrency family (the single-flight batch; the
+per-ticker net; the external sig's server stamp; the ISIN negative
+window; the class-affine pick; the batch equivalence over the
+seeded dual-class shape) — 39; the bridge file owns the sibling
+pins; the static file owns the user's carteira lines; the offline
+file owns the agenda payload + the window + the month-intraday
+shape. The suite is 1744 green on the default tier, 1804 on the
+not-slow tier, 55 on the pgserver tier, 12 tz-sensitive, ruff clean.
+The JS family bumps to ?v=223 (app.css stays ?v=209 — no css change
+this round). NOT TAKEN, ON THE RECORD: deepseek's P3-5 sub-chunk
+replay (the per-row savepoints are the CORRECTNESS contract — the
+WAN tail can ride a later round if the user ever sees it); COLLATE
+NOCASE's general translation stays (43 already removed the only
+shipped call; a general pass risks more than it buys); claude 2's
+CVM repair tools stay file-bound (nothing calls them automatically
+and the recovery door is the migration's own --refresh).
 """
-__version__ = "1.0.0.47"
+__version__ = "1.0.0.48"

@@ -373,6 +373,19 @@ def _reset_b3_quote_state():
     tests/webui/test_carteira.py (a future container joins this
     tuple in the same commit or the pin goes red)."""
     import data_sources.quotes.live as _live
+    # [1.0.0.48] THE TERMINAL-PERSISTENCE STATE JOINS THE RESET (claude
+    # 1's P2-2 on the 47 reviews): the 47 persisted-verdict set rides
+    # three MORE module globals — _B3_TERM_DIRTY (the unflushed names)
+    # and the _B3_TERM_DISK/_B3_TERM_MTIME memo pair — and none of them
+    # are dicts the loop below empties (the parity pin caught the leak
+    # in the full tier and passed alone). The dirty set clears like the
+    # dicts; the disk memo pair resets to the never-loaded state so the
+    # next test re-reads its own fixture's file, never the previous
+    # test's.
+    _live._B3_TERM_DIRTY.clear()
+    _live._B3_TERM_DEL.clear()
+    _live._B3_TERM_DISK = None
+    _live._B3_TERM_MTIME = None
     for _d in (_live._B3_CACHE, _live._B3_NEG, _live._B3_REQ,
                _live._B3_OK, _live._B3_FAIL, _live._B3_LOGGED,
                _live._B3_CATALOG_HINT, _live._cache, _live._neg,
@@ -388,6 +401,10 @@ def _reset_b3_quote_state():
     _live._yahoo_state["opener"] = None
     _live._yahoo_state["boot"] = 0.0
     yield
+    _live._B3_TERM_DIRTY.clear()
+    _live._B3_TERM_DEL.clear()
+    _live._B3_TERM_DISK = None
+    _live._B3_TERM_MTIME = None
     for _d in (_live._B3_CACHE, _live._B3_NEG, _live._B3_REQ,
                _live._B3_OK, _live._B3_FAIL, _live._B3_LOGGED,
                _live._B3_CATALOG_HINT, _live._cache, _live._neg,

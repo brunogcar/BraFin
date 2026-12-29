@@ -480,7 +480,91 @@ def _unit_composition(ticker: str) -> tuple[float, float] | None:
 # changes. The cache is process-wide, unbounded in practice (the
 # universe is the tickers the app ever asked about — the B3 list),
 # and a restart always re-reads the truth.
-_ISIN_CACHE: dict[str, str | None] = {}
+# [1.0.0.48] THE CACHE GREW A NEGATIVE WINDOW AND A ROOT KEY (three
+# reviews, one seam — deepseek P2-4 · openai P2-4 · z.ai F10):
+#
+#   · the key is (resolved data root, ticker) now — a symbol→ISIN map
+#     is NOT stable across roots (the un-rooted module caches BraFin
+#     has already shipped twice both leaked across tests and
+#     external↔file switches);
+#   · a SUCCESSFUL answer stays cached for the process lifetime, but a
+#     FAILED read (the catalog missing, the server briefly down,
+#     cotahist not yet synced) parks under a 10-minute NEGATIVE window
+#     — the old shape wrote None for the process lifetime, so a
+#     transient outage at boot poisoned every held ticker's class lane
+#     until restart (openai's P2-4 repro);
+#   · the batch leg 2 never caches a chunk's failure at all (z.ai's
+#     F10): earlier chunks' answers survive, the failed chunk's names
+#     stay askable.
+_ISIN_CACHE: dict[tuple[str, str], str] = {}
+_ISIN_NEG: dict[tuple[str, str], float] = {}
+_ISIN_NEG_TTL = 600.0
+
+
+def _isin_neg_get(root: str, tk: str) -> bool:
+    """True when (root, tk) sits inside an UNEXPIRED negative window
+    (the caller answers None without re-asking cotahist)."""
+    ts = _ISIN_NEG.get((root, tk))
+    if ts is None:
+        return False
+    if _time.monotonic() - ts < _ISIN_NEG_TTL:
+        return True
+    _ISIN_NEG.pop((root, tk), None)     # expired — askable again
+    return False
+
+
+def _wanted_isin_marker(tk: str) -> str | None:
+    """[1.0.0.48] z.ai's F4 — THE TICKER'S OWN CLASS LANE, the same
+    suffix rule ``_pick_class_row`` owns: '3' → ON ('OR'), '4'-'8' →
+    PN ('PR'), '11' → unit ('UN'), anything else → None (no lane
+    preference — BDRs, odd tails)."""
+    if not tk:
+        return None
+    if len(tk) >= 2 and tk[-2:] == "11":
+        return "UN"
+    d = tk[-1:]
+    if d == "3":
+        return "OR"
+    if d and d in "45678":
+        return "PR"
+    return None
+
+
+def _choose_isin(tk: str,
+                 pairs: list[tuple[str, str | None]]) -> str | None:
+    """[1.0.0.48] z.ai's F4 — THE CLASS-AFFINE ISIN PICK. The 47
+    determinism fix made both walks answer the ALPHABETICALLY-FIRST
+    ISIN of a multi-ISIN symbol — which is systematically the ON lane
+    (the class digit 3 sorts before 4/5/6), so a PN ticker's group
+    kept the ON class row (wrong rate, and a duplicated JCP the DDM
+    dedupe then missed — money-visible). The pick owns the same
+    discipline the group resolution already has (``_pick_class_row``
+    own docstring: "a multi-PN-class group under the same ticker
+    resolves to the ticker's OWN class row"):
+
+      1. the ISIN whose class MARKER ([9:11] — OR/PR/UN) matches the
+         ticker's own suffix lane;
+      2. among equals, the MOST RECENT (refdate — a class migration's
+         new lane outranks the retired one);
+      3. alphabetical as the final tiebreak (the 47 determinism
+         contract, intact).
+
+    A symbol with no lane-matching ISIN (a BDR, a rename the suffix
+    can't see) falls back to the whole set — recency first, alphabet
+    last — never to None over data cotahist carries."""
+    if not pairs:
+        return None
+    want = _wanted_isin_marker(tk)
+    lane = ([(i, rd) for i, rd in pairs
+             if want and str(i or "")[9:11] == want]
+            if want else [])
+    if not lane:
+        lane = list(pairs)
+    # alphabetical FIRST (the stable base), then a stable sort by
+    # refdate DESC — ties keep the alphabetical order
+    lane.sort(key=lambda p: str(p[0] or ""))
+    lane.sort(key=lambda p: str(p[1] or ""), reverse=True)
+    return lane[0][0] or None
 
 
 def _ticker_isin(ticker: str) -> str | None:
@@ -494,38 +578,49 @@ def _ticker_isin(ticker: str) -> str | None:
     marker).
     [1.0.0.47] process-cached (see _ISIN_CACHE) — the second read of
     the same ticker never re-opens cotahist.
+    [1.0.0.48] the pick is CLASS-AFFINE (z.ai's F4 — see
+    _choose_isin) and the negative window replaces the permanent
+    None (a failed read is not evidence the ticker HAS no ISIN).
     """
     tk = ticker.strip().upper()
-    if tk in _ISIN_CACHE:
-        return _ISIN_CACHE[tk]
+    root = _data_root_key()
+    hit = _ISIN_CACHE.get((root, tk))
+    if hit is not None:
+        return hit
+    if _isin_neg_get(root, tk):
+        return None
     try:
         import sqlite3
         from data_sources.b3.cotahist.catalog import connect as _connect
     except ImportError:
-        _ISIN_CACHE[tk] = None
+        _ISIN_NEG[(root, tk)] = _time.monotonic()
         return None
     try:
         conn = _connect(read_only=True)
         try:
-            # [1.0.0.47] ORDERED — a symbol that changed its ISIN over
-            # the years must answer the SAME isin in the single walk
-            # and the batch walk (an unordered DISTINCT + LIMIT could
-            # answer either one; the batch orders the same way)
-            row = conn.execute(
-                "SELECT DISTINCT isin FROM cotahist "
+            # [1.0.0.48] the (isin, refdate) pairs — DISTINCT by the
+            # GROUP BY, one row per ISIN with its newest refdate, and
+            # the CLASS-AFFINE pick in Python (z.ai's F4: alphabet alone
+            # answers the ON lane for a PN ticker — see _choose_isin)
+            rows = conn.execute(
+                "SELECT isin, MAX(refdate) AS refdate FROM cotahist "
                 "WHERE symbol = ? AND isin IS NOT NULL AND isin != '' "
-                "ORDER BY isin LIMIT 1",
+                "GROUP BY isin ORDER BY isin",
                 (tk,),
-            ).fetchone()
+            ).fetchall()
         finally:
             conn.close()
-        if row:
-            got = row["isin"] if isinstance(row, sqlite3.Row) else row[0]
-            _ISIN_CACHE[tk] = got
-            return got
+        if rows:
+            got = _choose_isin(tk, [
+                ((r["isin"] if isinstance(r, sqlite3.Row) else r[0]),
+                 (r["refdate"] if isinstance(r, sqlite3.Row) else r[1]))
+                for r in rows])
+            if got:
+                _ISIN_CACHE[(root, tk)] = got
+                return got
     except Exception:
         pass
-    _ISIN_CACHE[tk] = None
+    _ISIN_NEG[(root, tk)] = _time.monotonic()
     return None
 
 
@@ -705,13 +800,19 @@ def _batched_source_rows(tickers: list[str]) -> tuple[
                 # stable across plans: ties on the COALESCE key must
                 # not decide which row a group keeps. The same full
                 # order rides the single-ticker query below.
+                # [1.0.0.48] openai's P2-5 — THE ORDER IS TOTAL NOW:
+                # the selected-but-unordered columns (rate · remarks
+                # · related_to · last_date_prior already ordered)
+                # joined the key, so two rows that differ ONLY in them
+                # answer the same order every plan, every engine.
                 q = ("SELECT ticker, label, isin_code, approved_on, "
                      "last_date_prior, rate, related_to, payment_date, "
                      "remarks FROM cash_dividends WHERE ticker IN "
                      f"({','.join('?' * len(chunk))}) "
                      "ORDER BY ticker, COALESCE(last_date_prior, "
                      "payment_date, approved_on) ASC, label ASC, "
-                     "approved_on ASC, payment_date ASC, isin_code ASC")
+                     "approved_on ASC, payment_date ASC, isin_code "
+                     "ASC, rate ASC, related_to ASC, remarks ASC")
                 for r in conn.execute(q, list(chunk)).fetchall():
                     d = dict(r)
                     tk = str(d.pop("ticker") or "").strip().upper()
@@ -728,38 +829,72 @@ def _batched_source_rows(tickers: list[str]) -> tuple[
 
     # — leg 2: the cotahist ISINs, one IN() query — cache-first: only
     # the tickers _ISIN_CACHE does not know are asked at all —
-    need = [tk for tk in tickers if tk not in _ISIN_CACHE]
+    # [1.0.0.48] the whole leg rides the (root, ticker) key, the
+    # negative window and the per-chunk try (three reviews, one seam —
+    # deepseek P2-4 · openai P2-4 · z.ai F10): a FAILED chunk never
+    # caches None for its names (they stay askable — the single walk's
+    # own negative window owns the retry cadence), and earlier chunks'
+    # answers SURVIVE a later chunk's failure (the 47 shape threw
+    # them away with got = {}).
+    root = _data_root_key()
+    need = [tk for tk in tickers
+            if ((root, tk) not in _ISIN_CACHE
+                and not _isin_neg_get(root, tk))]
     if need:
-        got: dict[str, str] = {}
+        got: dict[str, list[tuple[str, str | None]]] = {}
         try:
             from data_sources.b3.cotahist.catalog import connect as _connect
             for chunk in _chunks(need):
-                conn = _connect(read_only=True)
+                # [1.0.0.48] z.ai's F10 — THE TRY RIDES THE CHUNK: a
+                # chunk that fails leaves its names UNcached (the
+                # isins map below answers None for them this walk —
+                # the 47 "machinery failure answers empty" contract
+                # — but the NEXT walk re-asks, never waits for a
+                # restart)
                 try:
-                    # [1.0.0.47] ORDERED the SAME WAY the single
-                    # walk orders (symbol, isin) — a symbol that
-                    # changed its ISIN answers ONE deterministic value
-                    # in both doors (the bench caught the two unordered
-                    # queries answering different isins for the same
-                    # symbol — different class lanes, different kept
-                    # rows)
-                    q = ("SELECT DISTINCT symbol, isin FROM cotahist "
-                         "WHERE symbol IN "
-                         f"({','.join('?' * len(chunk))}) "
-                         "AND isin IS NOT NULL AND isin != '' "
-                         "ORDER BY symbol, isin")
-                    for r in conn.execute(q, list(chunk)).fetchall():
-                        sym = str(r["symbol"]).strip().upper()
-                        if sym and sym not in got:
-                            got[sym] = str(r["isin"])
-                finally:
-                    conn.close()
-        except Exception:
-            got = {}
+                    conn = _connect(read_only=True)
+                    try:
+                        # [1.0.0.48] one (symbol, isin) row per ISIN with
+                        # its newest refdate — the CLASS-AFFINE pick in
+                        # Python (z.ai's F4: the alphabetically-first
+                        # ISIN of a dual-class symbol is systematically
+                        # the ON lane — a PN ticker kept the ON row and
+                        # the DDM dedupe then double-counted the JCP)
+                        q = ("SELECT symbol, isin, MAX(refdate) AS "
+                             "refdate FROM cotahist "
+                             "WHERE symbol IN "
+                             f"({','.join('?' * len(chunk))}) "
+                             "AND isin IS NOT NULL AND isin != '' "
+                             "GROUP BY symbol, isin "
+                             "ORDER BY symbol, isin")
+                        for r in conn.execute(q, list(chunk)).fetchall():
+                            sym = str(r["symbol"]).strip().upper()
+                            if sym:
+                                got.setdefault(sym, []).append(
+                                    (str(r["isin"]),
+                                     str(r["refdate"]) if r["refdate"]
+                                     else None))
+                    finally:
+                        conn.close()
+                except Exception as e:
+                    _log_err("canonical cotahist isins (lote)", e)
+        except Exception as e:
+            _log_err("canonical cotahist isins (lote)", e)
         for tk in need:
-            _ISIN_CACHE[tk] = got.get(tk)
+            picked = _choose_isin(tk, got.get(tk) or [])
+            if picked:
+                _ISIN_CACHE[(root, tk)] = picked
+            elif tk in got:
+                # cotahist ANSWERED (the symbol rows exist) and no ISIN
+                # survived the pick — an honest miss for this walk only
+                pass
+            else:
+                # the chunk failed (or the symbol is genuinely absent
+                # from a REACHED catalog): the negative window keeps
+                # the single walk's own cadence — never a permanent None
+                _ISIN_NEG[(root, tk)] = _time.monotonic()
     for tk in tickers:
-        isins[tk] = _ISIN_CACHE.get(tk)
+        isins[tk] = _ISIN_CACHE.get((root, tk))
 
     # — leg 3: the DDM agenda, one IN() query per chunk —
     try:
@@ -767,10 +902,14 @@ def _batched_source_rows(tickers: list[str]) -> tuple[
         for chunk in _chunks(tickers):
             conn = ddm_connect(read_only=True)
             try:
+                # [1.0.0.48] openai's P2-5 — the DDM order is total too
+                # (ex_date · value joined the key — two same-key rows
+                # that differ only in them keep one order every plan)
                 q = ("SELECT ticker, tipo, value, record_date, ex_date, "
                      "payment_date FROM dividends WHERE ticker IN "
                      f"({','.join('?' * len(chunk))}) "
-                     "ORDER BY ticker, record_date, tipo, payment_date")
+                     "ORDER BY ticker, record_date, tipo, payment_date, "
+                     "ex_date, value")
                 for r in conn.execute(q, list(chunk)).fetchall():
                     d = dict(r)
                     tk = str(d.pop("ticker") or "").strip().upper()
@@ -898,9 +1037,20 @@ def build_canonical_events_many(tickers,
             except Exception as e:
                 _log_err("canonical price map", e)
                 dates, closes = [], []
-        out[tk] = _canonical_pipeline(
-            tk, div_rows.get(tk) or [], isins.get(tk),
-            ddm_rows.get(tk) or [], dates, closes, today_iso)
+        # [1.0.0.48] claude 1's P2-3 — THE PER-TICKER NET: the 47 loop
+        # had no try around _canonical_pipeline, and every caller's
+        # catch-all (``_events_many``'s except → empty lists) answered
+        # ZERO events for the WHOLE held set when ONE ticker's pipeline
+        # raised — the page read "no dividends" for every name over a
+        # single bad row. One ticker's failure now answers [] for THAT
+        # ticker (logged, named) and every sibling keeps its events.
+        try:
+            out[tk] = _canonical_pipeline(
+                tk, div_rows.get(tk) or [], isins.get(tk),
+                ddm_rows.get(tk) or [], dates, closes, today_iso)
+        except Exception as e:
+            _log_err(f"canonical pipeline ({tk})", e)
+            out[tk] = []
     return out
 
 

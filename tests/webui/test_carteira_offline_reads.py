@@ -157,3 +157,208 @@ def test_the_deliberate_surfaces_keep_the_heal():
     assert "offline: bool = False" in src
     det = inspect.getsource(prov.position_detail)
     assert "_events(tk)" in det        # the bare call IS the heal
+
+
+# ══ [1.0.0.48] THE AGENDA PAYLOAD'S OWN SET (the user's Qtd/DPA asks)
+# ═════════════════════════════════════════════════════════════════════════════
+
+@pytest.fixture()
+def agenda_book(tmp_path, monkeypatch):
+    """A one-account book over a root carrying one future-dated B3
+    event (the agenda's own rows/received read the same payload)."""
+    import sqlite3
+    from core.config import cfg
+    from data_sources._base.catalog import data_file
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+
+    from datetime import date as _date, timedelta as _td
+    ex = (_date.today() + _td(days=10)).isoformat()
+    pay = (_date.today() + _td(days=30)).isoformat()
+
+    b3 = tmp_path / "b3"
+    b3.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(b3 / "dividends.db"))
+    from data_sources.b3.dividends.catalog import SCHEMA_SQL as _B3S
+    c.executescript(_B3S)
+    c.execute(
+        "INSERT INTO cash_dividends (ticker, label, isin_code, "
+        "approved_on, last_date_prior, rate, related_to, payment_date) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        ("FRAC4", "DIVIDENDO", "BRFRACACNPR4", ex, ex, 1.25, "", pay))
+    c.commit()
+    c.close()
+    k = sqlite3.connect(str(b3 / "cotahist.db"))
+    k.execute("CREATE TABLE cotahist (symbol TEXT, isin TEXT, "
+              "refdate TEXT)")
+    k.execute("INSERT INTO cotahist VALUES "
+              "('FRAC4','BRFRACACNPR4','2026-06-30')")
+    k.commit()
+    k.close()
+    ddm = tmp_path / "ddm"
+    ddm.mkdir(parents=True, exist_ok=True)
+    (ddm / "dividends.db").write_bytes(b"")
+
+    # the book: a position whose quantity carries the float residue
+    # the OLD is_integer() shape answered "3.300,00" over
+    store = {
+        "users": [{"id": "u1", "name": "U1",
+                   "created_at": "2024-01-01T00:00:00"}],
+        "accounts": [{"id": "a1", "user_id": "u1", "name": "C1",
+                      "broker": "XP", "created_at": "2024-01-01"}],
+        "txs": [
+            {"id": "t1", "account_id": "a1", "ticker": "FRAC4",
+             "type": "buy", "date": "2025-01-10",
+             "quantity": 3300.005, "price": 10.0, "fees": 0.0,
+             "note": ""},
+        ],
+        "watchlist": [], "notas": [], "alerts": [], "recurrences": [],
+    }
+    sp = data_file("webui_portfolio.json")
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(json.dumps(store), encoding="utf-8")
+    yield
+
+
+def test_the_agenda_qty_renders_whole_shares(agenda_book):
+    """[1.0.0.48] B3 quantities are WHOLE shares (the user's rule:
+    "on brazilian exchange there no fraction of stock") — the OLD
+    is_integer()/tolerance shapes answered "3.300,00" over a
+    split-factor float residue; decimals=0 owns every Qtd cell."""
+    from webui.services.carteira.portfolio_provents import agenda_report
+    rep = agenda_report("user:u1")
+    assert rep.get("ok") and rep.get("rows"), rep
+    row = rep["rows"][0]
+    assert row["qty_br"] == "3.300", (
+        row["qty_br"], "a Qtd precisa ler 3.300 — ações B3 não têm "
+                       "fração (o resíduo de float do fator não é uma "
+                       "fração de ação)")
+
+
+def test_the_agenda_rows_carry_the_dpa_chip(agenda_book):
+    """[1.0.0.48] the R$/ação cell paints the payload's own
+    {bg, color, range} chip — the same DPA scheme every proventos
+    table wears (the user's ask on the Agenda, the Recebimentos and
+    the Eventos recebidos)."""
+    from webui.services.carteira.portfolio_provents import agenda_report
+    rep = agenda_report("user:u1")
+    assert rep.get("ok") and rep.get("rows"), rep
+    row = rep["rows"][0]
+    assert isinstance(row.get("dpa"), dict) and row["dpa"].get("bg"), (
+        row.get("dpa"), "o chip de DPA precisa cavalgar a linha da "
+                        "agenda (o payload carrega {bg, color, range})")
+
+
+def test_the_live_history_years_window(monkeypatch, tmp_path):
+    """[1.0.0.48] THE ANUAL PERIOD SELECTOR — the years param rides
+    the walk's own window (1A = the current year, the pane's own
+    shape; N>1 = from January 1st of N−1 years back) and the payload
+    answers the window label the header reads."""
+    import sqlite3
+    from core.config import cfg
+    from data_sources._base.catalog import data_file
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    store = {
+        "users": [{"id": "u1", "name": "U1",
+                   "created_at": "2024-01-01T00:00:00"}],
+        "accounts": [{"id": "a1", "user_id": "u1", "name": "C1",
+                      "broker": "XP", "created_at": "2024-01-01"}],
+        "txs": [
+            {"id": "t1", "account_id": "a1", "ticker": "PETR4",
+             "type": "buy", "date": "2025-01-10", "quantity": 100.0,
+             "price": 35.0, "fees": 0.0, "note": ""},
+        ],
+        "watchlist": [], "notas": [], "alerts": [], "recurrences": [],
+    }
+    sp = data_file("webui_portfolio.json")
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(json.dumps(store), encoding="utf-8")
+
+    from webui.services.carteira.portfolio_perf import (
+        live_history_report)
+    rep = live_history_report("user:u1")
+    # the default window is the current year (the 1A shape)
+    assert rep.get("years") == 1, rep.get("years")
+    assert rep.get("window_label"), rep.get("window_label")
+    import datetime as _dt
+    y = _dt.date.today().year
+    assert rep["window_label"] == str(y), rep["window_label"]
+    # the 5A window reads from January 1st four years back
+    rep5 = live_history_report("user:u1", years=5)
+    assert rep5.get("years") == 5
+    assert rep5["window_label"] == f"{y - 4}–{y}", rep5["window_label"]
+    # a nonsense window falls back to the current year (never a 500)
+    rep_bad = live_history_report("user:u1", years=7)
+    assert rep_bad.get("years") == 1, rep_bad.get("years")
+
+
+def test_the_month_intraday_report_shapes(tmp_path, monkeypatch):
+    """[1.0.0.48] THE MENSAL INTRADIÁRIO — the month's 15m bars over
+    the book's own qty-at-date grid, the gêmeos applied from the
+    month's first bar (its own lazy payload, the /live-month-intraday
+    route's own read)."""
+    import sqlite3
+    from core.config import cfg
+    from data_sources._base.catalog import data_file
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    import datetime as _dt
+    ym = _dt.date.today().strftime("%Y-%m")
+    d1 = f"{ym}-05"
+    d2 = f"{ym}-10"
+    store = {
+        "users": [{"id": "u1", "name": "U1",
+                   "created_at": "2024-01-01T00:00:00"}],
+        "accounts": [{"id": "a1", "user_id": "u1", "name": "C1",
+                      "broker": "XP", "created_at": "2024-01-01"}],
+        "txs": [
+            {"id": "t1", "account_id": "a1", "ticker": "PETR4",
+             "type": "buy", "date": f"{ym}-01", "quantity": 100.0,
+             "price": 35.0, "fees": 0.0, "note": ""},
+        ],
+        "watchlist": [], "notas": [], "alerts": [], "recurrences": [],
+    }
+    sp = data_file("webui_portfolio.json")
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(json.dumps(store), encoding="utf-8")
+
+    # the intraday legs: PETR4 (10 → 11 across the month's bars) +
+    # the twins; a mid-month qty step re-bases from ITS OWN date
+    def _fake_series(symbols, interval="15m", rng="1d"):
+        assert rng == "1mo", rng
+        out = {}
+        for s in symbols:
+            if s == "PETR4.SA":
+                out[s] = {"date": d2, "prev_close": 10.0,
+                          "times": ["10:00", "11:00", "10:00", "11:00"],
+                          "dates": [d1, d1, d2, d2],
+                          "closes": [10.0, 10.5, 10.5, 11.0]}
+            elif s == "BOVA11.SA":
+                out[s] = {"date": d2, "prev_close": 100.0,
+                          "times": ["10:00", "11:00", "10:00", "11:00"],
+                          "dates": [d1, d1, d2, d2],
+                          "closes": [100.0, 110.0, 110.0, 110.0]}
+            else:
+                out[s] = {"date": d2, "prev_close": 1.0,
+                          "times": [], "dates": [], "closes": []}
+        return {"status": "ok", "series": out, "missing": []}
+
+    import data_sources.quotes.live as livemod
+    monkeypatch.setattr(livemod, "intraday_series", _fake_series)
+    from webui.services.carteira.portfolio_perf import (
+        live_month_intraday_report)
+    rep = live_month_intraday_report("user:u1")
+    assert rep.get("ok"), rep
+    assert len(rep["labels"]) == 4, rep["labels"]
+    # the book's value walk: 100 × (10, 10.5, 10.5, 11)
+    assert rep["values"] == [1000.0, 1050.0, 1050.0, 1100.0], rep["values"]
+    # the gêmeo rides the month's first bar as the applied base
+    assert rep["ibov_ok"] and rep["ibov_values"] == [
+        1000.0, 1100.0, 1100.0, 1100.0], rep.get("ibov_values")
+    assert rep["delta_br"], rep.get("delta_br")
+    # the disclosed basis (the notes own it)
+    assert any("própria escada" in n for n in rep["notes"]), rep["notes"]

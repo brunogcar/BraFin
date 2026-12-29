@@ -735,6 +735,14 @@ def _translate(sql: str, has_params: bool = True,
 
     out = _rewrite_fn_calls(out, 'total', _rw_total)
 
+    # [1.0.0.48] claude 2's P3 — IFNULL(a, b) → COALESCE(a, b): the
+    # one-word map (PostgreSQL has no IFNULL; no shipped read path
+    # needs it today, but the translation is free and the alternative
+    # is a raw ``function ifnull does not exist`` on the first future
+    # caller)
+    out = _rewrite_fn_calls(out, 'ifnull', lambda inner: (
+        "COALESCE(" + inner + ")"))
+
     def _rw_julianday(inner: str) -> str | None:
         # [1.0.0.45] z.ai's P3: the spaced "'now', 'localtime'"
         # tuple is a SHAPE now, not one spelled string
@@ -2462,6 +2470,23 @@ class PGWriteCursor:
         self.close()
         return False
 
+    @property
+    def lastrowid(self):
+        """[1.0.0.48] claude 2's P3 — sqlite's own cursor surface: the
+        rowid of the last inserted row. Over PostgreSQL the honest
+        twin is the session's last sequence value (an identity insert
+        just used it); a table without a sequence answers None
+        (sqlite answers None there too — an id-less insert). No engine
+        reads this today; the door exists so the next one that does
+        does not silently answer AttributeError."""
+        try:
+            row = self._cur.execute("SELECT lastval()").fetchone()
+            if row and row[0] is not None:
+                return int(row[0])
+        except Exception:
+            pass
+        return None
+
 
 class PGWriteConnection:
     """The sqlite3.Connection twin the sync engines write through:
@@ -2518,6 +2543,23 @@ class PGWriteConnection:
             _write_slot_release()
         self._release = _release
         self._finalizer = weakref.finalize(self, _release)
+
+    # [1.0.0.48] claude 2's P3 — ``with conn:`` owns sqlite's own
+    # semantics (commit on the clean exit, rollback on the raising
+    # one). No engine rides it today; the door exists so the next
+    # one that does does not find a missing attribute.
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.commit()
+        else:
+            try:
+                self.rollback()
+            except Exception:
+                pass
+        return False
 
     # ── the sqlite3 surface ──────────────────────────────────────────
     def execute(self, sql: str, params=()):
@@ -2600,7 +2642,16 @@ class PGWriteConnection:
         try:
             ctl = self._pg.cursor()
             ctl.execute(f"SAVEPOINT {sp}")
-            r = fn(cur if cur is not None else ctl)
+            # [1.0.0.48] deepseek's P2-3 — THE STATEMENT NEVER RIDES THE
+            # CONTROL CURSOR: the 47 shape ran ``fn(cur if cur is not
+            # None else ctl)`` — a cur=None caller's SELECT executed on
+            # the control cursor, and the RELEASE that followed answered
+            # `command status: RELEASE`, discarding the result set the
+            # caller was about to fetch (the exact landmine the control
+            # cursor was built to avoid). A cur=None statement gets its
+            # OWN cursor now; the RELEASE keeps riding ctl.
+            st = cur if cur is not None else self._pg.cursor()
+            r = fn(st)
             ctl.execute(f"RELEASE SAVEPOINT {sp}")
             return r
         except Exception as e:

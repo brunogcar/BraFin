@@ -474,6 +474,39 @@ def _sync_one(ticker: str, force: bool, trace_id: str,
                     "cnpj": existing["cnpj"],
                 }
 
+        # [1.0.0.48] THE LIGHT DOOR'S QUIET SKIP (the user's own report:
+        # "just from start it tries to get dividends for RAPP4, no idea
+        # why" — the boot's portfolio-metadata backfill resolves every
+        # held ticker through THIS door, and a genuinely unresolvable
+        # code re-fetched its dividends on EVERY boot: the no_cvm
+        # verdict never stamped the map row fresh). A ticker whose
+        # newest sync_log row is a no_cvm verdict from the last 24h
+        # answers the honest skip on the READ-PATH door only — the
+        # explicit Sincronizar and the bulk walk (light=False) keep
+        # their retries, and a day later the read path asks once more
+        # (a code the sibling pass just learned to resolve — the 47
+        # TypeError fix — lands on exactly that retry).
+        if light and not force:
+            try:
+                log_row = conn.execute(
+                    "SELECT synced_at, action FROM sync_log "
+                    "WHERE ticker = ? "
+                    "ORDER BY synced_at DESC, rowid DESC LIMIT 1",
+                    (ticker,),
+                ).fetchone()
+                if (log_row
+                        and str(log_row["action"] or "") == "no_cvm"
+                        and _stamp_fresh(log_row["synced_at"],
+                                         ttl_s=24 * 3600.0)):
+                    return {
+                        "status": "skipped", "ticker": ticker,
+                        "reason": ("veredicto no_cvm recente (<24h) — a "
+                                   "porta leitura não refaz o fetch; o "
+                                   "sync explícito refaz"),
+                    }
+            except Exception:
+                pass    # the gate is best-effort — the walk continues
+
         # [v1.3] 1b. Try FCA first (local, no network) — PRIMARY source
         fca_result = _try_fca_resolution(ticker)
         if fca_result.get("cnpj"):
@@ -1018,7 +1051,12 @@ def _get_isin_from_cotahist(ticker: str) -> str:
     """[1.0.0.47] The ticker's own ISIN straight from cotahist — the
     paper's trading history answers even when the b3 provents API
     never carried it (a non-payer, a coverage hole). Read-only, one
-    indexed query, "" on any failure."""
+    indexed query, "" on any failure.
+
+    [1.0.0.48] z.ai's F11 — ORDERED: the bare ``DISTINCT … LIMIT 1``
+    without an ORDER BY is the exact nondeterministic shape the 47
+    round killed one layer over (any class's ISIN resolves the CNPJ
+    fine, but the SAME query must answer the SAME isin every ask)."""
     try:
         from data_sources.b3.cotahist.catalog import connect
         conn = connect(read_only=True)
@@ -1026,7 +1064,8 @@ def _get_isin_from_cotahist(ticker: str) -> str:
             row = conn.execute(
                 "SELECT DISTINCT isin FROM cotahist "
                 "WHERE symbol = ? AND isin IS NOT NULL AND isin != '' "
-                "LIMIT 1", (str(ticker or "").strip().upper(),),
+                "ORDER BY isin LIMIT 1",
+                (str(ticker or "").strip().upper(),),
             ).fetchone()
         finally:
             conn.close()
@@ -1035,6 +1074,18 @@ def _get_isin_from_cotahist(ticker: str) -> str:
     except Exception:
         pass
     return ""
+
+
+def _sib_root(tk: str) -> tuple[str, str]:
+    """[1.0.0.48] deepseek's P3-3 — a B3 symbol's own (root, digits)
+    pair: the letters before the first digit are the ISSUER root, the
+    tail is the class/emission digits (RAPP4 → ("RAPP", "4");
+    RAPPA4 → ("RAPPA", "4"); BOVA11 → ("BOVA", "11"))."""
+    import re as _re
+    m = _re.match(r"([A-Z]+)([0-9]*)$", str(tk or "").strip().upper())
+    if not m:
+        return (str(tk or "").strip().upper(), "")
+    return (m.group(1), m.group(2) or "")
 
 
 def _sibling_isin_candidates(ticker: str) -> list[tuple[str, str]]:
@@ -1049,21 +1100,35 @@ def _sibling_isin_candidates(ticker: str) -> list[tuple[str, str]]:
     catalog's prefix family (RAPP*) answers the candidates; each
     sibling's ISIN reads cotahist first (the paper's own history),
     dividends second. Capped at 12 — the catalog's prefix family is
-    small by construction and the pass is a last resort."""
+    small by construction and the pass is a last resort.
+
+    [1.0.0.48] z.ai's F1 — THE ONE-ARG CONNECT (the shipped pass was
+    DEAD CODE): ``data_sources.b3.api.catalog.connect``'s signature
+    is ``connect(table_name, read_only)`` — it derives the db path
+    itself — but this call handed it the three-arg base shape, every
+    ask raised ``connect() got multiple values for argument
+    'read_only'``, and the except swallowed it: the RAPP4 fix the 47
+    round shipped NEVER RAN on any install. [1.0.0.48] deepseek's
+    P3-3 — THE ROOT-FAMILY RULE: a raw ``LIKE 'RAPP%'`` also matches
+    RAPTOR3 (a prefix-colliding DIFFERENT issuer — the ISIN→CNPJ index
+    would resolve the wrong company). A sibling is now the same
+    issuer family only: the same root, or a root EXTENSION (RAPP →
+    RAPPA — the B3 rename shape) with the SAME class digits."""
     tk = str(ticker or "").strip().upper()
     if not tk:
         return []
+    root, digit = _sib_root(tk)
+    if not root:
+        return []
     try:
-        from data_sources.b3.api.catalog import (
-            connect as _api_connect, db_path as _api_db_path)
-        p = _api_db_path("instruments")
-        conn = _api_connect(p, "Instruments", read_only=True)
+        from data_sources.b3.api.catalog import connect as _api_connect
+        conn = _api_connect("instruments")
         try:
             rows = conn.execute(
                 "SELECT TckrSymb FROM instruments "
                 "WHERE TckrSymb LIKE ? ORDER BY LENGTH(TckrSymb), "
-                "TckrSymb LIMIT 13",
-                (tk[:4] + "%",)).fetchall()
+                "TckrSymb LIMIT 40",
+                (root[:4] + "%",)).fetchall()
         finally:
             try:
                 conn.close()
@@ -1074,11 +1139,24 @@ def _sibling_isin_candidates(ticker: str) -> list[tuple[str, str]]:
         return []
     out: list[tuple[str, str]] = []
     for sib in sibs:
-        if sib and sib != tk and len(out) < 12:
-            isin = (_get_isin_from_cotahist(sib)
-                    or _get_isin_from_dividends(sib))
-            if isin:
-                out.append((sib, isin))
+        if not sib or sib == tk or len(out) >= 12:
+            continue
+        sroot, sdigit = _sib_root(sib)
+        # deepseek's P3-3 — the issuer-root family: the same root, or
+        # one root EXTENDS the other (the B3 rename shape RAPP4→RAPPA4)
+        # AND the class digits agree. A digit mismatch (RAPTOR3) never
+        # passes; an honest prefix-collision with the same digit stays
+        # possible but sorts BEHIND the true family by the LENGTH
+        # order above — and the log line names the sibling it used
+        same_family = (sroot == root) or (
+            sdigit == digit
+            and (sroot.startswith(root) or root.startswith(sroot)))
+        if not same_family:
+            continue
+        isin = (_get_isin_from_cotahist(sib)
+                or _get_isin_from_dividends(sib))
+        if isin:
+            out.append((sib, isin))
     return out
 
 

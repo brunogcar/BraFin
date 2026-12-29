@@ -944,16 +944,44 @@ def get_intraday(scope: str = "all"):
 # naturally absent, today's live gain riding the tail when the intraday
 # chain answers.
 @router.get("/live-history")
-def get_live_history(scope: str = "all", force: int = 0):
+def get_live_history(scope: str = "all", force: int = 0,
+                    years: int = 1):
     """The 🔴 LIVE tab's Anual/Mensal series — the daily final gain of
-    every pregão of the year + the current month's cumulative.
+    every pregão of the window + the current month's cumulative.
     [v2.1.15.5] force=1 bypasses the 90s walk memo (the 🔄 Atualizar
-    button — a manual refresh must re-walk)."""
+    button — a manual refresh must re-walk).
+    [1.0.0.48] years — THE ANUAL PERIOD SELECTOR (the user's ask:
+    Tudo · 10A · 5A · 4A · 3A · 2A · 1A): the walk's own window; 1
+    keeps the year-at-a-time shape the pane always owned."""
     bad = _scope_or_400(scope)
     if bad:
         return bad
+    try:
+        years = int(years or 1)
+    except (TypeError, ValueError):
+        years = 1
+    if years not in (1, 2, 3, 4, 5, 10, 30):
+        years = 1
     from webui.services.carteira.portfolio_perf import live_history_report
-    return _report(live_history_report, scope, force=bool(force))
+    return _report(live_history_report, scope, force=bool(force),
+                   years=years)
+
+
+# [1.0.0.48] THE MENSAL PANE'S INTRAMENSAL READ (the user's ask: "an
+# option to have intraday for the month like from diario, but for
+# everyday continuous") — the month's 15m bars, the book's value walk
+# + the gêmeos aplicados from the month's first bar.
+@router.get("/live-month-intraday")
+def get_live_month_intraday(scope: str = "all", force: int = 0):
+    """The month's carteira value at 15-minute granularity (every day
+    continuous) + the IBOV/S&P 500 applied twins."""
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    from webui.services.carteira.portfolio_perf import (
+        live_month_intraday_report)
+    return _report(live_month_intraday_report, scope,
+                    force=bool(force))
 
 
 # [v2.1.5] 🏢 Eventos corporativos — the audit timeline (beside the

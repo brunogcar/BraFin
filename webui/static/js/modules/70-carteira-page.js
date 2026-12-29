@@ -2698,12 +2698,13 @@ function initCarteiraPage() {
     if ((j.by_ticker || []).length) {
       html += '<div class="cart-sec-head"><h3>🪙 Por ativo</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Ticker</th><th>Nome</th><th class="th-num">Eventos</th>' +
-        '<th class="th-num">Qtd atual</th><th class="th-num">PM</th>' +
-        '<th class="th-num">Recebido</th><th class="th-num">A receber</th>' +
-        '<th class="th-num" title="Yield sobre o custo — total recebido ÷ custo atual">YOC</th>' +
-        '<th class="th-num" title="Dividend yield 12m — recebido nos últimos 12 meses ÷ preço atual">DY 12m</th>' +
-        '<th class="th-num">Período</th></tr></thead><tbody>' +
+        // [1.0.0.48] the user's ask — every column sortable
+        '<th class="val-sortable">Ticker</th><th class="val-sortable">Nome</th><th class="th-num val-sortable">Eventos</th>' +
+        '<th class="th-num val-sortable">Qtd atual</th><th class="th-num val-sortable">PM</th>' +
+        '<th class="th-num val-sortable">Recebido</th><th class="th-num val-sortable">A receber</th>' +
+        '<th class="th-num val-sortable" title="Yield sobre o custo — total recebido ÷ custo atual">YOC</th>' +
+        '<th class="th-num val-sortable" title="Dividend yield 12m — recebido nos últimos 12 meses ÷ preço atual">DY 12m</th>' +
+        '<th class="th-num val-sortable">Período</th></tr></thead><tbody>' +
         j.by_ticker.map(function(r) {
           return '<tr>' +
             '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
@@ -2998,11 +2999,22 @@ function initCarteiraPage() {
             valEsc(y) + '</option>';
         }).join('') + '</select></label>' + hmChip + '</div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Data com</th><th>Pagamento</th><th>Ticker</th><th>Tipo</th>' +
-        '<th class="th-num">R$/ação</th><th class="th-num">Qtd na data</th>' +
-        '<th class="th-num">Valor</th></tr></thead><tbody>' +
+        '<th class="val-sortable">Data com</th><th class="val-sortable">Pagamento</th>' +
+        '<th class="val-sortable">Ticker</th><th class="val-sortable">Tipo</th>' +
+        '<th class="th-num val-sortable">R$/ação</th>' +
+        '<th class="th-num val-sortable">Qtd na data</th>' +
+        '<th class="th-num val-sortable">Valor</th></tr></thead><tbody>' +
         (evRows.length
           ? evRows.map(function(e) {
+            // [1.0.0.48] the DPA chip on the R$/ação cell — the same
+            // scheme every proventos table wears (the user's ask)
+            var rateCell = esc(e.rate_br);
+            if (e.dpa && e.dpa.bg) {
+              rateCell = '<span class="dpa-chip" style="background:' +
+                safeColor(e.dpa.bg) + ';color:' + safeColor(e.dpa.color) +
+                '" title="Faixa de valor (DPA): ' + valEsc(e.dpa.range || '') +
+                '">' + rateCell + '</span>';
+            }
             return '<tr>' +
               '<td>' + esc(e.ex_br) + (e.future ? ' ' + flagHtml('⏳',
                 'Pagamento futuro — direito já garantido na data com.') : '') + '</td>' +
@@ -3012,7 +3024,7 @@ function initCarteiraPage() {
               '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(e.ticker) + '">' +
                 tkPillHtml(e.ticker) + '</a></td>' +
               '<td>' + provTypeBadge(j, e.type_key, e.type) + '</td>' +
-              '<td class="val-val">' + esc(e.rate_br) +
+              '<td class="val-val">' + rateCell +
                 (e.source === 'ddm' ? ' ' + flagHtml('🅓',
                   'Evento da agenda Dados de Mercado — fora do provents da B3.') : '') + '</td>' +
               '<td class="val-val">' + esc(e.qty_br) +
@@ -3218,7 +3230,9 @@ function initCarteiraPage() {
       '<th class="th-num fc-sortable" data-fc-sort="qty">Quantidade</th>' +
       '<th class="th-num fc-sortable" data-fc-sort="rate">DPA</th>' +
       '<th class="th-num fc-sortable" data-fc-sort="net">Líquido</th>' +
-      '<th class="fc-sortable" data-fc-sort="status">Situação</th></tr></thead><tbody>';
+      // [1.0.0.48] the user's ask: the Situação header aligns RIGHT
+      // with its own data (the td:last-child rule it never matched)
+      '<th class="th-num fc-sortable" data-fc-sort="status">Situação</th></tr></thead><tbody>';
     rows.forEach(function(r) {
       // the Líquido: net_br arrives "R$ X,XX" (a short's payable can
       // read "R$ -X,XX") — valNumHtml already paints the negative red;
@@ -3407,21 +3421,22 @@ function initCarteiraPage() {
     var rows = j.rows || [];
     if (rows.length) {
       html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Ticker</th><th>Nome</th><th class="th-num">Peso</th>' +
-        '<th title="O veredicto do payout × lucro × FCO — passe o mouse">Sustentabilidade</th>' +
+        // [1.0.0.48] the user's ask — every column sortable
+        '<th class="val-sortable">Ticker</th><th class="val-sortable">Nome</th><th class="th-num val-sortable">Peso</th>' +
+        '<th class="val-sortable" title="O veredicto do payout × lucro × FCO — passe o mouse">Sustentabilidade</th>' +
         // [v2.1.7] the Payout column wears the user's own Google-Sheets
         // ladder (skills/_colors/payout.py — the same chip the Comparação
         // grid's Payout column reads): the 8-band conditional formatting,
         // the range on the tooltip.
-        '<th class="th-num" title="DPA ÷ lucro por ação (12 meses) — a faixa é a sua planilha (passe o mouse)">Payout</th>' +
-        '<th class="th-num" title="Distribuição estimada ÷ fluxo de caixa operacional">Cobertura FCO</th>' +
-        '<th class="th-num">Lucro 12m</th>' +
+        '<th class="th-num val-sortable" title="DPA ÷ lucro por ação (12 meses) — a faixa é a sua planilha (passe o mouse)">Payout</th>' +
+        '<th class="th-num val-sortable" title="Distribuição estimada ÷ fluxo de caixa operacional">Cobertura FCO</th>' +
+        '<th class="th-num val-sortable">Lucro 12m</th>' +
         // [v2.1.7] THE TOTAL PAYOUT AMOUNT column (the user's ask: "add a
         // column after Lucro 12m to display the amount is total payout")
         // — payout × lucro: the R$ the company distributed in the last
         // 12 months.
-        '<th class="th-num" title="Total distribuído 12m — payout × lucro líquido (o DVA total)">Distribuição 12m</th>' +
-        '<th class="th-num">Recebido 12m</th></tr></thead><tbody>' +
+        '<th class="th-num val-sortable" title="Total distribuído 12m — payout × lucro líquido (o DVA total)">Distribuição 12m</th>' +
+        '<th class="th-num val-sortable">Recebido 12m</th></tr></thead><tbody>' +
         rows.map(function(r) {
           return '<tr>' +
             '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
@@ -3563,9 +3578,12 @@ function initCarteiraPage() {
       'title="Registrar aporte ou retirada nesta conta">➕ Movimentação</button></div>';
     if ((j.movements || []).length) {
       html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Data</th><th>Tipo</th>' +
-        (_userScope ? '<th>Conta</th>' : '') +
-        '<th class="th-num">Valor</th><th>Nota</th><th></th></tr></thead><tbody>' +
+        // [1.0.0.48] the user's ask — the columns sortable (the
+        // actions column stays; Nota sorts by its text)
+        '<th class="val-sortable">Data</th><th class="val-sortable">Tipo</th>' +
+        (_userScope ? '<th class="val-sortable">Conta</th>' : '') +
+        '<th class="th-num val-sortable">Valor</th>' +
+        '<th class="val-sortable">Nota</th><th></th></tr></thead><tbody>' +
         j.movements.map(function(m) {
           var cls = m.kind === 'aporte' ? 'val-pos' : 'val-neg';
           var sign = m.kind === 'aporte' ? '+' : '−';
@@ -3767,9 +3785,10 @@ function initCarteiraPage() {
     if ((j.per_account || []).length > 1) {
       html += '<div class="cart-sec-head"><h3>🏦 Por conta — projeção 90d</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Conta</th><th class="th-num">Mínimo projetado</th>' +
-        '<th class="th-num">Data do mínimo</th>' +
-        '<th class="th-num">Saldo no fim</th></tr></thead><tbody>' +
+        // [1.0.0.48] the user's ask — every column sortable
+        '<th class="val-sortable">Conta</th><th class="th-num val-sortable">Mínimo projetado</th>' +
+        '<th class="th-num val-sortable">Data do mínimo</th>' +
+        '<th class="th-num val-sortable">Saldo no fim</th></tr></thead><tbody>' +
         j.per_account.map(function(a) {
           var neg = (typeof a.min === 'number') && a.min < 0;
           return '<tr' + (neg ? ' class="liq-thin"' : '') + '>' +
@@ -3796,8 +3815,9 @@ function initCarteiraPage() {
         '<div class="cart-chart-box"><canvas id="cart-proj-chart" height="120"></canvas></div>' +
         '<div class="cart-sec-head"><h3>📅 Eventos projetados</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Data</th><th>Evento</th><th class="th-num">Valor</th>' +
-        '<th class="th-num">Saldo após</th></tr></thead><tbody>' +
+        '<th class="val-sortable">Data</th><th class="val-sortable">Evento</th>' +
+        '<th class="th-num val-sortable">Valor</th>' +
+        '<th class="th-num val-sortable">Saldo após</th></tr></thead><tbody>' +
         j.events.map(function(e) {
           var cls = e.signed >= 0 ? 'val-pos' : 'val-neg';
           return '<tr>' +
@@ -4181,15 +4201,34 @@ function initCarteiraPage() {
         (tab === 'agenda' ? '' : ' hidden') + '>';
     html += kpiCardsHtml('carteira:agenda', j.kpis);
     if ((j.rows || []).length) {
+      // [1.0.0.48] THE USER'S AGENDA LIST — every column SORTABLE (the
+      // val-sortable delegated listener owns the mechanism), the
+      // R$/ação cell wears the DPA chip (the same scheme every
+      // proventos table wears), the Qtd renders whole shares (B3 has
+      // no fractions — the payload owns the decimals=0 rule) and the
+      // Situação header aligns RIGHT with its own last-column data
+      // (the td:last-child rule the header never matched)
       html += '<div class="cart-sec-head"><h3>📅 Próximas datas com e pagamentos' +
         (j.rows_total > j.rows.length
           ? ' <span class="muted">(mostrando ' + j.rows.length + ' de ' +
             j.rows_total + ')</span>' : '') + '</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Data com</th><th>Pagamento</th><th>Ticker</th><th>Conta</th>' +
-        '<th>Tipo</th><th class="th-num">Qtd</th><th class="th-num">R$/ação</th>' +
-        '<th class="th-num">Líquido</th><th>Situação</th></tr></thead><tbody>' +
+        '<th class="val-sortable">Data com</th><th class="val-sortable">Pagamento</th>' +
+        '<th class="val-sortable">Ticker</th><th class="val-sortable">Conta</th>' +
+        '<th class="val-sortable">Tipo</th><th class="th-num val-sortable">Qtd</th>' +
+        '<th class="th-num val-sortable">R$/ação</th>' +
+        '<th class="th-num val-sortable">Líquido</th>' +
+        '<th class="th-num val-sortable">Situação</th></tr></thead><tbody>' +
         j.rows.map(function(r) {
+          // [1.0.0.48] the DPA chip — the payload's own {bg, color,
+          // range} (the same scheme the Previsão table wears)
+          var rateCell = esc(r.rate_br);
+          if (r.dpa && r.dpa.bg) {
+            rateCell = '<span class="dpa-chip" style="background:' +
+              safeColor(r.dpa.bg) + ';color:' + safeColor(r.dpa.color) +
+              '" title="Faixa de valor (DPA): ' + valEsc(r.dpa.range || '') +
+              '">' + rateCell + '</span>';
+          }
           return '<tr>' +
             '<td>' + esc(r.ex_br) + '</td>' +
             '<td><b>' + esc(r.pay_br) + '</b></td>' +
@@ -4201,11 +4240,11 @@ function initCarteiraPage() {
             '<td>' + provTypeBadge(j, r.type_key, r.type) +
               (r.source === 'ddm' ? ' <span class="cart-flag" title="Evento da agenda Dados de Mercado">🅓</span>' : '') + '</td>' +
             '<td class="val-val">' + esc(r.qty_br) + '</td>' +
-            '<td class="val-val">' + esc(r.rate_br) + '</td>' +
+            '<td class="val-val">' + rateCell + '</td>' +
             '<td class="val-val">' + valNumHtml(r.net_br) +
               (r.gross_br !== r.net_br
                 ? ' <span class="cart-flag" title="Bruto ' + esc(r.gross_br) + ' — JCP desconta o IRRF de 15%">ℹ️</span>' : '') + '</td>' +
-            '<td title="' + esc(r.status) + '">' +
+            '<td class="val-val" title="' + esc(r.status) + '">' +
               (r.firm ? '✅ Garantido' : '🔵 Estimado') + '</td></tr>';
         }).join('') + '</tbody></table></div>';
     } else {
@@ -4225,9 +4264,11 @@ function initCarteiraPage() {
         ' <span class="muted">(pagamentos dos últimos 30 dias — ' +
         'presumidos recebidos; confira se quiser)</span></h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Pagamento</th><th>Ticker</th><th>Conta</th><th>Tipo</th>' +
-        '<th class="th-num">Qtd</th><th class="th-num">R$/ação</th>' +
-        '<th class="th-num">Esperado</th><th>Recebido (presumido)</th><th></th>' +
+        '<th class="val-sortable">Pagamento</th><th class="val-sortable">Ticker</th>' +
+        '<th class="val-sortable">Conta</th><th class="val-sortable">Tipo</th>' +
+        '<th class="th-num val-sortable">Qtd</th><th class="th-num val-sortable">R$/ação</th>' +
+        '<th class="th-num val-sortable">Esperado</th>' +
+        '<th class="val-sortable">Recebido (presumido)</th><th></th>' +
         '</tr></thead><tbody>' +
         j.received.map(function(r) {
           var rc = r.receipt || null;
@@ -4241,7 +4282,19 @@ function initCarteiraPage() {
                   '" title="Recebido − esperado">(' + esc(rc.diff_br) + ')</span>'
                 : '');
           } else {
-            state = '<span class="muted">presumido ✓</span>';
+            // [1.0.0.48] the user's ask: presumido is NOT confirmed —
+            // the ✓ became the yellow attention mark; the green ✓
+            // belongs to the CONFERIDO state (and the conferir
+            // button's own checkmark reads green below)
+            state = '<span class="muted">presumido <span title="Presumido — ainda não conferido">⚠️</span></span>';
+          }
+          // [1.0.0.48] the DPA chip — the same R$/ação scheme
+          var rateCell = esc(r.rate_br);
+          if (r.dpa && r.dpa.bg) {
+            rateCell = '<span class="dpa-chip" style="background:' +
+              safeColor(r.dpa.bg) + ';color:' + safeColor(r.dpa.color) +
+              '" title="Faixa de valor (DPA): ' + valEsc(r.dpa.range || '') +
+              '">' + rateCell + '</span>';
           }
           return '<tr>' +
             '<td><b>' + esc(r.pay_br) + '</b></td>' +
@@ -4250,13 +4303,13 @@ function initCarteiraPage() {
             '<td class="cart-name" title="' + valEsc(r.account) + '">' + esc(r.account) + '</td>' +
             '<td>' + provTypeBadge(j, r.type_key, r.type) + '</td>' +
             '<td class="val-val">' + esc(r.qty_br) + '</td>' +
-            '<td class="val-val">' + esc(r.rate_br) + '</td>' +
+            '<td class="val-val">' + rateCell + '</td>' +
             '<td class="val-val">' + valNumHtml(r.net_br) + '</td>' +
             '<td>' + state + '</td>' +
             '<td class="prov-recv-actions">' +
               '<button class="cart-icon-btn" data-prov-check="' + valEsc(r.key) +
                 '" data-pay="' + valEsc(r.pay) + '" data-net="' + valEsc(r.net_br) +
-                '" title="Conferir — registrar o que caiu de verdade (data + valor)">✓ conferir</button> ' +
+                '" title="Conferir — registrar o que caiu de verdade (data + valor)"><span class="val-pos">✓</span> conferir</button> ' +
               (rc && rc.status === 'confirmed'
                 ? '<button class="cart-icon-btn" data-prov-reset="' + valEsc(r.key) +
                   '" title="Voltar a presumido (apaga a conferência)">↩ presumir</button>'
@@ -4428,11 +4481,16 @@ function initCarteiraPage() {
       // statistical interval).
       html += '<div class="cart-sec-head"><h3>📅 Mês a mês</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Mês</th><th class="th-num">Piso</th>' +
-        '<th class="th-num">Base (padrão)</th><th class="th-num">Teto</th>' +
-        '<th>Origem</th>' +
-        '<th class="th-num" title="Observações históricas por trás do padrão do mês — a evidência do piso/teto">Obs. ⓘ</th>' +
-        '<th>Maiores contribuições</th></tr></thead><tbody>' +
+        '<th class="val-sortable">Mês</th><th class="th-num val-sortable">Piso</th>' +
+        '<th class="th-num val-sortable">Base (padrão)</th>' +
+        '<th class="th-num val-sortable">Teto</th>' +
+        '<th class="val-sortable">Origem</th>' +
+        '<th class="th-num val-sortable" title="Observações históricas por trás do padrão do mês — a evidência do piso/teto">Obs. ⓘ</th>' +
+        // [1.0.0.48] the user's ask: the Maiores contribuições header
+        // aligns RIGHT with its own data, every column SORTABLE, and
+        // every ticker in the cell wears the ticker color scheme
+        '<th class="th-num val-sortable">Maiores contribuições</th>' +
+        '</tr></thead><tbody>' +
         j.monthly.map(function(m) {
           var st_chip;
           var s = m.status || (m.firm ? 'firm' : 'pattern');
@@ -4452,8 +4510,12 @@ function initCarteiraPage() {
             '<td class="val-val">' + valNumHtml(m.high_br) + '</td>' +
             '<td>' + st_chip + '</td>' +
             '<td class="val-val">' + (m.n_obs ? esc(String(m.n_obs)) : '—') + '</td>' +
-            '<td class="cart-name">' + ((m.top || []).map(function(t) {
-              return esc(t[0]) + ' (' + valEsc(fmtBRL(t[1])) + ')';
+            '<td class="val-val cart-name">' + ((m.top || []).map(function(t) {
+              // [1.0.0.48] the ticker pill — the same color scheme the
+              // table's own ticker column wears (the user's ask:
+              // "apply ticker color scheme to every ticker on data")
+              return '<a href="/webui/company/' + encodeURIComponent(t[0]) + '">' +
+                tkPillHtml(t[0]) + '</a> (' + valEsc(fmtBRL(t[1])) + ')';
             }).join(' · ') || '—') + '</td></tr>';
         }).join('') + '</tbody></table></div>';
     }
@@ -4467,7 +4529,7 @@ function initCarteiraPage() {
       html += '<div class="cart-sec-head"><h3>🎯 Por ativo — renda 12m estimada</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         (j.by_ticker.columns || []).map(function(c) {
-          return '<th class="th-num">' + esc(c) + '</th>';
+          return '<th class="th-num val-sortable">' + esc(c) + '</th>';
         }).join('') + '</tr></thead><tbody>' +
         j.by_ticker.rows.map(function(r) {
           return '<tr>' + r.map(function(c, ci) {
@@ -4781,8 +4843,12 @@ function initCarteiraPage() {
         // own) shrinks the count column to its own content: the label
         // sits directly over the count, and the surplus lands on the
         // wide Volume tail where it belongs.
-        '<th>Ticker</th><th>Lado</th><th class="th-num th-pill">Registros</th>' +
-        '<th>Semana</th><th class="th-num">Volume</th>' +
+        // [1.0.0.48] the user's ask — the columns sortable (the pill
+        // column keeps its own width rule and joins the sort too)
+        '<th class="val-sortable">Ticker</th><th class="val-sortable">Lado</th>' +
+        '<th class="th-num th-pill val-sortable">Registros</th>' +
+        '<th class="val-sortable">Semana</th>' +
+        '<th class="th-num val-sortable">Volume</th>' +
         '</tr></thead><tbody>' +
         rows.map(function(r) {
           var buy = r.side === 'compra';
@@ -5331,14 +5397,15 @@ function initCarteiraPage() {
     if (rows.length) {
       html += '<div class="cart-sec-head"><h3>🧮 Atribuição por ativo</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Ticker</th>' +
-        '<th class="th-num" title="Valor de mercado da posição aberta">Valor</th>' +
-        '<th class="th-num" title="(Cotação − PM) × quantidade — o não realizado">Preço</th>' +
-        '<th class="th-num" title="O que as vendas já apuraram contra o PM">Realizado</th>' +
-        '<th class="th-num" title="Proventos recebidos (JCP já líquido do IRRF)">Proventos</th>' +
-        '<th class="th-num" title="Linha de memória — já dentro do PM e do realizado">Taxas</th>' +
-        '<th class="th-num" title="Preço + realizado + proventos">Total</th>' +
-        '<th class="th-num" title="A fatia do retorno total do livro">% do total</th>' +
+        // [1.0.0.48] the user's ask — every column sortable
+        '<th class="val-sortable">Ticker</th>' +
+        '<th class="th-num val-sortable" title="Valor de mercado da posição aberta">Valor</th>' +
+        '<th class="th-num val-sortable" title="(Cotação − PM) × quantidade — o não realizado">Preço</th>' +
+        '<th class="th-num val-sortable" title="O que as vendas já apuraram contra o PM">Realizado</th>' +
+        '<th class="th-num val-sortable" title="Proventos recebidos (JCP já líquido do IRRF)">Proventos</th>' +
+        '<th class="th-num val-sortable" title="Linha de memória — já dentro do PM e do realizado">Taxas</th>' +
+        '<th class="th-num val-sortable" title="Preço + realizado + proventos">Total</th>' +
+        '<th class="th-num val-sortable" title="A fatia do retorno total do livro">% do total</th>' +
         '</tr></thead><tbody>' +
         rows.map(function(r) {
           return '<tr>' +
@@ -5520,7 +5587,11 @@ function initCarteiraPage() {
     pane.innerHTML = '<span class="loading">⏳ Calculando os ganhos por pregão…</span>';
     // [v2.1.15.5] force=1 bypasses the server's 90s walk memo — the
     // manual 🔄 Atualizar must re-walk (mistral F2's own escape hatch).
+    // [1.0.0.48] the ANUAL window rides the ask (the period pills —
+    // the user's Tudo · 10A · 5A · 4A · 3A · 2A · 1A selector)
+    var _yrs = (which === 'anual') ? (st.liveYears || 1) : 1;
     api('GET', '/live-history?scope=' + encodeURIComponent(scopeStr()) +
+      '&years=' + encodeURIComponent(_yrs) +
       (force ? '&force=1' : ''))
       .then(function(res) {
         if (gen !== st.liveHistGen) return;
@@ -5531,6 +5602,157 @@ function initCarteiraPage() {
         if (gen !== st.liveHistGen) return;
         renderLiveHistory(which, { _error: 'Erro: ' + err.message });
       });
+  }
+
+  // [1.0.0.48] THE MENSAL INTRADIÁRIO loader — its own payload (the
+  // month's 15m bars), lazy per scope, the remembered mode's read
+  function loadLiveMonthIntraday(force) {
+    var pane = $('cart-live-mensal');
+    if (!pane) return;
+    if (st.liveHistTimer) {
+      clearInterval(st.liveHistTimer);
+      st.liveHistTimer = null;
+    }
+    var gen = (st.liveMiGen = (st.liveMiGen || 0) + 1);
+    pane.innerHTML = '<span class="loading">⏳ Buscando as barras intraday do mês…</span>';
+    api('GET', '/live-month-intraday?scope=' +
+        encodeURIComponent(scopeStr()) + (force ? '&force=1' : ''))
+      .then(function(res) {
+        if (gen !== st.liveMiGen) return;
+        renderLiveMonthIntraday(res.ok ? res.j
+          : { _error: (res.j && res.j._error) || 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== st.liveMiGen) return;
+        renderLiveMonthIntraday({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+  function _mensalPillsBar(active) {
+    // [1.0.0.48] the granularity bar — the mode's own pill rides
+    // is-active (the caller names it)
+    return '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Granularidade">' +
+      '<button class="cart-pill' + (active === 'diario' ? ' is-active' : '') +
+      '" data-livemensal="diario" title="Um ponto por pregão do mês — a leitura cumulativa de sempre">📅 Diário</button>' +
+      '<button class="cart-pill' + (active === 'intradiario' ? ' is-active' : '') +
+      '" data-livemensal="intradiario" title="Barras de 15 minutos de TODOS os pregões do mês, contínuas — o mês inteiro como o Diário">⚡ Intradiário</button>' +
+      '</div></div>';
+  }
+
+  function renderLiveMonthIntraday(j) {
+    var pane = $('cart-live-mensal');
+    if (!pane) return;
+    if (j.b3_open === true || j.b3_open === false) {
+      st.b3Open = j.b3_open;
+      if (j.b3_label) st.b3Label = j.b3_label;
+      updateLiveDots();
+    }
+    var pillsBar = _mensalPillsBar('intradiario');
+    if (j._error) {
+      pane.innerHTML = pillsBar + '<div class="error">' + esc(j._error) +
+        '</div>' + liveHistRetryKit('mensal');
+      _wireMensalPills(pane);
+      liveHistArmRetry('mensal');
+      return;
+    }
+    if (j.no_data || !(j.labels || []).length) {
+      pane.innerHTML = pillsBar + '<div class="cart-empty"><h3>⚡ Sem barras ainda</h3>' +
+        '<p>' + esc(j.note || 'O mês ainda não tem barras intraday para os papéis do livro.') + '</p></div>' +
+        liveHistRetryKit('mensal');
+      _wireMensalPills(pane);
+      liveHistArmRetry('mensal');
+      return;
+    }
+    var th = chartTheme();
+    var GOLD = '#d97706', GREEN = '#16a34a', SP_BLUE = '#3b82f6';
+    var kpis = [
+      { label: 'Início do mês', value: j.start_br || '—',
+        tooltip: 'O valor da carteira na primeira barra do mês (Σ qty × preço).' },
+      { label: 'Última barra', value: j.end_br || '—',
+        tooltip: 'O valor da carteira na última barra lida.' },
+      { label: 'Δ do mês (intradiário)', value: j.delta_br || '—',
+        tooltip: 'A última barra − a primeira (a leitura intradiária do mês).' },
+      { label: 'Barras', value: String(j.bars || 0),
+        tooltip: 'Barras de 15 minutos lidas nos pregões do mês.' }
+    ];
+    var html = pillsBar + kpiCardsHtml('carteira:evolucao-live-mensal-intra', kpis);
+    html += '<div class="chart-section live-chart-section">' +
+      '<div class="chart-header"><div class="reg-title">⚡ Mês intradiário — ' +
+      esc(fmtMonth(j.month_ym || '')) + '</div></div>' +
+      '<div class="chart-container live-chart-container"><canvas id="cart-live-mensal-intra-chart" height="225"></canvas></div>' +
+      '</div>';
+    html += '<ul class="cart-notes-list">' +
+      (j.notes || []).map(function(n) { return '<li>ℹ️ ' + esc(n) + '</li>'; }).join('') +
+      '</ul>';
+    html += liveHistRetryKit('mensal');
+    pane.innerHTML = html;
+    _wireMensalPills(pane);
+    liveHistArmRetry('mensal');
+
+    var cv = $('cart-live-mensal-intra-chart');
+    if (!cv || typeof Chart === 'undefined') return;
+    if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
+    var ds = [{
+      label: 'Carteira (R$)', data: j.values || [],
+      type: 'line', borderColor: GOLD,
+      backgroundColor: 'rgba(217,119,6,0.16)',
+      borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
+      stepped: true, fill: true, spanGaps: true, yAxisID: 'y'
+    }];
+    if (j.ibov_ok) {
+      ds.push({
+        label: 'IBOV aplicado', data: j.ibov_values || [],
+        type: 'line', borderColor: GREEN,
+        backgroundColor: 'rgba(22,163,74,0.16)',
+        borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
+        stepped: true, fill: false, spanGaps: true, yAxisID: 'y'
+      });
+    }
+    if (j.sp_ok) {
+      ds.push({
+        label: 'S&P 500 aplicado', data: j.sp_values || [],
+        type: 'line', borderColor: SP_BLUE,
+        backgroundColor: 'rgba(59,130,246,0.16)',
+        borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
+        stepped: true, fill: false, spanGaps: true, yAxisID: 'y'
+      });
+    }
+    cv._chart = new Chart(cv, {
+      type: 'line',
+      data: { labels: j.labels, datasets: ds },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: true, labels: { color: th.text } },
+          tooltip: { callbacks: {
+            label: function(item) {
+              return item.dataset.label + ': ' + fmtBRL(item.parsed.y);
+            } } }
+        },
+        scales: {
+          x: { ticks: { color: th.text, maxTicksLimit: 12,
+                        maxRotation: 0, autoSkip: true },
+               grid: { display: false } },
+          y: { ticks: { color: th.text,
+                        callback: function(v) { return fmtCompact(v); } },
+               grid: { color: th.grid } }
+        }
+      }
+    });
+  }
+
+  function _wireMensalPills(pane) {
+    // [1.0.0.48] the granularity pills' wiring, shared by both renders
+    pane.querySelectorAll('[data-livemensal]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var v = b.getAttribute('data-livemensal') || 'diario';
+        if (v === (st.liveMensalMode || 'diario')) return;
+        st.liveMensalMode = v;
+        if (v === 'intradiario') { loadLiveMonthIntraday(); return; }
+        loadLiveHistory('mensal');
+      });
+    });
   }
 
   function liveHistRetryKit(which) {
@@ -5583,8 +5805,44 @@ function initCarteiraPage() {
       return;
     }
     var head = (which === 'anual')
-      ? '🗓️ Ganho por pregão — ' + esc(String(j.year || ''))
+      ? ('🗓️ Ganho por pregão — ' +
+         esc(j.window_label || String(j.year || '')))
       : '📅 Acumulado do mês — ' + esc(fmtMonth(j.month_ym || ''));
+    // [1.0.0.48] THE ANUAL PERIOD SELECTOR (the user's ask) —
+    // Tudo · 10A · 5A · 4A · 3A · 2A · 1A (the default keeps the
+    // year-at-a-time shape the pane always owned)
+    var periodBar = '';
+    if (which === 'anual') {
+      var _y = st.liveYears || 1;
+      var _pk = function(v, label) {
+        return '<button class="cart-pill' + (_y === v ? ' is-active' : '') +
+          '" data-liveyears="' + v + '" title="A janela do gráfico">' +
+          label + '</button>';
+      };
+      periodBar = '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Período">' +
+        _pk(30, 'Tudo') + _pk(10, '10A') + _pk(5, '5A') +
+        _pk(4, '4A') + _pk(3, '3A') + _pk(2, '2A') + _pk(1, '1A') +
+        '</div></div>';
+    }
+    // [1.0.0.48] THE MENSAL GRANULARITY BAR (the user's ask:
+    // "options to have the chart with daily data, the way it is
+    // now, and an option to have intraday for the month") — 📅
+    // Diário keeps the per-pregão series; ⚡ Intradiário renders
+    // the month's 15m bars (its own lazy payload)
+    if (which === 'mensal') {
+      var _mode = st.liveMensalMode || 'diario';
+      var _gk = function(v, label, tip) {
+        return '<button class="cart-pill' + (_mode === v ? ' is-active' : '') +
+          '" data-livemensal="' + v + '" title="' + esc(tip) + '">' +
+          label + '</button>';
+      };
+      periodBar = '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Granularidade">' +
+        _gk('diario', '📅 Diário',
+          'Um ponto por pregão do mês — a leitura cumulativa de sempre') +
+        _gk('intradiario', '⚡ Intradiário',
+          'Barras de 15 minutos de TODOS os pregões do mês, contínuas — o mês inteiro como o Diário') +
+        '</div></div>';
+    }
     // [v2.1.15.6] THE ANUAL RESTORE (the user's call: "restore what
     // you did originally for anual, having multiple areas in this
     // one will just polute the data") — the shared five KPIs (the
@@ -5597,6 +5855,13 @@ function initCarteiraPage() {
         .concat(j.mensal_kpis, kpiList.slice(2));
     }
     var html = kpiCardsHtml('carteira:evolucao-live-' + which, kpiList);
+    // [1.0.0.48] the intradiário mode renders ITS OWN payload
+    // (lazy — never re-walks the year read)
+    if (which === 'mensal' && (st.liveMensalMode === 'intradiario')) {
+      renderLiveMonthIntraday(j);
+      return;
+    }
+    html += periodBar;
     var series = (which === 'anual') ? (j.year_series || {}) : (j.month_series || {});
     // [v2.1.15.5] openai P3 #5 — ONE point is ONE point: the old
     // `> 1` gate rendered a single-pregão year/month as "no data"
@@ -5634,6 +5899,18 @@ function initCarteiraPage() {
     html += liveHistRetryKit(which);
     pane.innerHTML = html;
     liveHistArmRetry(which);
+    // [1.0.0.48] the pills' own wiring (the period bar re-loads
+    // with the chosen window; the granularity bar swaps the
+    // mensal render)
+    pane.querySelectorAll('[data-liveyears]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var v = parseInt(b.getAttribute('data-liveyears'), 10) || 1;
+        if (v === (st.liveYears || 1)) return;
+        st.liveYears = v;
+        loadLiveHistory('anual');
+      });
+    });
+    _wireMensalPills(pane);
 
     var cv = $('cart-live-' + which + '-chart');
     if (!cv || typeof Chart === 'undefined' || !series.labels) return;

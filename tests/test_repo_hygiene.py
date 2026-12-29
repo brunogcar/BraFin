@@ -54,8 +54,15 @@ EXPECTED_TOP = {
     ".env.example", ".github", ".gitignore", "LICENSE", "README.md",
     "core", "data_sources", "database", "docs", "mcp_server.py",
     "pyproject.toml", "pytest.ini", "requirements.txt", "ruff.toml",
-    "run.py", "run.ps1", "run.bat", "skills", "tests", "webui",
+    "run.py", "run.ps1", "run.bat", "scripts", "skills", "tests",
+    "webui",
 }
+# [1.0.0.48] "scripts" JOINS THE CONTRACT — the 1.0.0.47 commit added
+# the r47_* probe scripts as a TRACKED top-level directory and this pin
+# went red on every fresh clone of it (the release-gate legs; four
+# reviews converged: claude 1's P2-1 · openai's P1 · claude 2's P2 ·
+# z.ai's F3). The probes are good diagnostics and stay — the allowlist
+# learns them, and the fresh-clone contract rides green again.
 
 # the per-OS cleanup lines the warnings carry (the user's side of the
 # contract — PowerShell on Windows, rm everywhere else)

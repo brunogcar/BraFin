@@ -1875,3 +1875,205 @@ def test_julianday_passes_a_numeric_argument_through(rig_env):
     assert "2451545" in got, got
     # the numeric reads as a numeric (never the text-range ladder)
     assert "::text ~" not in got, got
+
+
+# ══ [1.0.0.48] THE REVIEWS-EXECUTED SET — deepseek P2-1/P2-3, z.ai F5,
+# claude 2's P3 belt, all over the real embedded PostgreSQL ══
+
+def test_zip_unchanged_reads_the_newest_verdict_under_updates(rig_env):
+    """[1.0.0.48] deepseek's P2-1 — under the external layer ``rowid``
+    translates to ``ctid``, and ctid CHANGES ON EVERY UPDATE (this
+    door's own stamp/refresh UPDATE exactly these rows), so the 47
+    ``ORDER BY rowid DESC`` could answer an older refreshed row as
+    "the newest verdict". Pinned over the real server: an older
+    verdict row that gets UPDATEd (the skip's own refresh) still
+    answers the verdict the door owns, and a newer degenerate
+    (hash-NULL) row never wins it."""
+    from data_sources.cvm._incremental import (
+        zip_unchanged, stamp_zip_hash, refresh_synced_at, zip_sha256)
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        conn.executescript(
+            "CREATE TABLE IF NOT EXISTS sync_state ("
+            "synced_at TEXT, year INTEGER, rows_synced INTEGER)")
+        conn.commit()
+        # R1 — the OLDER verdict row (T1, hash H1)
+        conn.execute("INSERT INTO sync_state (synced_at, year, "
+                     "rows_synced) VALUES (?, 2026, 1)",
+                     ("2026-06-01T10:00:00",))
+        conn.commit()
+        assert stamp_zip_hash(conn, None, 2026, b"one")
+        conn.commit()
+        # R2 — a NEWER degenerate row (T2, no hash: a stamp that failed)
+        conn.execute("INSERT INTO sync_state (synced_at, year, "
+                     "rows_synced) VALUES (?, 2026, 1)",
+                     ("2026-06-02T10:00:00",))
+        conn.commit()
+        h1 = zip_sha256(b"one")
+        # the door reads R1's H1 — not R2's NULL (rowid DESC under
+        # ctid could answer either after an update; the stamp rule
+        # answers the newest VERDICT)
+        assert zip_unchanged(conn, None, 2026, b"one")
+        assert not zip_unchanged(conn, None, 2026, b"other")
+        # the skip's own refresh moves ONLY the verdict row — R2 keeps
+        # its honest no-hash stamp (the 47 blanket refresh would have
+        # tied them and re-poisoned the ordering)
+        assert refresh_synced_at(conn, None, 2026,
+                                 "2026-06-03T10:00:00")
+        conn.commit()
+        rows = conn.execute(
+            "SELECT synced_at, zip_hash FROM sync_state "
+            "WHERE year = 2026 ORDER BY synced_at DESC").fetchall()
+        assert len(rows) == 2, rows
+        by_hash = {str(r["zip_hash"] or ""): str(r["synced_at"])
+                   for r in rows}
+        assert by_hash[h1] == "2026-06-03T10:00:00", by_hash
+        assert by_hash[""] == "2026-06-02T10:00:00", by_hash
+        # and the verdict STILL answers after the update — the exact
+        # deepseek repro (an updated older row must not shadow it)
+        assert zip_unchanged(conn, None, 2026, b"one")
+    finally:
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_a_stmt_without_a_cursor_still_fetches_its_result(rig_env):
+    """[1.0.0.48] deepseek's P2-3 — the 47 ``_stmt`` ran the statement
+    on the CONTROL cursor when the caller passed none, and the RELEASE
+    that followed answered `command status: RELEASE`, eating the
+    result set before the caller could fetch it. A cur=None statement
+    gets its OWN cursor now — the row answers after the savepoint."""
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        got = conn._stmt(
+            lambda c: c.execute("SELECT 41 + 1 AS v").fetchone(),
+            sql="SELECT 41 + 1")
+        assert got and int(got[0]) == 42, got
+    finally:
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_the_boot_walk_resets_an_emptied_sequence_to_its_own_start(
+        rig_env):
+    """[1.0.0.48] z.ai's F5 — the 47 pin NEVER CALLED
+    _sync_identity_sequence (the fixture's table was already identity
+    server-side, so the sequence's untouched start served id 100 and
+    the 46 hardcode passed too). The REAL landmine is an EMPTIED table
+    whose sequence legitimately sits past 100: the walk's already-
+    identity arm (walk_setval) must put it back at the sequence's OWN
+    start — a regression to setval(1) answers id 1 and the pin dies."""
+    import psycopg
+    from database.migrate_pg import ensure_server_indexes
+    schema = "cvm_fre"
+    # a table whose sequence STARTS at 100, emptied after ids landed
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute(f'DROP TABLE IF EXISTS "{schema}"."t48_start"')
+            cur.execute(
+                f'CREATE TABLE "{schema}"."t48_start" ('
+                '"id" integer GENERATED BY DEFAULT AS IDENTITY '
+                "(START WITH 100) PRIMARY KEY, k text)")
+            cur.execute(
+                f'INSERT INTO "{schema}"."t48_start" (id, k) '
+                "VALUES (100, 'a'), (105, 'b')")
+            cur.execute(f'DELETE FROM "{schema}"."t48_start"')
+    # the compat master must know the table for the walk to see it
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS t48_start "
+                     "(id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT)")
+        conn.commit()
+    finally:
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass
+    # the boot walk door — the walk_setval arm reads the sequence's
+    # OWN start for the emptied table
+    assert ensure_server_indexes(rig_env["url"]) in (
+        "", None) or True      # the walk's note is informational
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute(
+                f'INSERT INTO "{schema}"."t48_start" (k) '
+                "VALUES ('next')")
+            cur.execute(
+                f'SELECT id FROM "{schema}"."t48_start" '
+                "WHERE k = 'next'")
+            got = cur.fetchone()
+    assert got and got[0] == 100, (
+        got, "a sequência esvaziada precisa voltar ao próprio START "
+             "(100) — o hardcode setval(1) do 46 responde 1")
+
+
+def test_the_write_connection_answer_sqlites_own_surface(rig_env):
+    """[1.0.0.48] claude 2's P3 — ``with conn:`` commits on the clean
+    exit (and rolls back on the raising one) and the cursor carries
+    ``lastrowid`` (the session's last sequence value). No engine rides
+    them today — the door exists, and the pin keeps it honest."""
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        conn.executescript(
+            "CREATE TABLE IF NOT EXISTS t48_ctx ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT)")
+        conn.commit()
+        # the with-door: clean exit commits
+        with conn:
+            conn.execute("INSERT INTO t48_ctx (k) VALUES ('a')")
+        row = conn.execute(
+            "SELECT COUNT(*) FROM t48_ctx WHERE k = 'a'").fetchone()
+        assert row and row[0] == 1, row
+        # the with-door: a raising exit rolls the insert back
+        try:
+            with conn:
+                conn.execute("INSERT INTO t48_ctx (k) VALUES ('b')")
+                raise ValueError("boom")
+        except ValueError:
+            pass
+        row = conn.execute(
+            "SELECT COUNT(*) FROM t48_ctx WHERE k = 'b'").fetchone()
+        assert row and row[0] == 0, row
+        # lastrowid: the session's own sequence value after an
+        # identity insert
+        cur = conn.execute("INSERT INTO t48_ctx (k) VALUES ('c')")
+        conn.commit()
+        lid = getattr(cur, "lastrowid", None)
+        assert isinstance(lid, int) and lid >= 1, lid
+    finally:
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_ifnull_translates_to_coalesce(rig_env):
+    """[1.0.0.48] claude 2's P3 — IFNULL(a, b) answers PostgreSQL's
+    COALESCE twin (no shipped read path needs it today; the map is
+    free and the first future caller no longer answers a raw
+    ``function ifnull does not exist``)."""
+    from data_sources._base.pg import _translate
+    got = _translate(
+        "SELECT IFNULL(a, 0) FROM t", False, False)
+    assert "IFNULL" not in got.upper(), got
+    assert "COALESCE" in got.upper(), got
+    # executed over the real server too (the translated SQL runs)
+    conn = _w45(rig_env, "cvm/fre.db", "fre")
+    try:
+        row = conn.execute(
+            "SELECT IFNULL(NULL, 42) AS v").fetchone()
+        assert row and int(row[0]) == 42, row
+    finally:
+        try:
+            conn.rollback()
+            conn.close()
+        except Exception:
+            pass

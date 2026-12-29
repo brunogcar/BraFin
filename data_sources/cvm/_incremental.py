@@ -22,11 +22,27 @@ ITR). ``force=True`` keeps today's unconditional re-parse.
 The door is deliberately per-YEAR: a re-sync touches exactly the
 years whose ZIP moved (in practice the current one — CVM stops
 touching a closed year's file), never the whole history again.
+
+[1.0.0.48] TWO COLUMN CONTRACTS JOINED THE DOOR (deepseek's P2-1 +
+P3-1/P3-2, openai's P2-2, z.ai's F9):
+  · ``rows_json`` — the PER-TABLE row counts, keyed by table name,
+    stamped with the SAME filtered predicate the guard counts (z.ai's
+    F9: the 47 stamp counted every row the parse wrote while the
+    guard counted only the year's rows — a ZIP row carrying a
+    prior-year reference made count < stamped FOREVER and the door
+    re-parsed on every sync). One table damaged while another
+    compensates fails the guard now too (openai's P2-2).
+  · the "newest verdict row" reads ORDER BY synced_at DESC, never
+    ``ORDER BY rowid DESC`` — under the external layer rowid
+    translates to ctid, and ctid CHANGES ON EVERY UPDATE (this very
+    module UPDATEs those rows), so an older refreshed row could sort
+    above the newest verdict (deepseek's P2-1 — every SQLite pin
+    passed while the production server misbehaved).
 """
 from __future__ import annotations
 
 import hashlib
-
+import json
 import sqlite3
 import sys
 
@@ -48,10 +64,45 @@ def _ensure_zip_hash_column(conn) -> None:
         # next pass re-parses (fail-open: sync, never skip)
 
 
+def _ensure_rows_json_column(conn) -> None:
+    """[1.0.0.48] openai's P2-2 — the PER-TABLE row-count stamp's own
+    idempotent column (TEXT; the JSON map {table: count}). The legacy
+    ``rows_synced`` total keeps flowing for the readers that never
+    learned the JSON — the guard prefers the per-table map and falls
+    back to the total exactly the way pre-48 stamps read."""
+    try:
+        cols = {str(r[1]).lower() for r in conn.execute(
+            "PRAGMA table_info(sync_state)")}
+        if "rows_json" not in cols:
+            conn.execute("ALTER TABLE sync_state "
+                         "ADD COLUMN rows_json TEXT")
+    except sqlite3.Error:
+        pass          # no column → the legacy total guard owns the door
+
+
 def zip_sha256(raw: bytes) -> str:
     """The year ZIP's own sha256 — the content identity CVM's
     Last-Modified header never honestly carried."""
     return hashlib.sha256(raw).hexdigest()
+
+
+def _verdict_row(conn, form: str | None, year: int, what: str):
+    """[1.0.0.48] THE NEWEST VERDICT ROW — the last row that carries a
+    hash (a completed parse; a degenerate stamp-less row never owns the
+    door), ordered by ``synced_at DESC`` — NEVER rowid: under the
+    external layer rowid translates to ctid, ctid moves on every
+    UPDATE (stamp/refresh UPDATE exactly these rows), and an older
+    refreshed row would answer its STALE hash as the newest verdict
+    (deepseek's P2-1). ``what`` names the selected columns."""
+    where = ("form = ? AND year = ?" if form else "year = ?")
+    args: tuple = ((form, year) if form else (year,))
+    q = (f"SELECT {what} FROM sync_state "
+         f"WHERE {where} AND zip_hash IS NOT NULL AND zip_hash != '' "
+         "ORDER BY synced_at DESC, zip_hash DESC LIMIT 1")
+    try:
+        return conn.execute(q, args).fetchone()
+    except sqlite3.Error:
+        return None
 
 
 def zip_unchanged(conn, form: str | None, year: int, raw: bytes) -> bool:
@@ -66,22 +117,11 @@ def zip_unchanged(conn, form: str | None, year: int, raw: bytes) -> bool:
     sync_state row per sync, so an unordered ``WHERE year = ?``
     fetchone could answer the newest row — the one whose stamp is
     still NULL — and fail the door open (a re-parse every time, the
-    door that never fires). The rowid order is the insert order: the
-    newest row whose verdict counts."""
+    door that never fires).
+    [1.0.0.48] deepseek's P2-1 — ORDERED BY THE STAMP, not rowid, and
+    only hash-carrying rows count (see _verdict_row)."""
     _ensure_zip_hash_column(conn)
-    try:
-        if form:
-            row = conn.execute(
-                "SELECT zip_hash FROM sync_state "
-                "WHERE form = ? AND year = ? "
-                "ORDER BY rowid DESC LIMIT 1", (form, year)).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT zip_hash FROM sync_state "
-                "WHERE year = ? "
-                "ORDER BY rowid DESC LIMIT 1", (year,)).fetchone()
-    except sqlite3.Error:
-        return False
+    row = _verdict_row(conn, form, year, "zip_hash")
     if not row or not row[0]:
         return False       # never parsed (or pre-46 state) — parse now
     return str(row[0]) == zip_sha256(raw)
@@ -100,18 +140,34 @@ def stamp_zip_hash(conn, form: str | None, year: int,
     stamp is now best-effort: on any sqlite-shaped refusal it logs
     and answers False — the sync itself still commits its state row,
     and the next pass simply re-parses (fail-open to the sync, the
-    door's own contract)."""
+    door's own contract).
+    [1.0.0.48] deepseek's P3-2 — THE ROWCOUNT IS CHECKED: the UPDATE
+    matching zero rows (a call-site ordering regression — the 46
+    stamp-before-INSERT shape) used to answer True silently, so the
+    hash was never written and every pass re-parsed with NO log line.
+    A zero-row stamp now answers False and says why — the mis-ordering
+    is visible the first time it happens. The stamp targets the
+    NEWEST row for the year (the one the engine's state INSERT just
+    wrote, inside the same transaction): the 47 blanket UPDATE stamped
+    every HISTORICAL row for the year too, rewriting the verdict
+    history the synced_at ordering now reads."""
     _ensure_zip_hash_column(conn)
     try:
-        if form:
-            conn.execute(
-                "UPDATE sync_state SET zip_hash = ? "
-                "WHERE form = ? AND year = ?",
-                (zip_sha256(raw), form, year))
-        else:
-            conn.execute(
-                "UPDATE sync_state SET zip_hash = ? WHERE year = ?",
-                (zip_sha256(raw), year))
+        h = zip_sha256(raw)
+        where = ("form = ? AND year = ?" if form else "year = ?")
+        args = ((form, year) if form else (year,))
+        cur = conn.execute(
+            f"UPDATE sync_state SET zip_hash = ? WHERE {where} AND "
+            "synced_at = (SELECT MAX(synced_at) FROM sync_state "
+            f"WHERE {where})",
+            (h,) + args + args)
+        n = int(getattr(cur, "rowcount", -1) or 0)
+        if n == 0:
+            print(f"[cvm] stamp_zip_hash({form or year}) não tocou "
+                  "nenhuma linha — o INSERT do sync_state precisa "
+                  "preceder o stamp (o próximo sync reprocessa o ano)",
+                  file=sys.stderr)
+            return False
         return True
     except sqlite3.Error as e:
         try:
@@ -123,6 +179,60 @@ def stamp_zip_hash(conn, form: str | None, year: int,
         return False
 
 
+def stamp_rows_json(conn, form: str | None, year: int,
+                    counts: dict[str, int]) -> bool:
+    """[1.0.0.48] openai's P2-2 + z.ai's F9 — the PER-TABLE count
+    stamp, riding the same transaction as the parse. ``counts`` is
+    {table: count} computed with the guard's own filtered predicate;
+    the stamp and the guard read ONE definition, so a ZIP row with a
+    prior-year reference never disarms the door and a compensating
+    cross-table damage fails it. Best-effort (a refused column leaves
+    the legacy total guard owning the door). Targets the SAME newest
+    row stamp_zip_hash owns (the state INSERT the parse just wrote)."""
+    _ensure_rows_json_column(conn)
+    try:
+        payload = json.dumps(
+            {k: int(v) for k, v in (counts or {}).items()},
+            sort_keys=True)
+        where = ("form = ? AND year = ?" if form else "year = ?")
+        args = ((form, year) if form else (year,))
+        conn.execute(
+            f"UPDATE sync_state SET rows_json = ? WHERE {where} AND "
+            "synced_at = (SELECT MAX(synced_at) FROM sync_state "
+            f"WHERE {where})",
+            (payload,) + args + args)
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def year_rows_json(conn, form: str | None, year: int) -> dict[str, int] | None:
+    """[1.0.0.48] The newest verdict row's per-table counts — None when
+    the stamp pre-dates the column (the caller falls back to the
+    legacy total). Never ALTERs: this reads through the engines'
+    READ-ONLY door connections — a missing column answers None (the
+    next WRITE stamps the column and the door learns it)."""
+    row = _verdict_row(conn, form, year, "rows_json")
+    if not row or not row[0]:
+        return None
+    try:
+        got = json.loads(str(row[0]) or "{}")
+        return {str(k): int(v) for k, v in (got or {}).items()}
+    except Exception:
+        return None
+
+
+def rows_json_matches(counts_now: dict[str, int],
+                      stamped: dict[str, int] | None) -> bool:
+    """[1.0.0.48] The PER-TABLE guard verdict — True when every table
+    still carries exactly its stamped count. A None stamp is the
+    caller's legacy-total business (answered before this helper)."""
+    if not stamped:
+        return False
+    keys = set(stamped) | set(counts_now)
+    return all(int(counts_now.get(k, 0)) == int(stamped[k]) for k in keys)
+
+
 def refresh_synced_at(conn, form: str | None, year: int,
                       when: str) -> bool:
     """[1.0.0.47] deepseek's P2-1 — A VERIFIED-UNCHANGED CHECK IS A
@@ -132,18 +242,36 @@ def refresh_synced_at(conn, form: str | None, year: int,
     it and the "Sincronizar" button re-downloaded — for data that was
     verified current seconds ago. On a skip the stamp moves with the
     check. Best-effort by design (the skip verdict stands even when
-    the tiny write cannot run)."""
+    the tiny write cannot run).
+
+    [1.0.0.48] TWO CONTRACTS (deepseek P2-1's tail + P3-1): only the
+    NEWEST VERDICT row's stamp moves — the 47 blanket ``WHERE
+    synced_at < ?`` refreshed EVERY row for the year, tying an older
+    hash row's stamp to "now" and re-poisoning the ordering — and a
+    row whose ``synced_at`` IS NULL heals now (``NULL < ?`` was never
+    true, so a pre-column row read "never synced" forever and the
+    boot auto-sync kept re-downloading)."""
+    _ensure_zip_hash_column(conn)
     try:
-        if form:
-            conn.execute(
-                "UPDATE sync_state SET synced_at = ? "
-                "WHERE form = ? AND year = ? AND synced_at < ?",
-                (when, form, year, when))
+        row = _verdict_row(conn, form, year, "synced_at")
+        if row is None:
+            return False      # no verdict row to refresh — nothing
+            # was ever parsed for this year; the caller's skip never
+            # fired, so there is no stamp to move
+        cur = row[0]
+        if cur and str(cur) >= str(when):
+            return True       # already at/after the check's moment
+        if cur:
+            pred, args = ("synced_at = ?", (str(cur),))
         else:
-            conn.execute(
-                "UPDATE sync_state SET synced_at = ? "
-                "WHERE year = ? AND synced_at < ?",
-                (when, year, when))
+            pred, args = ("synced_at IS NULL", ())
+        where = ("form = ? AND year = ?" if form else "year = ?")
+        base = ((form, year) if form else (year,))
+        conn.execute(
+            f"UPDATE sync_state SET synced_at = ? "
+            f"WHERE {where} AND zip_hash IS NOT NULL "
+            f"AND zip_hash != '' AND {pred}",
+            (when,) + base + args)
         return True
     except sqlite3.Error:
         return False

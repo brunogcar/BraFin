@@ -475,18 +475,23 @@ class SyncService:
         # [1.0.0.47] A LANDED SYNC INVALIDATES THE EVENTS CACHE — in
         # external mode the proventos events sig reads the server, not
         # the local mtimes (which never move), so the generation
-        # counter is the honest signal: any completed/partial sync
-        # bumps it and the next events read walks fresh (a cheap batch
-        # — one round trip per catalog). Outside external mode the
-        # mtime is still the rule; the bump is a harmless extra miss on
-        # the sync that just rewrote the files anyway.
-        if status in ("completed", "partial"):
-            try:
-                from webui.services.empresa.proventos import (
-                    bump_external_events)
-                bump_external_events()
-            except Exception:
-                pass
+        # counter is the honest signal: a finished sync bumps it and
+        # the next events read walks fresh (a cheap batch — one round
+        # trip per catalog). Outside external mode the mtime is still
+        # the rule; the bump is a harmless extra miss on the sync that
+        # just rewrote the files anyway.
+        # [1.0.0.48] z.ai's F12 — THE BUMP RIDES EVERY FINISH, not
+        # only completed/partial: the engines commit per year, so a
+        # job that dies mid-run may have landed real rows; answering
+        # "failed" without the bump let the external events cache
+        # serve up to 30 minutes of stale over rows that just landed.
+        # The counter is cheap and an extra miss is one batch.
+        try:
+            from webui.services.empresa.proventos import (
+                bump_external_events)
+            bump_external_events()
+        except Exception:
+            pass
 
     def _run_sync(self, job_id: str, source: str) -> None:
         """Run the actual sync in a background thread.

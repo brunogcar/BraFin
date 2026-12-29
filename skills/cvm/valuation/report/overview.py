@@ -488,6 +488,83 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
         else:
             return {"text": f"{val:.2f}", "bg": "rgba(220,38,38,0.2)", "color": "#dc2626", "tooltip": tooltip}
 
+    # [1.0.0.48] THE LATEST-AVAILABLE FALLBACK (the user's PGMN3
+    # report: "Margens and Solvência · Renda boxes STILL BLANK, no
+    # data, nothing, seems you deleted when you created the boxes"):
+    # the TTM derivation reads the metric's OWN accounts across the
+    # prior-year DFP annual + the current year's ITR quarters — when
+    # those quarters are not synced the cell read "—" over data the
+    # CLOSED years carry (the 47 round proved it a data shape and
+    # shipped the tooltip; the user wants the DATA). The box now fills
+    # with the LATEST period where the metric answers, and the cell's
+    # tooltip names the period it came from (never a silent
+    # TTM-presented-as-current — a year-end fallback is labeled as
+    # such, so the reader knows the basis).
+    _tk = str(ratios_dict.get("ticker") or "").upper()
+
+    def _latest(metric_key: str) -> tuple[Any, str]:
+        """(value, period) — the TTM read first; the most recent
+        period that answers second ("" = the TTM basis itself)."""
+        v = _safe_get(ratios_dict, metric_key)
+        if v is not None or not _tk:
+            return v, ""
+        try:
+            from datetime import date as _date
+            from skills.cvm.calculations.metrics.net_margin import (
+                net_margin_at)
+            from skills.cvm.calculations.metrics.gross_margin import (
+                gross_margin_at)
+            from skills.cvm.calculations.metrics.ebitda_margin import (
+                ebitda_margin_at)
+            from skills.cvm.calculations.metrics.debt_equity import (
+                debt_equity_at)
+            from skills.cvm.calculations.metrics.current_ratio import (
+                current_ratio_at)
+            from skills.cvm.calculations.metrics.dpa import dy_at
+            _AT = {
+                "net_margin": net_margin_at,
+                "gross_margin": gross_margin_at,
+                "ebitda_margin": ebitda_margin_at,
+                "debt_equity": debt_equity_at,
+                "current_ratio": current_ratio_at,
+                "dividend_yield": dy_at,
+            }
+            fn = _AT.get(metric_key)
+            if fn is None:
+                return None, ""
+            # the candidates: today first, then the last four
+            # year-ends (newest first) — the closed DFP years carry
+            # the accounts the current ITR quarters miss
+            _y = _date.today().year
+            cands = ([_date.today().isoformat()]
+                     + [f"{yy}-12-31" for yy in range(_y - 1, _y - 5, -1)])
+            for d in cands:
+                try:
+                    got = fn(_tk, d)
+                except Exception:
+                    got = None
+                if got is not None:
+                    return got, d
+        except Exception:
+            pass
+        return None, ""
+
+    def _heat_from(metric_key, good, bad, reverse=False, tooltip="",
+                   label="", ratio=False):
+        """The heat cell over _latest's answer — the fallback period
+        rides the tooltip (the disclosed basis)."""
+        val, period = _latest(metric_key)
+        tip = tooltip
+        if period:
+            tip = (f"{tooltip} · Último balanço com dados: "
+                   f"{period[8:10]}/{period[5:7]}/{period[:4]} "
+                   "(a base TTM do período ainda não responde — "
+                   "sincronize DFP/ITR do ano corrente).")
+        if ratio:
+            return _heat_ratio(val, good, bad, tooltip=tip, label=label)
+        return _heat(val, good, bad, reverse=reverse, tooltip=tip,
+                     label=label)
+
     def _metric(label: str) -> dict:
         """[WebUI 2.0.1] Col-0 cell — the label + the shared formula
         tooltip (the Histórico heatmap's {text, tooltip} shape).
@@ -531,29 +608,34 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
          ("ROIC", _heat(_safe_get(ratios_dict, "roic"), 0.12, 0.07,
                         tooltip=_HEATMAP_TOOLTIPS["ROIC"],
                         label="ROIC"))],
-        [("Margem Líquida", _heat(
-            _safe_get(ratios_dict, "net_margin"), 0.15, 0.05,
+        # [1.0.0.48] the Margens group rides the LATEST-AVAILABLE
+        # reader (see _latest) — the box fills with the most recent
+        # period the metric answers, the tooltip naming it
+        [("Margem Líquida", _heat_from(
+            "net_margin", 0.15, 0.05,
             tooltip=_HEATMAP_TOOLTIPS["Margem Líquida"],
             label="Margem Líquida")),
-         ("Margem Bruta", _heat(
-             _safe_get(ratios_dict, "gross_margin"), 0.35, 0.10,
+         ("Margem Bruta", _heat_from(
+             "gross_margin", 0.35, 0.10,
              tooltip="Lucro Bruto / Receita Líquida. "
                      ">35% bom, <10% ruim.",
              label="Margem Bruta")),
-         ("Margem EBITDA", _heat(
-             _safe_get(ratios_dict, "ebitda_margin"), 0.25, 0.10,
+         ("Margem EBITDA", _heat_from(
+             "ebitda_margin", 0.25, 0.10,
              tooltip=_HEATMAP_TOOLTIPS["Margem EBITDA"],
              label="Margem EBITDA"))],
-        [("D/E", _heat(_safe_get(ratios_dict, "debt_equity"), 0.5,
-                       2.0, reverse=True,
-                       tooltip=_HEATMAP_TOOLTIPS["D/E"],
-                       label="D/E")),
-         ("Liquidez Corrente", _heat_ratio(
-             _safe_get(ratios_dict, "current_ratio"), 1.5, 1.0,
+        # [1.0.0.48] the Solvência · Renda group rides the same
+        # LATEST-AVAILABLE reader
+        [("D/E", _heat_from(
+            "debt_equity", 0.5, 2.0, reverse=True,
+            tooltip=_HEATMAP_TOOLTIPS["D/E"],
+            label="D/E")),
+         ("Liquidez Corrente", _heat_from(
+             "current_ratio", 1.5, 1.0, ratio=True,
              tooltip=_HEATMAP_TOOLTIPS["Liquidez Corrente"],
              label="Liquidez Corrente")),
-         ("Dividend Yield", _heat(
-             _safe_get(ratios_dict, "dividend_yield"), 0.05, 0.02,
+         ("Dividend Yield", _heat_from(
+             "dividend_yield", 0.05, 0.02,
              tooltip=_HEATMAP_TOOLTIPS["Dividend Yield"],
              label="Dividend Yield"))],
     ]

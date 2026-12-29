@@ -720,3 +720,91 @@ def test_ro_uri_never_raises_on_an_unusable_path():
     assert out.startswith("file:"), (
         "an unusable path answers the escaped form of whatever it "
         "was handed — the caller's connect owns the failure")
+
+
+# ══ [1.0.0.48] THE SIBLING PASS — z.ai's F1 (the pin the 47 round
+# should have shipped: it would have caught the dead-code TypeError
+# before the user did) + deepseek's P3-3 (the root-family rule) ══
+
+def _sibling_root(tmp_path: Path, monkeypatch) -> Path:
+    """A data root with the three catalogs the sibling pass reads: the
+    B3 instruments catalog (the prefix family), cotahist (the papers'
+    own ISINs) and dividends (the fallback ISIN source)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path), raising=False)
+    b3 = tmp_path / "b3"
+    b3.mkdir(parents=True, exist_ok=True)
+
+    c = sqlite3.connect(str(b3 / "instruments.db"))
+    c.execute("CREATE TABLE instruments (TckrSymb TEXT, SgmtNm TEXT,"
+              " CrpnNm TEXT)")
+    # RAPP4's prefix family: the TRUE sibling (RAPPA4 — a B3 root
+    # extension), a digit-mismatched foreigner (RAPTOR3) and the
+    # asked name itself
+    for tk in ("RAPP4", "RAPPA4", "RAPTOR3", "RAPTOR4", "RAPPA3"):
+        c.execute("INSERT INTO instruments VALUES (?,?,?)",
+                  (tk, "Segmento", "Nome " + tk))
+    c.commit()
+    c.close()
+
+    k = sqlite3.connect(str(b3 / "cotahist.db"))
+    k.execute("CREATE TABLE cotahist (symbol TEXT, isin TEXT,"
+              " refdate TEXT)")
+    k.execute("INSERT INTO cotahist VALUES "
+              "('RAPPA4','BRRAPPAACNPR4','2026-06-30')")
+    k.execute("INSERT INTO cotahist VALUES "
+              "('RAPPA3','BRRAPPAACNOR3','2026-06-30')")
+    k.execute("INSERT INTO cotahist VALUES "
+              "('RAPTOR3','BRRAPTOACNOR3','2026-06-30')")
+    k.execute("INSERT INTO cotahist VALUES "
+              "('RAPTOR4','BRRAPTOACNPR4','2026-06-30')")
+    k.commit()
+    k.close()
+    return tmp_path
+
+
+def test_the_sibling_pass_actually_runs_and_answers_the_family(
+        tmp_path, monkeypatch):
+    """[1.0.0.48] z.ai's F1 — the 47 sibling pass called the b3 api
+    catalog's ONE-ARG connect with the THREE-ARG base shape, every ask
+    raised ``connect() got multiple values for argument
+    'read_only'``, and the except swallowed it: the RAPP4 fix shipped
+    as DEAD CODE. The pin seeds the family and asserts the candidates
+    actually answer — the exact pin whose absence let the TypeError
+    ship."""
+    _sibling_root(tmp_path, monkeypatch)
+    from data_sources.cvm.bridge.sync_engine import (
+        _sibling_isin_candidates)
+    out = _sibling_isin_candidates("RAPP4")
+    assert out, (
+        "a passa dos irmãos respondeu vazia sobre a família semeada — "
+        "o TypeError do 47 (connect com assinatura errada) engoliria "
+        "exatamente assim")
+    names = [sib for sib, _isin in out]
+    # the TRUE sibling (the B3 root extension, same class digit)
+    # answers; RAPPA3 (same issuer, DIFFERENT class digit) stays out —
+    # the issuer resolves through the same-digit lane
+    assert "RAPPA4" in names, names
+    # the digit-mismatched foreigner NEVER joins the family
+    assert "RAPTOR3" not in names, names
+
+
+def test_the_sibling_pass_is_root_anchored_not_a_raw_prefix(
+        tmp_path, monkeypatch):
+    """[1.0.0.48] deepseek's P3-3 — a raw ``LIKE 'RAPP%'`` matches
+    RAPTOR4 (a prefix-colliding DIFFERENT issuer with the same class
+    digit); the root-family rule ranks the true family first and the
+    honest tail stays possible but BEHIND it (the log names the
+    sibling it used)."""
+    _sibling_root(tmp_path, monkeypatch)
+    from data_sources.cvm.bridge.sync_engine import (
+        _sibling_isin_candidates, _sib_root)
+    assert _sib_root("RAPPA4") == ("RAPPA", "4")
+    assert _sib_root("BOVA11") == ("BOVA", "11")
+    out = _sibling_isin_candidates("RAPP4")
+    names = [sib for sib, _ in out]
+    # the true family answers FIRST (length order) — RAPPA4 (5+1)
+    # sorts before RAPTOR4 (6+1)
+    assert names[0] == "RAPPA4", names
+    # and RAPTOR3 (digit mismatch) is never a candidate at all
+    assert "RAPTOR3" not in names, names

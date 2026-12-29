@@ -123,7 +123,7 @@ def test_css_and_asset_versions():
     # [1.0.0.47] the family bump: JS v=221 → v=222 (the DCF+TIR boxes
     # ride the heatmap_boxes renderer — the value cell's chip support
     # in 20-company-charts). app.css stays v=209 (no css change).
-    assert "00-bootstrap.js?v=222" in _BASE
+    assert "00-bootstrap.js?v=223" in _BASE
     assert "app.css?v=209" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
@@ -134,13 +134,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=222" in _BASE
+        assert f"{name}.js?v=223" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=209" in base
-    assert "00-bootstrap.js?v=222" in base
+    assert "00-bootstrap.js?v=223" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -175,10 +175,10 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=222" in _BASE
+    assert "10-flight-charts.js?v=223" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=222" in _BASE
-    assert "30-ticker-tools.js?v=222" in _BASE
+    assert "20-company-charts.js?v=223" in _BASE
+    assert "30-ticker-tools.js?v=223" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -845,3 +845,103 @@ def test_the_screener_medians_building_contract_is_pinned():
     assert "def _build_medians" in src
     assert '"building": True' in src
     assert "_MED_FAILED_GRACE_S = 120.0" in src
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [1.0.0.48] THE USER'S CARTEIRA LIST — the exact shipped lines (the
+# sortable columns, the DPA chips on R$/ação, the presumido ⚠️ mark
+# with the green ✓, the Maiores contribuições right + ticker pills,
+# the live-mensal granularity bar, the live-anual period selector)
+# ═════════════════════════════════════════════════════════════════════════════
+
+class TestThe48CarteiraRound:
+    """Every user-asked surface of the 48 round, pinned at the source
+    lines the browser serves (the static-asset family's own
+    discipline)."""
+
+    @staticmethod
+    def _js70() -> str:
+        return (REPO / "webui" / "static" / "js" / "modules"
+                / "70-carteira-page.js").read_text(encoding="utf-8")
+
+    def test_the_agenda_tables_are_sortable(self):
+        js = self._js70()
+        # 📅 Próximas datas — every column rides the generic
+        # val-sortable delegated listener (initValTableSort)
+        assert '<th class="val-sortable">Data com</th>' in js
+        assert '<th class="th-num val-sortable">Qtd</th>' in js
+        # the Situação header aligns RIGHT with its own last-column
+        # data (the td:last-child rule the header never matched)
+        assert '<th class="th-num val-sortable">Situação</th>' in js
+        # 📥 Recebimentos + 📋 Eventos recebidos join the family
+        assert '<th class="val-sortable">Recebido (presumido)</th>' in js
+        assert '<th class="val-sortable">Data com</th>' in js
+        assert '<th class="th-num val-sortable">Qtd na data</th>' in js
+
+    def test_the_other_tables_are_sortable(self):
+        js = self._js70()
+        # 🪙 Por ativo · Sustentabilidade · Insiders · Caixa ·
+        # Projeção 90d · Atribuição · Mês a mês
+        assert ('<th class="th-num val-sortable" title="Yield sobre '
+                'o custo — total recebido ÷ custo atual">YOC</th>'
+                in js)
+        assert ('<th class="val-sortable" title="O veredicto do payout'
+                in js)
+        assert '<th class="val-sortable">Semana</th>' in js
+        assert '<th class="val-sortable">Nota</th>' in js
+        assert '<th class="th-num val-sortable">Mínimo projetado</th>' in js
+        assert '<th class="th-num val-sortable">Saldo após</th>' in js
+        assert ('<th class="th-num val-sortable" title="A fatia do '
+                'retorno total do livro">% do total</th>' in js)
+        assert '<th class="th-num val-sortable">Piso</th>' in js
+
+    def test_the_dpa_chip_rides_the_rate_cells(self):
+        js = self._js70()
+        # the agenda + recebimentos + eventos R$/ação cells paint the
+        # payload's own {bg, color, range} chip
+        assert 'Faixa de valor (DPA): ' in js
+        assert 'dpa-chip' in js
+        # three independent builders ride it (the agenda, the
+        # recebimentos, the eventos)
+        assert js.count("if (r.dpa && r.dpa.bg)") >= 2, (
+            "o chip de DPA precisa cavalgar a agenda E os recebimentos")
+        assert "if (e.dpa && e.dpa.bg)" in js
+
+    def test_the_presumido_mark_and_the_green_check(self):
+        js = self._js70()
+        # the presumido ✓ became the yellow attention mark (not
+        # confirmed yet — the user's ask)
+        assert 'presumido <span title="Presumido — ainda não conferido">⚠️</span>' \
+            in js
+        # the old plain ✓ is gone from the presumido state
+        assert '<span class="muted">presumido ✓</span>' not in js
+        # the conferir button's checkmark reads green
+        assert '<span class="val-pos">✓</span> conferir</button>' in js
+
+    def test_the_maiores_contribuicoes_column(self):
+        js = self._js70()
+        # the header aligns right with its data + every ticker in the
+        # cell wears the pill (the ticker color scheme)
+        assert ('<th class="th-num val-sortable">Maiores contribuições'
+                '</th>' in js)
+        assert "tkPillHtml(t[0]) + '</a> ('" in js
+
+    def test_the_live_mensal_granularity_bar(self):
+        js = self._js70()
+        # 📅 Diário (the per-pregão series) + ⚡ Intradiário (the
+        # month's 15m bars — its own lazy payload)
+        assert "data-livemensal" in js
+        assert "_mensalPillsBar('intradiario')" in js
+        assert "loadLiveMonthIntraday" in js
+        assert "Mês intradiário — " in js
+
+    def test_the_live_anual_period_selector(self):
+        js = self._js70()
+        # Tudo · 10A · 5A · 4A · 3A · 2A · 1A — the pills + the
+        # years param on the ask + the window label on the header
+        assert "data-liveyears" in js
+        assert "_pk(30, 'Tudo') + _pk(10, '10A') + _pk(5, '5A')" in js
+        assert "_pk(4, '4A') + _pk(3, '3A') + _pk(2, '2A') + _pk(1, '1A')" \
+            in js
+        assert "'&years=' + encodeURIComponent(_yrs)" in js
+        assert "j.window_label || String(j.year" in js

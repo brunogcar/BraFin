@@ -19,6 +19,7 @@ from typing import Any
 from data_sources.cvm._db import connect_vlmo, vlmo_db_path, cnpj_digits
 from data_sources.cvm._incremental import (
     zip_unchanged, stamp_zip_hash, refresh_synced_at,
+    stamp_rows_json, year_rows_json, rows_json_matches,
 )
 from data_sources.cvm.vlmo.catalog import ensure_schema
 
@@ -117,9 +118,16 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
         conn = None
         try:
             conn = connect_vlmo(read_only=True)
+            # [1.0.0.48] deepseek's P2-1 — the NEWEST VERDICT
+            # row, read by the STAMP (never rowid: the external
+            # layer translates rowid to ctid, and ctid moves on
+            # every UPDATE — exactly what this door's own
+            # refresh does), hash-carrying rows only
             row = conn.execute(
                 "SELECT synced_at, rows_synced FROM sync_state "
-                "WHERE year=? ORDER BY rowid DESC LIMIT 1",
+                "WHERE year=? AND zip_hash IS NOT NULL "
+                "AND zip_hash != '' "
+                "ORDER BY synced_at DESC, zip_hash DESC LIMIT 1",
                 (year,),
             ).fetchone()
             if row and row["synced_at"]:
@@ -260,6 +268,10 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
             (datetime.now().isoformat(), year, doc_rows + mov_rows),
         )
         stamp_zip_hash(conn, None, year, zip_data)
+        # [1.0.0.48] openai's P2-2 + z.ai's F9 — the PER-TABLE
+        # stamp, read with the guard's own filtered predicate
+        # (stamp and guard read ONE definition, per table)
+        stamp_rows_json(conn, None, year, _year_counts(conn, year))
         conn.commit()
 
         return {
@@ -277,23 +289,35 @@ def _sync_single_year(year: int, force: bool = False) -> dict:
         conn.close()
 
 
+def _year_counts(conn, year: int) -> dict[str, int]:
+    """[1.0.0.48] The year's per-table counts, the GUARD'S OWN
+    predicate — the stamp and the guard read ONE definition."""
+    out: dict[str, int] = {}
+    for t in ("vlmo_movements", "vlmo_documents"):
+        out[t] = int(conn.execute(
+            f"SELECT COUNT(*) FROM {t} "
+            "WHERE substr(Data_Referencia, 1, 4) = ?",
+            (str(year),)).fetchone()[0])
+    return out
+
+
 def _vlmo_year_rows_match(conn, year: int, stamped) -> bool:
-    """[1.0.0.47] THE ROW-COUNT GUARD — True when the year's tables
-    still carry exactly the rows the last parse stored (the hash
-    alone proves the ZIP was parsed, never that the rows survived). An
-    unreadable count answers False: the door fails OPEN TO THE PARSE
-    (the self-healing direction — a re-parse rebuilds what a partial
-    restore lost)."""
+    """[1.0.0.47] THE ROW-COUNT GUARD — the hash proves the ZIP
+    was parsed, never that the rows survived; a hand-deleted or
+    partially restored year re-parses (open to the parse — the
+    self-healing direction). [1.0.0.48] openai's P2-2 — PER-TABLE
+    FIRST: the JSON stamp fails the guard when one table is
+    damaged and another compensates; the legacy total stays the
+    pre-48 fallback."""
     try:
-        n = 0
-        for t in ("vlmo_movements", "vlmo_documents"):
-            n += int(conn.execute(
-                f"SELECT COUNT(*) FROM {t} "
-                "WHERE substr(Data_Referencia, 1, 4) = ?",
-                (str(year),)).fetchone()[0])
-        return int(stamped or 0) == n
+        counts = _year_counts(conn, year)
+        stamped_json = year_rows_json(conn, None, year)
+        if stamped_json is not None:
+            return rows_json_matches(counts, stamped_json)
+        return int(stamped or 0) == sum(counts.values())
     except Exception:
         return False
+
 
 
 def _parse_and_insert_csv(
