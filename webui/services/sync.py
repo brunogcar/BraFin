@@ -168,10 +168,29 @@ def _shared_db_key(source: str) -> str:
     return "src:" + source
 
 
+class _LockKeyUnresolved(RuntimeError):
+    """[1.0.0.51] the b3-api exec key could not name its db FILE — the
+    dispatch FAILS CLOSED with this named error instead of the 50
+    round's fallback to the host key: that fallback was only safe
+    when EVERY same-file sibling also fell back (openai's P2 on the
+    50 reviews — b3-api-lending falling back to the host key while
+    b3-api-lending-balance kept the file key = two different locks,
+    one lending.db, the exact under-serialization the two-key round
+    was built to kill). Failing closed is safe in every mixture and
+    the failure names itself in the job line; the resolution is
+    cached per source so the lookup never re-raises per dispatch."""
+
+
+# [1.0.0.51] the resolved exec keys — the registry lookup runs ONCE
+# per source (deterministic afterwards: the cache answers before any
+# risky import can raise again).
+_EXEC_KEY_CACHE: dict[str, str] = {}
+
+
 def _exec_lock_key(source: str) -> str:
-    """[1.0.0.50] THE PER-FILE EXECUTION KEY — the lock a dispatch
-    ACQUIRES (manual button · chain member · scheduler). The 49
-    shape keyed the execution lock on the HOST key too, so a
+    """[1.0.0.50 → 1.0.0.51] THE PER-FILE EXECUTION KEY — the lock a
+    dispatch ACQUIRES (manual button · chain member · scheduler).
+    The 49 shape keyed the execution lock on the HOST key too, so a
     manual click on one b3-api table waited behind every UNRELATED
     member of the arquivos chain (and the chain's next member
     waited behind the manual click) while the 49 docstring
@@ -181,18 +200,34 @@ def _exec_lock_key(source: str) -> str:
       · b3-api sources serialize per db FILE (the four
         lending.db sources share one lock — the 1.0.0.31
         "database is locked" discipline, restored);
+      · THE isin_index.db SEAM (z.ai's P2 on the 50 reviews,
+        RAN): the bridge engine's ISIN fallback bulk-writes
+        isin_index.db (isin_fetcher.sync, light=False — a DELETE
+        + executemany of the full ~67k-entry index) while b3-isin
+        dispatches the SAME writer directly; two different keys =
+        two writers on one SQLite file. bridge and b3-isin share
+        ONE key now (they already ride one boot chain — only the
+        manual-click door was exposed);
       · everything else keeps its own per-source key (each owns
         its file);
       · the chain THREAD provides the host serialization for the
-        boot — the lock's only job is same-file writers.
+      boot — the lock's only job is same-file writers.
 
     A manual click on a file the chain is not currently writing
-    runs immediately (at most one extra connection to the
-    portal — the manual-click shape the user's own "i have to
-    manually sync" workaround depends on). The registry lookup's
-    failure mode fails SAFE: the HOST key over-serializes, never
-    under-serializes two writers on one file."""
+    runs immediately (at most one extra connection to the portal,
+    and [1.0.0.51] the manual host slot below caps the manual
+    burst itself at one connection per portal — deepseek's P3 on
+    the 50 reviews). The registry lookup's failure mode FAILS
+    CLOSED now (``_LockKeyUnresolved`` — see its docstring): the
+    50 "fail SAFE" comment over-serialized, which was the 49
+    behavior it was replacing whenever the lookup tripped."""
+    if source in ("bridge", "b3-isin"):
+        # one shared file (isin_index.db), one shared key
+        return "b3:isin_index.db"
     if source.startswith("b3-api-"):
+        if source in _EXEC_KEY_CACHE:
+            return _EXEC_KEY_CACHE[source]
+        key: str | None = None
         try:
             from data_sources.b3.api.catalog import B3_TABLES
             entry = _SYNC_REGISTRY.get(source)
@@ -201,11 +236,20 @@ def _exec_lock_key(source: str) -> str:
                 tbl = (params.get("table")
                        if isinstance(params, dict) else None)
                 if tbl and tbl in B3_TABLES:
-                    return "b3:" + str(B3_TABLES[tbl]["db_file"])
-        except Exception:
-            pass
-        # fail SAFE: the host key serializes MORE, never less
-        return "host:arquivos.b3.com.br"
+                    key = "b3:" + str(B3_TABLES[tbl]["db_file"])
+        except Exception as _e:
+            print(f"[webui-sync] AVISO: a chave de arquivo de {source} "
+                  f"falhou a resolver ({type(_e).__name__}: {_e}) — o "
+                  "dispatch falha fechado", file=sys.stderr, flush=True)
+        if key is None:
+            # [1.0.0.51] FAIL CLOSED — never a silent third lock
+            # namespace beside the file key its siblings acquire
+            raise _LockKeyUnresolved(
+                f"não foi possível resolver o arquivo db de {source} "
+                f"(catálogo/registro) — a sync não iniciou para não "
+                f"correr sem a trava do arquivo")
+        _EXEC_KEY_CACHE[source] = key
+        return key
     return "src:" + source
 
 
@@ -241,6 +285,24 @@ class SyncService:
         # dispatch while holding one).
         self._file_locks: dict[str, threading.Lock] = {}
         self._file_locks_guard = threading.Lock()
+        # [1.0.0.51] THE MANUAL HOST SLOT (deepseek's P3 + openai's
+        # P2 on the 50 reviews): the two-key split let SEVERAL manual
+        # clicks on different files of one portal run concurrently
+        # ("at most one extra connection" was only true for ONE
+        # click). Each portal host now carries a 1-slot semaphore the
+        # MANUAL door (and the queued-member promotion) acquires —
+        # the chain never takes it, so a boot chain + at most ONE
+        # manual connection per portal is the global shape again.
+        self._manual_slots: dict[str, threading.BoundedSemaphore] = {}
+        # [1.0.0.51] the dispatch-in-flight counter — a chain leg that
+        # waits for a cross-chain dependency (bridge → cad) must not
+        # read "not running yet" while trigger_sync_all is STILL
+        # dispatching the dependency's group (the barrier's own race:
+        # the listados chain reached bridge before the CVM group's
+        # cad was even registered, so the barrier returned immediately
+        # — the exact race it exists to close, reproduced by the 51
+        # pin). The barrier waits while a dispatch is in flight too.
+        self._dispatch_n = 0
         # [v1.20] periodic auto-sync scheduler state
         self._sched_stop = threading.Event()
         self._sched_thread: threading.Thread | None = None
@@ -406,6 +468,30 @@ class SyncService:
             self._running_by_source[source] = job_id
         return dict(self._jobs[job_id])
 
+    def _manual_host_slot(self, source: str) -> "threading.BoundedSemaphore | None":
+        """[1.0.0.51] the portal's 1-slot manual semaphore (None for
+        sources that own their portal alone — no host family, no
+        burst to cap). Created lazily under the locks guard."""
+        host = _shared_db_key(source)
+        if not host.startswith("host:"):
+            return None
+        with self._file_locks_guard:
+            sem = self._manual_slots.get(host)
+            if sem is None:
+                sem = threading.BoundedSemaphore(1)
+                self._manual_slots[host] = sem
+            return sem
+
+    def _fail_locked_job(self, job_id: str, source: str,
+                          why: str) -> None:
+        """[1.0.0.51] the fail-closed lock resolution's honest
+        unwind — the job never started, so it can never run: fail it,
+        free the registry, tell the SSE stream."""
+        self._finish_job(job_id, source, "failed", f"Sync {source}: {why}")
+        self._publish({"event": "sync.failed", "job_id": job_id,
+                       "source": source, "status": "failed",
+                       "message": why})
+
     def trigger_sync(self, source: str, delay: float = 0.0) -> dict:
         """Trigger a background sync for one source. Returns the job dict.
 
@@ -422,14 +508,36 @@ class SyncService:
         (trigger_sync_all's anti-burst spacing; the worker sleeps it
         before its first byte — the registration and this return stay
         instant).
-        """
+        [1.0.0.51] THE QUEUED-MEMBER PROMOTION (deepseek's P1 +
+        openai's P2 on the 50 reviews): the 50 two-key split freed
+        the manual click from the HOST chain's lock, but a click on
+        a member the chain had already REGISTERED still met the
+        queue dedupe (``already_running`` with status "queued") and
+        waited for the chain's sequential turn behind unrelated
+        members — the exact wait the round promised to kill. When
+        the member's own FILE lock is free (the chain is busy with
+        an earlier member), the click now PROMOTES the queued job to
+        running under its own lock; the chain worker later reaches
+        it, sees a non-queued status and skips it (it always
+        skipped claimed jobs)."""
         job = self._register_job(source)
         if job.get("already_running"):
+            if job.get("status") == "queued":
+                promoted = self._promote_queued_job(job, source)
+                if promoted is not None:
+                    return promoted
             return job
+        try:
+            key = _exec_lock_key(source)
+        except _LockKeyUnresolved as e:
+            # [1.0.0.51] fail CLOSED with the named error — never a
+            # silent third lock namespace (see _LockKeyUnresolved)
+            self._fail_locked_job(job["job_id"], source, str(e))
+            return self.job_status(job["job_id"]) or job
         try:
             threading.Thread(
                 target=self._run_sync_locked,
-                args=(job["job_id"], source, delay),
+                args=(job["job_id"], source, delay, key),
                 daemon=True,
             ).start()
         except Exception as e:
@@ -459,8 +567,118 @@ class SyncService:
             return self.job_status(job["job_id"]) or job
         return job
 
+    def _promote_queued_job(self, job: dict, source: str) -> dict | None:
+        """[1.0.0.51] Claim a job the chain owns but has not reached:
+        when the source's FILE lock is free, the manual click
+        promotes the queued job to running under its own lock and a
+        fresh worker runs it; the chain worker later reaches it,
+        sees a non-queued status and skips (it always skipped
+        claimed jobs). None → keep the queue-dedupe answer (the file
+        is busy with an outside writer, the portal's manual slot is
+        held by another manual click, or the chain reached the
+        member first) — the click waits for the chain's turn, the
+        50 behavior, honestly disclosed.
+
+        Both acquisitions are NON-BLOCKING by design: a promotion
+        never holds the file lock while waiting on the manual slot
+        (or the reverse), so no promotion/manual pair can deadlock."""
+        job_id = str(job.get("job_id") or "")
+        if not job_id:
+            return None
+        try:
+            lk = self._file_lock(_exec_lock_key(source))
+        except _LockKeyUnresolved:
+            return None     # the chain's own turn fails it closed, named
+        if not lk.acquire(blocking=False):
+            return None     # an outside writer owns the file
+        slot = self._manual_host_slot(source)
+        if slot is not None and not slot.acquire(blocking=False):
+            lk.release()    # another manual click owns the portal slot
+            return None
+        try:
+            with self._lock:
+                j = self._jobs.get(job_id)
+                if j is None or j.get("status") != "queued":
+                    # the chain reached it first (or it finished) —
+                    # not ours to claim
+                    if slot is not None:
+                        slot.release()
+                    lk.release()
+                    return None
+                j["status"] = "running"
+                j["message"] = (
+                    f"Sincronizando {source}… (adiantado pelo clique "
+                    "manual — a cadeia do portal pulará este membro)")
+            threading.Thread(
+                target=self._run_promoted_sync,
+                args=(job_id, source, lk, slot), daemon=True,
+            ).start()
+            return self.job_status(job_id)
+        except Exception:
+            if slot is not None:
+                try:
+                    slot.release()
+                except Exception:
+                    pass
+            lk.release()
+            raise
+
+    def _run_promoted_sync(self, job_id: str, source: str,
+                           lk: threading.Lock,
+                           slot: "threading.BoundedSemaphore | None") -> None:
+        """The promoted worker — the file lock (and the manual slot)
+        were PRE-ACQUIRED by the promotion; the run itself is the
+        plain _run_sync, and the finally releases both in the
+        reverse order."""
+        try:
+            self._run_sync(job_id, source)
+        finally:
+            if slot is not None:
+                try:
+                    slot.release()
+                except Exception:
+                    pass
+            lk.release()
+
+    def _await_source_terminal(self, source: str,
+                               timeout: float = 900.0) -> None:
+        """[1.0.0.51] THE CAD → BRIDGE CROSS-CHAIN BARRIER (openai's
+        P2 on the 50 reviews): bridge consumes cad's data but rides
+        the LISTADOS chain (its ISIN pages fetch sistemaswebb3); the
+        two chains dispatched independently, so the listados chain
+        could reach bridge while the CVM chain was still walking
+        dfp/itr — bridge linked against a missing or mid-refresh
+        cad.db, answered "ok" with no_cad warnings and the marker
+        stamped the source fresh (the stale-only scheduler then
+        skipped the very retry the row-level synced_at="" design
+        implied). The bridge leg now WAITS for the cad leg of the
+        same pass (only when cad is queued/running in THIS
+        registry) before its first byte. A timeout (15 min) lets
+        the leg proceed anyway — the marker gate owns the honesty
+        at the engine side."""
+        waited = False
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self._lock:
+                jid = self._running_by_source.get(source)
+                live = bool(
+                    jid and jid in self._jobs
+                    and self._jobs[jid].get("status")
+                    in ("running", "queued"))
+                dispatching = self._dispatch_n > 0
+            if not live and not dispatching:
+                return
+            if not waited:
+                waited = True
+                print(f"[webui-sync] bridge: aguardando o CAD terminar "
+                      f"(dependência de dados — a cadeia listados "
+                      f"segura o membro bridge)", file=sys.stderr,
+                      flush=True)
+            time.sleep(1.0)
+
     def _run_sync_locked(self, job_id: str, source: str,
-                         initial_delay: float = 0.0) -> None:
+                         initial_delay: float = 0.0,
+                         key: str | None = None) -> None:
         """[1.0.0.32] _run_sync behind the FILE lock — the one
         serialization point every entry point shares (manual button,
         chain worker, scheduler). A job that finds the file busy
@@ -469,7 +687,10 @@ class SyncService:
         [1.0.0.49] ``initial_delay`` — the anti-burst stagger: the
         worker sleeps it BEFORE its first byte (the dispatch-order
         spacing against the upstream portals' rate limits — the job
-        stays "running" with the honest spacing note)."""
+        stays "running" with the honest spacing note).
+        [1.0.0.51] ``key`` — the caller-resolved exec key (the
+        resolution FAILS CLOSED in trigger_sync before the thread
+        starts; the chain worker resolves its own per member)."""
         if initial_delay and initial_delay > 0:
             with self._lock:
                 if job_id in self._jobs:
@@ -477,18 +698,45 @@ class SyncService:
                         f"Partida espaçada (~{initial_delay:.0f}s) — "
                         f"anti-rajada de sync")
             time.sleep(initial_delay)
-        lk = self._file_lock(_exec_lock_key(source))
-        if not lk.acquire(blocking=False):
+        # [1.0.0.51] the MANUAL HOST SLOT — acquired BEFORE the file
+        # lock (never the reverse: the promotion takes the file lock
+        # non-blockingly first, so a blocking manual job holding the
+        # slot and waiting for the file can never close a cycle with
+        # a promotion holding the file and NOT blocking on the slot)
+        slot = self._manual_host_slot(source)
+        if slot is not None and not slot.acquire(blocking=False):
             with self._lock:
                 if job_id in self._jobs:
                     self._jobs[job_id]["message"] = (
-                        "Na fila — aguardando a sync anterior liberar o "
-                        "arquivo db (serializado)")
-            lk.acquire()
+                        "Na fila do portal — um acesso manual por vez "
+                        "(anti-rajada)")
+            slot.acquire()
         try:
-            self._run_sync(job_id, source)
+            try:
+                lk = self._file_lock(key if key is not None
+                                     else _exec_lock_key(source))
+            except _LockKeyUnresolved as _ke:
+                # no caller passes key=None today — the belt keeps a
+                # direct call from stranding its job "running" forever
+                self._fail_locked_job(job_id, source, str(_ke))
+                return
+            if not lk.acquire(blocking=False):
+                with self._lock:
+                    if job_id in self._jobs:
+                        self._jobs[job_id]["message"] = (
+                            "Na fila — aguardando a sync anterior liberar o "
+                            "arquivo db (serializado)")
+                lk.acquire()
+            try:
+                self._run_sync(job_id, source)
+            finally:
+                lk.release()
         finally:
-            lk.release()
+            if slot is not None:
+                try:
+                    slot.release()
+                except Exception:
+                    pass
 
     def _run_file_chain(self, sources: list[str],
                         owned: dict[str, str] | None = None,
@@ -546,7 +794,29 @@ class SyncService:
                     if job.get("already_running"):
                         continue
                     job_id = job["job_id"]
-                lk = self._file_lock(_exec_lock_key(src))
+                # [1.0.0.51] THE PROMOTION PRE-CHECK — a manual click
+                # may have PROMOTED this member to running under its
+                # own file lock: skip WITHOUT waiting on the lock
+                # (the old shape blocked the chain on the promoted
+                # member's lock before ever seeing it was claimed).
+                with self._lock:
+                    _j = self._jobs.get(job_id)
+                    if _j is None or _j.get("status") != "queued":
+                        continue
+                # [1.0.0.51] THE CAD → BRIDGE BARRIER — the bridge
+                # leg waits for the cad leg of the same pass (see
+                # _await_source_terminal; a no-op when cad is not
+                # queued/running — fresh cad, or cad not in this pass)
+                if src == "bridge":
+                    self._await_source_terminal("cad")
+                try:
+                    # [1.0.0.51] fail CLOSED per member — the chain
+                    # keeps walking its remaining members
+                    _key = _exec_lock_key(src)
+                except _LockKeyUnresolved as _ke:
+                    self._fail_locked_job(job_id, src, str(_ke))
+                    continue
+                lk = self._file_lock(_key)
                 with lk:
                     with self._lock:
                         j = self._jobs.get(job_id)
@@ -881,84 +1151,93 @@ class SyncService:
         # parallelism stands once everyone is up; just no zero-second
         # wall of connections against one host family at a time.
         _group_n = 0
-        for sources in groups.values():
-            _delay = min(1.2 * _group_n, 20.0)
-            _group_n += 1
-            if len(sources) > 1:
-                # [1.0.0.32] z.ai's P2-1 — UP-FRONT REGISTRATION: the
-                # whole group is queued as real jobs BEFORE the chain
-                # thread starts. The Sincronização page shows the full
-                # queue from the first second; a per-source click on
-                # any member dedupes against the queued job; a SECOND
-                # "Sincronizar tudo" (double-click, or the scheduler's
-                # stale pass landing mid-chain) finds every member
-                # owned and starts NOTHING (the 1.0.0.31 lazy
-                # registration let a second chain double-run every
-                # file group concurrently — z.ai RAN'd it).
-                owned: dict[str, str] = {}
-                for src in sources:
-                    try:
-                        job = self._register_job(src, queued=True)
-                    except ValueError:
-                        continue
+        with self._lock:
+            # [1.0.0.51] the cross-chain barrier's own race, closed:
+            # while this counter is > 0 a barrier leg keeps waiting —
+            # the dependency's group may not be dispatched yet
+            self._dispatch_n += 1
+        try:
+            for sources in groups.values():
+                _delay = min(1.2 * _group_n, 20.0)
+                _group_n += 1
+                if len(sources) > 1:
+                    # [1.0.0.32] z.ai's P2-1 — UP-FRONT REGISTRATION: the
+                    # whole group is queued as real jobs BEFORE the chain
+                    # thread starts. The Sincronização page shows the full
+                    # queue from the first second; a per-source click on
+                    # any member dedupes against the queued job; a SECOND
+                    # "Sincronizar tudo" (double-click, or the scheduler's
+                    # stale pass landing mid-chain) finds every member
+                    # owned and starts NOTHING (the 1.0.0.31 lazy
+                    # registration let a second chain double-run every
+                    # file group concurrently — z.ai RAN'd it).
+                    owned: dict[str, str] = {}
+                    for src in sources:
+                        try:
+                            job = self._register_job(src, queued=True)
+                        except ValueError:
+                            continue
+                        if job.get("already_running"):
+                            already_running += 1
+                            continue
+                        owned[src] = job["job_id"]
+                        started.append(dict(job))
+                    if owned:
+                        # [1.0.0.33] THE OWNED FILTER (z.ai's P3-1): the
+                        # chain runs ONLY the members this dispatch owns —
+                        # a member already running elsewhere that finishes
+                        # mid-chain never gets re-registered + re-run (a
+                        # double full sync, minutes wide).
+                        _chain_sources = [s for s in sources if s in owned]
+                        try:
+                            threading.Thread(
+                                target=self._run_file_chain,
+                                args=(_chain_sources, owned, _delay),
+                                name="sync-chain", daemon=True,
+                            ).start()
+                        except Exception as e:
+                            # [1.0.0.33] THE START-FAILURE HONEST UNWIND
+                            # (z.ai's P2-2 on the 1.0.0.32 reviews, RAN):
+                            # the group was queued + mapped BEFORE the
+                            # thread start; a start failure left every
+                            # member "queued" FOREVER (no worker would
+                            # ever run its finally — _prune never touches
+                            # queued, _register_job dedupes against it, the
+                            # scheduler's stale pass finds every member
+                            # owned and starts nothing) — the whole file
+                            # group was sync-dead until process restart.
+                            # Fail every owned job honestly, free the
+                            # registry, tell the SSE stream — never raise.
+                            print(f"[webui-sync] chain thread start FAILED "
+                                  f"({'+'.join(owned)}): {e}", file=sys.stderr)
+                            for _src, _jid in owned.items():
+                                self._finish_job(
+                                    _jid, _src, "failed",
+                                    f"Sync {_src}: a fila não pôde ser "
+                                    f"iniciada — tente novamente")
+                                self._publish(
+                                    {"event": "sync.failed", "job_id": _jid,
+                                     "source": _src, "status": "failed"})
+                            # [1.0.0.34] openai's P3 — the STARTED list rides
+                            # the failure too: the entries handed to the
+                            # response were the pre-crash "queued"
+                            # snapshots; refresh each owned member from the
+                            # registry so the sync page's first paint reads
+                            # the honest failure, not a queue that died.
+                            for _i, _entry in enumerate(started):
+                                _jid = _entry.get("job_id")
+                                if _jid in owned.values():
+                                    started[_i] = (
+                                        self.job_status(_jid) or _entry)
+                else:
+                    job = self.trigger_sync(sources[0], delay=_delay)
                     if job.get("already_running"):
                         already_running += 1
-                        continue
-                    owned[src] = job["job_id"]
-                    started.append(dict(job))
-                if owned:
-                    # [1.0.0.33] THE OWNED FILTER (z.ai's P3-1): the
-                    # chain runs ONLY the members this dispatch owns —
-                    # a member already running elsewhere that finishes
-                    # mid-chain never gets re-registered + re-run (a
-                    # double full sync, minutes wide).
-                    _chain_sources = [s for s in sources if s in owned]
-                    try:
-                        threading.Thread(
-                            target=self._run_file_chain,
-                            args=(_chain_sources, owned, _delay),
-                            name="sync-chain", daemon=True,
-                        ).start()
-                    except Exception as e:
-                        # [1.0.0.33] THE START-FAILURE HONEST UNWIND
-                        # (z.ai's P2-2 on the 1.0.0.32 reviews, RAN):
-                        # the group was queued + mapped BEFORE the
-                        # thread start; a start failure left every
-                        # member "queued" FOREVER (no worker would
-                        # ever run its finally — _prune never touches
-                        # queued, _register_job dedupes against it, the
-                        # scheduler's stale pass finds every member
-                        # owned and starts nothing) — the whole file
-                        # group was sync-dead until process restart.
-                        # Fail every owned job honestly, free the
-                        # registry, tell the SSE stream — never raise.
-                        print(f"[webui-sync] chain thread start FAILED "
-                              f"({'+'.join(owned)}): {e}", file=sys.stderr)
-                        for _src, _jid in owned.items():
-                            self._finish_job(
-                                _jid, _src, "failed",
-                                f"Sync {_src}: a fila não pôde ser "
-                                f"iniciada — tente novamente")
-                            self._publish(
-                                {"event": "sync.failed", "job_id": _jid,
-                                 "source": _src, "status": "failed"})
-                        # [1.0.0.34] openai's P3 — the STARTED list rides
-                        # the failure too: the entries handed to the
-                        # response were the pre-crash "queued"
-                        # snapshots; refresh each owned member from the
-                        # registry so the sync page's first paint reads
-                        # the honest failure, not a queue that died.
-                        for _i, _entry in enumerate(started):
-                            _jid = _entry.get("job_id")
-                            if _jid in owned.values():
-                                started[_i] = (
-                                    self.job_status(_jid) or _entry)
-            else:
-                job = self.trigger_sync(sources[0], delay=_delay)
-                if job.get("already_running"):
-                    already_running += 1
-                else:
-                    started.append(job)
+                    else:
+                        started.append(job)
+        finally:
+            with self._lock:
+                self._dispatch_n -= 1
         return {
             "started": started,
             "skipped_fresh": skipped_fresh,

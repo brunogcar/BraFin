@@ -2077,3 +2077,91 @@ def test_ifnull_translates_to_coalesce(rig_env):
             conn.close()
         except Exception:
             pass
+
+
+def test_the_boot_walk_builds_the_41_era_camelcase_indexes(rig_env):
+    """[1.0.0.51] THE USER'S OWN BOOT LINE, pinned against a REAL
+    server — ``b3.índice idx_after_hours_TckrSymb: UndefinedColumn:
+    column "tckrsymb" does not exist`` (both after_hours indexes, every
+    boot, forever): the 41-era tables carry the QUOTED CamelCase
+    columns ("TckrSymb"), translate_create_index's output references
+    the bare name (folds to tckrsymb server-side) and the index can
+    NEVER be built — a forever-failing pass that stamped nothing and
+    re-walked the whole server every boot. The walk's resolver maps
+    the ON table and every column to the SERVER's own spelling now
+    (case-insensitive lookup, quoted emit): the indexes build, the
+    walk stamps, and a column the table genuinely lacks is a NAMED
+    inapplicable skip, never a forever-failure."""
+    import psycopg
+    from database.migrate_pg import ensure_server_indexes
+    schema = "b3_41era"   # the rig's own schemas stay untouched
+    # the 41-era shape: QUOTED CamelCase columns + the compat master
+    # rows the engine's ensure_schema wrote. The walk must re-run:
+    # earlier module tests stamp indexes_v2, and the marker short-
+    # circuits the walk before it ever reaches this schema.
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute(
+                'CREATE TABLE IF NOT EXISTS public.brafin_maintenance '
+                '(key text PRIMARY KEY, done_at timestamptz NOT NULL '
+                'DEFAULT now(), note text)')
+            cur.execute("DELETE FROM public.brafin_maintenance "
+                        "WHERE key LIKE 'indexes%'")
+            cur.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            cur.execute(f'CREATE SCHEMA "{schema}"')
+            cur.execute(
+                f'CREATE TABLE "{schema}"."after_hours" ('
+                '"TckrSymb" text, "RptDt" text, "LastPric" real)')
+            cur.execute(
+                f'INSERT INTO "{schema}"."after_hours" '
+                "VALUES ('PETR4','2026-12-28',38.1)")
+            cur.execute(
+                f'CREATE TABLE "{schema}"."sqlite_master" '
+                '(type text, name text, tbl_name text, rootpage bigint,'
+                ' sql text)')
+            for nm, col in (("idx_after_hours_TckrSymb", "TckrSymb"),
+                            ("idx_after_hours_RptDt", "RptDt")):
+                cur.execute(
+                    f'INSERT INTO "{schema}"."sqlite_master" (type, name,'
+                    ' tbl_name, rootpage, sql) VALUES (%s, %s, %s, 0, %s)',
+                    ("index", nm, "after_hours",
+                     f"CREATE INDEX IF NOT EXISTS {nm} "
+                     f"ON after_hours({col});"))
+    # the pre-fix shape: BOTH indexes die on the folded column refs
+    # (reproduced live before the fix — the user's exact stderr pair)
+    note = ensure_server_indexes(rig_env["url"])
+    assert "falha" not in note, note
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute("SELECT indexname FROM pg_indexes "
+                        "WHERE schemaname = %s", (schema,))
+            made = {r[0] for r in cur.fetchall()}
+    assert {"idx_after_hours_tckrsymb",
+            "idx_after_hours_rptdt"} <= made, made
+    # ...and the pass STAMPS — the next boot skips the walk entirely
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute("SELECT key FROM public.brafin_maintenance "
+                        "WHERE key = 'indexes_v2'")
+            assert cur.fetchone(), "the healed walk must stamp"
+    # a genuinely-missing column is a NAMED skip, never a forever-fail
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute("DELETE FROM public.brafin_maintenance "
+                        "WHERE key LIKE 'indexes%'")
+            cur.execute(
+                f'INSERT INTO "{schema}"."sqlite_master" (type, name,'
+                ' tbl_name, rootpage, sql) VALUES (%s, %s, %s, 0, %s)',
+                ("index", "idx_after_hours_NaoExiste", "after_hours",
+                 "CREATE INDEX IF NOT EXISTS idx_after_hours_NaoExiste "
+                 "ON after_hours(NaoExiste);"))
+    note2 = ensure_server_indexes(rig_env["url"])
+    assert "falha" not in note2, (
+        "an index whose column the table genuinely lacks is an "
+        "inapplicable skip, never a forever-failing pass", note2)
+    assert "inaplicável" in note2, note2
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute("SELECT key FROM public.brafin_maintenance "
+                         "WHERE key = 'indexes_v2'")
+            assert cur.fetchone(), "the inapplicable-skip pass stamps"

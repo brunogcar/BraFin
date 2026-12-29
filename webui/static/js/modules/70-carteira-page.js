@@ -2433,17 +2433,6 @@ function initCarteiraPage() {
       box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
       return;
     }
-    // [1.0.0.50] THE INTRADIARIO DELEGATION RIDES FIRST - before the
-    // no-data/empty returns (openai's P1 on the 49 reviews: when the
-    // pane is already in intradiario mode but the daily endpoint
-    // answers no_data, the old order never reached the delegation -
-    // the pane stayed on the daily empty state instead of loading
-    // its own 15-minute payload).
-    if (which === 'mensal' &&
-        (st.liveMensalMode || 'diario') === 'intradiario') {
-      loadLiveMonthIntraday();
-      return;
-    }
     if (j.empty) {
       // [v2.2.0.3] openai F8 — same for the empty pane.
       if (st.mixChart) {
@@ -5615,6 +5604,9 @@ function initCarteiraPage() {
       .then(function(res) {
         if (gen !== ((which === 'mensal') ? st.liveMensalGen
                                           : st.liveHistGen)) return;
+        // [1.0.0.51] the force rides the delegation (see
+        // renderLiveHistory's intradiário branch)
+        if (which === 'mensal') st.liveMensalForce = !!force;
         renderLiveHistory(which, res.ok ? res.j
           : { _error: (res.j && res.j._error) || 'Erro' });
       })
@@ -5709,17 +5701,19 @@ function initCarteiraPage() {
       { label: 'Barras', value: String(j.bars || 0),
         tooltip: 'Barras de 15 minutos lidas nos pregões do mês.' }
     ];
-    // [1.0.0.49] THE WIDGETS RIDE FIRST (the user's ask: they sat
+    // [1.0.0.51] THE WIDGETS RIDE FIRST (the user's ask: they sat
     // BELOW the granularity bar — "move it to between [⚡ Diário 📅
-    // Mensal 🗓️ Anual] and [📅 … ⚡ Intradiário]"): the KPI cards now
-    // answer right under the LIVE tab bar, and the pills ride UNDER
-    // the chart's own title (inside the chart card) — same order as
-    // the Anual pane's period selector.
+    // Mensal 🗓️ Anual] and [📅 … ⚡ Intradiário]") — the KPI cards
+    // answer right under the LIVE tab bar, and [1.0.0.51] the pills
+    // are the PANE's own row now (below the widgets, ABOVE the
+    // chart card — never inside the chart's box, the user's own
+    // "you placed 📅 Fechamento and ⚡ Intradiário inside the 📅
+    // Acumulado do mês chart" report).
     var html = kpiCardsHtml('carteira:evolucao-live-mensal-intra', kpis);
+    html += pillsBar;
     html += '<div class="chart-section live-chart-section">' +
       '<div class="chart-header"><div class="reg-title">⚡ Acumulado do mês — ' +
       esc(fmtMonth(j.month_ym || '')) + '</div></div>' +
-      pillsBar +
       '<div class="chart-container live-chart-container"><canvas id="cart-live-mensal-intra-chart" height="225"></canvas></div>' +
       '</div>';
     html += '<ul class="cart-notes-list">' +
@@ -5907,7 +5901,14 @@ function initCarteiraPage() {
     // its own 15-minute payload).
     if (which === 'mensal' &&
         (st.liveMensalMode || 'diario') === 'intradiario') {
-      loadLiveMonthIntraday();
+      // [1.0.0.51] the delegation honors the FORCE (z.ai's P3 on
+      // the 50 reviews: a forced daily load that lands in
+      // intradiário mode refetched the 15-minute payload UNFORCED —
+      // the 90s walk memo answered the same bars). The loader
+      // stashes its own force flag; the delegation consumes it.
+      var _lf = st.liveMensalForce;
+      st.liveMensalForce = false;
+      loadLiveMonthIntraday(_lf);
       return;
     }
     if (j.empty) {
@@ -5922,18 +5923,26 @@ function initCarteiraPage() {
     // [1.0.0.48] THE ANUAL PERIOD SELECTOR (the user's ask) —
     // Tudo · 10A · 5A · 4A · 3A · 2A · 1A (the default keeps the
     // year-at-a-time shape the pane always owned)
+    // [1.0.0.51] THE COMPANY STYLE (the user's report: "period
+    // selector not default like /company/PGMN3 — Cotação Histórica
+    // chart; background on those selectors also different highlight
+    // style") — the cart-pill look retired for the SAME
+    // .range-selector pills-row + .range-btn/.active chips the
+    // company Cotação Histórica bar owns (one selector language
+    // across the app's period bars)
     var periodBar = '';
     if (which === 'anual') {
       var _y = st.liveYears || 1;
       var _pk = function(v, label) {
-        return '<button class="cart-pill' + (_y === v ? ' is-active' : '') +
+        return '<button type="button" class="range-btn' +
+          (_y === v ? ' active' : '') +
           '" data-liveyears="' + v + '" title="A janela do gráfico">' +
           label + '</button>';
       };
-      periodBar = '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Período">' +
+      periodBar = '<div class="range-selector pills-row" role="group" aria-label="Período">' +
         _pk(30, 'Tudo') + _pk(10, '10A') + _pk(5, '5A') +
         _pk(4, '4A') + _pk(3, '3A') + _pk(2, '2A') + _pk(1, '1A') +
-        '</div></div>';
+        '</div>';
     }
     // [1.0.0.48] THE MENSAL GRANULARITY BAR (the user's ask:
     // "options to have the chart with daily data, the way it is
@@ -5985,6 +5994,16 @@ function initCarteiraPage() {
     // `> 1` gate rendered a single-pregão year/month as "no data"
     // (factually wrong — there IS one observation); now a single
     // point renders, with the point radius grown so it reads alone.
+    // [1.0.0.51] THE MENSAL BAR RIDES OUTSIDE THE CHART CARD (the
+    // user's report: "you placed 📅 Fechamento and ⚡ Intradiário
+    // inside 📅 Acumulado do mês — dez/2026 chart") — the granularity
+    // pills are the PANE's own sub-tab row now (a standalone row
+    // between the widgets and the chart card, never inside the
+    // chart's box); the ANUAL period bar keeps the company chart's
+    // own shape (inside the card, under the title — the Cotação
+    // Histórica selector's exact contract)
+    var pillsOutside = (which === 'mensal') ? periodBar : '';
+    var pillsInside = (which === 'mensal') ? '' : periodBar;
     if ((series.labels || []).length >= 1) {
       // [v2.2.0.11] THE COMPANY CHART STYLE (the user's ask: "make
       // charts have style as the company chart — chart name inside the
@@ -5997,18 +6016,20 @@ function initCarteiraPage() {
       // the pane owns its window (the year/the month).
       // [1.0.0.49] THE PILLS RIDE UNDER THE CHART TITLE (the user's
       // ask: the period selection "under chart title 🗓️ Ganho por
-      // pregão — 2026, not above the chart") — the Anual period bar
-      // and the Mensal granularity bar sit inside the chart card,
-      // right below the header, above the canvas.
+      // pregão — 2026, not above the chart") — [1.0.0.51] the ANUAL
+      // bar keeps that seat (inside the card, under the header, the
+      // company selector's contract); the MENSAL bar rides OUTSIDE
+      // the card (the pane's own sub-tab row above the chart card).
+      html += pillsOutside;
       html += '<div class="chart-section live-chart-section">' +
         '<div class="chart-header"><div class="reg-title">' + head + '</div></div>' +
-        periodBar +
+        pillsInside +
         '<div class="chart-container live-chart-container"><canvas id="cart-live-' + which + '-chart" height="225"></canvas></div>' +
         '</div>';
     } else {
       // the empty read keeps the pills — the window/mode choice
       // stays reachable even without a chart to draw
-      html += periodBar;
+      html += pillsOutside;
       html += '<div class="cart-empty"><p>' +
         (which === 'anual'
           ? 'Ainda não há pregões lidos neste ano.'
@@ -6116,14 +6137,45 @@ function initCarteiraPage() {
         responsive: true, maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
         plugins: {
-          // [v2.2.0.10] THE ANUAL LEGEND RETIRED (the user's ask: the
-          // Ganho por pregão chart carries ONE item — "ganho do dia" —
-          // so the legend names nothing a bar color doesn't);
-          // [1.0.0.42] the yellow PATRIMÔNIO line brings it back —
-          // two series need the color key. The Mensal chart KEEPS its
-          // legend (the three-series family needs it).
-          legend: { display: which !== 'anual' || ds.length > 1,
-                    labels: { color: th.text } },
+          // [1.0.0.51] THE ANUAL LEGEND NAMES BOTH COLORS (the
+          // user's report: "legend Ganho do dia (R$) is red or green
+          // depending on the first entry, while both colors are
+          // legend to those bars") — the bar family is one dataset
+          // whose swatch mirrored the FIRST bar's color; the legend
+          // generates the two fixed items now (▲ ganho verde · ▼
+          // perda vermelha) plus the yellow patrimônio line when it
+          // rides. The Mensal chart keeps the stock legend (the
+          // three-series family needs it).
+          legend: {
+            display: true,
+            labels: (which === 'anual')
+              ? {
+                  color: th.text,
+                  generateLabels: function(chart) {
+                    var items = [
+                      { text: 'Ganho do dia ▲',
+                        fillStyle: 'rgba(22,163,74,0.75)',
+                        strokeStyle: GREEN, lineWidth: 1,
+                        datasetIndex: 0,
+                        hidden: !chart.isDatasetVisible(0) },
+                      { text: 'Perda do dia ▼',
+                        fillStyle: 'rgba(220,38,38,0.75)',
+                        strokeStyle: RED, lineWidth: 1,
+                        datasetIndex: 0,
+                        hidden: !chart.isDatasetVisible(0) },
+                    ];
+                    if (ds.length > 1) {
+                      items.push({
+                        text: ds[1].label,
+                        fillStyle: '#eab308', strokeStyle: '#eab308',
+                        lineWidth: 2, datasetIndex: 1,
+                        hidden: !chart.isDatasetVisible(1) });
+                    }
+                    return items;
+                  },
+                }
+              : { color: th.text },
+          },
           tooltip: {
             callbacks: {
               title: function(items) {

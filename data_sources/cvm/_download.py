@@ -31,7 +31,9 @@ import time
 
 import requests
 
-from data_sources._retry import RETRY_AFTER, retryable_status
+from data_sources._retry import (
+    RETRY_AFTER, is_deterministic_request_error, retryable_status,
+)
 
 # The browser-shape header set — a real Chrome navigation, minus the
 # encoding negotiation requests handles itself. Mirrors the DDM
@@ -53,7 +55,20 @@ CVM_BROWSER_HEADERS = {
 # [1.0.0.50] the verdict set is the ONE family predicate now
 # (data_sources/_retry.py) — 403/429 + every 5xx (z.ai's F-3 on
 # the 49 reviews: 501/505/520 were a portal's bad gateway too).
+# [1.0.0.51] openai's P2 on the 50 reviews — TWO MORE FAMILY RULES:
+#   · THE CONNECT/READ SPLIT — the old single 120s covered BOTH
+#     phases, so one dead-listener URL burned 120s of the CONNECT
+#     phase alone before the read phase even started (3 attempts:
+#     374s inside the boot's CVM chain — the head-of-line shape);
+#     a refused/blocked connection now fails in 30s instead.
+#   · THE STREAMED RESPONSE CLOSE — the retry-continue path slept
+#     and re-looped WITHOUT closing the 403/5xx body (stream=True
+#     had not consumed it — the socket sat pinned to the pool
+#     until GC); every retry response is closed now, and the
+#     final non-2xx raise closes before raising.
 _RETRY_AFTER = RETRY_AFTER
+_RETRY_CONNECT_S = 30.0
+_RETRY_READ_S = 120.0
 
 
 def download_zip(url: str, timeout: int = 120,
@@ -67,9 +82,12 @@ def download_zip(url: str, timeout: int = 120,
     """
     attempts = 0
     while True:
+        resp = None
         try:
-            resp = requests.get(url, timeout=timeout, stream=True,
-                                headers=CVM_BROWSER_HEADERS)
+            resp = requests.get(
+                url, timeout=(_RETRY_CONNECT_S, max(timeout,
+                                                    _RETRY_READ_S)),
+                stream=True, headers=CVM_BROWSER_HEADERS)
             status = int(getattr(resp, "status_code", 0) or 0)
             if retryable_status(status) and attempts < len(_RETRY_AFTER):
                 wait = _RETRY_AFTER[attempts]
@@ -79,11 +97,44 @@ def download_zip(url: str, timeout: int = 120,
                       f"(tentativa {attempts + 1} de "
                       f"{len(_RETRY_AFTER) + 1}) e repetindo",
                       file=sys.stderr, flush=True)
+                # [1.0.0.51] the body never rode the retry loop
+                # unconsumed (stream=True + continue = the socket
+                # pinned to the pool until GC)
+                try:
+                    resp.close()
+                except Exception:
+                    pass
                 time.sleep(wait)
                 continue
-            resp.raise_for_status()
-            return resp.content
+            if status == 200 or (200 <= status < 300):
+                try:
+                    return resp.content
+                finally:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+            try:
+                resp.raise_for_status()
+                return resp.content
+            finally:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
         except requests.RequestException as e:
+            # [1.0.0.51] the deterministic tail FAILS FAST (openai's
+            # P2 on the 50 reviews): a malformed URL is a
+            # request-construction bug, not a transient — the 50
+            # shape paid 4s + 10s on it before the honest raise
+            # (requests.InvalidURL rides RequestException).
+            if is_deterministic_request_error(e):
+                raise
+            if resp is not None:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
             status = int(getattr(getattr(e, "response", None),
                                  "status_code", 0) or 0)
             retryable = retryable_status(status) or status == 0

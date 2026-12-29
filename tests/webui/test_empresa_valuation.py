@@ -1150,7 +1150,7 @@ def test_the_policy_wiring_contracts():
 
     val = _read("webui/services/empresa/valuation.py")
     assert "from webui.services.empresa.issuer_policy import" in val
-    for ns in ("valuation_overview_v7", "valuation_multiples_v5",
+    for ns in ("valuation_overview_v8", "valuation_multiples_v5",
                "valuation_intrinsic_v5", "valuation_fundamentals_v5",
                "valuation_all_v8", "valuation_red_flags_v5"):
         assert ns in val, ns
@@ -1576,3 +1576,71 @@ def test_the_heatmap_boxes_converter_carries_its_own_groups():
     assert labels3["Margens"] == [("Margem Líquida", "—"),
                                   ("Margem Bruta", "v")], labels3
     assert labels3["Solvência · Renda"] == [("Liquidez", "—")], labels3
+
+
+def test_the_radar_explanation_and_the_side_by_side_pairs_51(
+        database_root, monkeypatch):
+    """[1.0.0.51] THE LAYOUT ROUND — the user's own list: a NEW table
+    explaining the 6 radar points ("why each got good or bad grades")
+    riding SIDE BY SIDE with the Radar de Valoração chart, plus the
+    Métricas de Mercado | Resultado (TTM) pair and the Balanço
+    Patrimonial | Valores por Ação pair (the renderer's own
+    side-by-side mechanism, grouped per pair so each row carries
+    exactly its two sections)."""
+    _ZOO()
+    payload = {k: v for k, v in _FAKE_RATIOS.items() if k != "ticker"}
+    payload.update({
+        "p_l": 5.01, "revenue_growth_1y": 0.12,
+        "divida_liquida": 0.4e9,
+    })
+    from webui.services.empresa.valuation import ValuationService
+    monkeypatch.setattr(ValuationService, "_ratios",
+                        lambda self, tk: dict(payload))
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-51"))
+    svc = ValuationService()
+    ov = svc._build_overview("PGMN3")
+
+    # the radar chart carries its explanation ledger + the pair flag
+    radar = next(s for s in ov["sections"]
+                 if s.get("type") == "chart"
+                 and "Radar de Valoração" in s.get("title", ""))
+    assert radar.get("side_by_side_next") is True
+    expl = radar.get("explanation") or []
+    assert [e["axis"] for e in expl] == [
+        "Valoração", "Rentabilidade", "Crescimento", "Liquidez",
+        "Alavancagem", "Margem"], expl
+    # the SAME normalization answers the table — P/L 5,0 is the full
+    # score (nota cheia em P/L ≈ 5, the builder's own scale)
+    val_e = expl[0]
+    assert val_e["score"] == "100/100", val_e
+    assert val_e["band"] == "Boa", val_e
+    assert "P/L 5,0" in val_e["why"], val_e
+    # a HIGH debt_equity (2,9) answers the Fraca band — the honest
+    # "why" names the scale it rides
+    lev_e = expl[4]
+    assert lev_e["band"] == "Fraca", lev_e
+    assert "D/E" in lev_e["metric"], lev_e
+
+    # the explanation TABLE rides right after the radar (the pair)
+    ridx = ov["sections"].index(radar)
+    tbl = ov["sections"][ridx + 1]
+    assert tbl["type"] == "table"
+    assert tbl["columns"] == ["Eixo", "Nota", "Métrica-chave", "Por quê"]
+    assert len(tbl["rows"]) == 6
+
+    # the four boxes pair by their OWN groups (two rows of two — the
+    # renderer breaks the side-by-side run on the group id)
+    pairs = {s["title"]: (s.get("layout"), s.get("sbs_group"))
+             for s in ov["sections"] if s["type"] == "kpi_boxes"}
+    assert pairs["Métricas de Mercado"] == (
+        "side-by-side", "mercado-resultado"), pairs
+    assert pairs["Resultado (TTM)"] == (
+        "side-by-side", "mercado-resultado"), pairs
+    assert pairs["Balanço Patrimonial"] == (
+        "side-by-side", "balanco-valores"), pairs
+    assert pairs["Valores por Ação"] == (
+        "side-by-side", "balanco-valores"), pairs
+
+    from webui.adapters.contract import validate_payload
+    assert validate_payload(ov) == [], validate_payload(ov)

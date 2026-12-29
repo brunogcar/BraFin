@@ -607,7 +607,13 @@ class ValuationService:
         # heatmap's latest-available fallback actually runs — a
         # pre-bump cached row would keep serving the blank Margens/
         # Solvência boxes and the two_column tables).
-        return self._cached_payload("valuation_overview_v7", ticker,
+        # [1.0.0.51] Bumped again (_v7 → _v8): THE LAYOUT ROUND — the
+        # radar's explanation table (a NEW section beside the chart),
+        # the side-by-side markers the renderer reads (Mercado |
+        # Resultado, Balanço | Valores — the user's own pairs), and
+        # the radar's side_by_side_next flag. A pre-bump cached row
+        # would serve the stacked layout with no explanation table.
+        return self._cached_payload("valuation_overview_v8", ticker,
                                     lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
@@ -681,6 +687,37 @@ class ValuationService:
         if not sections:
             return {"ticker": tk, "_error": "sem dados de valuation"}
 
+        # [1.0.0.51] THE RADAR'S OWN EXPLANATION TABLE (the user's
+        # ask: "create a table explaining the values of the 6 points
+        # in the Radar de Valoração — Visão Multidimensional, why
+        # each got good or bad grades") — rides SIDE BY SIDE with
+        # the chart (the renderer's side_by_side_next flag on the
+        # radar + this table right after it)
+        _radar_tbl = self._radar_explanation_table(radar)
+        if _radar_tbl is not None and radar is not None:
+            _ridx = next((i for i, s in enumerate(sections)
+                          if s is radar), None)
+            if _ridx is not None:
+                radar["side_by_side_next"] = True
+                sections.insert(_ridx + 1, _radar_tbl)
+
+        # [1.0.0.51] THE SIDE-BY-SIDE PAIRS (the user's layout list:
+        # "Métricas de Mercado and Resultado (TTM) tables and boxes,
+        # side by side - all 5 boxes" · "Balanço Patrimonial and
+        # Valores por Ação boxes side by side") — the renderer's own
+        # layout mechanism (the same one the macro families ride),
+        # grouped by pair so each row carries exactly its two
+        # sections (and collapses to tabs on the phone)
+        _SBS_PAIRS = {"Métricas de Mercado": "mercado-resultado",
+                      "Resultado (TTM)": "mercado-resultado",
+                      "Balanço Patrimonial": "balanco-valores",
+                      "Valores por Ação": "balanco-valores"}
+        for s in blocks:
+            g = _SBS_PAIRS.get(str(s.get("title") or ""))
+            if g:
+                s["layout"] = "side-by-side"
+                s["sbs_group"] = g
+
         # [1.0.0.19] THE BANK FENCE — the EV/EBITDA-family cards, rows
         # and heatmap entries drop with the honest note naming what a
         # bank reads instead (corporate: the fence is empty, nothing
@@ -700,6 +737,39 @@ class ValuationService:
                     == "heatmap" else s for s in sections]
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections, "issuer_policy": pol}
+
+    @staticmethod
+    def _radar_explanation_table(radar: dict | None) -> dict | None:
+        """[1.0.0.51] the radar's own explanation table — one row per
+        axis: the nota (0-100 + conceito), the métrica-chave behind it
+        and WHY the grade is what it is (the same normalization and
+        thresholds that draw the chart — build_valuation_radar's own
+        ledger). None when the radar carries no ledger (the builder
+        predates the key or the axes answered nothing)."""
+        if not radar or not radar.get("explanation"):
+            return None
+        rows: list[list] = []
+        for e in radar["explanation"]:
+            nota = f"{e.get('score', '—')} · {e.get('band', '—')}"
+            rows.append([
+                {"text": str(e.get("axis", "")), "metric": True,
+                 "tooltip": "O eixo do radar — a mesma ordem do gráfico"},
+                {"text": nota,
+                 "tooltip": "A nota do radar (0-100) e a faixa: Boa ≥ 70 · "
+                            "Neutra 40-69 · Fraca < 40"},
+                str(e.get("metric", "—")),
+                str(e.get("why", "")),
+            ])
+        return {
+            "type": "table",
+            "title": "Radar — por que cada nota",
+            "description": (
+                "A mesma régua do gráfico: Boa ≥ 70 · Neutra 40-69 · "
+                "Fraca < 40. Cada eixo escala a métrica-chave até o seu "
+                "teto — a nota diz onde a empresa caiu na régua."),
+            "columns": ["Eixo", "Nota", "Métrica-chave", "Por quê"],
+            "rows": rows,
+        }
 
     def _heatmap_boxes(self, heat: dict | None) -> dict | None:
         """[1.0.0.45] the grouped heatmap → four one-group boxes

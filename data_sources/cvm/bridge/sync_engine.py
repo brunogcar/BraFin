@@ -288,19 +288,27 @@ def sync_all(
     skipped = len(walked) - linked - errors
     _progress(f"[bridge] sync_all done: {linked} linked, "
               f"{errors} errors, {skipped_fresh} skipped fresh")
-    # [1.0.0.31] THE STRICT-MAJORITY GATE (openai's P2-1): a pass is
-    # ok when the ERRORS are a strict minority of what walked
-    # (``errors * 2 < walked``; a walked=0 no-op pass is honestly ok).
-    # The 1.0.0.30 rule ``errors < len(walked)`` stamped fresh with
-    # 1 success / 818 errors — "not everything failed" dressed as a
-    # healthy pass. A majority-FAILED pass writes the EMPTY marker
-    # (the honest poison — the source reads stale and the next pass
-    # retries what did not land) and its detail row carries the
-    # counts, so the marker itself says why.
-    ok = not walked or errors * 2 < len(walked)
+    # [1.0.0.51] THE CAD-AVAILABLE GATE (openai's P2 on the 50
+    # reviews): the strict majority counts no_cad WARNINGS as
+    # healthy — the right verdict for a PRESENT cad with genuine
+    # per-ticker misses, the wrong one for a MISSING/EMPTY cad.db
+    # (the cross-chain race: every link answers no_cad, the
+    # majority gate passes, the marker stamps the source fresh
+    # and the stale-only scheduler skips the retry). A pass whose
+    # cad source was not available does NOT stamp fresh, whatever
+    # the counts say — the detail names the reason.
+    cad_available = _cad_source_available()
+    ok = cad_available and (not walked or errors * 2 < len(walked))
     _detail = (f"walked={len(walked)} linked={linked} "
                f"errors={errors} skipped_fresh={skipped_fresh} "
-               f"total={len(targets)}")
+               f"total={len(targets)}"
+               + ("" if cad_available
+                  else " · cad.db ausente/vazio — links incompletos, "
+                       "sem stamp"))
+    if not cad_available:
+        _progress("[bridge] sync_all: cad.db ausente/vazio — a pass NAO "
+                  "marca como atualizada (os links ficam para o "
+                  "proximo pass; sincronize o cad)")
     _write_bulk_marker(_now(), ok=ok, detail=_detail)
     return {
         "status": "ok" if ok else "error",
@@ -846,6 +854,35 @@ def _ensure_dividends(ticker: str, force: bool, trace_id: str):
 
 
 # ── CAD integration ──────────────────────────────────────────────────────────
+
+def _cad_source_available() -> bool:
+    """[1.0.0.51] openai's P2 on the 50 reviews — THE CAD-AVAILABLE
+    GATE: a bridge pass that linked against a MISSING/EMPTY cad.db
+    (the cross-chain race: the listados chain reached bridge while
+    the CVM chain was still walking dfp/itr, so cad.db was absent
+    or mid-refresh) answered "ok" with no_cad warnings, and the
+    source-level __bulk_run__ marker stamped the pass fresh — the
+    stale-only scheduler then skipped the very retry the
+    row-level synced_at="" design implied. The marker gate refuses
+    to stamp a pass whose cad.db is missing or EMPTY (a cad with
+    rows is the honest shape — a per-ticker miss is a miss, not
+    an outage; the sync.py barrier owns the boot race, this owns
+    every other door)."""
+    try:
+        from data_sources.cvm._db import connect_cad
+        conn = connect_cad(read_only=True)
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM cia_aberta LIMIT 1").fetchone()
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        return row is not None
+    except Exception:
+        return False
+
 
 def _cad_lookup(cd_cvm: str) -> dict | None:
     """Look up a company in cad.db by cd_cvm. Returns the row dict or

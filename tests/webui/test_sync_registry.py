@@ -20,6 +20,8 @@ from __future__ import annotations
 import importlib
 import inspect
 
+import pytest
+
 from skills._base.sync_guard import _SYNC_REGISTRY
 
 
@@ -587,6 +589,10 @@ def test_the_bridge_bulk_walk_skips_fresh_tickers(monkeypatch):
             monkeypatch.setattr(
                 se, "_bulk_targets",
                 lambda: (["FRES1", "FRES2", "STAL1"], False))
+            # [1.0.0.51] the cad-available gate — the pin's universe
+            # has no cad.db, and a healthy-pass stamp now requires one
+            monkeypatch.setattr(se, "_cad_source_available",
+                                lambda: True, raising=False)
 
             r = se.sync_all(force=False)
             # ONLY the stale ticker walks — and its dividends ensure
@@ -736,6 +742,10 @@ def test_the_bridge_majority_gate_openais_p2_1(monkeypatch):
                     lambda: ([f"T{i:03d}" for i in range(len(statuses))],
                              False))
                 monkeypatch.setattr(se, "_fresh_tickers", lambda t, **k: set())
+                # [1.0.0.51] the cad-available gate — healthy cad in
+                # the pin's universe (the majority gate answers alone)
+                monkeypatch.setattr(se, "_cad_source_available",
+                                    lambda: True, raising=False)
                 r = se.sync_all(force=False)
                 c = sqlite3.connect(str(p))
                 row = c.execute(
@@ -1021,6 +1031,67 @@ def test_the_bridge_no_cad_error_tail_never_stamps_nor_wipes(
         c.close()
         assert row is not None and row[0] == ""
         assert "NEW02" not in se._fresh_tickers(["NEW02"])
+    finally:
+        _cat.db_path = old_path
+
+
+def test_the_bridge_marker_refuses_a_missing_cad_51(monkeypatch, tmp_path):
+    """[1.0.0.51] openai's P2 on the 50 reviews — THE CROSS-CHAIN RACE'S
+    ENGINE HALF: the strict majority counted every no_cad WARNING as
+    healthy, so a bridge pass that linked against a MISSING/EMPTY
+    cad.db (the listados chain reaching bridge while the CVM chain
+    was still walking dfp/itr) stamped the source fresh and the
+    stale-only scheduler skipped the retry. A pass whose cad source
+    was not available does NOT stamp, whatever the counts say."""
+    import sqlite3
+    from pathlib import Path
+    import data_sources.cvm.bridge.sync_engine as se
+    import data_sources.cvm.bridge.catalog as _cat
+
+    p = Path(tmp_path) / "bridge.db"
+    conn = sqlite3.connect(str(p))
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS ticker_map (
+        ticker TEXT PRIMARY KEY, issuing TEXT, cd_cvm TEXT,
+        trading_name TEXT, cnpj TEXT, denom_social TEXT,
+        denom_comerc TEXT, sit TEXT, setor_ativ TEXT,
+        tp_merc TEXT, synced_at TEXT);
+    CREATE TABLE IF NOT EXISTS sync_log (
+        synced_at TEXT, ticker TEXT, action TEXT,
+        cd_cvm TEXT, cnpj TEXT, detail TEXT);
+    """)
+    conn.commit()
+    conn.close()
+
+    old_path = _cat.db_path
+    _cat.db_path = lambda: p
+    monkeypatch.setattr(
+        se, "connect",
+        lambda read_only=True: _cat.connect(read_only=read_only),
+        raising=False)
+    try:
+        monkeypatch.setattr(se, "_now",
+                            lambda: "2026-12-29T10:00:00")
+        monkeypatch.setattr(se, "_bulk_targets",
+                            lambda: (["T001", "T002"], False))
+        monkeypatch.setattr(se, "_fresh_tickers",
+                            lambda t, **k: set())
+        monkeypatch.setattr(se, "_sync_one",
+                            lambda *a, **k: {"status": "ok"})
+        # every link answered ok — but cad.db is MISSING: no stamp
+        monkeypatch.setattr(se, "_cad_source_available",
+                            lambda: False, raising=False)
+        r = se.sync_all(force=False)
+        assert r["status"] == "error" and r["ok"] is False, r
+        c = sqlite3.connect(str(p))
+        row = c.execute(
+            "SELECT synced_at, detail FROM sync_log WHERE ticker ="
+            " '__bulk_run__' ORDER BY rowid DESC LIMIT 1").fetchone()
+        c.close()
+        assert row is not None and row[0] == "", (
+            "a pass over a missing cad.db writes the EMPTY marker — "
+            "the source stays stale and the next pass retries")
+        assert "cad.db ausente" in (row[1] or ""), row
     finally:
         _cat.db_path = old_path
 
@@ -1420,18 +1491,27 @@ def test_the_b3_api_prefix_rule_survives_the_registry_lookup_50():
 
 
 def test_a_manual_click_waits_only_on_its_own_file_50():
-    """[1.0.0.50] z.ai's F-1 + openai's P2 on the 49 reviews, THE
-    TWO-KEY SPLIT (RAN against the 49 tree): the 49 shape keyed the
-    EXECUTION lock on the host key too, so a click on one b3-api
-    table waited behind every unrelated member of the arquivos
-    chain (lending.db behind instruments.db — different files,
-    different tables, the same giant lock) while the 49 docstring
-    promised the opposite. The keys split now:
+    """[1.0.0.50 → 1.0.0.51] THE TWO-KEY SPLIT + THE FAIL-CLOSED
+    RESOLUTION: the 49 shape keyed the EXECUTION lock on the host
+    key too, so a click on one b3-api table waited behind every
+    unrelated member of the arquivos chain while the 49 docstring
+    promised the opposite. The keys split:
       · the CHAIN key groups the boot's members by host;
       · the EXEC key a dispatch acquires is per db FILE.
     Same-file sources share one lock (the 31 "database is locked"
     discipline); different-file b3-api sources never serialize each
-    other manually."""
+    other manually.
+    [1.0.0.51] TWO CHANGES ON THE 50 REVIEWS:
+      · the isin_index.db SEAM (z.ai's P2, RAN): the bridge engine's
+        ISIN fallback bulk-writes isin_index.db while b3-isin
+        dispatches the same writer — bridge and b3-isin share ONE
+        exec key now;
+      · the lookup's failure mode FAILS CLOSED (openai's P2): the 50
+        fallback to the host key was only safe when EVERY same-file
+        sibling also fell back — the MIXED case (lending falling
+        back while lending-balance kept the file key) put two
+        different locks over one lending.db. A named error, never
+        a third lock namespace."""
     from webui.services.sync import _exec_lock_key, _shared_db_key
 
     # same FILE → same exec lock (lending.db × 4 sources)
@@ -1455,18 +1535,214 @@ def test_a_manual_click_waits_only_on_its_own_file_50():
     assert _exec_lock_key("dfp") == "src:dfp"
     assert _exec_lock_key("ddm-juros") == "src:ddm-juros"
     assert _exec_lock_key("b3_dividends") == "src:b3_dividends"
-    assert _exec_lock_key("bridge") == "src:bridge"
 
-    # the lookup's failure mode fails SAFE — the host key
-    # over-serializes, never under-serializes one file's writers
+    # [1.0.0.51] the isin_index.db seam — bridge's ISIN fallback and
+    # b3-isin write the SAME file, so they share ONE key (they
+    # already ride one boot chain; only the manual door was exposed)
+    assert _exec_lock_key("bridge") == "b3:isin_index.db"
+    assert _exec_lock_key("b3-isin") == "b3:isin_index.db"
+
+    # [1.0.0.51] the resolution FAILS CLOSED — the mixed sabotage:
+    # ONLY the lending table leaves the catalog (its sibling
+    # instruments keeps its file key): the unresolved source raises
+    # the NAMED error, it never borrows a different lock namespace
+    import webui.services.sync as syncmod
     from data_sources.b3.api import catalog as b3cat
     orig = b3cat.B3_TABLES
     try:
         b3cat.B3_TABLES = None
-        assert _exec_lock_key("b3-api-lending") == \
-            "host:arquivos.b3.com.br"
+        syncmod._EXEC_KEY_CACHE.clear()
+        with pytest.raises(syncmod._LockKeyUnresolved):
+            _exec_lock_key("b3-api-lending")
+        # the dispatch level fails the job HONESTLY (a named error,
+        # never a silent wait behind the whole chain)
+        svc = syncmod.SyncService()
+        j = svc.trigger_sync("b3-api-lending")
+        assert j["status"] == "failed", j
+        assert "não foi possível resolver o arquivo db" in j["message"], j
+        # the same source's dispatch works again once the catalog heals
+        b3cat.B3_TABLES = orig
+        syncmod._EXEC_KEY_CACHE.clear()
+        assert _exec_lock_key("b3-api-lending") == "b3:lending.db"
+        # and the MIXED case stays safe: with lending gone from the
+        # catalog but instruments present, the sibling keeps its key
+        b3cat.B3_TABLES = {
+            k: v for k, v in orig.items() if k != "lending"}
+        syncmod._EXEC_KEY_CACHE.clear()
+        with pytest.raises(syncmod._LockKeyUnresolved):
+            _exec_lock_key("b3-api-lending")
+        assert _exec_lock_key("b3-api-instruments") == \
+            "b3:instruments.db", ("the sibling keeps its own file "
+                                  "key — two writers, two locks, one "
+                                  "lending.db never happens")
     finally:
         b3cat.B3_TABLES = orig
+        syncmod._EXEC_KEY_CACHE.clear()
+
+
+def test_a_manual_click_promotes_the_queued_chain_member_51(monkeypatch):
+    """[1.0.0.51] deepseek's P1 + openai's P2 on the 50 reviews — THE
+    QUEUE-DEDUPE WAIT, KILLED: the 50 two-key split freed the manual
+    click from the HOST lock, but a click on a member the chain had
+    already REGISTERED still met the queue dedupe and waited for the
+    chain's sequential turn behind unrelated members. When the
+    member's own FILE lock is free, the click PROMOTES the queued
+    job to running under its own lock; the chain worker later
+    reaches it and SKIPS it — every source runs exactly once."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    pair = ["b3-api-lending", "b3-api-instruments"]
+    monkeypatch.setattr(syncmod, "syncable_sources", lambda: list(pair))
+    svc = SyncService()
+    gate = threading.Event()
+    instr_gate = threading.Event()
+    state = {"active": 0, "max": 0, "runs": []}
+    st_lock = threading.Lock()
+
+    def _fake_run(self, job_id, source):
+        with st_lock:
+            state["active"] += 1
+            state["max"] = max(state["max"], state["active"])
+            state["runs"].append(source)
+        if source == "b3-api-lending":
+            gate.wait(timeout=8.0)   # the chain's head stays busy
+        else:
+            # the PROMOTED member runs beside the head and holds its
+            # own gate so the assertions read a live "running" job
+            instr_gate.wait(timeout=8.0)
+        with st_lock:
+            state["active"] -= 1
+        self._finish_job(job_id, source, "completed", "ok")
+
+    monkeypatch.setattr(SyncService, "_run_sync", _fake_run)
+    try:
+        r = svc.trigger_sync_all(stale_only=False)
+        assert _wait_until(lambda: state["runs"] == ["b3-api-lending"]), (
+            "the chain started its head")
+        # the manual click on the QUEUED member — its file lock is
+        # free (the chain is busy with lending.db, not instruments.db)
+        job = svc.trigger_sync("b3-api-instruments")
+        assert not job.get("already_running"), job
+        assert job.get("status") == "running", job
+        assert "adiantado" in job.get("message", ""), job
+        # the promoted member RUNS beside the chain's head — the
+        # 50 wait-for-the-chain is gone
+        assert _wait_until(lambda: sorted(state["runs"]) ==
+                           sorted(pair)), state
+        assert state["max"] == 2, (
+            "the promoted manual run and the chain's head overlapped "
+            "on DIFFERENT files (the per-file promise, finally true "
+            "for queued members too)")
+        instr_gate.set()
+        gate.set()
+        assert _wait_until(lambda: len(state["runs"]) >= 2)
+        import time as _time
+        _time.sleep(0.4)
+        # ...and the chain SKIPPED the promoted member — no second
+        # run, no double sync (the 33 owned-filter discipline rides)
+        assert sorted(state["runs"]) == sorted(pair), state
+    finally:
+        gate.set()
+        instr_gate.set()
+
+
+def test_the_manual_burst_is_one_per_portal_51(monkeypatch):
+    """[1.0.0.51] deepseek's P3 + openai's P2 on the 50 reviews — THE
+    MANUAL ANTI-BURST SLOT: the two-key split let SEVERAL manual
+    clicks on different files of one portal run concurrently ("at
+    most one extra connection" was only true for ONE click). Each
+    portal host carries a 1-slot manual semaphore now: the chain
+    never takes it, so the boot shape stays (chain + at most ONE
+    manual connection per portal), and a manual burst self-serializes
+    with the honest "Na fila do portal" line."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    pair = ["b3-api-lending", "b3-api-instruments"]
+    monkeypatch.setattr(syncmod, "syncable_sources", lambda: list(pair))
+    svc = SyncService()
+    gate = threading.Event()
+    state = {"active": 0, "max": 0, "runs": []}
+    st_lock = threading.Lock()
+
+    def _fake_run(self, job_id, source):
+        with st_lock:
+            state["active"] += 1
+            state["max"] = max(state["max"], state["active"])
+            state["runs"].append(source)
+        gate.wait(timeout=8.0)
+        with st_lock:
+            state["active"] -= 1
+        self._finish_job(job_id, source, "completed", "ok")
+
+    monkeypatch.setattr(SyncService, "_run_sync", _fake_run)
+    try:
+        ja = svc.trigger_sync("b3-api-lending")     # different FILES,
+        jb = svc.trigger_sync("b3-api-instruments")  # same PORTAL
+        assert _wait_until(lambda: state["runs"] == ["b3-api-lending"])
+        assert jb.get("job_id") != ja.get("job_id"), (
+            "different files are different jobs — the slot never "
+            "dedupes, it only paces")
+        assert _wait_until(lambda: any(
+            j["job_id"] == jb["job_id"] and "Na fila do portal" in
+            j["message"] for j in svc.all_jobs())), (
+            "the second manual click waits on the portal's slot and "
+            "says so honestly")
+        assert state["runs"] == ["b3-api-lending"], state
+        gate.set()
+        assert _wait_until(lambda: sorted(state["runs"]) == sorted(pair))
+        assert state["max"] == 1, (
+            "one manual connection per portal at a time — the "
+            "anti-burst the boot chains already owned")
+    finally:
+        gate.set()
+
+
+def test_the_bridge_leg_waits_for_the_cad_leg_51(monkeypatch):
+    """[1.0.0.51] openai's P2 on the 50 reviews — THE CROSS-CHAIN
+    BARRIER (the service half): bridge consumes cad's data but rides
+    the LISTADOS chain; the two chains dispatched independently, so
+    the listados chain could reach bridge while the CVM chain was
+    still walking — bridge linked against a missing/mid-refresh
+    cad.db. The bridge leg now WAITS for the cad leg of the same
+    pass (a no-op when cad is fresh / not in the pass)."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    sources = ["b3_dividends", "bridge", "cad"]
+    monkeypatch.setattr(syncmod, "syncable_sources", lambda: list(sources))
+    svc = SyncService()
+    cad_gate = threading.Event()
+    state = {"runs": []}
+    st_lock = threading.Lock()
+
+    def _fake_run(self, job_id, source):
+        with st_lock:
+            state["runs"].append(source)
+        if source == "cad":
+            cad_gate.wait(timeout=8.0)   # the CVM chain's cad leg
+        self._finish_job(job_id, source, "completed", "ok")
+
+    monkeypatch.setattr(SyncService, "_run_sync", _fake_run)
+    try:
+        svc.trigger_sync_all(stale_only=False)
+        assert _wait_until(lambda: set(state["runs"]) ==
+                           {"b3_dividends", "cad"}), state
+        # bridge has NOT run — the listados chain is at its tail
+        # member, holding it for the cad dependency
+        import time as _time
+        _time.sleep(0.4)
+        assert "bridge" not in state["runs"], state
+        cad_gate.set()
+        assert _wait_until(lambda: "bridge" in state["runs"]), (
+            "the bridge leg runs once the cad leg is terminal")
+        assert state["runs"].index("cad") < state["runs"].index("bridge")
+    finally:
+        cad_gate.set()
 
 
 def test_the_cvm_zip_downloader_retries_the_burst_403(monkeypatch):

@@ -126,12 +126,18 @@ def test_css_and_asset_versions():
     # [1.0.0.50] the family bump: JS v=224 → v=225 (the carteira
     # live no-data controls round + the shared mensal token) —
     # app.css stays v=210 (no css change this round)
+    # [1.0.0.51] the family bump: JS v=225 → v=226 (the carteira
+    # renderProventos repair + the mensal pills out of the chart card
+    # + the anual company-style selector + the dual-color legend + the
+    # force-flag delegation; 20-company-charts — the radar explanation
+    # pair + the sbs_group pairs) — app.css stays v=210 (no css change:
+    # every layout rides existing grids)
     # [1.0.0.49] the family bump: JS v=223 → v=224 (the kpi_boxes
     # renderer + the carteira live round) + app.css v=209 → v=210
     # (.val-kpi-boxes — the boxes grid). The changed set:
     # 20-company-charts.js (kpi_boxes) and 70-carteira-page.js (the
     # live mensal/anual round).
-    assert "00-bootstrap.js?v=225" in _BASE
+    assert "00-bootstrap.js?v=226" in _BASE
     assert "app.css?v=210" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
@@ -142,13 +148,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=225" in _BASE
+        assert f"{name}.js?v=226" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=210" in base
-    assert "00-bootstrap.js?v=225" in base
+    assert "00-bootstrap.js?v=226" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -165,6 +171,10 @@ def test_static_version_bumped():
     # [1.0.0.50] the 49 family joins the stale list (the carteira
     # live no-data controls round — JS only, css stays v=210)
     assert '00-bootstrap.js?v=224"' not in base
+    # [1.0.0.51] the 50 family joins the stale list (the renderProventos
+    # mispaste removal + the live-history layout round + the valuation
+    # side-by-side renderer — JS only, css stays v=210)
+    assert '00-bootstrap.js?v=225"' not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
@@ -189,11 +199,11 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=225" in _BASE
+    assert "10-flight-charts.js?v=226" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=225" in _BASE
-    assert "30-ticker-tools.js?v=225" in _BASE
-    assert "70-carteira-page.js?v=225" in _BASE
+    assert "20-company-charts.js?v=226" in _BASE
+    assert "30-ticker-tools.js?v=226" in _BASE
+    assert "70-carteira-page.js?v=226" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -960,12 +970,17 @@ class TestThe48CarteiraRound:
     def test_the_live_mensal_intradiario_49_round(self):
         js = self._js70()
         # THE WIDGETS RIDE FIRST — the KPI cards answer right under
-        # the LIVE tab bar, the pills under the chart's own title
-        # (the user's ask: "move it to between [the LIVE tabs] and
-        # [the subtab bar]")
+        # the LIVE tab bar; [1.0.0.51] the pills are the PANE's own
+        # row now (below the widgets, ABOVE the chart card — never
+        # inside the chart's box, the user's own "you placed 📅
+        # Fechamento and ⚡ Intradiário inside the 📅 Acumulado do mês
+        # chart" report)
         assert ("var html = kpiCardsHtml('carteira:evolucao-live-mensal-intra', kpis);"
                 in js)
-        assert "'</div></div>' +\n      pillsBar" in js
+        assert "html += pillsBar;" in js
+        # the pills precede the chart card (outside its box)
+        assert ("html += pillsBar;\n    html += '<div class=\"chart-section "
+                "live-chart-section\">'" in js)
         # THE ACCUMULATED-FROM-ZERO read — every series subtracts its
         # own first bar (the user: "starting at 0")
         assert "_cumFromStart" in js
@@ -998,6 +1013,24 @@ class TestThe48CarteiraRound:
         assert "j.window_label || String(j.year" in js
         # [1.0.0.49] the pills ride UNDER the chart title (the user's
         # ask: "under chart title 🗓️ Ganho por pregão — 2026, not
-        # above the chart")
-        assert ("'</div></div>' +\n        periodBar +\n"
-                "        '<div class=\"chart-container" in js)
+        # above the chart") — [1.0.0.51] the ANUAL bar keeps that
+        # seat wearing the COMPANY selector's own classes (the user's
+        # report: "period selector not default like /company/PGMN3 —
+        # Cotação Histórica chart"), while the MENSAL bar rides
+        # OUTSIDE the card (the pane's own sub-tab row)
+        assert "pillsInside +" in js
+        assert "html += pillsOutside;" in js
+        # the company-style chips: .range-selector pills-row +
+        # .range-btn/.active (the Cotação Histórica contract)
+        assert 'class="range-selector pills-row"' in js
+        assert "class=\"range-btn' +" in js
+        assert "(_y === v ? ' active' : '')" in js
+        # [1.0.0.51] the dual-color legend (the user: "legend Ganho do
+        # dia is red or green depending on the first entry, while
+        # both colors are legend to those bars")
+        assert "generateLabels" in js
+        assert "'Ganho do dia ▲'" in js
+        assert "'Perda do dia ▼'" in js
+        # [1.0.0.51] the force flag rides the intradiário delegation
+        assert "st.liveMensalForce = !!force;" in js
+        assert "loadLiveMonthIntraday(_lf);" in js

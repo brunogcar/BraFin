@@ -277,7 +277,12 @@ _KPI_KEYS = {"label", "value", "tooltip", "chip", "delta", "provenance"}
 # paint; {text, heat: {bg, color}}).
 _CELL_KEYS = {"text", "tooltip", "price", "pill", "dpa", "prov",
               "chip", "link", "delta", "lines", "analysis", "rs",
-              "payers", "cls", "band", "center", "heat"}
+              "payers", "cls", "band", "center", "heat", "metric"}
+# [1.0.0.51] ``metric`` joins the base cell vocabulary — the renderer's
+# TABLE branch reads it (the 1.0.0.42 metric-flag: a flagged label cell
+# renders left-aligned wherever it sits, the DCF grouped tables + the
+# radar's explanation table ride it); the whitelist missed it, so the
+# 51 explanation table's Eixo cells tripped the guard.
 # [v2.1.15.8] the SELF-RENDERING cell shapes — a cell carrying one of
 # these renders itself without a `text` (the lines fold, the band
 # fold, the payers stack, the checkbox): the "dict needs a 'text' key"

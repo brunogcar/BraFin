@@ -266,7 +266,10 @@ _LISTED_RETRY_AFTER = (4.0, 10.0)
 # the same verdict set the CVM downloader and the DDM fetcher own
 # (z.ai's F-3 on the 49 reviews: three ladders, three disciplines
 # was one too many)
-from data_sources._retry import retryable_status as _retryable_status
+from data_sources._retry import (
+    is_deterministic_request_error,
+    retryable_status as _retryable_status,
+)
 _LISTED_HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                    "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -286,7 +289,15 @@ def _fetch_listed(url: str, timeout: float) -> "httpx.Response":
     attempt failed on the wire. The CALLER owns the non-2xx semantics
     (raise_for_status → the 400/404 no-proventos classification, the
     degraded-body buckets) — the ladder only decides whether a
-    verdict deserves a second listen."""
+    verdict deserves a second listen.
+    [1.0.0.51] openai's P2 on the 50 reviews — THE TRANSPORT POLICY
+    IS THE FAMILY'S NOW: the 50 ``except Exception`` retried
+    programming errors (and httpx.InvalidURL — a construction bug)
+    twice before raising; the catch is ``httpx.HTTPError`` (the
+    transient class — connect/read/write/timeout all ride it) and a
+    deterministic request-construction error fails FAST via the
+    shared predicate (the DDM door's own discipline, one policy for
+    both httpx ladders)."""
     resp = None
     last_err: Exception | None = None
     for attempt in range(len(_LISTED_RETRY_AFTER) + 1):
@@ -295,7 +306,14 @@ def _fetch_listed(url: str, timeout: float) -> "httpx.Response":
         try:
             resp = httpx.get(url, timeout=timeout,
                              headers=_LISTED_HEADERS)
-        except Exception as e:          # transport — ladder and re-raise
+        except httpx.HTTPError as e:    # transport — ladder and re-raise
+            last_err = e
+            continue
+        except Exception as e:
+            # [1.0.0.51] deterministic request-construction errors
+            # (InvalidURL & family) never pay the ladder — fail fast
+            if is_deterministic_request_error(e):
+                raise
             last_err = e
             continue
         if not _retryable_status(resp.status_code):

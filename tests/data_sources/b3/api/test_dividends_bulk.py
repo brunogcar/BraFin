@@ -924,6 +924,36 @@ def test_a_completed_walk_stamps_the_source_the_canary_way(
     finally:
         conn.close()
 
+    # [1.0.0.51] openai's P2 verification ask on the 50 reviews — a
+    # walk containing a 404/no-proventos root BESIDE a valid [] root
+    # still stamps: the 404 is the endpoint's own answer (the empty
+    # bucket, never errors), the valid [] is the healthy canary
+    n3 = {"i": 0}
+
+    def _canary_with_404_and_valid_empty(**k):
+        n3["i"] += 1
+        if n3["i"] == 1:
+            return {"status": "empty", "ticker": k.get("ticker"),
+                    "http_status": 404}
+        if n3["i"] == 2:
+            return {"status": "empty", "ticker": k.get("ticker")}
+        return {"status": "ok", "ticker": k.get("ticker")}
+
+    monkeypatch.setattr(se2, "sync", _canary_with_404_and_valid_empty)
+    res4 = se2.sync_all(force=True)
+    assert res4["errors"] == 0, res4
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert (row["synced_at"] or "") != "", (
+            "a 404/no-proventos root beside a valid [] root stamps — "
+            "the 404 never feeds the errors counter")
+    finally:
+        conn.close()
+
     # [1.0.0.17] …and THE MINORITY-CANARY WALK (the user's own 14:51
     # shape: 2 ok / 73 degraded — the healthy minority proves the
     # source alive; the permanent-'""' roots retry on the next pass)

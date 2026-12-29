@@ -358,6 +358,100 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
     if sum(1 for s in scores if s is not None) < 3:
         return None
 
+    # [1.0.0.51] THE EXPLANATION LEDGER — the user's ask ("create a
+    # table explaining the values of the 6 points in the Radar de
+    # Valoração — Visão Multidimensional, why each got good or bad
+    # grades"): the SAME normalization that draws each axis answers
+    # the table — the score, the metric behind it, the scale it
+    # rides and the verdict band (Boa ≥ 70 · Neutra 40-69 · Fraca
+    # < 40). The webui pairs this ledger with the chart (the table
+    # rides side by side with the radar); the skills dashboard can
+    # read it as its own text block.
+    def _band(score):
+        if score is None:
+            return "—"
+        if score >= 70:
+            return "Boa"
+        if score >= 40:
+            return "Neutra"
+        return "Fraca"
+
+    def _score_txt(score):
+        return "—" if score is None else f"{int(round(score))}/100"
+
+    pl_v = _safe_get(ratios_dict, "p_l")
+    roe_v = _safe_get(ratios_dict, "roe")
+    g_v = _safe_get(ratios_dict, "revenue_growth_1y")
+    lc_v = _safe_get(ratios_dict, "current_ratio")
+    de_v = _safe_get(ratios_dict, "debt_equity")
+    nm_v = _safe_get(ratios_dict, "net_margin")
+
+    def _pct(v, nd=1):
+        return "—" if v is None else f"{v * 100:.{nd}f}%".replace(".", ",")
+
+    def _num(v, nd=2):
+        return "—" if v is None else f"{v:.{nd}f}".replace(".", ",")
+
+    explanation = [
+        {
+            "axis": "Valoração",
+            "score": _score_txt(pl_score), "band": _band(pl_score),
+            "metric": ("P/L " + _num(pl_v, 1)) if pl_v is not None else "—",
+            "why": ("P/L " + _num(pl_v, 1) + " — a nota é cheia em P/L ≈ 5 "
+                    "(barato) e cai até ≈ 25 (caro); quanto menor o P/L, "
+                    "maior a nota.") if pl_v is not None
+                   else "sem P/L no período — o eixo fica em branco no radar",
+        },
+        {
+            "axis": "Rentabilidade",
+            "score": _score_txt(roe_score), "band": _band(roe_score),
+            "metric": ("ROE " + _pct(roe_v)) if roe_v is not None else "—",
+            "why": ("ROE de " + _pct(roe_v) + " ao ano — a nota escala "
+                    "até ROE 40% (lucro sobre o patrimônio dos "
+                    "acionistas).") if roe_v is not None
+                   else "sem ROE no período — o eixo fica em branco",
+        },
+        {
+            "axis": "Crescimento",
+            "score": _score_txt(growth_score), "band": _band(growth_score),
+            "metric": ("Receita 1A " + _pct(g_v)) if g_v is not None else "—",
+            "why": ("a receita cresceu " + _pct(g_v)
+                    + " no último ano — a nota escala até "
+                    "+30%.") if g_v is not None
+                   else "sem crescimento de receita no período — o eixo "
+                        "fica em branco",
+        },
+        {
+            "axis": "Liquidez",
+            "score": _score_txt(liq_score), "band": _band(liq_score),
+            "metric": ("Liq. corrente " + _num(lc_v)) if lc_v is not None else "—",
+            "why": ("liquidez corrente de " + _num(lc_v)
+                    + " (ativo circulante ÷ passivo circulante) — a nota "
+                    "escala até 3,0.") if lc_v is not None
+                   else "sem liquidez corrente no período — o eixo fica "
+                        "em branco",
+        },
+        {
+            "axis": "Alavancagem",
+            "score": _score_txt(lev_score), "band": _band(lev_score),
+            "metric": ("D/E " + _num(de_v)) if de_v is not None else "—",
+            "why": ("dívida ÷ patrimônio líquido de " + _num(de_v)
+                    + " — nota cheia em 0, caindo até 3,0 (quanto mais "
+                    "endividada, menor a nota).") if de_v is not None
+                   else "sem D/E no período — o eixo fica em branco",
+        },
+        {
+            "axis": "Margem",
+            "score": _score_txt(margin_score), "band": _band(margin_score),
+            "metric": ("Marg. líq. " + _pct(nm_v)) if nm_v is not None else "—",
+            "why": ("margem líquida de " + _pct(nm_v)
+                    + " (lucro líquido ÷ receita) — a nota escala até "
+                    "30%.") if nm_v is not None
+                   else "sem margem líquida no período — o eixo fica em "
+                        "branco",
+        },
+    ]
+
     chart_data = {
         "type": "radar",
         "data": {
@@ -401,6 +495,10 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "Alavancagem: D/E inverso (menor = melhor). Margem: líquida."
         ),
         "chart_data": chart_data,
+        # [1.0.0.51] the explanation ledger (see the builder above) —
+        # the webui's overview pairs this with the chart as its own
+        # table; consumers that don't know the key ignore it
+        "explanation": explanation,
     }
 
 

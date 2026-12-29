@@ -491,6 +491,47 @@ def _import_json_store(pg, root: Path, name: str,
 # the note carries the first few (capped — one line each).
 _FAIL_DETAILS: list[str] = []
 
+# [1.0.0.51] the INAPPLICABLE ledger — indexes whose column the
+# server's own table genuinely lacks (any case): a named skip that
+# still stamps (see _resolve_index_refs). Never a forever-failure.
+_SKIP_DETAILS: list[str] = []
+
+
+def _sp(cur, name: str) -> bool:
+    """[1.0.0.51] THE AUTOCOMMIT TRUTH — the walk's own connection is
+    autocommit (one transaction per statement), and a SAVEPOINT needs
+    a transaction block: the 47 belt's savepoints answered
+    ``NoActiveSqlTransaction`` here and the 47-era silent swallow
+    hid that the sequence repair NEVER RAN on this walk (every boot
+    — the 50 silent-success class, now named). The belt keeps its
+    transaction-mode shape; a bare connection answers False and the
+    caller runs its statement WITHOUT one (autocommit isolates a
+    failure to the statement itself — no transaction to poison)."""
+    try:
+        cur.execute(f"SAVEPOINT {name}")
+        return True
+    except Exception:
+        return False
+
+
+def _sp_end(cur, name: str, rollback: bool = False) -> None:
+    """Release (or roll back) a savepoint _sp opened — never raises
+    (a dead savepoint is the autocommit no-op)."""
+    try:
+        if rollback:
+            cur.execute(f"ROLLBACK TO SAVEPOINT {name}")
+        cur.execute(f"RELEASE SAVEPOINT {name}")
+    except Exception:
+        pass
+
+
+def _skip_note(schema: str, what: str) -> None:
+    msg = f"{schema}.{what}"
+    print(f"[pg-walk] índice INAPLICÁVEL neste servidor: {msg}",
+          file=sys.stderr, flush=True)
+    if len(_SKIP_DETAILS) < 6:
+        _SKIP_DETAILS.append(msg)
+
 
 def _fail_note(schema: str, what: str, exc: BaseException) -> None:
     msg = f"{schema}.{what}: {type(exc).__name__}: {exc}"
@@ -498,6 +539,81 @@ def _fail_note(schema: str, what: str, exc: BaseException) -> None:
           flush=True)
     if len(_FAIL_DETAILS) < 6:
         _FAIL_DETAILS.append(msg)
+
+
+# [1.0.0.51] THE WALK'S OWN CASE-RESOLVER — the user's own boot line
+# (``b3.índice idx_after_hours_TckrSymb: UndefinedColumn: column
+# "tckrsymb" does not exist``, BOTH after_hours indexes, every boot,
+# reproduced against a real server): the 41-era tables carry the
+# QUOTED CamelCase columns ("TckrSymb"), translate_create_index's
+# output references the bare unquoted name (folds to tckrsymb
+# server-side) and the index can NEVER be built — a forever-failing
+# pass that stamps nothing and re-walks the whole server every boot.
+# The resolver maps the ON table and every column to the SERVER's
+# own spelling (case-insensitive lookup, quoted emit) before the
+# statement runs. ``None`` from a column means the table exists and
+# genuinely lacks it (any case) — the index is INAPPLICABLE to
+# this server shape, a named skip, never a forever-failure.
+def _resolve_index_refs(pg, schema: str, translated: str,
+                        cols_cache: dict) -> tuple[str, str | None]:
+    """(rewritten statement | unchanged, resolved-tail | None).
+
+    Returns (stmt, tail): ``tail`` None → the parser gave up (the
+    caller executes ``stmt`` untranslated, today's behavior); a
+    ``"inapplicable: <col>"`` tail → the named skip verdict; any
+    other tail → ``stmt`` carries the resolved ON clause."""
+    import re as _re
+    m = _re.search(
+        r'(?is)\bON\s+([A-Za-z_][A-Za-z0-9_]*)\s*\((.*?)\)\s*;?\s*$',
+        translated)
+    if not m:
+        return translated, None
+    tbl_folded, raw_cols = m.group(1), m.group(2)
+    pieces: list[str] = []
+    for piece in raw_cols.split(","):
+        p = piece.strip()
+        p = _re.sub(r"(?is)\s+(ASC|DESC)\s*$", "", p).strip()
+        if not _re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", p):
+            return translated, None     # expression — not ours
+        pieces.append(p)
+    if not pieces:
+        return translated, None
+    key = (schema, tbl_folded)
+    if key not in cols_cache:
+        try:
+            with pg.cursor() as cc:
+                cc.execute(
+                    "SELECT table_name FROM information_schema.tables"
+                    " WHERE table_schema = %s AND lower(table_name)"
+                    " = %s", (schema, tbl_folded.lower()))
+                row = cc.fetchone()
+                if row is None:
+                    cols_cache[key] = (None, {})
+                    return translated, None    # table absent — old path
+                actual_tbl = str(row[0])
+                cc.execute(
+                    "SELECT column_name FROM "
+                    "information_schema.columns WHERE table_schema"
+                    " = %s AND table_name = %s", (schema, actual_tbl))
+                cols_cache[key] = (
+                    actual_tbl,
+                    {str(r[0]).lower(): str(r[0]) for r in
+                     cc.fetchall()})
+        except Exception:
+            cols_cache[key] = (None, {})
+            return translated, None
+    actual_tbl, colmap = cols_cache[key]
+    if actual_tbl is None:
+        return translated, None
+    resolved: list[str] = []
+    for p in pieces:
+        act = colmap.get(p.lower())
+        if act is None:
+            return translated, f"inapplicable: {p}"
+        resolved.append(f'"{act}"')
+    stmt = translated[:m.start()] + (
+        f'ON "{actual_tbl}" (' + ", ".join(resolved) + ")")
+    return stmt, f'ON "{actual_tbl}" (' + ", ".join(resolved) + ")"
 
 
 def ensure_server_indexes(url: str) -> str:
@@ -536,11 +652,12 @@ def ensure_server_indexes(url: str) -> str:
         translate_create_index, _table_info_from_ddl,
     )
     _FAIL_DETAILS.clear()
+    _SKIP_DETAILS.clear()
     try:
         pg = _open_pg(url)
     except Exception as e:
         return f"índices do servidor: conexão falhou ({e})"
-    made_idx = made_ident = failed = 0
+    made_idx = made_ident = failed = unapplicable = 0
     try:
         with pg.cursor() as c:
             c.execute(
@@ -566,6 +683,15 @@ def ensure_server_indexes(url: str) -> str:
         for schema in schemas:
             with pg.cursor() as c:
                 c.execute(f'SET search_path TO "{schema}", public')
+                # [1.0.0.51] THE MASTER'S EXISTENCE owns the skip
+                # verdict now (openai's diagnostic blind spot on the
+                # 50 reviews: a schema whose master exists but
+                # REFUSES its read answered the same quiet "no
+                # master" skip — nothing counted, nothing named).
+                c.execute(
+                    "SELECT to_regclass(%s) IS NOT NULL",
+                    (f'"{schema}".sqlite_master',))
+                has_master = bool(c.fetchone()[0])
                 # [1.0.0.44] THE HONEST COUNT — ``IF NOT EXISTS`` makes
                 # a re-run of an existing index a silent NO-OP that
                 # still EXECUTES without error, so the walk reported
@@ -574,26 +700,52 @@ def ensure_server_indexes(url: str) -> str:
                 # ensure_schema writes them on every sync). The
                 # existing names are known UP FRONT; only a genuinely
                 # missing index is built — and counted.
-                c.execute(
-                    "SELECT indexname FROM pg_indexes "
-                    "WHERE schemaname = %s", (schema,))
-                have = {str(r[0]).lower() for r in c.fetchall()}
-                # 1 · the indexes (the compat master's own DDL)
-                try:
+                have: set[str] = set()
+                if has_master:
                     c.execute(
-                        "SELECT name, sql FROM sqlite_master WHERE "
-                        "type = 'index' AND sql IS NOT NULL")
-                    for name, sql in c.fetchall():
+                        "SELECT indexname FROM pg_indexes "
+                        "WHERE schemaname = %s", (schema,))
+                    have = {str(r[0]).lower() for r in c.fetchall()}
+                # 1 · the indexes (the compat master's own DDL)
+                if has_master:
+                    try:
+                        c.execute(
+                            "SELECT name, sql FROM sqlite_master WHERE "
+                            "type = 'index' AND sql IS NOT NULL")
+                        idx_rows = c.fetchall()
+                    except Exception as _e:
+                        failed += 1   # a real refusal — named now
+                        _fail_note(schema, "leitura sqlite_master "
+                                   "(índices)", _e)
+                        idx_rows = []
+                    # [1.0.0.51] the resolver's per-walk cache — one
+                    # information_schema round trip per (schema, table)
+                    _cols_cache: dict = {}
+                    for name, sql in idx_rows:
                         if str(name).lower() in have:
                             continue    # already built — never counted
+                        # [1.0.0.51] THE SERVER-SPELLING REWRITE — the
+                        # 41-era quoted-CamelCase tables (the user's
+                        # own after_hours line, reproduced) make the
+                        # folded reference an UndefinedColumn FOREVER;
+                        # the ON clause rides the server's own spelling
+                        # now, and a column the table genuinely lacks
+                        # is a NAMED skip, not a forever-failure.
+                        stmt, _tail = _resolve_index_refs(
+                            pg, schema, translate_create_index(
+                                str(sql)), _cols_cache)
+                        if _tail and _tail.startswith("inapplicable:"):
+                            unapplicable += 1
+                            _skip_note(schema, f"índice {name} — coluna "
+                                       f"{_tail.split(': ', 1)[1]} "
+                                       "inexiste na tabela do servidor")
+                            continue
                         try:
-                            c.execute(translate_create_index(str(sql)))
+                            c.execute(stmt)
                             made_idx += 1
                         except Exception as _e:
                             failed += 1   # NOT stamped — retried next boot
                             _fail_note(schema, f"índice {name}", _e)
-                except Exception:
-                    pass                # no compat master in this schema
                 # 2 · the rowid-alias identity fix ([1.0.0.45] ANY
                 #    single-column INTEGER primary key — the 44 walk
                 #    matched the AUTOINCREMENT marker only and missed
@@ -610,104 +762,132 @@ def ensure_server_indexes(url: str) -> str:
                 from data_sources._base.pg import (
                     _rowid_alias_type, _sync_identity_sequence,
                 )
-                try:
-                    c.execute(
-                        "SELECT name, sql FROM sqlite_master WHERE "
-                        "type = 'table'")
-                    for name, ddl in c.fetchall():
-                        if not ddl:
-                            continue
-                        try:
-                            info = _table_info_from_ddl(str(ddl))
-                        except Exception:
-                            continue
-                        pk = [r for r in info if r[5]]
-                        if len(pk) != 1:
-                            continue
-                        if not _rowid_alias_type(pk[0][2] or ""):
-                            continue    # INT/BIGINT never alias
-                        col = _clean_ident(pk[0][1])
-                        _t = _clean_ident(name)
-                        try:
-                            with pg.cursor() as cc:
-                                cc.execute(
-                                    "SELECT a.attidentity, t.typname "
-                                    "FROM pg_attribute a JOIN pg_type t "
-                                    "ON t.oid = a.atttypid WHERE "
-                                    "a.attrelid = to_regclass(%s) AND "
-                                    "a.attname = %s",
-                                    (f'"{schema}".'
-                                     f'"{_t}"', col))
-                                row = cc.fetchone()
-                                if row and not row[0] \
-                                        and "int" in str(row[1]):
-                                    cc.execute("SAVEPOINT brafin_walk")
-                                    try:
-                                        cc.execute(
-                                            f'ALTER TABLE "{schema}".'
-                                            f'"{_t}" ALTER '
-                                            f'COLUMN "{col}" ADD '
-                                            "GENERATED BY DEFAULT AS "
-                                            "IDENTITY")
-                                        _sync_identity_sequence(
-                                            cc, schema, _t, col)
-                                        cc.execute(
-                                            "RELEASE SAVEPOINT "
-                                            "brafin_walk")
-                                        made_ident += 1
-                                    except Exception as _e:
-                                        cc.execute(
-                                            "ROLLBACK TO SAVEPOINT "
-                                            "brafin_walk")
-                                        cc.execute(
-                                            "RELEASE SAVEPOINT "
-                                            "brafin_walk")
-                                        failed += 1
-                                        _fail_note(
-                                            schema,
-                                            f"identidade {_t}.{col}", _e)
-                                elif row and row[0]:
-                                    # the identity was already healed —
-                                    # the SEQUENCE may still sit at 1
-                                    # under imported ids; idempotent,
-                                    # one MAX over the PK index
-                                    try:
-                                        # [1.0.0.47] z.ai's F8 — THE
-                                        # BELT: a refused setval (a
-                                        # sequence permission, a dead
-                                        # savepoint) poisoned the
-                                        # walk's transaction and every
-                                        # later table in that boot
-                                        # failed with it; under its
-                                        # own savepoint the pass heals
-                                        # itself and the walk moves on
-                                        cc.execute("SAVEPOINT "
-                                                   "walk_setval")
-                                        _sync_identity_sequence(
-                                            cc, schema, _t, col)
-                                        cc.execute("RELEASE SAVEPOINT "
-                                                   "walk_setval")
-                                    except Exception:
+                if has_master:
+                    try:
+                        c.execute(
+                            "SELECT name, sql FROM sqlite_master WHERE "
+                            "type = 'table'")
+                        tbl_rows = c.fetchall()
+                    except Exception as _e:
+                        failed += 1   # a real refusal — named now
+                        _fail_note(schema, "leitura sqlite_master "
+                                   "(tabelas)", _e)
+                        tbl_rows = []
+                    try:
+                        for name, ddl in tbl_rows:
+                            if not ddl:
+                                continue
+                            try:
+                                info = _table_info_from_ddl(str(ddl))
+                            except Exception:
+                                continue
+                            pk = [r for r in info if r[5]]
+                            if len(pk) != 1:
+                                continue
+                            if not _rowid_alias_type(pk[0][2] or ""):
+                                continue    # INT/BIGINT never alias
+                            col = _clean_ident(pk[0][1])
+                            _t = _clean_ident(name)
+                            try:
+                                with pg.cursor() as cc:
+                                    cc.execute(
+                                        "SELECT a.attidentity, t.typname "
+                                        "FROM pg_attribute a JOIN pg_type t "
+                                        "ON t.oid = a.atttypid WHERE "
+                                        "a.attrelid = to_regclass(%s) AND "
+                                        "a.attname = %s",
+                                        (f'"{schema}".'
+                                         f'"{_t}"', col))
+                                    row = cc.fetchone()
+                                    if row and not row[0] \
+                                            and "int" in str(row[1]):
+                                        _belt = _sp(cc, "brafin_walk")
                                         try:
                                             cc.execute(
-                                                "ROLLBACK TO SAVEPOINT "
-                                                "walk_setval")
-                                            cc.execute(
-                                                "RELEASE SAVEPOINT "
-                                                "walk_setval")
-                                        except Exception:
-                                            pass
-                        except Exception as _e:
-                            failed += 1   # retried next boot
-                            _fail_note(schema, f"coluna {_t}.{col}", _e)
-                except Exception:
-                    pass
+                                                f'ALTER TABLE "{schema}".'
+                                                f'"{_t}" ALTER '
+                                                f'COLUMN "{col}" ADD '
+                                                "GENERATED BY DEFAULT AS "
+                                                "IDENTITY")
+                                            _sync_identity_sequence(
+                                                cc, schema, _t, col)
+                                            _sp_end(cc, "brafin_walk")
+                                            made_ident += 1
+                                        except Exception as _e:
+                                            _sp_end(cc, "brafin_walk",
+                                                    rollback=True)
+                                            failed += 1
+                                            _fail_note(
+                                                schema,
+                                                f"identidade {_t}.{col}", _e)
+                                    elif row and row[0]:
+                                        # the identity was already healed —
+                                        # the SEQUENCE may still sit at 1
+                                        # under imported ids; idempotent,
+                                        # one MAX over the PK index.
+                                        # [1.0.0.47] z.ai's F8 — THE BELT:
+                                        # a refused setval (a sequence
+                                        # permission, a dead savepoint)
+                                        # poisoned the walk's transaction
+                                        # and every later table in that
+                                        # boot failed with it; under its
+                                        # own savepoint the pass heals
+                                        # itself and the walk moves on.
+                                        # [1.0.0.51] THE AUTOCOMMIT TRUTH
+                                        # — the savepoint only opens on a
+                                        # transaction-mode connection; on
+                                        # the walk's own autocommit handle
+                                        # the setval runs bare (a failure
+                                        # undoes only itself), and the
+                                        # failure NAMES itself either way
+                                        # (openai's P1: never a silent
+                                        # success over an unrepaired
+                                        # sequence)
+                                        _belt2 = _sp(cc, "walk_setval")
+                                        try:
+                                            _sync_identity_sequence(
+                                                cc, schema, _t, col)
+                                            _sp_end(cc, "walk_setval")
+                                        except Exception as _e:
+                                            _sp_end(cc, "walk_setval",
+                                                    rollback=True)
+                                            # [1.0.0.51] openai's P1 on
+                                            # the 50 reviews — THE SILENT
+                                            # SUCCESS: this swallow kept
+                                            # failed == 0 and stamped
+                                            # indexes_v2 over an
+                                            # UNREPAIRED sequence (a
+                                            # duplicate-key waiting for
+                                            # the first id-less INSERT,
+                                            # and the marker meant no
+                                            # boot ever retried it). The
+                                            # repair failure names
+                                            # itself now and the pass
+                                            # stays unstamped — the next
+                                            # boot retries.
+                                            failed += 1
+                                            _fail_note(
+                                                schema,
+                                                f"sequência {_t}.{col}", _e)
+                            except Exception as _e:
+                                failed += 1   # retried next boot
+                                _fail_note(schema,
+                                           f"coluna {_t}.{col}", _e)
+                    except Exception as _e:
+                        # [1.0.0.51] the belt NAMES itself (the old
+                        # ``except: pass`` died mid-loop with the
+                        # not-yet-walked tables silently skipped)
+                        failed += 1
+                        _fail_note(schema, "varredura de identidades", _e)
         if failed:
             # NOT stamped — the next boot re-walks (every step above
             # is idempotent; the failures keep their own note)
             note = (f"{made_idx} índice(s) + {made_ident} identidade(s) "
                     f"criados; {failed} falha(s) — o próximo boot "
                     "repete o pass")
+            if unapplicable:
+                note += (f"; {unapplicable} índice(s) inaplicável(is) — "
+                         "coluna inexistente na tabela do servidor")
             if _FAIL_DETAILS:
                 note += " — " + " · ".join(_FAIL_DETAILS)
             return note
@@ -716,7 +896,9 @@ def ensure_server_indexes(url: str) -> str:
                 "INSERT INTO public.brafin_maintenance (key, note) "
                 "VALUES ('indexes_v2', %s) ON CONFLICT (key) DO "
                 "UPDATE SET done_at = now(), note = EXCLUDED.note",
-                (f"{made_idx} índices · {made_ident} identidades",
+                (f"{made_idx} índices · {made_ident} identidades"
+                 + (f" · {unapplicable} inaplicável(is)"
+                    if unapplicable else ""),
                  ))
     except Exception as e:
         return (f"índices do servidor: passou com ressalvas ({e})")
@@ -725,9 +907,16 @@ def ensure_server_indexes(url: str) -> str:
             pg.close()
         except Exception:
             pass
-    if made_idx or made_ident:
-        return (f"{made_idx} índice(s) + {made_ident} identidade(s) "
+    if made_idx or made_ident or unapplicable:
+        note = (f"{made_idx} índice(s) + {made_ident} identidade(s) "
                 "criados no servidor")
+        if unapplicable:
+            note += (f"; {unapplicable} índice(s) inaplicável(is) — "
+                     + (" · ".join(_SKIP_DETAILS)
+                        if _SKIP_DETAILS else "coluna inexistente"))
+        return note
+    if unapplicable:
+        return ""
     return ""
 
 

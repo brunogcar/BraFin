@@ -1994,6 +1994,21 @@ function valSectionsHtml(sections, panel) {
   for (var i = 0; i < secs.length; i++) {
     var sec = secs[i];
     var nxt = secs[i + 1];
+    // [1.0.0.51] THE CHART + ITS EXPLANATION TABLE, SIDE BY SIDE
+    // (the user's valuation ask: "new table side by side with Radar
+    // de Valoração — Visão Multidimensional") — a chart section
+    // carrying side_by_side_next renders in ONE .val-pair-grid row
+    // with the section that follows it (chart left, table right;
+    // the auto-fit collapses to one column on phones). Unmarked
+    // charts keep the buffered fin-charts-grid flow untouched.
+    if (sec && sec.type === 'chart' && sec.side_by_side_next
+        && nxt && nxt.type !== 'chart') {
+      html += flushCharts();
+      html += '<div class="val-pair-grid val-sbs-chart-pair">'
+        + chartCardHtml(sec) + valSectionHtml(nxt) + '</div>';
+      i++;  // the paired section is consumed
+      continue;
+    }
     // [1.0.0.21] THE CHART + ITS OWN TABLE IN ONE COLUMN (the user's
     // ask on 🤝 Empréstimos: "move table Empréstimos de ativos (posições
     // em aberto) to below chart Empréstimos × Cotação and make side by
@@ -2057,8 +2072,15 @@ function valSectionsHtml(sections, panel) {
     // "IPCA").
     if (sec && sec.layout === 'side-by-side') {
       var group = [sec];
+      // [1.0.0.51] sbs_group — the valuation pairs mark their group
+      // (mercado-resultado · balanco-valores): consecutive marked
+      // sections share one row ONLY within the same group, so each
+      // pair keeps its own row (the 50 shape grouped every
+      // consecutive marked section into one row of four)
+      var _gid = sec.sbs_group || '';
       while (secs[i + 1] && secs[i + 1].layout === 'side-by-side'
-             && secs[i + 1].type !== 'chart') {
+             && secs[i + 1].type !== 'chart'
+             && (secs[i + 1].sbs_group || '') === _gid) {
         group.push(secs[++i]);
       }
       if (group.length > 1) {
