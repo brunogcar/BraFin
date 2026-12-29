@@ -319,20 +319,60 @@ class BaseDDMFetcher:
             log_prefix = f"{log_prefix} Fetching {src} page ({url})"
         cls._progress(log_prefix)
 
+        # [1.0.0.49] THE 403/429 BACKOFF LADDER (the user's own report:
+        # "some dont update at startup, i have to manually sync" — the
+        # boot pass fired all eight ddm sources CONCURRENTLY and the
+        # WAF rate-limited the burst: the first members to land synced
+        # fine, the rest answered 403 and stayed desatualizado until a
+        # manual click). A 403/429/5xx answer is now retried twice with
+        # a growing sleep (4s · 10s) — a transient rate-limit verdict
+        # recovers inside the SAME sync instead of failing the source
+        # for the day. A verdict that survives both retries still
+        # fails honestly (the error names the attempts).
+        _RETRY_AFTER = (4.0, 10.0)
+        attempts = 0
         with cls._concurrency_semaphore:
-            try:
-                # [1.0.0.11] the persistent h2 CLIENT rides the fetch
-                # (HTTP/2 like a real Chrome; cookies persist across
-                # the retries); the result carries the negotiated HTTP
-                # version so the zero-parse diagnostics can tell a
-                # degraded transport from a layout change.
-                resp = cls._client().get(url, headers=headers)
-                resp.raise_for_status()
-            except httpx.HTTPError as e:
-                err = f"ddm.{src}: {e}"
-                if slug is not None:
-                    return {"status": "error", "slug": slug, "error": err}
-                return {"status": "error", "error": err}
+            resp = None
+            while True:
+                try:
+                    # [1.0.0.11] the persistent h2 CLIENT rides the fetch
+                    # (HTTP/2 like a real Chrome; cookies persist across
+                    # the retries); the result carries the negotiated HTTP
+                    # version so the zero-parse diagnostics can tell a
+                    # degraded transport from a layout change.
+                    resp = cls._client().get(url, headers=headers)
+                    status = int(getattr(resp, "status_code", 0) or 0)
+                    if status in (403, 429, 502, 503, 504) \
+                            and attempts < len(_RETRY_AFTER):
+                        wait = _RETRY_AFTER[attempts]
+                        attempts += 1
+                        cls._progress(
+                            f"[ddm.{src}] HTTP {status} — rate-limit/"
+                            f"WAF provável, aguardando {wait:g}s "
+                            f"(tentativa {attempts + 1} de "
+                            f"{len(_RETRY_AFTER) + 1}) e repetindo ({url})")
+                        time.sleep(wait)
+                        continue
+                    resp.raise_for_status()
+                    break
+                except httpx.HTTPStatusError as e:
+                    # a non-retryable status that survived the ladder
+                    # (or the final 403 after both waits) — the honest
+                    # per-source error dict, the shape the callers own.
+                    err = f"ddm.{src}: {e}"
+                    if attempts:
+                        err = (f"ddm.{src}: {e} (após {attempts + 1} "
+                               f"tentativas)")
+                    if slug is not None:
+                        return {"status": "error", "slug": slug,
+                                "error": err}
+                    return {"status": "error", "error": err}
+                except httpx.HTTPError as e:
+                    err = f"ddm.{src}: {e}"
+                    if slug is not None:
+                        return {"status": "error", "slug": slug,
+                                "error": err}
+                    return {"status": "error", "error": err}
             # [I10] Rate limiting: 0.3s sleep after each successful fetch.
             # Politeness to dadosdemercado.com.br — prevents burst when
             # 5 concurrent threads finish simultaneously.

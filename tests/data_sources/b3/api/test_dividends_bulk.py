@@ -1771,3 +1771,71 @@ def test_the_isin_cache_keys_by_the_resolved_root(tmp_path,
     assert str(root_b) == str(resolve_data_root()[0])
     assert se._ISIN_TICKERS_ROOT == str(root_b)
     assert m_b == {"BRVALEACNPR3": "VALE3"}
+
+
+def test_the_listed_portal_ladder_recovers_the_transient_403(
+        monkeypatch):
+    """[1.0.0.49] THE LISTED-COMPANIES LADDER — the boot-burst
+    report's B3 half: the boot pass fired b3_dividends' 6-worker walk
+    beside b3-index's constituents as CONCURRENT groups against the
+    ONE sistemaswebb3-listados portal, every root answered 403, the
+    walk came home all-degraded and the __bulk_run__ poison row wrote
+    "Último Sync —" forever. The walk now rides ONE host chain (pinned
+    in test_sync_registry) and EVERY fetch retries a 403/429/5xx twice
+    with the family's growing sleep (4s · 10s) under the FULL browser
+    shape (the bare "Mozilla/5.0" UA was its own bot tell) — a
+    transient rate-limit verdict recovers INSIDE the same root's
+    fetch, never poisons the walk."""
+    calls: list[dict] = []
+
+    class _Resp:
+        def __init__(self, code):
+            self.status_code = code
+
+    def _fake_get(url, timeout=None, headers=None):
+        calls.append({"url": url, "timeout": timeout,
+                      "headers": headers or {}})
+        # the WAF's transient verdict: 403, 403, then the real answer
+        if len(calls) < 3:
+            return _Resp(403)
+        return _Resp(200)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(se2.httpx, "get", _fake_get)
+    monkeypatch.setattr(se2.time, "sleep", sleeps.append)
+
+    resp = se2._fetch_listed("https://portal/x", 8.0)
+
+    assert resp.status_code == 200            # the ladder recovered
+    assert len(calls) == 3, calls             # 403, 403, 200
+    assert sleeps == [4.0, 10.0], sleeps       # the growing family sleep
+    # the browser shape rode every attempt (the full header set, not
+    # the bare "Mozilla/5.0" UA)
+    ua = calls[0]["headers"]["User-Agent"]
+    assert "Chrome" in ua and "AppleWebKit" in ua
+    assert calls[0]["headers"]["Referer"] == \
+        "https://sistemaswebb3-listados.b3.com.br/"
+
+
+def test_the_listed_portal_ladder_fails_the_verdict_that_survives(
+        monkeypatch):
+    """[1.0.0.49] the honest ceiling — a 403 that survives both
+    retries answers to the caller as the LAST response (the caller's
+    own buckets own the semantics: the error/degraded classification,
+    the breaker's domain); a transport error that survives the ladder
+    raises (the same httpx exception class the walk always caught)."""
+    class _Resp:
+        status_code = 403
+
+    monkeypatch.setattr(se2.httpx, "get",
+                        lambda *a, **k: _Resp())
+    monkeypatch.setattr(se2.time, "sleep", lambda s: None)
+    resp = se2._fetch_listed("https://portal/x", 8.0)
+    assert resp.status_code == 403            # the last answer, honest
+
+    def _boom(*a, **k):
+        raise se2.httpx.ConnectError("wifi left the building")
+
+    monkeypatch.setattr(se2.httpx, "get", _boom)
+    with pytest.raises(se2.httpx.ConnectError):
+        se2._fetch_listed("https://portal/x", 8.0)

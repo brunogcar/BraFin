@@ -29,7 +29,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import requests
 
 from core.tracer import tracer
 from data_sources.cvm._db import connect_fre, fre_db_path, cnpj_digits
@@ -200,9 +199,11 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
 # ── Download ──────────────────────────────────────────────────────────────────
 
 def _download_zip(url: str, timeout: int = 120) -> bytes:
-    resp = requests.get(url, timeout=timeout, stream=True)
-    resp.raise_for_status()
-    return resp.content
+    """[1.0.0.49] rides the ONE shared CVM downloader (cvm/_download.py)
+    — browser headers + the 403/429 retry ladder (the boot pass's
+    anti-burst ask; a bare-UA 403 recovers inside the same sync)."""
+    from data_sources.cvm._download import download_zip
+    return download_zip(url, timeout=timeout, log_prefix="fre")
 
 
 # ── CSV helpers ───────────────────────────────────────────────────────────────

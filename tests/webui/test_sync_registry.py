@@ -1326,3 +1326,236 @@ def test_a_manual_click_waits_for_the_file_instead_of_racing_it(
             "the waiting writer runs when the file frees")
     finally:
         gate.set()
+
+
+def test_the_ddm_family_rides_one_chain_49():
+    """[1.0.0.49] THE SAME-HOST RULE — the user's own report ("some
+    dont update at startup, i have to manually sync"): the boot pass
+    fired all eight ddm sources as independent threads and
+    dadosdemercado.com.br's WAF rate-limited the burst (the first
+    members to land synced fine, the rest answered 403 and stayed
+    desatualizado for the day; a manual per-source click works because
+    it is ONE fetch). Each ddm source owns its own db file, so the
+    per-FILE rule never chained them — they group by HOST now."""
+    from webui.services.sync import _shared_db_key
+    ddm = [s for s in _SYNC_REGISTRY if s.startswith("ddm-")]
+    assert len(ddm) == 8, sorted(ddm)
+    keys = {_shared_db_key(s) for s in ddm}
+    assert keys == {"host:dadosdemercado.com.br"}, keys
+    # the non-ddm families keep their src keys (only the HOST rules
+    # moved families — ddm, the B3 portals below)
+    assert _shared_db_key("dfp") == "src:dfp"
+
+
+def test_the_b3_portals_ride_one_chain_each_49():
+    """[1.0.0.49] THE B3 PORTAL RULES — the boot-burst report's B3
+    half: b3_dividends' ~200-root issuer walk, b3-index's
+    constituents and b3-isin's ISIN pages all fetch ONE portal
+    (sistemaswebb3-listados.b3.com.br) as three independent file
+    groups — three concurrent boot threads against one WAF, and the
+    dividends walk answered the all-degraded wall → the __bulk_run__
+    poison row → "Último Sync —" forever (the user's own page line).
+    The fifteen b3-api tables span the per-FILE chains that all
+    fetch the ONE BDI portal (arquivos.b3.com.br) — four concurrent
+    chains, and the renewals door went quiet mid-chain. Both portals
+    group by HOST now: ONE chain each."""
+    from webui.services.sync import _shared_db_key
+    # the listedCompanies portal — the dividends walk + the index
+    # constituents + the ISIN pages ride ONE chain
+    assert _shared_db_key("b3_dividends") == \
+        "host:sistemaswebb3-listados.b3.com.br"
+    assert _shared_db_key("b3-index") == \
+        _shared_db_key("b3_dividends")
+    assert _shared_db_key("b3-isin") == \
+        _shared_db_key("b3_dividends")
+    # the BDI portal — every b3-api table (the old per-file keys
+    # retired: lending.db × 4 + instruments.db + derivatives_summary.db
+    # + extra_catalog.db × 2 all ride ONE chain)
+    b3api = [s for s in _SYNC_REGISTRY if s.startswith("b3-api-")]
+    assert len(b3api) == 15, sorted(b3api)
+    keys = {_shared_db_key(s) for s in b3api}
+    assert keys == {"host:arquivos.b3.com.br"}, keys
+    # cotahist rides bvmf.bmfbovespa.com.br alone — its own group
+    # (a portal no other source touches)
+    assert _shared_db_key("cotahist") == "src:cotahist"
+    # and the CVM/BCB/ANBIMA families keep their own keys
+    assert _shared_db_key("ipe") == "src:ipe"
+    assert _shared_db_key("sgs") == "src:sgs"
+    assert _shared_db_key("anbima-ettj") == "src:anbima-ettj"
+
+
+def test_the_cvm_zip_downloader_retries_the_burst_403(monkeypatch):
+    """[1.0.0.49] THE ONE CVM DOWNLOADER — the boot's ipe answered 403
+    while its seven CVM siblings landed fine (the bare python-requests
+    UA + zero retry on a rate-limited burst; the user manually synced
+    minutes later and it worked — ONE request passes). The shared
+    helper rides browser-shape headers and retries a 403 twice with a
+    growing sleep; a verdict that survives the ladder raises the last
+    error naming the attempts."""
+    import data_sources.cvm._download as dl
+
+    calls = {"n": 0}
+
+    class _Resp:
+        def __init__(self, status, content=b""):
+            self.status_code = status
+            self.content = content
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                import requests
+                raise requests.HTTPError(f"{self.status_code} boom",
+                                         response=self)
+
+    seen_headers = []
+
+    def _fake_get(url, timeout=None, stream=False, headers=None):
+        calls["n"] += 1
+        seen_headers.append(headers or {})
+        # two 403s then the honest 200 — the ladder recovers
+        return _Resp(403) if calls["n"] <= 2 else _Resp(200, b"ZIP")
+
+    sleeps = []
+    monkeypatch.setattr(dl.requests, "get", _fake_get)
+    monkeypatch.setattr(dl.time, "sleep", lambda s: sleeps.append(s))
+    out = dl.download_zip("https://dados.cvm.gov.br/x.zip",
+                          log_prefix="ipe")
+    assert out == b"ZIP" and calls["n"] == 3
+    assert sleeps == [4.0, 10.0], sleeps
+    # the browser-shape headers ride every attempt (the bare
+    # python-requests UA is its own bot tell)
+    assert seen_headers and all(
+        "Mozilla/5.0" in h.get("User-Agent", "") for h in seen_headers)
+    assert all("pt-BR" in h.get("Accept-Language", "")
+               for h in seen_headers)
+
+    # a verdict that SURVIVES the ladder raises (the honest tail)
+    calls["n"] = 0
+
+    def _always_403(url, timeout=None, stream=False, headers=None):
+        calls["n"] += 1
+        return _Resp(403)
+
+    monkeypatch.setattr(dl.requests, "get", _always_403)
+    import requests
+    try:
+        dl.download_zip("https://dados.cvm.gov.br/x.zip", log_prefix="dfp")
+        raised = False
+    except requests.HTTPError:
+        raised = True
+    assert raised and calls["n"] == 3, (raised, calls["n"])
+
+    # every CVM engine delegates to the ONE door (no private copies)
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[2]
+    for name in ("dfp", "itr", "fre", "ipe", "fca", "vlmo", "cgvn"):
+        src = (root / f"data_sources/cvm/{name}/sync_engine.py").read_text(
+            encoding="utf-8")
+        assert "from data_sources.cvm._download import download_zip" in src, \
+            name
+        assert "requests.get(url, timeout=timeout, stream=True)" not in src, \
+            f"{name}: the bare-UA copy must not come back"
+
+
+def test_the_ddm_fetcher_retries_the_rate_limit_403(monkeypatch):
+    """[1.0.0.49] THE 403/429 BACKOFF LADDER on the DDM transport — the
+    boot pass fired all eight ddm sources at once and the WAF answered
+    403 to the tail of the burst (the user's "some dont update at
+    startup, i have to manually sync"). fetch_page now retries a
+    403/429/5xx twice with a growing sleep; a verdict that survives
+    the ladder answers the per-source error dict naming the attempts."""
+    import time as _time
+    from data_sources.ddm._base.fetcher_base import BaseDDMFetcher
+
+    class _Probe(BaseDDMFetcher):
+        SOURCE_NAME = "probe"
+
+    calls = {"n": 0}
+    sleeps = []
+
+    class _Resp:
+        def __init__(self, status):
+            self.status_code = status
+            self.text = "ok"
+
+        def raise_for_status(self):
+            import httpx
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError(
+                    f"{self.status_code} no", request=None,
+                    response=None)
+
+    def _fake_get(url, headers=None):
+        calls["n"] += 1
+        return _Resp(403) if calls["n"] <= 2 else _Resp(200)
+
+    def _fake_sleep(s):
+        sleeps.append(s)
+
+    monkeypatch.setattr(_Probe, "_client",
+                        classmethod(lambda cls: type(
+                            "C", (), {"get": staticmethod(_fake_get)})()))
+    monkeypatch.setattr(_time, "sleep", _fake_sleep)
+    # the politeness sleep rides the same monkeypatched time.sleep
+    out = _Probe.fetch_page("https://www.dadosdemercado.com.br/x",
+                            "page:probe", {})
+    assert out["status"] == "ok" and calls["n"] == 3
+    assert sleeps[:2] == [4.0, 10.0], sleeps      # the ladder's waits
+    # the final 403 (after both waits) answers the honest error dict
+    calls["n"] = 0
+
+    def _always_403(url, headers=None):
+        calls["n"] += 1
+        return _Resp(403)
+
+    monkeypatch.setattr(_Probe, "_client",
+                        classmethod(lambda cls: type(
+                            "C", (), {"get": staticmethod(_always_403)})()))
+    out = _Probe.fetch_page("https://www.dadosdemercado.com.br/x",
+                            "page:probe2", {})
+    assert out["status"] == "error"
+    assert "após 3 tentativas" in out["error"], out["error"]
+    assert calls["n"] == 3
+
+
+def test_the_dispatch_stagger_spreads_the_groups(monkeypatch):
+    """[1.0.0.49] THE START STAGGER — each group's worker waits ~1.2s ×
+    its dispatch order before its first network byte (the anti-burst
+    spacing against the portals' rate limits); the DISPATCH itself
+    stays instant (the sleeps ride the workers, never the caller)."""
+    import webui.services.sync as sync_mod
+    svc = sync_mod.SyncService()
+    # three sources only: the ddm pair (one HOST chain) + dfp (its own
+    # thread) — everything stale so trigger_sync_all dispatches both
+    sources = ("ddm-acoes", "ddm-juros", "dfp")
+    monkeypatch.setattr(sync_mod, "syncable_sources",
+                        lambda: list(sources))
+    monkeypatch.setattr(svc, "freshness",
+                        lambda: {s: {"stale": True} for s in sources})
+    started = []
+    sleeps = []
+
+    class _FakeThread:
+        def __init__(self, target=None, args=(), name=None, daemon=False):
+            self.target, self.args = target, args
+
+        def start(self):
+            started.append((self.target.__name__ if self.target else "",
+                            self.args))
+
+    monkeypatch.setattr(sync_mod.threading, "Thread", _FakeThread)
+    monkeypatch.setattr(sync_mod.time, "sleep", lambda s: sleeps.append(s))
+    res = svc.trigger_sync_all(stale_only=True)
+    # the ddm pair rides ONE chain (up-front registration), dfp its own
+    # worker — exactly two dispatches
+    assert len(started) == 2, started
+    chain = next(a for n, a in started if n == "_run_file_chain")
+    single = next(a for n, a in started if n == "_run_sync_locked")
+    # the chain is the FIRST group (delay 0.0 — no wait); dfp rides the
+    # second slot's delay in ITS OWN thread args (the in-thread sleep)
+    assert chain[2] == 0.0, chain
+    assert single[2] == 1.2, single
+    # the dispatch never slept inline (the caller stays instant)
+    assert sleeps == [], sleeps
+    assert res["dispatch_stagger_s"] == 1.2
+    assert res["total_sources"] == 3

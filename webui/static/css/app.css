@@ -3449,6 +3449,27 @@ td[title], .kpi-card[title] { cursor: help; }
   border-bottom: 1px solid var(--color-border);
 }
 .val-heat-box .val-heatmap { margin: 0; }
+/* [1.0.0.49] THE KPI BOXES — the user's valuation round ("Métricas de
+   Mercado split into 3 boxes … Resultado (TTM) split into 2 boxes …
+   Balanço Patrimonial and Valores por Ação make boxes as well, no
+   split"): the same card look the heatmap's groups own, carrying the
+   two_column rows (label · value · chip). 3-across on wide panes,
+   2 on medium, 1 on narrow — every box always renders (the grid
+   never hides a box). */
+.val-kpi-boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--space-3);
+}
+.val-kpi-box {
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  min-width: 0;
+  overflow: hidden;
+}
+.val-kpi-box .val-table { margin: 0; }
 /* [1.0.0.45] THE GROUPED TABLE — the restored "Valor Intrínseco —
    DCF + TIR" three-column-sets table: a rule between the sets (the
    metric columns carry the left border; the first set keeps none). */

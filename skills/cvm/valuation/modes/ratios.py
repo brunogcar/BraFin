@@ -429,6 +429,12 @@ def ratios(company: str = "", offline: bool = False) -> dict:
     divida_liquida = None
     if divida_bruta is not None and caixa is not None:
         divida_liquida = divida_bruta - caixa
+    # [1.0.0.49] THE NET-DEBT KEY ITSELF rides the payload now (the
+    # user's ask: the Métricas de Mercado box carries "Dívida Líquida
+    # (add this metric here also with tooltip)" — the value was
+    # computed here since v2.2 but only its ev_ebitda ratio ever
+    # shipped, so the box had nowhere to read it from).
+    ratios_result["divida_liquida"] = divida_liquida
 
     ratios_result["p_ebit"] = _safe_div(market_cap, ebit)
     ratios_result["p_fco"] = _safe_div(market_cap, fco)

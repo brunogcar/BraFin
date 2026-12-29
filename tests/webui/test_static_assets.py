@@ -123,8 +123,13 @@ def test_css_and_asset_versions():
     # [1.0.0.47] the family bump: JS v=221 → v=222 (the DCF+TIR boxes
     # ride the heatmap_boxes renderer — the value cell's chip support
     # in 20-company-charts). app.css stays v=209 (no css change).
-    assert "00-bootstrap.js?v=223" in _BASE
-    assert "app.css?v=209" in _BASE
+    # [1.0.0.49] the family bump: JS v=223 → v=224 (the kpi_boxes
+    # renderer + the carteira live round) + app.css v=209 → v=210
+    # (.val-kpi-boxes — the boxes grid). The changed set:
+    # 20-company-charts.js (kpi_boxes) and 70-carteira-page.js (the
+    # live mensal/anual round).
+    assert "00-bootstrap.js?v=224" in _BASE
+    assert "app.css?v=210" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
     # base.html's ?v=216 tag but NO pin asserted it (10-flight has its
@@ -134,13 +139,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=223" in _BASE
+        assert f"{name}.js?v=224" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=209" in base
-    assert "00-bootstrap.js?v=223" in base
+    assert "app.css?v=210" in base
+    assert "00-bootstrap.js?v=224" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -151,6 +156,9 @@ def test_static_version_bumped():
     # browser holding them kept serving the 1.0.0.42 assets
     assert 'app.css?v=207"' not in base
     assert '00-bootstrap.js?v=219"' not in base
+    # [1.0.0.49] the 48 family joins the stale list
+    assert '00-bootstrap.js?v=223"' not in base
+    assert 'app.css?v=209"' not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
@@ -175,10 +183,10 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=223" in _BASE
+    assert "10-flight-charts.js?v=224" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=223" in _BASE
-    assert "30-ticker-tools.js?v=223" in _BASE
+    assert "20-company-charts.js?v=224" in _BASE
+    assert "30-ticker-tools.js?v=224" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -928,12 +936,48 @@ class TestThe48CarteiraRound:
 
     def test_the_live_mensal_granularity_bar(self):
         js = self._js70()
-        # 📅 Diário (the per-pregão series) + ⚡ Intradiário (the
-        # month's 15m bars — its own lazy payload)
+        # [1.0.0.49] 📅 Fechamento (the user's ask: never "Diário" —
+        # the LIVE tab's ⚡ Diário owns that word) + ⚡ Intradiário
+        # (the month's 15m bars — its own lazy payload)
         assert "data-livemensal" in js
         assert "_mensalPillsBar('intradiario')" in js
         assert "loadLiveMonthIntraday" in js
-        assert "Mês intradiário — " in js
+        assert "📅 Fechamento" in js
+        assert "'📅 Diário'" not in js
+        # the intradiário chart title speaks the cumulative language
+        # (the user: "supposed to be like 📅 Diário with acumulado of
+        # the month") — the old "Mês intradiário" name is gone
+        assert "Acumulado do mês — " in js
+        assert "Mês intradiário — " not in js
+
+    def test_the_live_mensal_intradiario_49_round(self):
+        js = self._js70()
+        # THE WIDGETS RIDE FIRST — the KPI cards answer right under
+        # the LIVE tab bar, the pills under the chart's own title
+        # (the user's ask: "move it to between [the LIVE tabs] and
+        # [the subtab bar]")
+        assert ("var html = kpiCardsHtml('carteira:evolucao-live-mensal-intra', kpis);"
+                in js)
+        assert "'</div></div>' +\n      pillsBar" in js
+        # THE ACCUMULATED-FROM-ZERO read — every series subtracts its
+        # own first bar (the user: "starting at 0")
+        assert "_cumFromStart" in js
+        assert "data: _cumFromStart(j.values)" in js
+        assert "data: _cumFromStart(j.ibov_values)" in js
+        assert "data: _cumFromStart(j.sp_values)" in js
+        # THE FILLED AREAS on all three series (the user: "only
+        # carteira has area color filled")
+        assert js.count("stepped: true, fill: true, spanGaps: true") >= 3
+        # THE ONE-INTERVAL RULE + the mode-aware reload (the user's
+        # "reloading every few seconds and data disappear" — the 48
+        # leak stacked one interval per cycle, and the tick always
+        # walked the diário payload into the intradiário renderer)
+        assert "function _liveHistReload(which, force)" in js
+        assert ("if (st.liveHistTimer) {\n"
+                "      clearInterval(st.liveHistTimer);\n"
+                "      st.liveHistTimer = null;\n"
+                "    }" in js)
+        assert "loadLiveMonthIntraday(force)" in js
 
     def test_the_live_anual_period_selector(self):
         js = self._js70()
@@ -945,3 +989,8 @@ class TestThe48CarteiraRound:
             in js
         assert "'&years=' + encodeURIComponent(_yrs)" in js
         assert "j.window_label || String(j.year" in js
+        # [1.0.0.49] the pills ride UNDER the chart title (the user's
+        # ask: "under chart title 🗓️ Ganho por pregão — 2026, not
+        # above the chart")
+        assert ("'</div></div>' +\n        periodBar +\n"
+                "        '<div class=\"chart-container" in js)

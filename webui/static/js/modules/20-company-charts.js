@@ -2576,6 +2576,36 @@ function valSectionHtml(sec) {
     return h + '</div></div>';
   }
 
+  // [1.0.0.49] KPI_BOXES — the user's boxes round ("Métricas de
+  // Mercado table split into 3 boxes … Resultado (TTM) split into 2
+  // boxes … Balanço Patrimonial and Valores por Ação make boxes as
+  // well, no split"): one grid of label/value cards, one box per
+  // group, the rows riding the SAME valBlockHtml row shape the
+  // two_column branch owns (tooltip ⓘ · chip ladders) — every
+  // chip/ladder the rows already wear survives the move. An empty box
+  // label (the Balanço/Valores single boxes) renders no sub-title —
+  // the section's own title is the header.
+  if (t === 'kpi_boxes') {
+    var h = '<div class="val-section"><div class="reg-title">' +
+         valEsc(sec.title || '') + '</div>';
+    if (sec.description) h += '<div class="val-desc">' + valEsc(sec.description) + '</div>';
+    h += '<div class="val-kpi-boxes">';
+    (sec.boxes || []).forEach(function(b) {
+      h += '<div class="val-kpi-box">';
+      if (b.label) h += '<div class="val-heat-box-title">' + valEsc(b.label || '') + '</div>';
+      h += '<table class="val-table"><tbody>';
+      (b.rows || []).forEach(function(r) {
+        var tip = r.tooltip || '';
+        h += '<tr><td' + (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
+             valEsc(r.label || '') +
+             (tip ? ' <span class="val-info">ⓘ</span>' : '') +
+             '</td><td class="val-val">' + valChipHtml(r.chip, r.value) + '</td></tr>';
+      });
+      h += '</tbody></table></div>';
+    });
+    return h + '</div></div>';
+  }
+
   if (t === 'two_column') {
     var h = '<div class="val-two-col">';
     h += valBlockHtml(sec.left_title, sec.left_rows);

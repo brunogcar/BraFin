@@ -736,3 +736,53 @@ class TestTheCutLandedNoGatewayRoutes:
                    / "webui" / "app.py").read_text(encoding="utf-8")
         assert "core.gateway_backend" not in app_src
         assert "WEBUI_STANDALONE" not in app_src
+
+
+def test_contract_names_the_box_types_49():
+    """[1.0.0.49] the user's own stderr report: ``[webui-adapters]
+    contract violations in valuation:overview (PGMN3): sections[0]:
+    unknown type 'heatmap_boxes'`` — the four-box heatmap (45) and the
+    DCF+TIR boxes (47) have rendered client-side for two releases while
+    SECTION_TYPES never named them, so EVERY overview dispatch logged a
+    false violation; the 49 round also ships kpi_boxes (the Métricas de
+    Mercado three boxes, the Resultado TTM two boxes, the Balanço /
+    Valores por Ação single boxes). The shapes are named now and the
+    real shapes validate CLEAN — a defect still reports."""
+    from webui.adapters.contract import validate_section
+    # the exact heatmap_boxes shape _heatmap_boxes builds (45): the
+    # métrica labels carry the metric flag + tooltips; the value cells
+    # the heat colors
+    hb = {"type": "heatmap_boxes",
+          "title": "Heatmap de Valuação — Indicadores Coloridos",
+          "boxes": [{"label": "Múltiplos",
+                     "rows": [[{"text": "P/L", "metric": True,
+                                "tooltip": "Preço / LPA"},
+                               {"text": "5,01", "bg": "rgba(34,197,94,0.2)",
+                                "color": "#16a34a", "tooltip": "x"}]]}]}
+    assert validate_section(hb) == []
+    # the DCF+TIR value cells carry chip (the 47 chip support)
+    hb_chip = {"type": "heatmap_boxes", "title": "DCF + TIR",
+               "boxes": [{"label": "Âncoras",
+                          "rows": [[{"text": "P/L", "metric": True},
+                                    {"text": "12,3", "chip":
+                                     {"bg": "#eee", "color": "#111",
+                                      "range": "banda"}}]]}]}
+    assert validate_section(hb_chip) == []
+    # the kpi_boxes shape build_overview_sections emits (49)
+    kb = {"type": "kpi_boxes", "title": "Métricas de Mercado",
+          "boxes": [{"label": "Valor da Empresa",
+                     "rows": [{"label": "Market Cap", "value": "R$ 2,0 bi",
+                               "tooltip": "Preço × Ações"},
+                              {"label": "Dívida Líquida", "value": "—",
+                               "tooltip": "Dívida Bruta − Caixa"}]}]}
+    assert validate_section(kb) == []
+    # real defects still report — a KPI row without a value, and a
+    # boxes list that is not one
+    bad = {"type": "kpi_boxes", "title": "M",
+           "boxes": [{"label": "B", "rows": [{"label": "x"}]}]}
+    assert validate_section(bad)
+    bad2 = {"type": "heatmap_boxes", "title": "H", "boxes": "não"}
+    assert validate_section(bad2)
+    # the metric flag is IN the boxes vocabulary (the 42 flag the
+    # renderer reads) — a heatmap_boxes label never reports it
+    assert "metric" in validate_section.__globals__["_HEATBOX_KEYS"]

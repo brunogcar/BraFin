@@ -192,6 +192,7 @@ import re
 import sqlite3
 import sys
 import threading
+import time
 from datetime import datetime
 from typing import Any
 
@@ -242,6 +243,65 @@ _BULK_MARKER = "__bulk_run__"
 # the log line now names the ticker the user knows.
 _PROBE_ISSUER = "PETR4"
 _PROBE_TIMEOUT = 4.0
+# [1.0.0.49] THE LISTED-COMPANIES PORTAL'S OWN LADDER + BROWSER
+# SHAPE (the boot-burst report's B3 half — the same discipline the
+# CVM downloader and the DDM fetcher own): sistemaswebb3-listados
+# rate-limits bursts with 403/429, and the boot pass used to fire
+# b3_dividends' 6-worker walk beside b3-index's constituents as
+# CONCURRENT groups against the ONE portal — every root answered
+# 403, the walk came home all-degraded and the __bulk_run__ poison
+# row wrote "Último Sync —" forever. The walk now rides ONE chain
+# (the sync service's host rule — b3_dividends · b3-index · b3-isin
+# back-to-back), every fetch wears the FULL browser shape the
+# ISIN door proved passes the portal (the bare "Mozilla/5.0" UA was
+# its own bot tell), and a 403/429/5xx or transport error retries
+# twice with the family's growing sleep (4s · 10s) — a transient
+# rate-limit verdict recovers INSIDE the same root's fetch instead
+# of poisoning the whole walk. A verdict that survives the ladder
+# answers to the caller's own buckets (error → the breaker's
+# domain; the 400/404 no-proventos semantic is untouched — it is
+# the ENDPOINT's own answer, never a WAF's).
+_LISTED_RETRY_AFTER = (4.0, 10.0)
+_LISTED_RETRY_STATUSES = (403, 429, 500, 502, 503, 504)
+_LISTED_HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                   "AppleWebKit/537.36 (KHTML, like Gecko) "
+                   "Chrome/131.0.0.0 Safari/537.36"),
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Referer": "https://sistemaswebb3-listados.b3.com.br/",
+    "Origin": "https://sistemaswebb3-listados.b3.com.br",
+}
+
+
+def _fetch_listed(url: str, timeout: float) -> "httpx.Response":
+    """[1.0.0.49] ONE GET through the retry ladder + browser shape.
+
+    Returns the LAST response when any attempt answered a non-
+    retryable status; raises the last transport exception when every
+    attempt failed on the wire. The CALLER owns the non-2xx semantics
+    (raise_for_status → the 400/404 no-proventos classification, the
+    degraded-body buckets) — the ladder only decides whether a
+    verdict deserves a second listen."""
+    resp = None
+    last_err: Exception | None = None
+    for attempt in range(len(_LISTED_RETRY_AFTER) + 1):
+        if attempt:
+            time.sleep(_LISTED_RETRY_AFTER[attempt - 1])
+        try:
+            resp = httpx.get(url, timeout=timeout,
+                             headers=_LISTED_HEADERS)
+        except Exception as e:          # transport — ladder and re-raise
+            last_err = e
+            continue
+        if resp.status_code not in _LISTED_RETRY_STATUSES:
+            return resp
+    if resp is not None:
+        return resp
+    assert last_err is not None
+    raise last_err
+
+
 # [1.0.0.16] THE ROOT-SHAPE GATE — an issuing root is FOUR
 # alphanumeric characters with at least one letter (PETR, B3SA — a
 # digit may ride the stem, "003H" is a share class too); the seed
@@ -286,10 +346,7 @@ def _probe_source_alive() -> tuple[bool, str]:
         json.dumps(params, separators=(",", ":")).encode()).decode()
     url = f"{API_BASE}/{b64}"
     try:
-        resp = httpx.get(url, timeout=_PROBE_TIMEOUT, headers={
-            "User-Agent": "Mozilla/5.0",
-            "Accept": "application/json",
-        })
+        resp = _fetch_listed(url, _PROBE_TIMEOUT)
     except Exception as e:
         return False, (f"sonda {_PROBE_ISSUER} falhou: "
                        f"{type(e).__name__}")
@@ -600,10 +657,10 @@ def sync(
             # [1.0.0.10] 8s (was 30) — a healthy issuer answers in
             # <1s; a hanging one must not burn 30s of the bulk walk
             # (2,584 roots × 30s was the "never ends" the user named).
-            resp = httpx.get(url, timeout=_FETCH_TIMEOUT, headers={
-                "User-Agent": "Mozilla/5.0",
-                "Accept": "application/json",
-            })
+            # [1.0.0.49] the ladder + browser shape (see
+            # _LISTED_HEADERS) — a transient 403/429 recovers inside
+            # the same root instead of poisoning the walk.
+            resp = _fetch_listed(url, _FETCH_TIMEOUT)
             resp.raise_for_status()
         except httpx.HTTPStatusError as e:
             # [1.0.0.14] THE NO-PROVENTOS CLASSIFICATION — an issuer

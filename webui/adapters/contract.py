@@ -85,8 +85,15 @@ from typing import Any
 # v2.1.7, but the contract never named them, so EVERY overview dispatch
 # logged "unknown type 'sustentabilidade'" (the stderr noise the user's
 # report carried). The vocabulary and the renderer agree now.
+# [1.0.0.49] 'heatmap_boxes' joins (the 45 round's four-box heatmap +
+# the 47 DCF+TIR boxes render through it — the contract never named
+# them, so EVERY valuation:overview dispatch logged "unknown type
+# 'heatmap_boxes'", the exact line the user's report carried) and
+# 'kpi_boxes' (the 49 round: the Métricas de Mercado three boxes, the
+# Resultado TTM two boxes, the Balanço/Valores-por-Ação single boxes).
 SECTION_TYPES = ("chart", "table", "two_column", "ratio_grid", "heatmap",
-                 "sustentabilidade", "consistencia")
+                 "sustentabilidade", "consistencia", "heatmap_boxes",
+                 "kpi_boxes")
 
 # [v2.2.2.1] The proventos-only card sections' own key vocabulary (the
 # pre-formatted PT-BR strings + the verdict fields the renderer reads —
@@ -294,6 +301,12 @@ _CELL_CLS_VALUES = {"val-pos", "val-neg", "val-warn"}
 # [v2.2.0] `cls` joins too — the heat-null hatch treatment (a null
 # source month must never read like a zero month) rides it.
 _HEAT_KEYS = {"text", "bg", "color", "tooltip", "value_num", "spec", "cls"}
+# [1.0.0.49] the boxes vocabulary — the heatmap_boxes cells the
+# renderer ACTUALLY reads: the métrica labels carry ``metric`` (the
+# 42 flag — the renderer treats a flagged cell as a metric label
+# wherever it sits) and the DCF+TIR value cells carry ``chip`` (the
+# 47 chip support in that renderer's value cells).
+_HEATBOX_KEYS = _HEAT_KEYS | {"metric", "chip"}
 _COL_KEYS = {"box", "tooltip", "text"}
 
 
@@ -652,6 +665,53 @@ def validate_section(sec: Any, path: str = "section") -> list[str]:
                 for ci, cell in enumerate(r[1:]):
                     issues.extend(_cell_issues(
                         cell, f"{path}.rows[{ri}][{ci + 1}]", _HEAT_KEYS))
+    elif t == "heatmap_boxes":
+        # [1.0.0.49] the four-box heatmap + the DCF+TIR boxes — each
+        # box is {label, rows: [[cell, cell], …]} with the SAME cell
+        # shapes the heatmap branch owns (metric labels on the even
+        # cells, heat values with bg/color/tooltip/chip on the odd).
+        boxes = sec.get("boxes")
+        if not isinstance(boxes, list):
+            issues.append(f"{path}.boxes: missing list")
+        else:
+            for bi, b in enumerate(boxes):
+                if not isinstance(b, dict):
+                    issues.append(f"{path}.boxes[{bi}]: must be a dict")
+                    continue
+                if not isinstance(b.get("rows"), list):
+                    issues.append(
+                        f"{path}.boxes[{bi}].rows: missing list")
+                    continue
+                for ri, r in enumerate(b["rows"]):
+                    if not isinstance(r, list):
+                        issues.append(
+                            f"{path}.boxes[{bi}].rows[{ri}]: "
+                            "must be a list")
+                        continue
+                    for ci, cell in enumerate(r):
+                        issues.extend(_cell_issues(
+                            cell,
+                            f"{path}.boxes[{bi}].rows[{ri}][{ci}]",
+                            _HEATBOX_KEYS))
+    elif t == "kpi_boxes":
+        # [1.0.0.49] the 49 boxes round — one grid of label/value
+        # cards; each box is {label, rows: [KPI, …]} with the SAME
+        # row shape two_column owns (label · value · tooltip · chip).
+        boxes = sec.get("boxes")
+        if not isinstance(boxes, list):
+            issues.append(f"{path}.boxes: missing list")
+        else:
+            for bi, b in enumerate(boxes):
+                if not isinstance(b, dict):
+                    issues.append(f"{path}.boxes[{bi}]: must be a dict")
+                    continue
+                if not isinstance(b.get("rows"), list):
+                    issues.append(
+                        f"{path}.boxes[{bi}].rows: missing list")
+                    continue
+                for ri, row in enumerate(b["rows"]):
+                    issues.extend(_kpi_row_issues(
+                        row, f"{path}.boxes[{bi}].rows[{ri}]"))
     return issues
 
 

@@ -31,11 +31,13 @@ FCA_FIRST_YEAR = 2018
 
 
 def _download_zip(url: str) -> bytes:
-    """Download a ZIP file from CVM. Returns bytes."""
-    import httpx
-    resp = httpx.get(url, timeout=120.0, follow_redirects=True)
-    resp.raise_for_status()
-    return resp.content
+    """Download a ZIP file from CVM. Returns bytes.
+
+    [1.0.0.49] rides the ONE shared CVM downloader (cvm/_download.py)
+    — browser headers + the 403/429 retry ladder (the boot pass's
+    anti-burst ask; a bare-UA 403 recovers inside the same sync)."""
+    from data_sources.cvm._download import download_zip
+    return download_zip(url, timeout=120, log_prefix="fca")
 
 
 def sync(

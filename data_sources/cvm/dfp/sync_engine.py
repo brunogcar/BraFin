@@ -39,7 +39,6 @@ from datetime import datetime, date
 from pathlib import Path
 from typing import Any
 
-import requests
 
 from core.tracer import tracer
 from data_sources.cvm._db import connect_dfp, dfp_db_path, cnpj_digits  # [v1.2.1] cnpj_digits added
@@ -204,10 +203,14 @@ def sync(
 
 
 def _download_zip(url: str, timeout: int = 120) -> bytes:
-    """Download a ZIP file from CVM. Returns raw bytes, or b"" on failure."""
-    resp = requests.get(url, timeout=timeout, stream=True)
-    resp.raise_for_status()
-    return resp.content
+    """Download a ZIP file from CVM. Returns raw bytes, or b"" on failure.
+
+    [1.0.0.49] rides the ONE shared downloader (cvm/_download.py) —
+    browser headers + the 403/429 retry ladder (the boot pass's ipe
+    answered 403 on a bare-UA burst while its seven siblings landed).
+    """
+    from data_sources.cvm._download import download_zip
+    return download_zip(url, timeout=timeout, log_prefix="dfp")
 
 
 def _parse_and_store(conn: sqlite3.Connection, raw: bytes, year: int, tid: str, verbose: bool = True) -> int:

@@ -5630,12 +5630,17 @@ function initCarteiraPage() {
 
   function _mensalPillsBar(active) {
     // [1.0.0.48] the granularity bar — the mode's own pill rides
-    // is-active (the caller names it)
+    // is-active (the caller names it).
+    // [1.0.0.49] THE RENAME (the user's ask: "rename 📅 Diário to not
+    // be confused with ⚡ Diário" — the LIVE tab's own headline is
+    // ⚡ Diário, the TODAY intraday chart): the per-pregão mode is
+    // 📅 Fechamento now — one point per CLOSING read of the month's
+    // pregões, the cumulative series of always.
     return '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Granularidade">' +
       '<button class="cart-pill' + (active === 'diario' ? ' is-active' : '') +
-      '" data-livemensal="diario" title="Um ponto por pregão do mês — a leitura cumulativa de sempre">📅 Diário</button>' +
+      '" data-livemensal="diario" title="Um ponto por pregão do mês (fechamentos) — a leitura cumulativa de sempre">📅 Fechamento</button>' +
       '<button class="cart-pill' + (active === 'intradiario' ? ' is-active' : '') +
-      '" data-livemensal="intradiario" title="Barras de 15 minutos de TODOS os pregões do mês, contínuas — o mês inteiro como o Diário">⚡ Intradiário</button>' +
+      '" data-livemensal="intradiario" title="Barras de 15 minutos de TODOS os pregões do mês, contínuas — o mês inteiro como o ⚡ Diário de hoje">⚡ Intradiário</button>' +
       '</div></div>';
   }
 
@@ -5675,10 +5680,17 @@ function initCarteiraPage() {
       { label: 'Barras', value: String(j.bars || 0),
         tooltip: 'Barras de 15 minutos lidas nos pregões do mês.' }
     ];
-    var html = pillsBar + kpiCardsHtml('carteira:evolucao-live-mensal-intra', kpis);
+    // [1.0.0.49] THE WIDGETS RIDE FIRST (the user's ask: they sat
+    // BELOW the granularity bar — "move it to between [⚡ Diário 📅
+    // Mensal 🗓️ Anual] and [📅 … ⚡ Intradiário]"): the KPI cards now
+    // answer right under the LIVE tab bar, and the pills ride UNDER
+    // the chart's own title (inside the chart card) — same order as
+    // the Anual pane's period selector.
+    var html = kpiCardsHtml('carteira:evolucao-live-mensal-intra', kpis);
     html += '<div class="chart-section live-chart-section">' +
-      '<div class="chart-header"><div class="reg-title">⚡ Mês intradiário — ' +
+      '<div class="chart-header"><div class="reg-title">⚡ Acumulado do mês — ' +
       esc(fmtMonth(j.month_ym || '')) + '</div></div>' +
+      pillsBar +
       '<div class="chart-container live-chart-container"><canvas id="cart-live-mensal-intra-chart" height="225"></canvas></div>' +
       '</div>';
     html += '<ul class="cart-notes-list">' +
@@ -5692,8 +5704,30 @@ function initCarteiraPage() {
     var cv = $('cart-live-mensal-intra-chart');
     if (!cv || typeof Chart === 'undefined') return;
     if (cv._chart) { cv._chart.destroy(); cv._chart = null; }
+    // [1.0.0.49] THE ACCUMULATED-FROM-ZERO READ (the user's ask: the
+    // chart "is supposed to be like 📅 Diário with acumulado of the
+    // month, so starting at 0") — each series subtracts ITS OWN
+    // first bar, so Carteira · IBOV aplicado · S&P 500 aplicado all
+    // START AT ZERO and diverge from there (the same cumulative
+    // language the Fechamento chart speaks, at 15-minute steps). The
+    // absolute values stay on the KPI cards (Início · Última · Δ).
+    function _cumFromStart(arr) {
+      var a = (arr || []).map(function(v) { return v; });
+      var base = null;
+      for (var i = 0; i < a.length; i++) {
+        if (a[i] !== null && a[i] !== undefined) { base = a[i]; break; }
+      }
+      if (base === null) return a;
+      return a.map(function(v) {
+        return (v === null || v === undefined) ? null : (v - base);
+      });
+    }
+    // [1.0.0.49] THE FILLED AREAS ON ALL THREE SERIES (the user's
+    // report: "only carteira has area color filled, the other 2
+    // legends just have stepped lines") — the same filled-area
+    // treatment the Fechamento chart gives its three-series family.
     var ds = [{
-      label: 'Carteira (R$)', data: j.values || [],
+      label: 'Carteira — acumulado (R$)', data: _cumFromStart(j.values),
       type: 'line', borderColor: GOLD,
       backgroundColor: 'rgba(217,119,6,0.16)',
       borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
@@ -5701,20 +5735,20 @@ function initCarteiraPage() {
     }];
     if (j.ibov_ok) {
       ds.push({
-        label: 'IBOV aplicado', data: j.ibov_values || [],
+        label: 'IBOV (acumulado)', data: _cumFromStart(j.ibov_values),
         type: 'line', borderColor: GREEN,
         backgroundColor: 'rgba(22,163,74,0.16)',
         borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
-        stepped: true, fill: false, spanGaps: true, yAxisID: 'y'
+        stepped: true, fill: true, spanGaps: true, yAxisID: 'y'
       });
     }
     if (j.sp_ok) {
       ds.push({
-        label: 'S&P 500 aplicado', data: j.sp_values || [],
+        label: 'S&P 500 (acumulado)', data: _cumFromStart(j.sp_values),
         type: 'line', borderColor: SP_BLUE,
         backgroundColor: 'rgba(59,130,246,0.16)',
         borderWidth: 2, pointRadius: 0, pointHoverRadius: 4,
-        stepped: true, fill: false, spanGaps: true, yAxisID: 'y'
+        stepped: true, fill: true, spanGaps: true, yAxisID: 'y'
       });
     }
     cv._chart = new Chart(cv, {
@@ -5763,8 +5797,21 @@ function initCarteiraPage() {
   }
 
   function liveHistArmRetry(which) {
+    // [1.0.0.49] THE ONE-INTERVAL RULE (the user's report: "its
+    // reloading every few seconds and data disappear") — the 48 arm
+    // parked a NEW 60s interval on every render WITHOUT clearing
+    // the previous one, so a pane that stayed open stacked one more
+    // timer per cycle (five minutes in, the mensal pane reloaded
+    // every ~12 seconds). The arm now owns exactly ONE interval at
+    // a time — a re-render replaces the previous timer, never adds.
+    if (st.liveHistTimer) {
+      clearInterval(st.liveHistTimer);
+      st.liveHistTimer = null;
+    }
     var rbtn = $('cart-livehist-refresh');
-    if (rbtn) rbtn.addEventListener('click', function() { loadLiveHistory(which, true); });
+    if (rbtn) rbtn.addEventListener('click', function() {
+      _liveHistReload(which, true);
+    });
     st.liveHistTimer = setInterval(function() {
       var p = $('cart-live-' + which);
       if (!p || p.hidden || !document.body.contains(p) || p.closest('[hidden]')) {
@@ -5772,8 +5819,23 @@ function initCarteiraPage() {
         st.liveHistTimer = null;
         return;
       }
-      loadLiveHistory(which);
+      _liveHistReload(which, false);
     }, 60000);
+  }
+
+  // [1.0.0.49] THE MODE-AWARE RELOAD — the mensal pane's 60s tick
+  // honors the granularity bar: the ⚡ Intradiário mode refetches ITS
+  // OWN payload (the 48 tick always walked the per-pregão read, and
+  // the intradiário renderer answered the DIÁRIO shape with the
+  // empty state — the chart blanking "every few seconds" on the
+  // user's own report).
+  function _liveHistReload(which, force) {
+    if (which === 'mensal' &&
+        (st.liveMensalMode || 'diario') === 'intradiario') {
+      loadLiveMonthIntraday(force);
+      return;
+    }
+    loadLiveHistory(which, force);
   }
 
   function renderLiveHistory(which, j) {
@@ -5837,10 +5899,10 @@ function initCarteiraPage() {
           label + '</button>';
       };
       periodBar = '<div class="cart-viewbar cart-subviewbar"><div class="cart-pills" role="group" aria-label="Granularidade">' +
-        _gk('diario', '📅 Diário',
-          'Um ponto por pregão do mês — a leitura cumulativa de sempre') +
+        _gk('diario', '📅 Fechamento',
+          'Um ponto por pregão do mês (fechamentos) — a leitura cumulativa de sempre') +
         _gk('intradiario', '⚡ Intradiário',
-          'Barras de 15 minutos de TODOS os pregões do mês, contínuas — o mês inteiro como o Diário') +
+          'Barras de 15 minutos de TODOS os pregões do mês, contínuas — o mês inteiro como o ⚡ Diário de hoje') +
         '</div></div>';
     }
     // [v2.1.15.6] THE ANUAL RESTORE (the user's call: "restore what
@@ -5854,14 +5916,19 @@ function initCarteiraPage() {
       kpiList = kpiList.slice(0, 2)
         .concat(j.mensal_kpis, kpiList.slice(2));
     }
-    var html = kpiCardsHtml('carteira:evolucao-live-' + which, kpiList);
-    // [1.0.0.48] the intradiário mode renders ITS OWN payload
-    // (lazy — never re-walks the year read)
-    if (which === 'mensal' && (st.liveMensalMode === 'intradiario')) {
-      renderLiveMonthIntraday(j);
+    // [1.0.0.49] THE INTRADIÁRIO DELEGATION FETCHES ITS OWN PAYLOAD —
+    // the 48 shape handed THIS pane's per-pregão (Fechamento) payload
+    // straight to the intradiário renderer, whose labels/values read
+    // answered the "Sem barras ainda" empty state on every 60s tick
+    // (the user's "reloading every few seconds and data disappear").
+    // The right payload is one call away — fetch it, never force the
+    // diário shape through the intradiário renderer.
+    if (which === 'mensal' &&
+        (st.liveMensalMode || 'diario') === 'intradiario') {
+      loadLiveMonthIntraday();
       return;
     }
-    html += periodBar;
+    var html = kpiCardsHtml('carteira:evolucao-live-' + which, kpiList);
     var series = (which === 'anual') ? (j.year_series || {}) : (j.month_series || {});
     // [v2.1.15.5] openai P3 #5 — ONE point is ONE point: the old
     // `> 1` gate rendered a single-pregão year/month as "no data"
@@ -5877,11 +5944,20 @@ function initCarteiraPage() {
       // same .chart-header/.reg-title contract the company + macro
       // charts own), the box wearing the card surface. No range bar —
       // the pane owns its window (the year/the month).
+      // [1.0.0.49] THE PILLS RIDE UNDER THE CHART TITLE (the user's
+      // ask: the period selection "under chart title 🗓️ Ganho por
+      // pregão — 2026, not above the chart") — the Anual period bar
+      // and the Mensal granularity bar sit inside the chart card,
+      // right below the header, above the canvas.
       html += '<div class="chart-section live-chart-section">' +
         '<div class="chart-header"><div class="reg-title">' + head + '</div></div>' +
+        periodBar +
         '<div class="chart-container live-chart-container"><canvas id="cart-live-' + which + '-chart" height="225"></canvas></div>' +
         '</div>';
     } else {
+      // the empty read keeps the pills — the window/mode choice
+      // stays reachable even without a chart to draw
+      html += periodBar;
       html += '<div class="cart-empty"><p>' +
         (which === 'anual'
           ? 'Ainda não há pregões lidos neste ano.'

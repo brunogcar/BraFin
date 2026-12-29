@@ -840,10 +840,15 @@ def test_bank_payload_fences_the_corporate_multiples(database_root,
                  if b["label"] == "Múltiplos")
     heat_labels = [r[0]["text"] if isinstance(r[0], dict) else r[0]
                    for r in multi["rows"]]
-    assert "EV/EBITDA" not in heat_labels         # the heatmap pair is GONE
-    mercado = next(s for s in ov["sections"] if s["type"] == "two_column")
-    mercado_labels = [r["label"] for r in mercado["left_rows"]]
+    assert "EV/EBITDA" not in heat_labels     # the heatmap pair is GONE
+    # [1.0.0.49] the Mercado tables are BOXES now (three kpi_boxes
+    # groups); the fence drops the EV/EV-EBITDA rows from their boxes
+    mercado = next(s for s in ov["sections"] if s["type"] == "kpi_boxes"
+                   and s["title"] == "Métricas de Mercado")
+    mercado_labels = [r["label"] for b in mercado["boxes"]
+                      for r in b["rows"]]
     assert "EV" not in mercado_labels and "EV/EBITDA" not in mercado_labels
+    assert "Market Cap" in mercado_labels      # the bank-safe ones stay
     # the honest note rides FIRST (question set + the fence, one table)
     note = ov["sections"][0]
     assert note["title"] == "Política de avaliação — Banco"
@@ -1026,9 +1031,45 @@ def test_corporate_payload_is_byte_today(database_root, monkeypatch):
     heat_labels = [r[0]["text"] if isinstance(r[0], dict) else r[0]
                    for r in multi["rows"]]
     assert "EV/EBITDA" in heat_labels                   # the row stays
-    mercado = next(s for s in ov["sections"] if s["type"] == "two_column")
-    mercado_labels = [r["label"] for r in mercado["left_rows"]]
+    # [1.0.0.49] the Mercado tables became THREE BOXES (the user's
+    # list — with Dívida Líquida riding now); EVERY box renders its
+    # whole row set ("pay attention to actually make display all 3
+    # boxes" — the pin the 48 attempt never owned)
+    mercado = next(s for s in ov["sections"] if s["type"] == "kpi_boxes"
+                   and s["title"] == "Métricas de Mercado")
+    assert [b["label"] for b in mercado["boxes"]] == [
+        "Valor da Empresa", "Múltiplos", "Renda"]
+    mercado_labels = [r["label"] for b in mercado["boxes"]
+                      for r in b["rows"]]
     assert "EV" in mercado_labels and "EV/EBITDA" in mercado_labels
+    assert "Dívida Líquida" in mercado_labels   # the NEW metric rides
+    dl_row = next(r for b in mercado["boxes"] for r in b["rows"]
+                  if r["label"] == "Dívida Líquida")
+    assert "Dívida Bruta − Caixa" in dl_row["tooltip"]  # with its tooltip
+    # the Resultado (TTM) is TWO boxes; Balanço + Valores por Ação
+    # are ONE box each, no split
+    resultado = next(s for s in ov["sections"]
+                     if s["type"] == "kpi_boxes"
+                     and s["title"] == "Resultado (TTM)")
+    assert [b["label"] for b in resultado["boxes"]] == [
+        "Resultado", "Rentabilidade"]
+    assert [r["label"] for r in resultado["boxes"][0]["rows"]] == [
+        "Receita Líquida", "EBITDA", "Lucro Líquido"]
+    assert [r["label"] for r in resultado["boxes"][1]["rows"]] == [
+        "ROE", "ROA", "ROIC"]
+    balanco = next(s for s in ov["sections"]
+                   if s["type"] == "kpi_boxes"
+                   and s["title"] == "Balanço Patrimonial")
+    assert len(balanco["boxes"]) == 1
+    assert [r["label"] for r in balanco["boxes"][0]["rows"]] == [
+        "Patrimônio Líquido", "Dívida Bruta", "Caixa",
+        "Total de Ações"]
+    pershare = next(s for s in ov["sections"]
+                    if s["type"] == "kpi_boxes"
+                    and s["title"] == "Valores por Ação")
+    assert len(pershare["boxes"]) == 1
+    assert [r["label"] for r in pershare["boxes"][0]["rows"]] == [
+        "LPA", "VPA", "DPA", "RPA"]
 
     mp = svc._build_multiples("PETR4")
     group_names = [g["name"] for g in mp["groups"]]
@@ -1081,7 +1122,7 @@ def test_the_policy_wiring_contracts():
 
     val = _read("webui/services/empresa/valuation.py")
     assert "from webui.services.empresa.issuer_policy import" in val
-    for ns in ("valuation_overview_v6", "valuation_multiples_v5",
+    for ns in ("valuation_overview_v7", "valuation_multiples_v5",
                "valuation_intrinsic_v5", "valuation_fundamentals_v5",
                "valuation_all_v8", "valuation_red_flags_v5"):
         assert ns in val, ns
@@ -1296,3 +1337,161 @@ def test_the_heatmap_falls_back_to_the_latest_available_period(
     # the TTM-answerable groups keep their plain basis (no period
     # note on a today answer)
     assert "Último balanço" not in cells["P/L"]["tooltip"], cells
+
+
+def test_the_service_injects_the_ticker_into_the_ratios_dict(
+        database_root, monkeypatch):
+    """[1.0.0.49] THE 48 DEAD-CODE SEAM, pinned at the SERVICE — the
+    heatmap's latest-available fallback reads ``ratios_dict["ticker"]``
+    to walk the *_at readers, but the ratios MODE carries the ticker on
+    the OUTER payload only and _ratios() returns the inner dict: the 48
+    fallback never ran in production (the cells stayed "—" exactly as
+    the user's PGMN3 report said) while the 48 pin passed because its
+    fixture carried the ticker by hand. The service now injects it, and
+    THIS pin drives the seam the same way production does — a
+    ticker-LESS ratios dict through _build_overview."""
+    _ZOO()
+    # the ratios dict the mode REALLY returns: no "ticker" key
+    payload = {k: v for k, v in _FAKE_RATIOS.items() if k != "ticker"}
+    payload.update({
+        "p_l": 5.01, "p_vpa": 0.50, "ev_ebitda": 1.26,
+        "roe": 0.09, "roa": 0.05, "roic": 0.06,
+        "net_margin": None, "gross_margin": None, "ebitda_margin": None,
+        "debt_equity": None, "current_ratio": None,
+        "dividend_yield": None,
+        "market_cap": 2.0e9, "ev": 2.4e9, "divida_liquida": 0.4e9,
+    })
+    from webui.services.empresa.valuation import ValuationService
+    monkeypatch.setattr(ValuationService, "_ratios",
+                        lambda self, tk: dict(payload))
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-ticker-inject"))
+    svc = ValuationService()
+
+    class _At:
+        def __init__(self, by_date):
+            self.by_date = by_date
+
+        def __call__(self, tk, d):
+            return self.by_date.get(d)
+    fake_at = {
+        "net_margin": _At({"2025-12-31": 0.022}),
+        "gross_margin": _At({"2025-12-31": 0.324}),
+        "ebitda_margin": _At({"2025-12-31": 0.096}),
+        "debt_equity": _At({"2025-12-31": 0.42}),
+        "current_ratio": _At({"2025-12-31": 1.83}),
+        "dy": _At({"2025-12-31": 0.071}),
+    }
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.net_margin.net_margin_at",
+        fake_at["net_margin"], raising=False)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.gross_margin.gross_margin_at",
+        fake_at["gross_margin"], raising=False)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.ebitda_margin.ebitda_margin_at",
+        fake_at["ebitda_margin"], raising=False)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.debt_equity.debt_equity_at",
+        fake_at["debt_equity"], raising=False)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.current_ratio.current_ratio_at",
+        fake_at["current_ratio"], raising=False)
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.dpa.dy_at",
+        fake_at["dy"], raising=False)
+
+    ov = svc._build_overview("PGMN3")
+    heat = next(s for s in ov["sections"] if s["type"] == "heatmap_boxes")
+    cells = {}
+    for b in heat["boxes"]:
+        for row in b["rows"]:
+            label = row[0]["text"] if isinstance(row[0], dict) else row[0]
+            cells[str(label)] = row[1]
+    # THE USER'S OWN REPORT ANSWERED: the Margens box FILLS through the
+    # service path now (the 48 shape left it "—" — the fallback never
+    # saw a ticker to walk)
+    assert cells["Margem Líquida"]["text"] == "2.2%", cells
+    assert cells["Margem Bruta"]["text"] == "32.4%", cells
+    assert cells["Margem EBITDA"]["text"] == "9.6%", cells
+    assert "Último balanço com dados" in cells["Margem Líquida"]["tooltip"]
+    # [1.0.0.49] THE BOX MAPPING ITSELF — the 45 converter's double-
+    # multiplied index (row[2·gi] over a loop that already walks the
+    # label columns two at a time) shipped three releases: the
+    # "Rentabilidade" box carried the MARGENS cells mislabeled and the
+    # "Margens" + "Solvência · Renda" boxes read past the row's end
+    # and rendered EMPTY (the user's blank-boxes report, the whole
+    # three-round arc). A FLAT cells dict can never catch it — every
+    # box's rows land in the same map whichever box carries them —
+    # so the pin owns the box → row-set contract directly.
+    by_box = {
+        b["label"]: [str(r[0]["text"] if isinstance(r[0], dict) else r[0])
+                     for r in b["rows"]]
+        for b in heat["boxes"]
+    }
+    assert set(by_box) == {"Múltiplos", "Rentabilidade", "Margens",
+                           "Solvência · Renda"}, by_box
+    assert by_box["Rentabilidade"] == ["ROE", "ROA", "ROIC"], by_box
+    assert by_box["Margens"] == ["Margem Líquida", "Margem Bruta",
+                                 "Margem EBITDA"], by_box
+    assert by_box["Solvência · Renda"] == ["D/E", "Liquidez Corrente",
+                                           "Dividend Yield"], by_box
+    for label, rows in by_box.items():
+        assert rows, f"the {label} box rendered EMPTY (the 45 bug)"
+    # the contract knows the box types now (no more "unknown type
+    # 'heatmap_boxes'" in the dispatch log)
+    from webui.adapters.contract import validate_payload
+    assert validate_payload(ov) == [], validate_payload(ov)
+
+
+def test_the_heatmap_boxes_converter_carries_its_own_groups():
+    """[1.0.0.49] THE DOUBLE-MULTIPLIED INDEX, pinned at the converter
+    — the 45 `_heatmap_boxes` walked the label columns two at a time
+    (gi = 0, 2, 4, 6) but read the cells at row[2·gi] (0, 4, 8, 12):
+    the second box carried the THIRD group's cells and the last two
+    boxes read past the row's end and rendered EMPTY — the user's
+    blank Margens / Solvência · Renda, three reports running. The
+    converter owns its group mapping now: every box carries ITS OWN
+    column pair, a short row pads its group's box honestly, and a
+    column-less heatmap answers None."""
+    from webui.services.empresa.valuation import ValuationService
+    svc = ValuationService()
+
+    heat = {
+        "type": "heatmap",
+        "title": "t",
+        "columns": ["Múltiplos", "Valor", "Rentabilidade", "Valor",
+                    "Margens", "Valor", "Solvência · Renda", "Valor"],
+        "rows": [
+            [{"text": "P/L", "metric": True}, "a",
+             {"text": "ROE", "metric": True}, "b",
+             {"text": "Margem Líquida", "metric": True}, "c",
+             {"text": "D/E", "metric": True}, "d"],
+            [{"text": "P/VPA", "metric": True}, "e",
+             {"text": "ROA", "metric": True}, "f",
+             {"text": "Margem Bruta", "metric": True}, "g",
+             {"text": "Liquidez", "metric": True}, "h"],
+        ],
+    }
+    out = svc._heatmap_boxes(heat)
+    assert out and out["type"] == "heatmap_boxes"
+    labels = {b["label"]: [r[1] for r in b["rows"]] for b in out["boxes"]}
+    # every box carries ITS OWN column pair (the 45 shape gave box
+    # two the THIRD group's cells and boxes three/four nothing)
+    assert labels["Múltiplos"] == ["a", "e"], labels
+    assert labels["Rentabilidade"] == ["b", "f"], labels
+    assert labels["Margens"] == ["c", "g"], labels
+    assert labels["Solvência · Renda"] == ["d", "h"], labels
+    # the title/description survive the conversion
+    assert out["title"] == "t"
+    # a short row (a future group shorter than the tallest) never
+    # leaks another group's cell into its box
+    heat2 = {**heat, "rows": [[{"text": "P/L", "metric": True}, "x"]]}
+    out2 = svc._heatmap_boxes(heat2)
+    labels2 = {b["label"]: [r[1] for r in b["rows"]]
+               for b in out2["boxes"]}
+    assert labels2["Múltiplos"] == ["x"]
+    assert labels2["Margens"] == [], labels2
+    assert labels2["Solvência · Renda"] == [], labels2
+    # a column-less heatmap answers None honestly
+    assert svc._heatmap_boxes({"rows": []}) is None

@@ -140,80 +140,125 @@ def build_overview_kpis(ratios_dict: dict | None) -> list[dict]:
 # ── Tab 1: Overview -- summary text + price details collapsible ──────────────
 
 def build_overview_sections(ratios_dict: dict | None) -> list[dict]:
-    """Build the Overview tab sections: two_column layout matching financials.
+    """Build the Overview tab sections.
 
     [v2.1] Converted from 3 separate tables to 2 two_column blocks (like
     financials dashboard):
       Block 1: Métricas de Mercado (left) | Resultado TTM (right)
       Block 2: Balanço Patrimonial (left) | Per-share (right)
+
+    [1.0.0.49] THE BOXES ROUND (the user's own list):
+      · Métricas de Mercado → THREE boxes — "Valor da Empresa"
+        (Market Cap · Dívida Líquida [the NEW metric, with its
+        tooltip — the value was computed in the ratios walk since
+        v2.2 but never shipped] · EV), "Múltiplos" (P/L · P/VPA ·
+        EV/EBITDA) and "Renda" (Dividend Yield · PSR · DPA (TTM));
+      · Resultado (TTM) → TWO boxes — "Resultado" (Receita Líquida ·
+        EBITDA · Lucro Líquido) and "Rentabilidade" (ROE · ROA ·
+        ROIC);
+      · Balanço Patrimonial and Valores por Ação → boxes too, NO
+        split (each keeps its whole row set inside ONE box).
+    The kpi_boxes section type carries them (one grid, one card per
+    box — the same box look the heatmap's four groups own); the
+    rows keep the two_column KPI shape (label · value · tooltip ·
+    chip), so every chip/ladder the rows already wear survives.
     """
     sections: list[dict] = []
 
-    # ── Block 1 left: Métricas de Mercado ──
-    _MERCADO_ITEMS = [
-        ("Market Cap",         "market_cap",         "brl", "Market Cap = Preço × Total de Ações. Valor de mercado da empresa."),
-        ("EV",                 "ev",                 "brl", "Enterprise Value = Market Cap + Dívida Líquida"),
-        ("P/L",                "p_l",                "num", _get_tooltip("lpa")),
-        ("P/VPA",              "p_vpa",              "num", _get_tooltip("vpa")),
-        ("EV/EBITDA",          "ev_ebitda",          "num", _get_tooltip("ev_ebitda")),
-        ("Dividend Yield",     "dividend_yield",     "pct", _get_tooltip("dpa")),
-        ("PSR",                "psr",                "num", _get_tooltip("rps")),
-        ("DPA (TTM)",          "dpa",                "brl_full", "Dividendos por Ação = Dividendos pagos / total de ações"),
+    # ── Métricas de Mercado: three boxes ──
+    _MERCADO_BOXES: list[tuple[str, list[tuple]]] = [
+        # (box label, [(row label, key, spec, tooltip)])
+        ("Valor da Empresa", [
+            ("Market Cap", "market_cap", "brl",
+             "Market Cap = Preço × Total de Ações. Valor de mercado da empresa."),
+            ("Dívida Líquida", "divida_liquida", "brl",
+             "Dívida Líquida = Dívida Bruta − Caixa e Equivalentes "
+             "(BPE 2.01.04 + 2.02.01 − BPA 1.01.01). A dívida que "
+             "realmente pesa: o que a empresa deve menos o dinheiro "
+             "imediato que ela tem."),
+            ("EV", "ev", "brl",
+             "Enterprise Value = Market Cap + Dívida Líquida. O custo "
+             "total para comprar a empresa e quitar sua dívida."),
+        ]),
+        ("Múltiplos", [
+            ("P/L", "p_l", "num", _get_tooltip("lpa")),
+            ("P/VPA", "p_vpa", "num", _get_tooltip("vpa")),
+            ("EV/EBITDA", "ev_ebitda", "num", _get_tooltip("ev_ebitda")),
+        ]),
+        ("Renda", [
+            ("Dividend Yield", "dividend_yield", "pct", _get_tooltip("dpa")),
+            ("PSR", "psr", "num", _get_tooltip("rps")),
+            ("DPA (TTM)", "dpa", "brl_full",
+             "Dividendos por Ação = Dividendos pagos / total de ações"),
+        ]),
     ]
-    mercado_rows: list[dict] = []
-    for label, key, spec, tooltip in _MERCADO_ITEMS:
-        raw = _safe_get(ratios_dict, key)
-        row = {"label": label, "value": _fmt(raw, spec), "tooltip": tooltip}
-        # [v1.28.9] The DPA (TTM) row wears the DPA range chip.
-        # [WebUI 2.0.1] The Dividend Yield row wears the yield ladder chip
-        # (the user's ask — the same scheme every proventos yield view
-        # wears; the ladder reads fractions, the raw ratio's own unit).
-        # [WebUI 2.0.3] The P/L · P/VPA · EV/EBITDA · PSR rows wear the
-        # multiples-family ladders (the user's five new sheets).
-        if key == "dpa":
-            chip = _dpa_chip(raw)
-            if chip:
-                row["chip"] = chip
-        elif key == "dividend_yield":
-            chip = _dy_chip(raw)
-            if chip:
-                row["chip"] = chip
-        else:
-            chip = _multiples_chip(key, raw)
-            if chip:
-                row["chip"] = chip
-        mercado_rows.append(row)
-
-    # ── Block 1 right: Resultado TTM ──
-    _RESULTADO_ITEMS = [
-        ("Receita Líquida",    "receita_liquida",    "brl", "Receita total após deduções (DRE 3.01)"),
-        ("EBITDA",             "ebitda",             "brl", "EBIT + D&A (Depreciação e Amortização)"),
-        ("Lucro Líquido",      "lucro_liquido",      "brl", "Lucro/Prejuízo Consolidado (DRE 3.11)"),
-        ("ROE",                "roe",                "pct", _get_tooltip("roe")),
-        ("ROA",                "roa",                "pct", _get_tooltip("roa")),
-        ("ROIC",               "roic",               "pct", _get_tooltip("roic")),
-    ]
-    resultado_rows = []
-    for label, key, spec, tooltip in _RESULTADO_ITEMS:
-        raw = _safe_get(ratios_dict, key)
-        row = {"label": label, "value": _fmt(raw, spec), "tooltip": tooltip}
-        # [v1.28.9] ROE/ROA/ROIC rows wear the ROIC/ROE/ROA scheme chip.
-        chip = _chip_for(key, raw)
-        if chip:
-            row["chip"] = chip
-        resultado_rows.append(row)
-
+    boxes_mercado: list[dict] = []
+    for box_label, items in _MERCADO_BOXES:
+        rows: list[dict] = []
+        for label, key, spec, tooltip in items:
+            raw = _safe_get(ratios_dict, key)
+            row = {"label": label, "value": _fmt(raw, spec),
+                   "tooltip": tooltip}
+            # [v1.28.9] The DPA (TTM) row wears the DPA range chip.
+            # [WebUI 2.0.1] The Dividend Yield row wears the yield
+            # ladder chip; [WebUI 2.0.3] the P/L · P/VPA · EV/EBITDA ·
+            # PSR rows wear the multiples-family ladders.
+            if key == "dpa":
+                chip = _dpa_chip(raw)
+                if chip:
+                    row["chip"] = chip
+            elif key == "dividend_yield":
+                chip = _dy_chip(raw)
+                if chip:
+                    row["chip"] = chip
+            else:
+                chip = _multiples_chip(key, raw)
+                if chip:
+                    row["chip"] = chip
+            rows.append(row)
+        boxes_mercado.append({"label": box_label, "rows": rows})
     sections.append({
-        "type": "two_column",
-        "left_title": "Métricas de Mercado",
-        "left_rows": mercado_rows,
-        "right_title": "Resultado (TTM)",
-        "right_rows": resultado_rows,
-        "negative_red": True,
-        "positive_green": True,
+        "type": "kpi_boxes",
+        "title": "Métricas de Mercado",
+        "boxes": boxes_mercado,
     })
 
-    # ── Block 2 left: Balanço Patrimonial ──
+    # ── Resultado (TTM): two boxes ──
+    _RESULTADO_BOXES: list[tuple[str, list[tuple]]] = [
+        ("Resultado", [
+            ("Receita Líquida", "receita_liquida", "brl",
+             "Receita total após deduções (DRE 3.01)"),
+            ("EBITDA", "ebitda", "brl",
+             "EBIT + D&A (Depreciação e Amortização)"),
+            ("Lucro Líquido", "lucro_liquido", "brl",
+             "Lucro/Prejuízo Consolidado (DRE 3.11)"),
+        ]),
+        ("Rentabilidade", [
+            ("ROE", "roe", "pct", _get_tooltip("roe")),
+            ("ROA", "roa", "pct", _get_tooltip("roa")),
+            ("ROIC", "roic", "pct", _get_tooltip("roic")),
+        ]),
+    ]
+    boxes_resultado: list[dict] = []
+    for box_label, items in _RESULTADO_BOXES:
+        rows = []
+        for label, key, spec, tooltip in items:
+            raw = _safe_get(ratios_dict, key)
+            row = {"label": label, "value": _fmt(raw, spec),
+                   "tooltip": tooltip}
+            # [v1.28.9] ROE/ROA/ROIC rows wear the scheme chip.
+            chip = _chip_for(key, raw)
+            if chip:
+                row["chip"] = chip
+            rows.append(row)
+        boxes_resultado.append({"label": box_label, "rows": rows})
+    sections.append({
+        "type": "kpi_boxes",
+        "title": "Resultado (TTM)",
+        "boxes": boxes_resultado,
+    })
+
+    # ── Balanço Patrimonial: ONE box, no split ──
     _BALANCO_ITEMS = [
         ("Patrimônio Líquido", "patrimonio_liquido", "brl", "Capital próprio dos acionistas (BPP 2.03)"),
         ("Dívida Bruta",       "divida_bruta",       "brl", "Empréstimos Circ + Não Circ (2.01.04 + 2.02.01)"),
@@ -224,8 +269,13 @@ def build_overview_sections(ratios_dict: dict | None) -> list[dict]:
         {"label": label, "value": _fmt(_safe_get(ratios_dict, key), spec), "tooltip": tooltip}
         for label, key, spec, tooltip in _BALANCO_ITEMS
     ]
+    sections.append({
+        "type": "kpi_boxes",
+        "title": "Balanço Patrimonial",
+        "boxes": [{"label": "", "rows": balanco_rows}],
+    })
 
-    # ── Block 2 right: Per-share Values ──
+    # ── Per-share Values: ONE box, no split ──
     _PERSHARE_ITEMS = [
         ("LPA",  "lpa",  "brl_full", "Lucro por Ação = Lucro Líquido / total de ações"),
         ("VPA",  "vpa",  "brl_full", "Valor Patrimonial por Ação = PL / total de ações"),
@@ -236,10 +286,9 @@ def build_overview_sections(ratios_dict: dict | None) -> list[dict]:
     for label, key, spec, tooltip in _PERSHARE_ITEMS:
         raw = _safe_get(ratios_dict, key)
         row = {"label": label, "value": _fmt(raw, spec), "tooltip": tooltip}
-        # [v1.28.9] The Per-share DPA row wears the same DPA chip as the
-        # Métricas de Mercado DPA (TTM) row — same value, same page.
-        # [WebUI 2.0.3] The LPA and VPA rows wear their ladders (lpa.png
-        # and the vpa family sheet — the user's round).
+        # [v1.28.9] The Per-share DPA row wears the same DPA chip as
+        # the Métricas de Mercado DPA (TTM) row; [WebUI 2.0.3] the LPA
+        # and VPA rows wear their ladders.
         if key == "dpa":
             chip = _dpa_chip(raw)
             if chip:
@@ -249,15 +298,10 @@ def build_overview_sections(ratios_dict: dict | None) -> list[dict]:
             if chip:
                 row["chip"] = chip
         pershare_rows.append(row)
-
     sections.append({
-        "type": "two_column",
-        "left_title": "Balanço Patrimonial",
-        "left_rows": balanco_rows,
-        "right_title": "Valores por Ação",
-        "right_rows": pershare_rows,
-        "negative_red": True,
-        "positive_green": True,
+        "type": "kpi_boxes",
+        "title": "Valores por Ação",
+        "boxes": [{"label": "", "rows": pershare_rows}],
     })
 
     return sections
@@ -532,12 +576,21 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
             fn = _AT.get(metric_key)
             if fn is None:
                 return None, ""
-            # the candidates: today first, then the last four
-            # year-ends (newest first) — the closed DFP years carry
-            # the accounts the current ITR quarters miss
+            # the candidates: today first (the TTM-through-latest-
+            # quarter read), then the last four year-ends, then the
+            # recent quarter-ends (newest first) — the closed DFP/ITR
+            # periods carry the accounts the current-quarter TTM
+            # derivation misses, and a quarter-end read beats a
+            # year-old annual when both answer ([1.0.0.49] the
+            # quarter-ends joined after the 48 ticker bug hid the
+            # whole ladder — the candidates are honest now that the
+            # walk actually runs)
             _y = _date.today().year
             cands = ([_date.today().isoformat()]
-                     + [f"{yy}-12-31" for yy in range(_y - 1, _y - 5, -1)])
+                     + [f"{yy}-12-31" for yy in range(_y - 1, _y - 5, -1)]
+                     + [f"{_y - 1}-{md}" for md in
+                        ("09-30", "06-30", "03-31")]
+                     + [f"{_y - 2}-12-31"])
             for d in cands:
                 try:
                     got = fn(_tk, d)

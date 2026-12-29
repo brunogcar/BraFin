@@ -116,7 +116,44 @@ def _shared_db_key(source: str) -> str:
     serialize inside trigger_sync_all (one chain thread per file);
     everything else keeps its own thread. Derived from the registry
     params (``table``) + the catalog's db_file map — a future table
-    joins the rule for free."""
+    joins the rule for free.
+
+    [1.0.0.49] THE SAME-HOST RULE for the DDM family (the user's own
+    report: "some dont update at startup, i have to manually sync" —
+    the boot pass fired all EIGHT ddm sources as independent threads
+    and dadosdemercado.com.br's WAF rate-limited the burst: the first
+    members to land synced fine, the rest answered 403 and stayed
+    desatualizado for the day; a manual per-source click works because
+    it is ONE fetch). The eight ddm-* sources each own their own db
+    file, so the per-FILE rule never chained them — they now group by
+    HOST and ride ONE chain (back-to-back, the fetcher's own politeness
+    sleep + the 49 retry ladder pacing the walk).
+
+    [1.0.0.49] THE B3 PORTAL RULES (the same boot-burst report, the
+    B3 half): sistemaswebb3-listados.b3.com.br serves b3_dividends'
+    ~200-root issuer walk (6 workers), b3-index's constituents and
+    b3-isin's ISIN pages — three independent FILE groups that fired
+    as three concurrent boot threads against ONE portal, and the
+    dividends walk answered the all-degraded wall (every root 403)
+    → the __bulk_run__ poison row → "Último Sync —" forever, the
+    user's own line. arquivos.b3.com.br serves every b3-api table
+    (the four per-FILE chains — lending.db × 4, instruments.db,
+    derivatives_summary.db, extra_catalog.db × 2 — fired as FOUR
+    concurrent chains against the ONE BDI portal, and the BDI
+    renewals door went quiet mid-chain, the 28/12 10:37 stamp the
+    user's own page carried). Both portals group by HOST now: ONE
+    chain each, back-to-back (the api fetcher's own browser headers
+    + 3-attempt backoff pacing the arquivos walk; the dividends
+    fetcher's new retry ladder the listedCompanies half). The
+    per-FILE serialization is subsumed — a host chain is one thread
+    at a time, every member's own file lock still guards the manual
+    clicks (a click on one b3-api source waits only on ITS file,
+    never the whole chain). cotahist rides bvmf.bmfbovespa.com.br
+    alone — a portal no other source touches, its own group as ever."""
+    if source.startswith("ddm-"):
+        return "host:dadosdemercado.com.br"
+    if source in ("b3_dividends", "b3-index", "b3-isin"):
+        return "host:sistemaswebb3-listados.b3.com.br"
     try:
         from data_sources.b3.api.catalog import B3_TABLES
         entry = _SYNC_REGISTRY.get(source)
@@ -125,7 +162,10 @@ def _shared_db_key(source: str) -> str:
             tbl = (params.get("table")
                    if isinstance(params, dict) else None)
             if tbl and tbl in B3_TABLES:
-                return "b3:" + str(B3_TABLES[tbl]["db_file"])
+                # [1.0.0.49] the FILE key retired for the b3-api
+                # family — the arquivos.b3.com.br HOST key owns the
+                # chain (see the docstring's B3 portal rules).
+                return "host:arquivos.b3.com.br"
     except Exception:
         pass
     return "src:" + source
@@ -318,7 +358,7 @@ class SyncService:
             self._running_by_source[source] = job_id
         return dict(self._jobs[job_id])
 
-    def trigger_sync(self, source: str) -> dict:
+    def trigger_sync(self, source: str, delay: float = 0.0) -> dict:
         """Trigger a background sync for one source. Returns the job dict.
 
         Raises ValueError for sources outside the sync_guard allow-list.
@@ -330,13 +370,18 @@ class SyncService:
         writer holds the file WAITS (the job's message says "Na
         fila") instead of racing it — the serialization is no
         longer a trigger_sync_all-only property.
+        [1.0.0.49] ``delay`` — the dispatch-order stagger
+        (trigger_sync_all's anti-burst spacing; the worker sleeps it
+        before its first byte — the registration and this return stay
+        instant).
         """
         job = self._register_job(source)
         if job.get("already_running"):
             return job
         try:
             threading.Thread(
-                target=self._run_sync_locked, args=(job["job_id"], source),
+                target=self._run_sync_locked,
+                args=(job["job_id"], source, delay),
                 daemon=True,
             ).start()
         except Exception as e:
@@ -366,12 +411,24 @@ class SyncService:
             return self.job_status(job["job_id"]) or job
         return job
 
-    def _run_sync_locked(self, job_id: str, source: str) -> None:
+    def _run_sync_locked(self, job_id: str, source: str,
+                         initial_delay: float = 0.0) -> None:
         """[1.0.0.32] _run_sync behind the FILE lock — the one
         serialization point every entry point shares (manual button,
         chain worker, scheduler). A job that finds the file busy
         flips its message to the honest "Na fila" line and runs when
-        the previous writer releases."""
+        the previous writer releases.
+        [1.0.0.49] ``initial_delay`` — the anti-burst stagger: the
+        worker sleeps it BEFORE its first byte (the dispatch-order
+        spacing against the upstream portals' rate limits — the job
+        stays "running" with the honest spacing note)."""
+        if initial_delay and initial_delay > 0:
+            with self._lock:
+                if job_id in self._jobs:
+                    self._jobs[job_id]["message"] = (
+                        f"Partida espaçada (~{initial_delay:.0f}s) — "
+                        f"anti-rajada de sync")
+            time.sleep(initial_delay)
         lk = self._file_lock(_shared_db_key(source))
         if not lk.acquire(blocking=False):
             with self._lock:
@@ -386,7 +443,8 @@ class SyncService:
             lk.release()
 
     def _run_file_chain(self, sources: list[str],
-                        owned: dict[str, str] | None = None) -> None:
+                        owned: dict[str, str] | None = None,
+                        initial_delay: float = 0.0) -> None:
         """[1.0.0.31] THE PER-FILE CHAIN WORKER — the sources that write
         the SAME SQLite file (see _shared_db_key) run strictly one
         after another in THIS thread.
@@ -415,6 +473,19 @@ class SyncService:
         REMAINING owned job as queued forever — the loop is wrapped
         now and the not-yet-run owned members fail honestly."""
         owned = owned if owned is not None else {}
+        # [1.0.0.49] the chain's own anti-burst stagger — the whole
+        # group sleeps its dispatch-order spacing before the FIRST
+        # member's first byte (the queued members' page lines read the
+        # honest "Partida espaçada" note on the chain head).
+        if initial_delay and initial_delay > 0:
+            _head = owned.get(sources[0]) if sources else None
+            if _head:
+                with self._lock:
+                    if _head in self._jobs:
+                        self._jobs[_head]["message"] = (
+                            f"Partida espaçada (~{initial_delay:.0f}s) — "
+                            f"anti-rajada de sync")
+            time.sleep(initial_delay)
         try:
             for src in sources:
                 job_id = owned.get(src)
@@ -750,7 +821,21 @@ class SyncService:
         for source in stale_sources:
             groups.setdefault(_shared_db_key(source), []).append(source)
         started: list[dict] = []
+        # [1.0.0.49] THE START STAGGER (the user's own report: the
+        # boot's "start sync" fired ~14 concurrent groups and the
+        # upstream portals (dados.cvm.gov.br · sistemaswebb3 ·
+        # dadosdemercado) rate-limited the BURST — ipe answered 403
+        # while its seven CVM siblings landed fine, the BDI renewals
+        # door went quiet mid-chain). Each group's WORKER now waits
+        # ~1.2s × its dispatch order before its first network byte
+        # — the dispatch itself stays instant (the button answers
+        # with the full queue immediately), and the same total
+        # parallelism stands once everyone is up; just no zero-second
+        # wall of connections against one host family at a time.
+        _group_n = 0
         for sources in groups.values():
+            _delay = min(1.2 * _group_n, 20.0)
+            _group_n += 1
             if len(sources) > 1:
                 # [1.0.0.32] z.ai's P2-1 — UP-FRONT REGISTRATION: the
                 # whole group is queued as real jobs BEFORE the chain
@@ -783,7 +868,7 @@ class SyncService:
                     try:
                         threading.Thread(
                             target=self._run_file_chain,
-                            args=(_chain_sources, owned),
+                            args=(_chain_sources, owned, _delay),
                             name="sync-chain", daemon=True,
                         ).start()
                     except Exception as e:
@@ -821,7 +906,7 @@ class SyncService:
                                 started[_i] = (
                                     self.job_status(_jid) or _entry)
             else:
-                job = self.trigger_sync(sources[0])
+                job = self.trigger_sync(sources[0], delay=_delay)
                 if job.get("already_running"):
                     already_running += 1
                 else:
@@ -831,6 +916,10 @@ class SyncService:
             "skipped_fresh": skipped_fresh,
             "already_running": already_running,
             "total_sources": len(syncable_sources()),
+            # [1.0.0.49] the honest dispatch disclosure — the stagger
+            # moves the group starts over ~1.2s each; the SSE stream's
+            # "iniciada" lines now carry the pacing the boot owns.
+            "dispatch_stagger_s": 1.2,
         }
 
     def job_status(self, job_id: str) -> dict | None:

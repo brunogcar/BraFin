@@ -278,6 +278,25 @@ class ValuationService:
                                             r.get("label")) in fence)]
                         if len(kept) != len(rows):
                             sec = {**sec, side: kept}
+            elif t == "kpi_boxes" and isinstance(
+                    sec.get("boxes"), list):
+                # [1.0.0.49] THE BOXES ROUND'S OWN FENCE — the same
+                # drop-the-row rule two_column owns (a fenced KPI row
+                # disappears from its box; the box keeps the rest)
+                boxes = []
+                for b in sec["boxes"]:
+                    if not isinstance(b, dict):
+                        boxes.append(b)
+                        continue
+                    rows = b.get("rows")
+                    if isinstance(rows, list):
+                        kept = [r for r in rows
+                                if not (isinstance(r, dict)
+                                        and cls._cell_label(
+                                            r.get("label")) in fence)]
+                        b = {**b, "rows": kept}
+                    boxes.append(b)
+                sec = {**sec, "boxes": boxes}
             elif t == "chart":
                 sec = cls._fence_chart(sec, fence)
             out.append(sec)
@@ -580,7 +599,15 @@ class ValuationService:
         # policy gate — every payload carries ``issuer_policy`` and the
         # bank fence drops the EV/EBITDA-family surfaces (a pre-bump
         # cached bank row would keep serving the fenced-out cards).
-        return self._cached_payload("valuation_overview_v6", ticker,
+        # [1.0.0.49] Bumped again (_v6 → _v7): THE BOXES ROUND — the
+        # two two_column blocks became FOUR kpi_boxes sections (the
+        # Métricas de Mercado three boxes + the new Dívida Líquida
+        # row, the Resultado TTM two boxes, the Balanço/Valores
+        # single boxes) and the ticker now rides the ratios dict (the
+        # heatmap's latest-available fallback actually runs — a
+        # pre-bump cached row would keep serving the blank Margens/
+        # Solvência boxes and the two_column tables).
+        return self._cached_payload("valuation_overview_v7", ticker,
                                     lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
@@ -605,6 +632,17 @@ class ValuationService:
                 r = self._ratios(tk)
                 if "_error" in r:
                     return {"ticker": tk, "_error": r["_error"]}
+                # [1.0.0.49] THE TICKER RIDES THE RATIOS DICT — the 48
+                # latest-available fallback (the PGMN3 Margens/Solvência
+                # boxes) reads ``ratios_dict["ticker"]`` to walk the
+                # *_at readers, but the ratios MODE carries the ticker
+                # on the OUTER payload only and _ratios() returns the
+                # inner dict — ``_tk`` answered "" and ``_latest``
+                # returned (None, "") BEFORE ITS FIRST CANDIDATE DATE
+                # (the 48 test passed because its fixture dict carried
+                # the ticker by hand; production never injected it —
+                # the boxes stayed blank exactly as the user reported).
+                r.setdefault("ticker", tk)
                 kpis = build_overview_kpis(r)
                 blocks = build_overview_sections(r) or []
                 radar = build_valuation_radar(r)
@@ -667,7 +705,19 @@ class ValuationService:
         """[1.0.0.45] the grouped heatmap → four one-group boxes
         (``type: "heatmap_boxes"``): each métrica+valor column pair of
         the 44 table becomes its own card the renderer grids — the
-        fence already ran over the original rows."""
+        fence already ran over the original rows.
+        [1.0.0.49] THE DOUBLE-MULTIPLIED INDEX, fixed — the pair loop
+        walks the columns TWO AT A TIME (gi = 0, 2, 4, 6 — each
+        group's LABEL column index), so a group's cells sit at
+        row[gi] and row[gi+1]; the 45 shape read row[2·gi] (0, 4, 8,
+        12): the second box carried the THIRD group's cells
+        mislabeled, and the third and fourth boxes read past the
+        row's own end and rendered EMPTY. That is the user's
+        three-report blank Margens / Solvência · Renda exactly —
+        the "Rentabilidade" box showed the Margens cells, "Margens"
+        and "Solvência · Renda" showed nothing at all — and the 48
+        latest-available fallback never ran to mask it (the
+        ticker seam, fixed this round too)."""
         if not heat:
             return None
         cols = list(heat.get("columns") or [])
@@ -675,10 +725,10 @@ class ValuationService:
         for gi in range(0, len(cols) - 1, 2):
             rows = []
             for row in heat.get("rows") or []:
-                if not isinstance(row, list) or len(row) <= 2 * gi:
+                if not isinstance(row, list) or len(row) <= gi + 1:
                     continue
-                m = row[2 * gi]
-                v = row[2 * gi + 1] if len(row) > 2 * gi + 1 else "—"
+                m = row[gi]
+                v = row[gi + 1] if len(row) > gi + 1 else "—"
                 rows.append([m, v])
             boxes.append({"label": cols[gi], "rows": rows})
         if not boxes:
