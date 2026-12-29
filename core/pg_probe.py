@@ -47,6 +47,13 @@ from urllib.parse import urlsplit
 # %40).
 _URL_SCHEMES = ("postgresql", "postgres")
 
+# [1.0.0.50] the TCP leg's own timeout — a module constant so the
+# pins drive an unreachable host WITHOUT paying the 8s connect wait
+# (the user's own `pytest -W error` run burned 16s on the two
+# unreachable-host pins; the CLI keeps the same 8s the runbook
+# promises)
+_TCP_TIMEOUT = 8.0
+
 
 def _mask(url: str) -> str:
     from data_sources._base.catalog import db_url_masked
@@ -147,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     # 2 · TCP reachability (no driver needed)
     try:
         with socket.create_connection((parts["host"], parts["port"]),
-                                       timeout=8):
+                                       timeout=_TCP_TIMEOUT):
             print(f"  ✓ TCP: {parts['host']}:{parts['port']} responde")
     except OSError as e:
         print(f"  ✗ TCP: {parts['host']}:{parts['port']} inalcançável "

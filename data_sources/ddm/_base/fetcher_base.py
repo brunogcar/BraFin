@@ -324,12 +324,21 @@ class BaseDDMFetcher:
         # boot pass fired all eight ddm sources CONCURRENTLY and the
         # WAF rate-limited the burst: the first members to land synced
         # fine, the rest answered 403 and stayed desatualizado until a
-        # manual click). A 403/429/5xx answer is now retried twice with
+        # manual click). A retryable status is now retried twice with
         # a growing sleep (4s · 10s) — a transient rate-limit verdict
         # recovers inside the SAME sync instead of failing the source
         # for the day. A verdict that survives both retries still
         # fails honestly (the error names the attempts).
-        _RETRY_AFTER = (4.0, 10.0)
+        # [1.0.0.50] THE ONE FAMILY PREDICATE (z.ai's F-3 + openai's
+        # P2 on the 49 reviews): the DDM set was {403,429,502,503,
+        # 504} — NO 500, and transport errors failed FAST with no
+        # retry at all — while the CVM/B3 ladders retried both.
+        # 403/429 + every 5xx + transport errors now ride the same
+        # ladder the whole data_sources tree owns
+        # (data_sources/_retry.py).
+        from data_sources._retry import RETRY_AFTER as _LADDER_AFTER
+        from data_sources._retry import retryable_status
+        _RETRY_AFTER = _LADDER_AFTER
         attempts = 0
         with cls._concurrency_semaphore:
             resp = None
@@ -342,7 +351,7 @@ class BaseDDMFetcher:
                     # degraded transport from a layout change.
                     resp = cls._client().get(url, headers=headers)
                     status = int(getattr(resp, "status_code", 0) or 0)
-                    if status in (403, 429, 502, 503, 504) \
+                    if retryable_status(status) \
                             and attempts < len(_RETRY_AFTER):
                         wait = _RETRY_AFTER[attempts]
                         attempts += 1
@@ -368,6 +377,19 @@ class BaseDDMFetcher:
                                 "error": err}
                     return {"status": "error", "error": err}
                 except httpx.HTTPError as e:
+                    # [1.0.0.50] TRANSPORT ERRORS RIDE THE LADDER TOO
+                    # (the 49 shape failed fast — a connection reset
+                    # mid-walk never got the second chance a 503 got;
+                    # the same transient class, the same ladder now)
+                    if attempts < len(_RETRY_AFTER):
+                        wait = _RETRY_AFTER[attempts]
+                        attempts += 1
+                        cls._progress(
+                            f"[ddm.{src}] {type(e).__name__} — aguardando "
+                            f"{wait:g}s (tentativa {attempts + 1} de "
+                            f"{len(_RETRY_AFTER) + 1}) e repetindo ({url})")
+                        time.sleep(wait)
+                        continue
                     err = f"ddm.{src}: {e}"
                     if slug is not None:
                         return {"status": "error", "slug": slug,

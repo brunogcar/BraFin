@@ -226,11 +226,19 @@ def rows_json_matches(counts_now: dict[str, int],
                       stamped: dict[str, int] | None) -> bool:
     """[1.0.0.48] The PER-TABLE guard verdict — True when every table
     still carries exactly its stamped count. A None stamp is the
-    caller's legacy-total business (answered before this helper)."""
+    caller's legacy-total business (answered before this helper).
+    [1.0.0.50] openai's P2 on the 48 review, the schema-evolution
+    hazard: a table the CURRENT walk counts but the stamp never
+    carried (a stamp predating the table) answered KeyError — a
+    guard mismatch became an EXCEPTION instead of failing open to
+    the honest re-parse. An unstamped table now reads −1: the
+    counts can never match, the guard answers False, and the engine
+    re-parses — the exact fail-open the guard exists to protect."""
     if not stamped:
         return False
     keys = set(stamped) | set(counts_now)
-    return all(int(counts_now.get(k, 0)) == int(stamped[k]) for k in keys)
+    return all(int(counts_now.get(k, 0)) == int(stamped.get(k, -1))
+               for k in keys)
 
 
 def refresh_synced_at(conn, form: str | None, year: int,

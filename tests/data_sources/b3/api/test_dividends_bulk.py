@@ -602,6 +602,18 @@ def test_the_fetch_timeout_is_eight_seconds():
 # finish, lots of tickers dont have proventos, it will always fail").
 # ────────────────────────────────────────────────────────────────────────────
 
+def _record_ladder_sleeps(monkeypatch):
+    """[1.0.0.50] the ladder's sleeps are RECORDED, not paid — the
+    two ladder-driving tests burned 14s each of REAL wall time on
+    the user's own box (the `pytest -W error` 5-minute run's top
+    durations named them: 28.0s + 14.0s of pure time.sleep). The
+    pins keep the ladder contract — the recorded values assert the
+    same 4s · 10s shape without sleeping it."""
+    slept: list[float] = []
+    monkeypatch.setattr(se2.time, "sleep", lambda s: slept.append(s))
+    return slept
+
+
 def test_a_404_answer_classifies_as_empty_not_error(monkeypatch):
     """[1.0.0.14] An issuer the endpoint itself does not know answers
     HTTP 400/404 — a REAL no-data answer (the [] list's own
@@ -610,6 +622,7 @@ def test_a_404_answer_classifies_as_empty_not_error(monkeypatch):
     same point on every run. The http_status marker rides the result
     (the bulk pass's own all-404 guard). A 500 stays an error — a
     server error is source trouble, not a no-data answer."""
+    slept = _record_ladder_sleeps(monkeypatch)
     monkeypatch.setattr(se2.httpx, "get",
                         lambda *a, **k: _FakeResp(status_code=404,
                                                   raises=True))
@@ -617,6 +630,7 @@ def test_a_404_answer_classifies_as_empty_not_error(monkeypatch):
     assert res["status"] == "empty"          # NOT "error"
     assert res["http_status"] == 404
     assert "HTTP 404" in res["error"]
+    assert slept == []                        # 404 is not retryable
 
     monkeypatch.setattr(se2.httpx, "get",
                         lambda *a, **k: _FakeResp(status_code=400,
@@ -624,6 +638,7 @@ def test_a_404_answer_classifies_as_empty_not_error(monkeypatch):
     res = se2.sync(ticker="JUNK2", force=True)
     assert res["status"] == "empty"
     assert res["http_status"] == 400
+    assert slept == []                        # 400 is not retryable
 
     monkeypatch.setattr(se2.httpx, "get",
                         lambda *a, **k: _FakeResp(status_code=500,
@@ -631,6 +646,8 @@ def test_a_404_answer_classifies_as_empty_not_error(monkeypatch):
     res = se2.sync(ticker="PETR", force=True)
     assert res["status"] == "error"          # a 5xx is still source trouble
     assert "http_status" not in res
+    # the 500 rides the ladder (the same 4s · 10s family discipline)
+    assert slept == [4.0, 10.0], slept
 
 
 def test_the_half_open_probe_reads_the_source_not_the_issuer(monkeypatch):
@@ -639,12 +656,14 @@ def test_the_half_open_probe_reads_the_source_not_the_issuer(monkeypatch):
     + not the known-degraded empty-string payload. A timeout, a 5xx, a
     blank body, an HTML WAF page and the '""' degradation body all
     answer dead (the abort stays the abort)."""
+    slept = _record_ladder_sleeps(monkeypatch)
     # alive: 200 + real JSON (even a JSON string like the live API's)
     monkeypatch.setattr(se2.httpx, "get",
                         lambda *a, **k: _FakeResp(text='[{"a": 1}]',
                                                   json_value=[{"a": 1}]))
     alive, note = se2._probe_source_alive()
     assert alive is True and "respondeu" in note
+    assert slept == []
 
     # the known-degraded '""' body — a 200 that is never a healthy answer
     monkeypatch.setattr(se2.httpx, "get",
@@ -652,20 +671,25 @@ def test_the_half_open_probe_reads_the_source_not_the_issuer(monkeypatch):
                                                   json_value=""))
     alive, _ = se2._probe_source_alive()
     assert alive is False
+    assert slept == []
 
-    # a 5xx
+    # a 5xx — the ladder pays both waits before the honest dead
     monkeypatch.setattr(se2.httpx, "get",
                         lambda *a, **k: _FakeResp(status_code=503,
                                                   raises=True))
     alive, note = se2._probe_source_alive()
     assert alive is False and "503" in note
+    assert slept == [4.0, 10.0], slept
 
-    # a timeout / connection error
+    # a timeout / connection error — the transport ladder, same waits
+    slept.clear()
+
     def _raise(*a, **k):
         raise TimeoutError("timed out")
     monkeypatch.setattr(se2.httpx, "get", _raise)
     alive, _ = se2._probe_source_alive()
     assert alive is False
+    assert slept == [4.0, 10.0], slept
 
 
 def test_the_alive_probe_revives_the_walk_to_the_end(tmp_path, monkeypatch):
@@ -799,37 +823,43 @@ def test_the_root_shape_gate_keeps_the_junk_out_of_the_walk(
 
 def test_a_completed_walk_stamps_the_source_the_canary_way(
         tmp_path, monkeypatch):
-    """[1.0.0.16 → 1.0.0.17] THE COMPLETED-WALK MARKER — the user's
-    fresh-install report: a walk of 1641 ok / 0 degraded / 11 errors left
-    the source reading "Fontes jamais sincronizadas" (the marker
-    demanded a PERFECT run, and the permanent error tail made it
-    unreachable), so every restart re-walked. [1.0.0.16] a walk that
-    COMPLETED (breaker never fired) with a healthy majority stamped.
-    [1.0.0.17] THE MAJORITY REQUIREMENT RETIRED (the user's 14:51
-    report: 2 ok / 73 degraded / 0 errors still read "desatualizado" —
-    the machine's no-proventos issuers answer the '""' payload
-    PERMANENTLY, so a majority gate could never pass): a COMPLETED
-    walk with at least ONE healthy answer stamps — the canary proves
-    the source itself is alive. The unhealthy roots keep no row of
-    their own, so the incremental skip retries exactly them."""
+    """[1.0.0.16 → 1.0.0.17 → 1.0.0.50] THE COMPLETED-WALK MARKER —
+    the user's fresh-install report: a walk of 1641 ok / 0 degraded /
+    11 errors left the source reading "Fontes jamais sincronizadas"
+    (the marker demanded a PERFECT run, and the permanent error tail
+    made it unreachable), so every restart re-walked. [1.0.0.16] a
+    walk that COMPLETED (breaker never fired) with a healthy majority
+    stamped. [1.0.0.17] THE MAJORITY REQUIREMENT RETIRED (the user's
+    14:51 report: 2 ok / 73 degraded / 0 errors still read
+    "desatualizado" — the machine's no-proventos issuers answer the
+    '""' payload PERMANENTLY, so a majority gate could never pass): a
+    COMPLETED walk with at least ONE healthy answer stamps — the
+    canary proves the source itself is alive. The 16 junk-root tail
+    that motivated the errors tolerance is structurally fenced now
+    (the _is_issuer_root universe gate, 1.0.0.16 — "0000", "NÃO",
+    "468-" never join the walk), so [1.0.0.50] openai's P2 on the 49
+    reviews owns the residual class: REAL root errors (timeouts,
+    ladder-surviving 5xx) keep the poison row — the stale-only
+    startup pass retries exactly them (the incremental skip owns
+    the healthy roots) instead of trusting a fresh stamp over roots
+    that landed nothing. The degraded/'""' tail still stamps —
+    those are ANSWERS (the 17 contract), not failures."""
     _hermetic(monkeypatch, ["PETR4", "VALE3", "ITUB4", "BBAS3",
                             "BBDC4"])
     n = {"i": 0}
 
-    def _mostly_ok(**k):
+    def _canary_with_degraded_tail(**k):
         n["i"] += 1
-        # 3 healthy, 1 degraded, 1 error — the user's shape, miniature
+        # 3 healthy, 2 degraded, 0 errors — the user's 14:51 shape,
+        # miniature (a permanent degraded tail, the source alive)
         if n["i"] <= 3:
             return {"status": "ok", "ticker": k.get("ticker")}
-        if n["i"] == 4:
-            return {"status": "degraded", "ticker": k.get("ticker")}
-        return {"status": "error", "ticker": k.get("ticker"),
-                "error": "simulated timeout"}
+        return {"status": "degraded", "ticker": k.get("ticker")}
 
-    monkeypatch.setattr(se2, "sync", _mostly_ok)
+    monkeypatch.setattr(se2, "sync", _canary_with_degraded_tail)
     res = se2.sync_all(force=True)
     assert res["status"] == "partial" and res["ok"] == 3
-    assert res["degraded"] == 1 and res["errors"] == 1
+    assert res["degraded"] == 2 and res["errors"] == 0
     # the partial verdict discloses the stamp (the box's own line)
     assert "fonte leu atualizada" in res.get("detail", "")
     conn = se2.connect(read_only=True)
@@ -859,6 +889,38 @@ def test_a_completed_walk_stamps_the_source_the_canary_way(
             " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
             (se2._BULK_MARKER,)).fetchone()
         assert (row["synced_at"] or "") == ""
+    finally:
+        conn.close()
+
+    # [1.0.0.50] …and A COMPLETED WALK WITH HARD ROOT ERRORS keeps
+    # the poison row too (openai's P2): the stamp would tell the
+    # stale-only startup pass the source is fresh for 24h while
+    # roots that landed nothing wait — the healthy roots keep their
+    # own fresh rows, so the retry walks exactly the failures
+    n2 = {"i": 0}
+
+    def _canary_with_error(**k):
+        n2["i"] += 1
+        # 3 healthy, 1 error — healthy canary, one real failure
+        if n2["i"] <= 3:
+            return {"status": "ok", "ticker": k.get("ticker")}
+        return {"status": "error", "ticker": k.get("ticker"),
+                "error": "simulated timeout"}
+
+    monkeypatch.setattr(se2, "sync", _canary_with_error)
+    res3 = se2.sync_all(force=True)
+    assert res3["status"] == "partial" and res3["errors"] == 2
+    assert res3["ok"] == 3
+    assert "fonte leu atualizada" not in (res3.get("detail") or "")
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert (row["synced_at"] or "") == "", (
+            "a walk with hard root errors must not stamp the source "
+            "fresh — the failed roots would wait out the 24h window")
     finally:
         conn.close()
 

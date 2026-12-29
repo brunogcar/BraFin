@@ -22,8 +22,12 @@ def test_the_url_shapes():
         _parse_url("not a url")
 
 
-def test_the_credentials_never_echo(capsys):
+def test_the_credentials_never_echo(capsys, monkeypatch):
     from core.pg_probe import _mask, main
+    # [1.0.0.50] the unreachable host's 8s connect wait is a
+    # constant the pin shrinks (the sleep diet: this pin and its
+    # sibling burned 16s of the user's own `pytest -W error` run)
+    monkeypatch.setattr("core.pg_probe._TCP_TIMEOUT", 0.1)
 
     url = "postgresql://brafin:teclado1@192.168.1.12:5432/brafin"
     assert "teclado1" not in _mask(url)
@@ -40,10 +44,12 @@ def test_the_no_url_hint():
     assert main([]) == 2
 
 
-def test_the_tcp_leg_names_its_target(capsys):
+def test_the_tcp_leg_names_its_target(capsys, monkeypatch):
     """An unreachable host (the TEST-NET block never answers) exits 1
     with the host:port named — the next report self-diagnoses."""
     from core.pg_probe import main
+    # [1.0.0.50] shrink the connect wait (see the sibling pin)
+    monkeypatch.setattr("core.pg_probe._TCP_TIMEOUT", 0.1)
     rc = main(["postgresql://u:p@192.0.2.1:5432/brafin"])
     assert rc == 1
     out = capsys.readouterr().out

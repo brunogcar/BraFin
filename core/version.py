@@ -1,4 +1,97 @@
-"""core/version.py — [1.0.0.49] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.50] THE ONE VERSION STAMP.
+
+[1.0.0.50] THE REVIEWS-EXECUTED ROUND + THE TWO-KEY LOCKS + THE
+NO-DATA CONTRACT + THE TEST DIET — the user's own reports (the
+`pytest -W error` failure over an unclosed file; the boot line
+"servidor PostgreSQL: 0 índice(s) + 0 identidade(s) criados; 2
+falha(s) — o próximo boot repete o pass" naming NOTHING; "tests are
+almost 1800 and taking over 5 minutes … some that takes really
+long, some useless tests"; the delivery-page asks — zip = only the
+changed files + .git-commit-message.txt, the git commands as ONE
+copyable block) + the three frontier reviews of the 48+49 commits
+(openai REJECT/REJECT · deepseek APPROVE-WITH-FIXES · z.ai
+APPROVE-WITH-FIXES) executed whole, with the external DB still the
+standing priority.
+
+THE TWO-KEY LOCKS (z.ai's F-1 + openai's P2, both RAN the 49 tree):
+the 49 host chains keyed the EXECUTION lock on the host key too, so
+a manual click on one b3-api table waited behind every unrelated
+member of the arquivos chain while the 49 docstring promised the
+opposite — the promise is the code now: the CHAIN key groups what
+runs back-to-back at boot (one thread per host), the EXEC key a
+dispatch acquires is per db FILE (lending.db × 4 share one lock —
+the 1.0.0.31 "database is locked" discipline, restored); a manual
+click waits only on ITS own file, never on unrelated chain members,
+and the queued line says the honest "segue a cadeia do portal"
+instead of the 49 "compartilha o arquivo db" over eight DIFFERENT
+files. THE b3-api PREFIX RULE rides before the registry lookup
+(z.ai's F-4: an exception in the B3_TABLES lookup de-chained the
+family into fifteen standalone boot threads — the 48 burst
+restored by an accident nobody sees; the lookup stays for the exec
+key, where its failure fails SAFE on the host key). THE CVM CHAIN
+(openai's P2 — the portal whose ipe fetch the user's own report
+named 403 was the one left ungated): dfp · itr · fre · ipe · fca ·
+vlmo · cgvn · cad ride host:dados.cvm.gov.br, ONE chain back-to-back
+(unchanged ZIPs skip in seconds — the chain only runs long when
+CVM ships data, exactly when serialization is wanted). THE BRIDGE
+JOINS THE LISTADOS CHAIN (its ISIN pages fetch the same portal
+b3_dividends/b3-index/b3-isin ride — the 49 chain missed it because
+the source lives under the cvm tree).
+
+THE NO-DATA CONTRACT (openai's P1, the shifted-clock CI legs' own
+failure): the walk's no-data branch returned WITHOUT the period
+metadata, so the UI lost the Tudo·10A…1A selector and the
+granularity bar along with the chart — and a mensal pane already in
+intradiário mode stayed on the daily empty state when the daily
+endpoint answered no_data. The API's no_data shape carries
+years/window_label/year/month_ym now (pinned hermetically, the
+shifted-clock flake made deterministic), the intradiário delegation
+rides BEFORE the no-data return, and the mensal pane owns ONE shared
+generation token (openai's P2 — the 49 shape kept two independent
+counters, so a response from the mode the user just left could
+still render over the pane).
+
+THE LADDERS, ONE PREDICATE (z.ai's F-3 + openai's P2): the 49 round
+shipped three retry ladders with three verdict sets — DDM retried
+{403,429,502,503,504} (no 500!) and failed transport errors FAST.
+data_sources/_retry.py (NEW) owns the ONE family predicate —
+403/429 + every 5xx + transport errors ride the same 4s · 10s
+ladder in all three doors. THE DIVIDENDS MARKER (openai's P2): a
+walk with hard ROOT ERRORS can no longer stamp the source fresh —
+the stale-only startup pass retries exactly the failed roots (the
+incremental skip owns the healthy ones); the 17 degraded-tail
+contract stays intact (answers stamp, failures don't). THE
+FALLBACK CANDIDATES (z.ai's F-2): the y−1 quarter-ends outrank the
+y−2 annual (the 49 order answered a year-old annual over a fresher
+quarter, contradicting its own comment; the trailing duplicate is
+gone). THE SHORT-ROW PAD (z.ai's F-5): a heatmap row carrying the
+label but missing the value emits the honest "—" instead of
+dropping the pair (the 49 guard left the pad unreachable). THE
+PER-TABLE GUARD (openai's 48-review P2): a table the walk counts
+but the stamp never carried answers −1 now — the fail-open
+re-parse, never a KeyError. THE ISIN MARKER (openai's 48-review
+P2): the shared substring parser reads the ticker-EMBEDDED ISIN
+shapes the fixed [9:11] slice missed — a PN ticker's own lane wins
+even when its PN ISIN is ticker-embedded and the ON twin is newer.
+
+THE STARTUP PG WALK (the user's own "2 falha(s)" boot line): every
+failed item now NAMES itself — schema + item + error ride stderr
+and the note (capped), so the next boot's log answers WHICH two
+items fail and WHY (the walk itself verified CLEAN over the full
+current DDL universe on a real embedded server — 60 tables across
+every engine family, twice; the failures are state-specific to the
+user's server, and the detail names them). The walk also skips
+information_schema now (BraFin's own schemas only).
+
+THE TEST DIET (the user's "over 5 minutes"): the two dividends
+ladder pins recorded their sleeps instead of paying them (28s +
+14s of pure time.sleep), the two pg_probe unreachable-host pins
+shrink the connect wait (16s), and test_extra_tab's 122 tests read
+their source files ONCE per class instead of once per test
+(setUp → setUpClass — the biggest hidden cost on a Windows box).
+The incremental-guard file joins the canonical testpaths (13 pins
+that ran in NO tier — the exact dead-pin class this repo documents
+as a bug).
 
 [1.0.0.49] THE STARTUP-SYNC ROUND + THE VALUATION BOXES + THE
 CARTEIRA-LIVE ROUND — the user's own reports ("some dont update at
@@ -170,4 +263,4 @@ lands once in _fetch_listed if their portals ever tighten); the DDM
 eight stay one chain even though focus is a BCB mirror (the portal's
 own WAF discipline owns the rule, not the data's origin).
 """
-__version__ = "1.0.0.49"
+__version__ = "1.0.0.50"

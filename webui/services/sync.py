@@ -104,70 +104,108 @@ _BULK_SYNC: dict[str, tuple[str, str, bool, str | None]] = {
 }
 
 
+# [1.0.0.50] THE CVM HOST FAMILY — the eight sources that all
+# fetch dados.cvm.gov.br (the seven ZIP engines + cad's CSV). The
+# 49 chains covered DDM and the two B3 portals; this portal — the
+# one whose ipe fetch the user's own report named 403 — still fired
+# eight concurrent engine groups at boot (openai's P2 on the 49
+# review: "the stagger reduces the initial burst but does not cap
+# concurrent requests").
+_CVM_HOST_SOURCES = frozenset({
+    "dfp", "itr", "fre", "ipe", "fca", "vlmo", "cgvn", "cad",
+})
+
+
 def _shared_db_key(source: str) -> str:
-    """[1.0.0.31] THE PER-FILE GROUPING KEY (the seam audit's P2 —
-    concurrent writers on ONE SQLite file): the B3 API registry
-    sources share db files (lending.db × 4 sources, instruments.db ×
-    3, derivatives_summary.db × 2, extra_catalog.db × 2), and
-    "Sincronizar tudo" used to fire one thread per SOURCE — two
-    writers on the same file race the 5s busy timeout on a ~90K-row
-    DELETE+INSERT and a healthy source reports FALHOU via
-    "database is locked". Sources that resolve to the same db file
-    serialize inside trigger_sync_all (one chain thread per file);
-    everything else keeps its own thread. Derived from the registry
-    params (``table``) + the catalog's db_file map — a future table
-    joins the rule for free.
+    """[1.0.0.31 → 1.0.0.49 → 1.0.0.50] THE CHAIN GROUPING KEY —
+    which sources run back-to-back inside ONE chain thread in
+    trigger_sync_all (the boot / "Sincronizar tudo" discipline).
 
-    [1.0.0.49] THE SAME-HOST RULE for the DDM family (the user's own
-    report: "some dont update at startup, i have to manually sync" —
-    the boot pass fired all EIGHT ddm sources as independent threads
-    and dadosdemercado.com.br's WAF rate-limited the burst: the first
-    members to land synced fine, the rest answered 403 and stayed
-    desatualizado for the day; a manual per-source click works because
-    it is ONE fetch). The eight ddm-* sources each own their own db
-    file, so the per-FILE rule never chained them — they now group by
-    HOST and ride ONE chain (back-to-back, the fetcher's own politeness
-    sleep + the 49 retry ladder pacing the walk).
+    [1.0.0.31] the per-FILE rule (concurrent writers on ONE SQLite
+    file raced the 5s busy timeout and a healthy source reported
+    FALHOU via "database is locked"). [1.0.0.49] the same-HOST
+    rules (the boot burst: dados.cvm.gov.br 403'd the ipe fetch,
+    dadosdemercado's WAF cut the ddm family mid-burst,
+    sistemaswebb3-listados answered the dividends walk with the
+    all-403 wall, and arquivos.b3.com.br went quiet mid-chain —
+    one connection per portal at boot is the discipline that
+    fixed the user's "some dont update at startup").
 
-    [1.0.0.49] THE B3 PORTAL RULES (the same boot-burst report, the
-    B3 half): sistemaswebb3-listados.b3.com.br serves b3_dividends'
-    ~200-root issuer walk (6 workers), b3-index's constituents and
-    b3-isin's ISIN pages — three independent FILE groups that fired
-    as three concurrent boot threads against ONE portal, and the
-    dividends walk answered the all-degraded wall (every root 403)
-    → the __bulk_run__ poison row → "Último Sync —" forever, the
-    user's own line. arquivos.b3.com.br serves every b3-api table
-    (the four per-FILE chains — lending.db × 4, instruments.db,
-    derivatives_summary.db, extra_catalog.db × 2 — fired as FOUR
-    concurrent chains against the ONE BDI portal, and the BDI
-    renewals door went quiet mid-chain, the 28/12 10:37 stamp the
-    user's own page carried). Both portals group by HOST now: ONE
-    chain each, back-to-back (the api fetcher's own browser headers
-    + 3-attempt backoff pacing the arquivos walk; the dividends
-    fetcher's new retry ladder the listedCompanies half). The
-    per-FILE serialization is subsumed — a host chain is one thread
-    at a time, every member's own file lock still guards the manual
-    clicks (a click on one b3-api source waits only on ITS file,
-    never the whole chain). cotahist rides bvmf.bmfbovespa.com.br
-    alone — a portal no other source touches, its own group as ever."""
+    [1.0.0.50] THREE EXTENSIONS of the same rule:
+      · THE CVM CHAIN — the eight dados.cvm.gov.br fetchers (the
+        seven ZIP engines + cad) ride ONE chain (openai's P2: the
+        portal that actually 403'd was the one left ungated);
+      · THE BRIDGE JOINS THE LISTADOS CHAIN — its ISIN pages fetch
+        sistemaswebb3-listados.b3.com.br (the same portal
+        b3_dividends/b3-index/b3-isin fetch; the 49 chain missed
+        it because the source lives under the cvm tree);
+      · THE b3-api PREFIX RULE rides BEFORE the registry lookup
+        (z.ai's F-4, RAN on the 49 tree: an exception in the
+        B3_TABLES lookup de-chained the family into fifteen
+        standalone boot threads — the 48 burst restored by an
+        accident nobody sees). The lookup stays — for the EXEC
+        key below, where its failure mode fails SAFE.
+
+    THE EXECUTION KEY IS A DIFFERENT CONCEPT NOW (z.ai's F-1 on the
+    49 reviews, RAN): chain membership (this key) and the write
+    lock a dispatch acquires (``_exec_lock_key``) are split — a
+    host chain serializes the BOOT's members back-to-back, but a
+    manual click waits only on ITS own file, never on unrelated
+    members of the chain. See _exec_lock_key's own docstring.
+    cotahist rides bvmf.bmfbovespa.com.br alone — a portal no
+    other source touches, its own group as ever."""
     if source.startswith("ddm-"):
         return "host:dadosdemercado.com.br"
-    if source in ("b3_dividends", "b3-index", "b3-isin"):
+    if source in ("b3_dividends", "b3-index", "b3-isin", "bridge"):
         return "host:sistemaswebb3-listados.b3.com.br"
-    try:
-        from data_sources.b3.api.catalog import B3_TABLES
-        entry = _SYNC_REGISTRY.get(source)
-        if entry is not None and len(entry) > 2:
-            params = entry[2]("", "", "", "")
-            tbl = (params.get("table")
-                   if isinstance(params, dict) else None)
-            if tbl and tbl in B3_TABLES:
-                # [1.0.0.49] the FILE key retired for the b3-api
-                # family — the arquivos.b3.com.br HOST key owns the
-                # chain (see the docstring's B3 portal rules).
-                return "host:arquivos.b3.com.br"
-    except Exception:
-        pass
+    if source.startswith("b3-api-"):
+        # [1.0.0.50] z.ai's F-4 — the prefix rule is exception-
+        # proof; the registry lookup never owns the chain verdict
+        # again (its failure de-chained all fifteen tables once).
+        return "host:arquivos.b3.com.br"
+    if source in _CVM_HOST_SOURCES:
+        return "host:dados.cvm.gov.br"
+    return "src:" + source
+
+
+def _exec_lock_key(source: str) -> str:
+    """[1.0.0.50] THE PER-FILE EXECUTION KEY — the lock a dispatch
+    ACQUIRES (manual button · chain member · scheduler). The 49
+    shape keyed the execution lock on the HOST key too, so a
+    manual click on one b3-api table waited behind every UNRELATED
+    member of the arquivos chain (and the chain's next member
+    waited behind the manual click) while the 49 docstring
+    promised "a click on one b3-api source waits only on ITS
+    file" — the promise is the code now:
+
+      · b3-api sources serialize per db FILE (the four
+        lending.db sources share one lock — the 1.0.0.31
+        "database is locked" discipline, restored);
+      · everything else keeps its own per-source key (each owns
+        its file);
+      · the chain THREAD provides the host serialization for the
+        boot — the lock's only job is same-file writers.
+
+    A manual click on a file the chain is not currently writing
+    runs immediately (at most one extra connection to the
+    portal — the manual-click shape the user's own "i have to
+    manually sync" workaround depends on). The registry lookup's
+    failure mode fails SAFE: the HOST key over-serializes, never
+    under-serializes two writers on one file."""
+    if source.startswith("b3-api-"):
+        try:
+            from data_sources.b3.api.catalog import B3_TABLES
+            entry = _SYNC_REGISTRY.get(source)
+            if entry is not None and len(entry) > 2:
+                params = entry[2]("", "", "", "")
+                tbl = (params.get("table")
+                       if isinstance(params, dict) else None)
+                if tbl and tbl in B3_TABLES:
+                    return "b3:" + str(B3_TABLES[tbl]["db_file"])
+        except Exception:
+            pass
+        # fail SAFE: the host key serializes MORE, never less
+        return "host:arquivos.b3.com.br"
     return "src:" + source
 
 
@@ -344,6 +382,13 @@ class SyncService:
                 return job
             job_id = str(uuid.uuid4())[:8]
             self._prune_finished_locked()
+            # [1.0.0.50] THE HONEST QUEUE LINE — a queued member of a
+            # HOST chain shares the PORTAL (anti-rajada), not the db
+            # file; the 49 line said "compartilha o arquivo db" over
+            # sources that write eight DIFFERENT files (openai's P2
+            # on the 49 reviews: the message lied about what the
+            # wait was for).
+            _host_chain = _shared_db_key(source).startswith("host:")
             self._jobs[job_id] = {
                 "job_id": job_id,
                 "source": source,
@@ -351,8 +396,11 @@ class SyncService:
                 "started_at": datetime.now().isoformat(timespec="seconds"),
                 "progress": 0,
                 "message": (
-                    f"Na fila — {source} compartilha o arquivo db com a "
-                    f"sync anterior (serializado)"
+                    (f"Na fila — {source} segue a cadeia do portal "
+                     f"(um acesso por vez, anti-rajada)")
+                    if (queued and _host_chain) else
+                    (f"Na fila — {source} compartilha o arquivo db "
+                     f"com a sync anterior (serializado)")
                     if queued else f"Sincronizando {source}…"),
             }
             self._running_by_source[source] = job_id
@@ -429,7 +477,7 @@ class SyncService:
                         f"Partida espaçada (~{initial_delay:.0f}s) — "
                         f"anti-rajada de sync")
             time.sleep(initial_delay)
-        lk = self._file_lock(_shared_db_key(source))
+        lk = self._file_lock(_exec_lock_key(source))
         if not lk.acquire(blocking=False):
             with self._lock:
                 if job_id in self._jobs:
@@ -498,7 +546,7 @@ class SyncService:
                     if job.get("already_running"):
                         continue
                     job_id = job["job_id"]
-                lk = self._file_lock(_shared_db_key(src))
+                lk = self._file_lock(_exec_lock_key(src))
                 with lk:
                     with self._lock:
                         j = self._jobs.get(job_id)

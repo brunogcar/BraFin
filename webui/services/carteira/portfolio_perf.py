@@ -5121,8 +5121,22 @@ def _live_history_walk(scope: str, today: str,
         # [v2.1.15.6] openai P3 #6 — the retryable states carry the
         # session state too (the dot repaints on the 60s refresh even
         # while the pane waits for the COTAHIST sync).
+        # [1.0.0.50] openai's P1 on the 49 reviews (the shifted-clock
+        # CI legs' own failure): the no-data shape carries the period
+        # metadata EVERY response shape owns — the UI built its period
+        # selector only after this return, so a no-data book lost the
+        # Tudo·10A…1A pills and the granularity bar along with the
+        # chart (a cotahist-sync-away state must keep its controls).
         sess = b3_session_state()
         return {"ok": True, "empty": None, "no_data": True,
+                "years": years,
+                "window_label": window_label,
+                "year": date.fromisoformat(today).year,
+                "month_ym": today[:7],
+                "today_live": None,
+                "ibov_ok": False,
+                "sp_ok": False,
+                "labels": [],
                 "note": ("Nenhum pregão do ano teve cotação de fechamento "
                          "para os papéis do livro ainda — sincronize a "
                          "fonte COTAHIST na página Sincronização."),

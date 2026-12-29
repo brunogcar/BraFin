@@ -530,6 +530,28 @@ def _wanted_isin_marker(tk: str) -> str | None:
     return None
 
 
+def _isin_marker(isin: str | None) -> str | None:
+    """[1.0.0.50] The SHARED class-marker parser — the same substring
+    discipline ``_isin_share_class`` (this file) documents: B3's real
+    12-char ISINs ride BR + ROOT + ACN* + digit, but the feed ALSO
+    ships the ticker-embedded shapes (BR + TICKER + ACN* + digit,
+    the unit certificates) where the fixed ``[9:11]`` slice lands
+    off-marker. "ACNOR"/"ACNPR" never overlap and appear nowhere
+    else in a B3 ISIN, so the substring read is safe on both shapes
+    (openai's P2 on the 48 review: the 48 lane filter kept the
+    fixed slice, so a PN ticker whose only PN ISIN was ticker-
+    embedded fell back to recency/alphabetical — the ON row could
+    win a PN group's rate)."""
+    s = str(isin or "").upper()
+    if "ACNOR" in s:
+        return "OR"
+    if "ACNPR" in s:
+        return "PR"
+    if "UNT" in s:
+        return "UN"
+    return None
+
+
 def _choose_isin(tk: str,
                  pairs: list[tuple[str, str | None]]) -> str | None:
     """[1.0.0.48] z.ai's F4 — THE CLASS-AFFINE ISIN PICK. The 47
@@ -555,8 +577,10 @@ def _choose_isin(tk: str,
     if not pairs:
         return None
     want = _wanted_isin_marker(tk)
+    # [1.0.0.50] the shared marker parser — both the standard and the
+    # ticker-embedded ISIN shapes identify their lane
     lane = ([(i, rd) for i, rd in pairs
-             if want and str(i or "")[9:11] == want]
+             if want and _isin_marker(i) == want]
             if want else [])
     if not lane:
         lane = list(pairs)

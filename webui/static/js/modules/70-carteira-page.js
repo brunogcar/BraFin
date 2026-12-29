@@ -2433,6 +2433,17 @@ function initCarteiraPage() {
       box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
       return;
     }
+    // [1.0.0.50] THE INTRADIARIO DELEGATION RIDES FIRST - before the
+    // no-data/empty returns (openai's P1 on the 49 reviews: when the
+    // pane is already in intradiario mode but the daily endpoint
+    // answers no_data, the old order never reached the delegation -
+    // the pane stayed on the daily empty state instead of loading
+    // its own 15-minute payload).
+    if (which === 'mensal' &&
+        (st.liveMensalMode || 'diario') === 'intradiario') {
+      loadLiveMonthIntraday();
+      return;
+    }
     if (j.empty) {
       // [v2.2.0.3] openai F8 — same for the empty pane.
       if (st.mixChart) {
@@ -5583,7 +5594,15 @@ function initCarteiraPage() {
       clearInterval(st.liveHistTimer);
       st.liveHistTimer = null;
     }
-    var gen = (st.liveHistGen = (st.liveHistGen || 0) + 1);
+    // [1.0.0.50] ONE TOKEN PER PANE — the mensal pane's daily and
+    // intraday loaders used TWO independent counters, so a response
+    // from the mode the user JUST LEFT could still render (and an old
+    // daily response could even re-fire the intraday fetch) — openai's
+    // P2 on the 49 reviews, the stale-render race. The mensal pane
+    // owns ONE shared token now; the anual pane keeps its own.
+    var gen = (which === 'mensal')
+      ? (st.liveMensalGen = (st.liveMensalGen || 0) + 1)
+      : (st.liveHistGen = (st.liveHistGen || 0) + 1);
     pane.innerHTML = '<span class="loading">⏳ Calculando os ganhos por pregão…</span>';
     // [v2.1.15.5] force=1 bypasses the server's 90s walk memo — the
     // manual 🔄 Atualizar must re-walk (mistral F2's own escape hatch).
@@ -5594,12 +5613,14 @@ function initCarteiraPage() {
       '&years=' + encodeURIComponent(_yrs) +
       (force ? '&force=1' : ''))
       .then(function(res) {
-        if (gen !== st.liveHistGen) return;
+        if (gen !== ((which === 'mensal') ? st.liveMensalGen
+                                          : st.liveHistGen)) return;
         renderLiveHistory(which, res.ok ? res.j
           : { _error: (res.j && res.j._error) || 'Erro' });
       })
       .catch(function(err) {
-        if (gen !== st.liveHistGen) return;
+        if (gen !== ((which === 'mensal') ? st.liveMensalGen
+                                          : st.liveHistGen)) return;
         renderLiveHistory(which, { _error: 'Erro: ' + err.message });
       });
   }
@@ -5613,17 +5634,19 @@ function initCarteiraPage() {
       clearInterval(st.liveHistTimer);
       st.liveHistTimer = null;
     }
-    var gen = (st.liveMiGen = (st.liveMiGen || 0) + 1);
+    // [1.0.0.50] the SHARED mensal token (see loadLiveHistory) — a
+    // daily request this loader supersedes can never render after it
+    var gen = (st.liveMensalGen = (st.liveMensalGen || 0) + 1);
     pane.innerHTML = '<span class="loading">⏳ Buscando as barras intraday do mês…</span>';
     api('GET', '/live-month-intraday?scope=' +
         encodeURIComponent(scopeStr()) + (force ? '&force=1' : ''))
       .then(function(res) {
-        if (gen !== st.liveMiGen) return;
+        if (gen !== st.liveMensalGen) return;
         renderLiveMonthIntraday(res.ok ? res.j
           : { _error: (res.j && res.j._error) || 'Erro' });
       })
       .catch(function(err) {
-        if (gen !== st.liveMiGen) return;
+        if (gen !== st.liveMensalGen) return;
         renderLiveMonthIntraday({ _error: 'Erro: ' + err.message });
       });
   }
@@ -5647,6 +5670,12 @@ function initCarteiraPage() {
   function renderLiveMonthIntraday(j) {
     var pane = $('cart-live-mensal');
     if (!pane) return;
+    // [1.0.0.50] THE MODE GUARD (openai's P2 on the 49 reviews) — a
+    // response that lands after the user switched back to 📅
+    // Fechamento never renders over the daily pane (the shared token
+    // already drops most of these; the mode check is the belt for the
+    // same-tick race)
+    if ((st.liveMensalMode || 'diario') !== 'intradiario') return;
     if (j.b3_open === true || j.b3_open === false) {
       st.b3Open = j.b3_open;
       if (j.b3_label) st.b3Label = j.b3_label;
@@ -5838,6 +5867,22 @@ function initCarteiraPage() {
     loadLiveHistory(which, force);
   }
 
+  function _wireLivePills(pane) {
+    // [1.0.0.50] the pills' own wiring, shared by EVERY state the
+    // pane renders - the chart shape AND the no-data shape (openai's
+    // P1 on the 49 reviews: the period selector disappeared with
+    // the chart when the walk answered no_data)
+    pane.querySelectorAll('[data-liveyears]').forEach(function(b) {
+      b.addEventListener('click', function() {
+        var v = parseInt(b.getAttribute('data-liveyears'), 10) || 1;
+        if (v === (st.liveYears || 1)) return;
+        st.liveYears = v;
+        loadLiveHistory('anual');
+      });
+    });
+    _wireMensalPills(pane);
+  }
+
   function renderLiveHistory(which, j) {
     var pane = $('cart-live-' + which);
     if (!pane) return;
@@ -5854,16 +5899,20 @@ function initCarteiraPage() {
       liveHistArmRetry(which);
       return;
     }
+    // [1.0.0.50] THE INTRADIÁRIO DELEGATION RIDES FIRST — before the
+    // no-data/empty returns (openai's P1 on the 49 reviews: when the
+    // pane is already in ⚡ Intradiário mode but the daily endpoint
+    // answers no_data, the old order never reached the delegation —
+    // the pane stayed on the daily empty state instead of loading
+    // its own 15-minute payload).
+    if (which === 'mensal' &&
+        (st.liveMensalMode || 'diario') === 'intradiario') {
+      loadLiveMonthIntraday();
+      return;
+    }
     if (j.empty) {
       pane.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
         '<p>Registre transações para acompanhar os ganhos por pregão.</p></div>';
-      return;
-    }
-    if (j.no_data) {
-      pane.innerHTML = '<div class="cart-empty"><h3>🗓️ Sem pregões lidos ainda</h3>' +
-        '<p>' + esc(j.note || 'Ainda não há fechamentos para o livro neste ano.') + '</p></div>' +
-        liveHistRetryKit(which);
-      liveHistArmRetry(which);
       return;
     }
     var head = (which === 'anual')
@@ -5905,6 +5954,20 @@ function initCarteiraPage() {
           'Barras de 15 minutos de TODOS os pregões do mês, contínuas — o mês inteiro como o ⚡ Diário de hoje') +
         '</div></div>';
     }
+    // [1.0.0.50] THE NO-DATA STATE KEEPS ITS CONTROLS (openai's P1
+    // on the 49 reviews: a cotahist-sync-away book kept the note but
+    // LOST the Tudo-10A-1A selector and the granularity bar - the
+    // controls ride every state now; the API's no_data shape carries
+    // the window metadata too)
+    if (j.no_data) {
+      pane.innerHTML = '<div class="cart-empty"><h3>🗓️ Sem pregões lidos ainda</h3>' +
+        '<p>' + esc(j.note || 'Ainda não há fechamentos para o livro neste ano.') + '</p></div>' +
+        periodBar +
+        liveHistRetryKit(which);
+      _wireLivePills(pane);
+      liveHistArmRetry(which);
+      return;
+    }
     // [v2.1.15.6] THE ANUAL RESTORE (the user's call: "restore what
     // you did originally for anual, having multiple areas in this
     // one will just polute the data") — the shared five KPIs (the
@@ -5915,18 +5978,6 @@ function initCarteiraPage() {
     if (which === 'mensal' && (j.mensal_kpis || []).length) {
       kpiList = kpiList.slice(0, 2)
         .concat(j.mensal_kpis, kpiList.slice(2));
-    }
-    // [1.0.0.49] THE INTRADIÁRIO DELEGATION FETCHES ITS OWN PAYLOAD —
-    // the 48 shape handed THIS pane's per-pregão (Fechamento) payload
-    // straight to the intradiário renderer, whose labels/values read
-    // answered the "Sem barras ainda" empty state on every 60s tick
-    // (the user's "reloading every few seconds and data disappear").
-    // The right payload is one call away — fetch it, never force the
-    // diário shape through the intradiário renderer.
-    if (which === 'mensal' &&
-        (st.liveMensalMode || 'diario') === 'intradiario') {
-      loadLiveMonthIntraday();
-      return;
     }
     var html = kpiCardsHtml('carteira:evolucao-live-' + which, kpiList);
     var series = (which === 'anual') ? (j.year_series || {}) : (j.month_series || {});
@@ -5977,16 +6028,9 @@ function initCarteiraPage() {
     liveHistArmRetry(which);
     // [1.0.0.48] the pills' own wiring (the period bar re-loads
     // with the chosen window; the granularity bar swaps the
-    // mensal render)
-    pane.querySelectorAll('[data-liveyears]').forEach(function(b) {
-      b.addEventListener('click', function() {
-        var v = parseInt(b.getAttribute('data-liveyears'), 10) || 1;
-        if (v === (st.liveYears || 1)) return;
-        st.liveYears = v;
-        loadLiveHistory('anual');
-      });
-    });
-    _wireMensalPills(pane);
+    // mensal render) — [1.0.0.50] the shared helper wires the
+    // no-data shape's pills too
+    _wireLivePills(pane);
 
     var cv = $('cart-live-' + which + '-chart');
     if (!cv || typeof Chart === 'undefined' || !series.labels) return;

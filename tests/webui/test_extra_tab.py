@@ -45,11 +45,12 @@ def _read(rel: str) -> str:
 class TestTheExtraTabBackend(unittest.TestCase):
     """nav.py + registry.py + api.py + the ExtraService contract."""
 
-    def setUp(self):
-        self.NAV = _read("webui/nav.py")
-        self.REG = _read("webui/adapters/registry.py")
-        self.API = _read("webui/routes/api.py")
-        self.SVC = _read("webui/services/extra/extra.py")
+    @classmethod
+    def setUpClass(cls):
+        cls.NAV = _read("webui/nav.py")
+        cls.REG = _read("webui/adapters/registry.py")
+        cls.API = _read("webui/routes/api.py")
+        cls.SVC = _read("webui/services/extra/extra.py")
 
     def test_the_extra_tab_entry(self):
         """The user's ask ("i want to add an Extra (actuall name) tab
@@ -101,10 +102,11 @@ class TestTheHonestVisibilityRule(unittest.TestCase):
     links render only when the cheap probes find data; the deep links
     stay live either way."""
 
-    def setUp(self):
-        self.PAGES = _read("webui/routes/pages.py")
-        self.TPL = _read("webui/templates/pages/company.html")
-        self.EXTRA_TPL = _read("webui/templates/partials/tab_extra.html")
+    @classmethod
+    def setUpClass(cls):
+        cls.PAGES = _read("webui/routes/pages.py")
+        cls.TPL = _read("webui/templates/pages/company.html")
+        cls.EXTRA_TPL = _read("webui/templates/partials/tab_extra.html")
 
     def test_the_capabilities_probe(self):
         """pages.py's _company_caps — the three cheap probes (B3
@@ -138,10 +140,11 @@ class TestTheTickerExtraFamily(unittest.TestCase):
     if any company has atm has STOCK FUTURE, RECEIPTS, RIGHTS, WARRANT
     and Block Trading create subtab for each")."""
 
-    def setUp(self):
-        self.SVC = _read("webui/services/mercado/tickers.py")
-        self.TPL = _read("webui/templates/pages/ticker.html")
-        self.JS = WEBUI_JS
+    @classmethod
+    def setUpClass(cls):
+        cls.SVC = _read("webui/services/mercado/tickers.py")
+        cls.TPL = _read("webui/templates/pages/ticker.html")
+        cls.JS = WEBUI_JS
 
     def test_the_extra_section_payload(self):
         """extra_section — one subtab per bucket, the five counts ride
@@ -168,10 +171,11 @@ class TestTheSimWidgetPerAccount(unittest.TestCase):
     the values saved … the simulation is supposed to keep saved untill
     cleared")."""
 
-    def setUp(self):
-        self.JS = WEBUI_JS
-        self.HOME = _read("webui/services/painel/home.py")
-        self.CSS = _read("webui/static/css/app.css")
+    @classmethod
+    def setUpClass(cls):
+        cls.JS = WEBUI_JS
+        cls.HOME = _read("webui/services/painel/home.py")
+        cls.CSS = _read("webui/static/css/app.css")
 
     def test_the_card_carries_the_accounts(self):
         """_sim_card — every account with its OWN held tickers, ⭐
@@ -257,11 +261,12 @@ class TestTheReviewFixes(unittest.TestCase):
     over the digit-decode), the SGS malformed-empty partial precedence
     (openai P1), and the sector peer isolation (openai P2)."""
 
-    def setUp(self):
-        self.SYNC = _read("data_sources/b3/cotahist/sync_engine.py")
-        self.DQ = _read("data_sources/b3/cotahist/derivatives_query.py")
-        self.SGS = _read("data_sources/bcb/sgs/fetcher.py")
-        self.SECTOR = _read("skills/cvm/screener/modes/sector.py")
+    @classmethod
+    def setUpClass(cls):
+        cls.SYNC = _read("data_sources/b3/cotahist/sync_engine.py")
+        cls.DQ = _read("data_sources/b3/cotahist/derivatives_query.py")
+        cls.SGS = _read("data_sources/bcb/sgs/fetcher.py")
+        cls.SECTOR = _read("skills/cvm/screener/modes/sector.py")
 
     def test_the_file_strike_wins_at_ingest(self):
         """Both ingest paths (annual + incremental) prefer the file's
@@ -357,14 +362,15 @@ class TestTheExtraRealDataPass(unittest.TestCase):
     probed columns, the root-boundary fence, and the per-account sim
     store's source contracts."""
 
-    def setUp(self):
-        self.SYNC = _read("data_sources/b3/api/sync_engine.py")
-        self.CAT = _read("data_sources/b3/api/catalog.py")
-        self.EXTRA = _read("webui/services/extra/extra.py")
-        self.TK = _read("webui/services/mercado/tickers.py")
-        self.PAGES = _read("webui/routes/pages.py")
-        self.JS = WEBUI_JS
-        self.VIEWS = _read("webui/services/carteira/portfolio_views.py")
+    @classmethod
+    def setUpClass(cls):
+        cls.SYNC = _read("data_sources/b3/api/sync_engine.py")
+        cls.CAT = _read("data_sources/b3/api/catalog.py")
+        cls.EXTRA = _read("webui/services/extra/extra.py")
+        cls.TK = _read("webui/services/mercado/tickers.py")
+        cls.PAGES = _read("webui/routes/pages.py")
+        cls.JS = WEBUI_JS
+        cls.VIEWS = _read("webui/services/carteira/portfolio_views.py")
 
     def test_the_full_snapshot_sync(self):
         """The instruments CSV is a WHOLE-catalog file each day — the
@@ -744,14 +750,15 @@ class TestTheV2212Round(unittest.TestCase):
     full-snapshot replace, the strike-retry cooldown, the scan-memo
     freshness)."""
 
-    def setUp(self):
-        self.EXTRA = _read("webui/services/extra/extra.py")
-        self.TK = _read("webui/services/mercado/tickers.py")
-        self.VIEWS = _read("webui/services/carteira/portfolio_views.py")
-        self.JS = WEBUI_JS
-        self.SYNC = _read("data_sources/b3/api/sync_engine.py")
-        self.DQ = _read("data_sources/b3/cotahist/derivatives_query.py")
-        self.VOCAB = _read("skills/_colors/vocab.py")
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = _read("webui/services/extra/extra.py")
+        cls.TK = _read("webui/services/mercado/tickers.py")
+        cls.VIEWS = _read("webui/services/carteira/portfolio_views.py")
+        cls.JS = WEBUI_JS
+        cls.SYNC = _read("data_sources/b3/api/sync_engine.py")
+        cls.DQ = _read("data_sources/b3/cotahist/derivatives_query.py")
+        cls.VOCAB = _read("skills/_colors/vocab.py")
 
     def test_the_z_december_and_the_exact_root_fence(self):
         """The user's own B3 month table (Janeiro F … Dezembro Z) — Z
@@ -1064,13 +1071,14 @@ class TestTheV2213Round(unittest.TestCase):
     (after_hours.db) Extra subtabs, and the Financeiro's interactive
     indicator-trend groups."""
 
-    def setUp(self):
-        self.EXTRA = _read("webui/services/extra/extra.py")
-        self.NAV = _read("webui/nav.py")
-        self.REG = _read("webui/adapters/registry.py")
-        self.TPL = _read("webui/templates/partials/tab_extra.html")
-        self.JS = WEBUI_JS
-        self.CSS = _read("webui/static/css/app.css")
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = _read("webui/services/extra/extra.py")
+        cls.NAV = _read("webui/nav.py")
+        cls.REG = _read("webui/adapters/registry.py")
+        cls.TPL = _read("webui/templates/partials/tab_extra.html")
+        cls.JS = WEBUI_JS
+        cls.CSS = _read("webui/static/css/app.css")
 
     # ── the sim widget's dead-select fix (the user's bug) ────────────
     def test_the_widget_select_works_from_the_empty_state(self):
@@ -1333,8 +1341,9 @@ class TestTheV2215TermoFences(unittest.TestCase):
 class TestTheV2216Round(unittest.TestCase):
     """The round's contracts (source pins + the behavioral state-3)."""
 
-    def setUp(self):
-        self.EXTRA = Path("webui/services/extra/extra.py").read_text(
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = Path("webui/services/extra/extra.py").read_text(
             encoding="utf-8")
 
     def test_the_own_quote_predicate_drops_qty(self):
@@ -1484,12 +1493,13 @@ class TestTheV22110Round(unittest.TestCase):
     behavioral read against a synthetic derivatives + cotahist
     fixture."""
 
-    def setUp(self):
-        self.EXTRA = Path("webui/services/extra/extra.py").read_text(
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = Path("webui/services/extra/extra.py").read_text(
             encoding="utf-8")
-        self.TK = Path("webui/services/mercado/tickers.py").read_text(
+        cls.TK = Path("webui/services/mercado/tickers.py").read_text(
             encoding="utf-8")
-        self.JS = WEBUI_JS
+        cls.JS = WEBUI_JS
 
     @staticmethod
     def _build_termo_root(tmp: Path) -> None:
@@ -1799,10 +1809,11 @@ class TestTheV22111Round(unittest.TestCase):
     the openai v2.2.1.10 review (the market dedup/tie-break/T-shape ·
     the RptDt join · the ratio guards)."""
 
-    def setUp(self):
-        self.EXTRA = Path("webui/services/extra/extra.py").read_text(
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = Path("webui/services/extra/extra.py").read_text(
             encoding="utf-8")
-        self.TK = Path("webui/services/mercado/tickers.py").read_text(
+        cls.TK = Path("webui/services/mercado/tickers.py").read_text(
             encoding="utf-8")
 
     # ── the fixtures ─────────────────────────────────────────────────
@@ -2490,11 +2501,12 @@ class TestTheV22111Round(unittest.TestCase):
 class TestTheV22112Round(unittest.TestCase):
     """The round's contracts — behavioral + the source pins."""
 
-    def setUp(self):
-        self.EXTRA = _read("webui/services/extra/extra.py")
-        self.TK = _read("webui/services/mercado/tickers.py")
-        self.JS = WEBUI_JS
-        self.BASE = _read("webui/templates/base.html")
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = _read("webui/services/extra/extra.py")
+        cls.TK = _read("webui/services/mercado/tickers.py")
+        cls.JS = WEBUI_JS
+        cls.BASE = _read("webui/templates/base.html")
 
     @staticmethod
     def _instruments(b3: Path, rows: list[tuple]) -> None:
@@ -2824,8 +2836,9 @@ class TestTheV2216MarketReadsRound(unittest.TestCase):
     computed with the SAME date.today() the service reads, so both TZ
     runs stay deterministic."""
 
-    def setUp(self):
-        self.EXTRA = _read("webui/services/extra/extra.py")
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = _read("webui/services/extra/extra.py")
 
     # ── the fixtures (the TestTheV22111Round static builders' pattern) ─
     @staticmethod
@@ -3550,11 +3563,12 @@ class TestTheV2218Round(unittest.TestCase):
     side by side) + U3 (the block-trading table is the CURRENT ticker's
     own lots only — the PETR3 page never shows PETR4's lots)."""
 
-    def setUp(self):
-        self.EXTRA = _read("webui/services/extra/extra.py")
-        self.CONTRACT = _read("webui/adapters/contract.py")
-        self.JS = WEBUI_JS
-        self.CSS = _read("webui/static/css/app.css")
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = _read("webui/services/extra/extra.py")
+        cls.CONTRACT = _read("webui/adapters/contract.py")
+        cls.JS = WEBUI_JS
+        cls.CSS = _read("webui/static/css/app.css")
 
     def test_block_trading_is_the_current_tickers_own_lots(self):
         """The subtab's rows filter to the page's own ticker prefix
@@ -3603,8 +3617,9 @@ class TestTheV2221Round(unittest.TestCase):
     table beyond the Q26 example (X26 · Z26 · F27), and the
     after-hours Preço médio dashed line with its honest gap."""
 
-    def setUp(self):
-        self.EXTRA = _read("webui/services/extra/extra.py")
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = _read("webui/services/extra/extra.py")
 
     @staticmethod
     def _trades(b3: Path, rows: list[tuple]) -> None:
@@ -3782,9 +3797,10 @@ class TestTheSimWidgets10019Round(unittest.TestCase):
     "date-aware prices" label half the silent cadence could ship
     without an engine change)."""
 
-    def setUp(self):
-        self.JS = WEBUI_JS
-        self.CSS = _read("webui/static/css/app.css")
+    @classmethod
+    def setUpClass(cls):
+        cls.JS = WEBUI_JS
+        cls.CSS = _read("webui/static/css/app.css")
 
     def test_the_stored_failure_note_renders_when_the_section_opens(self):
         """openai P2 — the .18 marker's open tail: a failed tick recorded
@@ -3935,10 +3951,11 @@ class TestTheCarteiraSimTwin10019Round(unittest.TestCase):
     vocabulary client-side (no engine change, no cross-module import —
     a small nested twin of the widget's own logic)."""
 
-    def setUp(self):
-        self.JS = WEBUI_JS
-        self.CSS = _read("webui/static/css/app.css")
-        self.JS70 = _read("webui/static/js/modules/70-carteira-page.js")
+    @classmethod
+    def setUpClass(cls):
+        cls.JS = WEBUI_JS
+        cls.CSS = _read("webui/static/css/app.css")
+        cls.JS70 = _read("webui/static/js/modules/70-carteira-page.js")
 
     def test_the_per_trade_table_splits_the_same_legs(self):
         """The panel's own results table (renderSimResults) renders the
@@ -4064,9 +4081,10 @@ class TestTheDerivativesMarketSize10019Round(unittest.TestCase):
     boundary's one licensed home for the query_engine reader doors) —
     the Termo payload borrows them through the cross-service import."""
 
-    def setUp(self):
-        self.EXTRA = _read("webui/services/extra/extra.py")
-        self.OPTIONS = _read("webui/services/opcoes/options.py")
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = _read("webui/services/extra/extra.py")
+        cls.OPTIONS = _read("webui/services/opcoes/options.py")
 
     # the seed — the live-verified shapes (the data task's own
     # test_bdi_market_size.py pins the same values): 3 series of the
@@ -4279,8 +4297,9 @@ class TestTheEntriesByDate10023Round(unittest.TestCase):
     shape (widgets gone · chart redone · the OHLC columns dropped when
     the source owns none)."""
 
-    def setUp(self):
-        self.EXTRA = _read("webui/services/extra/extra.py")
+    @classmethod
+    def setUpClass(cls):
+        cls.EXTRA = _read("webui/services/extra/extra.py")
 
     @staticmethod
     def _bdi_catalog(b3: Path, rows: list[tuple]) -> None:

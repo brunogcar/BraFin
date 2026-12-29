@@ -555,3 +555,24 @@ def deepseek_p3_1(tmp_path, monkeypatch):
     conn.commit()
     yield conn, "DFP", 2026
     conn.close()
+
+
+def test_the_guard_never_raises_on_an_unstamped_table():
+    """[1.0.0.50] openai's P2 on the 48 review — the schema-evolution
+    hazard: a table the CURRENT walk counts but the stamp never
+    carried (a stamp that predates the table) answered KeyError — a
+    guard mismatch became an EXCEPTION instead of failing open to
+    the honest re-parse. An unstamped table reads −1 now: the counts
+    can never match, the guard answers False, and the engine
+    re-parses — the exact fail-open the guard exists to protect."""
+    from data_sources.cvm._incremental import rows_json_matches
+    # the stamp carries two tables, the walk counts a THIRD one
+    stamped = {"fca_geral": 10, "fca_valor_mobiliario": 5}
+    counts_now = {"fca_geral": 10, "fca_valor_mobiliario": 5,
+                  "fca_nova_tabela": 0}
+    assert rows_json_matches(counts_now, stamped) is False, (
+        "an unstamped table must force the re-parse, never a KeyError")
+    # symmetric sanity: the matching shape still passes
+    assert rows_json_matches(stamped, stamped) is True
+    # and a missing-from-counts table (a dropped table) fails too
+    assert rows_json_matches({"fca_geral": 10}, stamped) is False

@@ -577,20 +577,24 @@ def build_valuation_heatmap(ratios_dict: dict | None) -> dict | None:
             if fn is None:
                 return None, ""
             # the candidates: today first (the TTM-through-latest-
-            # quarter read), then the last four year-ends, then the
-            # recent quarter-ends (newest first) — the closed DFP/ITR
-            # periods carry the accounts the current-quarter TTM
-            # derivation misses, and a quarter-end read beats a
-            # year-old annual when both answer ([1.0.0.49] the
-            # quarter-ends joined after the 48 ticker bug hid the
-            # whole ladder — the candidates are honest now that the
-            # walk actually runs)
+            # quarter read), then newest-first through the last four
+            # year-ends with the y−1 quarter-ends ranked BEFORE the
+            # y−2 annual ([1.0.0.50] z.ai's F-2 on the 49 reviews —
+            # the 49 order walked the y−2 ANNUAL before the y−1
+            # QUARTERS, so a DFP-less year with live ITR quarters
+            # answered a year-old annual — the code's own comment
+            # said "a quarter-end read beats a year-old annual when
+            # both answer" and the list said otherwise; the trailing
+            # duplicate y−2-12-31 is gone too)
             _y = _date.today().year
-            cands = ([_date.today().isoformat()]
-                     + [f"{yy}-12-31" for yy in range(_y - 1, _y - 5, -1)]
-                     + [f"{_y - 1}-{md}" for md in
-                        ("09-30", "06-30", "03-31")]
-                     + [f"{_y - 2}-12-31"])
+            cands = ([_date.today().isoformat(),
+                      f"{_y - 1}-12-31",
+                      f"{_y - 1}-09-30",
+                      f"{_y - 1}-06-30",
+                      f"{_y - 1}-03-31",
+                      f"{_y - 2}-12-31",
+                      f"{_y - 3}-12-31",
+                      f"{_y - 4}-12-31"])
             for d in cands:
                 try:
                     got = fn(_tk, d)

@@ -1046,6 +1046,34 @@ def test_corporate_payload_is_byte_today(database_root, monkeypatch):
     dl_row = next(r for b in mercado["boxes"] for r in b["rows"]
                   if r["label"] == "Dívida Líquida")
     assert "Dívida Bruta − Caixa" in dl_row["tooltip"]  # with its tooltip
+    # [1.0.0.50] openai's ask on the 49 reviews — the NEGATIVE
+    # net-debt read (caixa acima da dívida) formats with its sign
+    # (the calculation never clamps to zero — the BRL formatter owns
+    # the signed "R$ -1,20 bi" shape): the same service, a NEGATIVE
+    # divida_liquida through the same seam
+    neg_payload = {k: v for k, v in _FAKE_RATIOS.items()
+                   if k != "ticker"}
+    neg_payload.update({
+        "p_l": 5.01, "p_vpa": 0.50, "ev_ebitda": 1.26,
+        "roe": 0.09, "roa": 0.05, "roic": 0.06,
+        "net_margin": None, "gross_margin": None, "ebitda_margin": None,
+        "debt_equity": None, "current_ratio": None,
+        "dividend_yield": None,
+        "market_cap": 2.0e9, "ev": 1.6e9, "divida_liquida": -0.4e9,
+    })
+    from webui.services.empresa.valuation import ValuationService
+    monkeypatch.setattr(ValuationService, "_ratios",
+                        lambda self, tk: dict(neg_payload))
+    ov_neg = svc._build_overview("NETC4")
+    mercado_neg = next(
+        s for s in ov_neg["sections"] if s["type"] == "kpi_boxes"
+        and s["title"] == "Métricas de Mercado")
+    dl_neg = next(r for b in mercado_neg["boxes"] for r in b["rows"]
+                  if r["label"] == "Dívida Líquida")
+    assert dl_neg["value"].lstrip().startswith("R$ -"), dl_neg["value"]
+    assert dl_neg["value"] != dl_row["value"], (
+        "the negative read must differ from the positive one — a "
+        "clamped-to-zero shape would answer the same string")
     # the Resultado (TTM) is TWO boxes; Balanço + Valores por Ação
     # are ONE box each, no split
     resultado = next(s for s in ov["sections"]
@@ -1338,6 +1366,29 @@ def test_the_heatmap_falls_back_to_the_latest_available_period(
     # note on a today answer)
     assert "Último balanço" not in cells["P/L"]["tooltip"], cells
 
+    # [1.0.0.50] THE CANDIDATE ORDER, pinned (z.ai's F-2 on the 49
+    # reviews): the y−1 QUARTER-ENDS outrank the y−2 ANNUAL — a
+    # DFP-less year with live ITR quarters answers the quarter, never
+    # a year-old annual (the 49 list walked y-2-12-31 before the
+    # y-1 quarters, contradicting the code's own comment). The
+    # fixture: ONLY a y−1 Q3 and a y−2 annual answer — the Q3 wins.
+    import datetime as _dt
+    _y = _dt.date.today().year
+    _at_q = _At({f"{_y - 1}-09-30": 0.111,
+                 f"{_y - 2}-12-31": 0.222})
+    monkeypatch.setattr(
+        "skills.cvm.calculations.metrics.net_margin.net_margin_at",
+        _at_q, raising=False)
+    heat2 = build_valuation_heatmap(dict(r))
+    cells2 = {}
+    for row in heat2["rows"]:
+        for i in range(0, len(row), 2):
+            cells2[str(row[i]["text"])] = row[i + 1]
+    assert cells2["Margem Líquida"]["text"] == "11.1%", cells2
+    assert f"30/09/{_y - 1}" in cells2["Margem Líquida"]["tooltip"], (
+        "the y-1 quarter-end must outrank the y-2 annual — the 49 "
+        "order answered the year-old annual over a fresher quarter")
+
 
 def test_the_service_injects_the_ticker_into_the_ratios_dict(
         database_root, monkeypatch):
@@ -1495,3 +1546,33 @@ def test_the_heatmap_boxes_converter_carries_its_own_groups():
     assert labels2["Solvência · Renda"] == [], labels2
     # a column-less heatmap answers None honestly
     assert svc._heatmap_boxes({"rows": []}) is None
+    # [1.0.0.50] A LABEL WITHOUT ITS VALUE IS PADDED, never dropped
+    # (z.ai's F-5 on the 49 reviews): the 49 guard `len(row) <= gi+1`
+    # skipped the whole pair, so a short row carrying the label but
+    # missing the value LOST the label too — and the `else "—"` pad
+    # below it was unreachable dead code. The label rides with the
+    # honest "—" now.
+    heat3 = {**heat, "rows": [
+        # row one: full for Múltiplos, LABEL-ONLY for Margens (gi=4)
+        [{"text": "P/L", "metric": True}, "x",
+         {"text": "ROE", "metric": True}, "y",
+         {"text": "Margem Líquida", "metric": True}],
+        # row two: everything but the LAST group's value (gi=6)
+        [{"text": "P/VPA", "metric": True}, "z",
+         {"text": "ROA", "metric": True}, "w",
+         {"text": "Margem Bruta", "metric": True}, "v",
+         {"text": "Liquidez", "metric": True}],
+    ]}
+    out3 = svc._heatmap_boxes(heat3)
+
+    def _cell(v):
+        return v["text"] if isinstance(v, dict) else v
+    labels3 = {b["label"]: [(_cell(r[0]), r[1]) for r in b["rows"]]
+               for b in out3["boxes"]}
+    assert labels3["Múltiplos"] == [("P/L", "x"), ("P/VPA", "z")]
+    # the padded label and a real value COEXIST in the same box —
+    # row one's label-only Margem Líquida pads, row two's Margem
+    # Bruta carries its own value through
+    assert labels3["Margens"] == [("Margem Líquida", "—"),
+                                  ("Margem Bruta", "v")], labels3
+    assert labels3["Solvência · Renda"] == [("Liquidez", "—")], labels3

@@ -262,7 +262,11 @@ _PROBE_TIMEOUT = 4.0
 # domain; the 400/404 no-proventos semantic is untouched — it is
 # the ENDPOINT's own answer, never a WAF's).
 _LISTED_RETRY_AFTER = (4.0, 10.0)
-_LISTED_RETRY_STATUSES = (403, 429, 500, 502, 503, 504)
+# [1.0.0.50] the ONE family predicate (data_sources/_retry.py) —
+# the same verdict set the CVM downloader and the DDM fetcher own
+# (z.ai's F-3 on the 49 reviews: three ladders, three disciplines
+# was one too many)
+from data_sources._retry import retryable_status as _retryable_status
 _LISTED_HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                    "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -294,7 +298,7 @@ def _fetch_listed(url: str, timeout: float) -> "httpx.Response":
         except Exception as e:          # transport — ladder and re-raise
             last_err = e
             continue
-        if resp.status_code not in _LISTED_RETRY_STATUSES:
+        if not _retryable_status(resp.status_code):
             return resp
     if resp is not None:
         return resp
@@ -1723,7 +1727,17 @@ def sync_all(
     # prefilter-verified skip, or a valid [] list proves the source
     # alive. The partial verdict names the split (deepseek's P2 — a
     # stamped minority must disclose its own health).
-    stamp_fresh = (not breaker_fired and healthy_ok > 0)
+    # [1.0.0.50] openai's P2 on the 49 reviews — THE ERRORS CLAUSE:
+    # a walk with hard ROOT ERRORS (timeouts, ladder-surviving 5xx)
+    # can still stamp the source fresh, and the stale-only startup
+    # pass then never retried the failed roots (the marker said
+    # fresh for 24h over roots that landed nothing). A walk with
+    # errors keeps the poison row now — the 1.0.0.17 contract stays
+    # intact (the PERMANENT degraded/'""' tail and the honest []
+    # empties still stamp; those are answers, not failures), and the
+    # next stale pass re-walks EXACTLY the errored roots (the
+    # incremental skip owns the healthy ones — cheap and honest).
+    stamp_fresh = (not breaker_fired and healthy_ok > 0 and errors == 0)
     try:
         conn = connect(read_only=False)
         try:

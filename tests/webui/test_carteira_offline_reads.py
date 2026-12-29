@@ -295,6 +295,62 @@ def test_the_live_history_years_window(monkeypatch, tmp_path):
     assert rep_bad.get("years") == 1, rep_bad.get("years")
 
 
+def test_the_no_data_shape_keeps_the_period_contract(monkeypatch, tmp_path):
+    """[1.0.0.50] openai's P1 on the 49 reviews — the SHIFTED-CLOCK CI
+    legs' own failure, made hermetic: the walk's no-data branch (no
+    daily closes AND no live point for today — a clock past the
+    session, or a cotahist sync away) returned WITHOUT the period
+    metadata, so the UI lost the Tudo·10A…1A selector and the
+    granularity bar along with the chart. The no_data shape carries
+    every window key the normal payload owns now."""
+    import datetime as _dt
+    from core.config import cfg
+    from data_sources._base.catalog import data_file
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    store = {
+        "users": [{"id": "u1", "name": "U1",
+                   "created_at": "2024-01-01T00:00:00"}],
+        "accounts": [{"id": "a1", "user_id": "u1", "name": "C1",
+                      "broker": "XP", "created_at": "2024-01-01"}],
+        "txs": [
+            {"id": "t1", "account_id": "a1", "ticker": "PETR4",
+             "type": "buy", "date": "2025-01-10", "quantity": 100.0,
+             "price": 35.0, "fees": 0.0, "note": ""},
+        ],
+        "watchlist": [], "notas": [], "alerts": [], "recurrences": [],
+    }
+    sp = data_file("webui_portfolio.json")
+    sp.parent.mkdir(parents=True, exist_ok=True)
+    sp.write_text(json.dumps(store), encoding="utf-8")
+
+    # force the no-data branch deterministically: no cotahist db at
+    # all AND the live point's own read disabled (the shifted-clock
+    # legs reach exactly this shape through the calendar)
+    import webui.services.carteira.portfolio_perf as pp
+    monkeypatch.setattr(pp, "intraday_report",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            RuntimeError("no live read in this pin")))
+
+    y = _dt.date.today().year
+    from webui.services.carteira.portfolio_perf import (
+        live_history_report)
+    rep = live_history_report("user:u1")
+    assert rep.get("no_data") is True, rep
+    assert rep.get("years") == 1, rep.get("years")
+    assert rep.get("window_label") == str(y), rep.get("window_label")
+    assert rep.get("year") == y
+    assert rep.get("month_ym") == _dt.date.today().strftime("%Y-%m")
+    assert rep.get("labels") == []
+    assert rep.get("today_live") is None
+    # the 5A window answers its own label on the no-data shape too
+    rep5 = live_history_report("user:u1", years=5)
+    assert rep5.get("no_data") is True
+    assert rep5.get("years") == 5
+    assert rep5.get("window_label") == f"{y - 4}–{y}"
+
+
 def test_the_month_intraday_report_shapes(tmp_path, monkeypatch):
     """[1.0.0.48] THE MENSAL INTRADIÁRIO — the month's 15m bars over
     the book's own qty-at-date grid, the gêmeos applied from the

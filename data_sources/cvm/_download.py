@@ -31,6 +31,8 @@ import time
 
 import requests
 
+from data_sources._retry import RETRY_AFTER, retryable_status
+
 # The browser-shape header set — a real Chrome navigation, minus the
 # encoding negotiation requests handles itself. Mirrors the DDM
 # BROWSER_HEADERS discipline (ddm/_base/fetcher_base.py): the site's
@@ -48,8 +50,10 @@ CVM_BROWSER_HEADERS = {
 
 # [1.0.0.49] the retry ladder — 403/429/5xx and transport errors
 # retry twice with a growing sleep before the honest raise.
-_RETRY_AFTER = (4.0, 10.0)
-_RETRY_STATUSES = (403, 429, 500, 502, 503, 504)
+# [1.0.0.50] the verdict set is the ONE family predicate now
+# (data_sources/_retry.py) — 403/429 + every 5xx (z.ai's F-3 on
+# the 49 reviews: 501/505/520 were a portal's bad gateway too).
+_RETRY_AFTER = RETRY_AFTER
 
 
 def download_zip(url: str, timeout: int = 120,
@@ -67,7 +71,7 @@ def download_zip(url: str, timeout: int = 120,
             resp = requests.get(url, timeout=timeout, stream=True,
                                 headers=CVM_BROWSER_HEADERS)
             status = int(getattr(resp, "status_code", 0) or 0)
-            if status in _RETRY_STATUSES and attempts < len(_RETRY_AFTER):
+            if retryable_status(status) and attempts < len(_RETRY_AFTER):
                 wait = _RETRY_AFTER[attempts]
                 attempts += 1
                 print(f"[{_log_tag(log_prefix)}] HTTP {status} em {url} — "
@@ -82,7 +86,7 @@ def download_zip(url: str, timeout: int = 120,
         except requests.RequestException as e:
             status = int(getattr(getattr(e, "response", None),
                                  "status_code", 0) or 0)
-            retryable = status in _RETRY_STATUSES or status == 0
+            retryable = retryable_status(status) or status == 0
             if retryable and attempts < len(_RETRY_AFTER):
                 wait = _RETRY_AFTER[attempts]
                 attempts += 1

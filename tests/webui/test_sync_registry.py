@@ -1342,9 +1342,17 @@ def test_the_ddm_family_rides_one_chain_49():
     assert len(ddm) == 8, sorted(ddm)
     keys = {_shared_db_key(s) for s in ddm}
     assert keys == {"host:dadosdemercado.com.br"}, keys
-    # the non-ddm families keep their src keys (only the HOST rules
-    # moved families — ddm, the B3 portals below)
-    assert _shared_db_key("dfp") == "src:dfp"
+    # [1.0.0.50] the CVM family rides its own host chain now — the
+    # portal that actually 403'd (ipe) no longer fires eight
+    # concurrent engine groups at boot (openai's P2 on the 49
+    # reviews: the stagger reduces the burst but caps nothing)
+    cvm = [s for s in _SYNC_REGISTRY if s in {
+        "dfp", "itr", "fre", "ipe", "fca", "vlmo", "cgvn", "cad"}]
+    assert len(cvm) == 8, sorted(cvm)
+    cvm_keys = {_shared_db_key(s) for s in cvm}
+    assert cvm_keys == {"host:dados.cvm.gov.br"}, cvm_keys
+    # the chain families never collide with each other
+    assert cvm_keys != keys
 
 
 def test_the_b3_portals_ride_one_chain_each_49():
@@ -1361,12 +1369,18 @@ def test_the_b3_portals_ride_one_chain_each_49():
     group by HOST now: ONE chain each."""
     from webui.services.sync import _shared_db_key
     # the listedCompanies portal — the dividends walk + the index
-    # constituents + the ISIN pages ride ONE chain
+    # constituents + the ISIN pages ride ONE chain, and [1.0.0.50]
+    # THE BRIDGE JOINS THEM (its ISIN pages fetch the same portal —
+    # the 49 chain missed it because the source lives under the
+    # cvm tree; the boot fired it beside the chain against the
+    # same WAF)
     assert _shared_db_key("b3_dividends") == \
         "host:sistemaswebb3-listados.b3.com.br"
     assert _shared_db_key("b3-index") == \
         _shared_db_key("b3_dividends")
     assert _shared_db_key("b3-isin") == \
+        _shared_db_key("b3_dividends")
+    assert _shared_db_key("bridge") == \
         _shared_db_key("b3_dividends")
     # the BDI portal — every b3-api table (the old per-file keys
     # retired: lending.db × 4 + instruments.db + derivatives_summary.db
@@ -1378,10 +1392,81 @@ def test_the_b3_portals_ride_one_chain_each_49():
     # cotahist rides bvmf.bmfbovespa.com.br alone — its own group
     # (a portal no other source touches)
     assert _shared_db_key("cotahist") == "src:cotahist"
-    # and the CVM/BCB/ANBIMA families keep their own keys
-    assert _shared_db_key("ipe") == "src:ipe"
+    # and the non-portal families keep their own keys
     assert _shared_db_key("sgs") == "src:sgs"
     assert _shared_db_key("anbima-ettj") == "src:anbima-ettj"
+
+
+def test_the_b3_api_prefix_rule_survives_the_registry_lookup_50():
+    """[1.0.0.50] z.ai's F-4 on the 49 reviews — the b3-api chain
+    verdict must never depend on the registry/B3_TABLES lookup: an
+    exception there de-chained the family into fifteen standalone
+    boot threads (the 48 burst, restored by an accident nobody
+    sees). The prefix rule answers BEFORE any risky import."""
+    import webui.services.sync as syncmod
+    from data_sources.b3.api import catalog as b3cat
+
+    # the lookup is genuinely sabotageable — and the answer never
+    # moves: the chain key stays the host key whatever it raises
+    orig = b3cat.B3_TABLES
+    try:
+        b3cat.B3_TABLES = None          # any access now raises/misses
+        for src in ("b3-api-lending", "b3-api-trades",
+                    "b3-api-derivatives-mtm"):
+            assert syncmod._shared_db_key(src) == \
+                "host:arquivos.b3.com.br", src
+    finally:
+        b3cat.B3_TABLES = orig
+
+
+def test_a_manual_click_waits_only_on_its_own_file_50():
+    """[1.0.0.50] z.ai's F-1 + openai's P2 on the 49 reviews, THE
+    TWO-KEY SPLIT (RAN against the 49 tree): the 49 shape keyed the
+    EXECUTION lock on the host key too, so a click on one b3-api
+    table waited behind every unrelated member of the arquivos
+    chain (lending.db behind instruments.db — different files,
+    different tables, the same giant lock) while the 49 docstring
+    promised the opposite. The keys split now:
+      · the CHAIN key groups the boot's members by host;
+      · the EXEC key a dispatch acquires is per db FILE.
+    Same-file sources share one lock (the 31 "database is locked"
+    discipline); different-file b3-api sources never serialize each
+    other manually."""
+    from webui.services.sync import _exec_lock_key, _shared_db_key
+
+    # same FILE → same exec lock (lending.db × 4 sources)
+    lending = [s for s in _SYNC_REGISTRY if s.startswith("b3-api-lending")]
+    assert len(lending) == 4, sorted(lending)
+    exec_keys = {_exec_lock_key(s) for s in lending}
+    assert len(exec_keys) == 1, exec_keys
+    assert exec_keys == {"b3:lending.db"}, exec_keys
+
+    # DIFFERENT files → different exec locks (the manual click
+    # never waits on the chain's unrelated members)
+    a = _exec_lock_key("b3-api-lending")
+    b = _exec_lock_key("b3-api-instruments")
+    assert a != b and a != "host:arquivos.b3.com.br", (a, b)
+    # ...while their CHAIN key stays the ONE host (the boot's
+    # back-to-back discipline is intact)
+    assert _shared_db_key("b3-api-lending") == \
+        _shared_db_key("b3-api-instruments")
+
+    # the other families keep per-source exec keys
+    assert _exec_lock_key("dfp") == "src:dfp"
+    assert _exec_lock_key("ddm-juros") == "src:ddm-juros"
+    assert _exec_lock_key("b3_dividends") == "src:b3_dividends"
+    assert _exec_lock_key("bridge") == "src:bridge"
+
+    # the lookup's failure mode fails SAFE — the host key
+    # over-serializes, never under-serializes one file's writers
+    from data_sources.b3.api import catalog as b3cat
+    orig = b3cat.B3_TABLES
+    try:
+        b3cat.B3_TABLES = None
+        assert _exec_lock_key("b3-api-lending") == \
+            "host:arquivos.b3.com.br"
+    finally:
+        b3cat.B3_TABLES = orig
 
 
 def test_the_cvm_zip_downloader_retries_the_burst_403(monkeypatch):
@@ -1516,6 +1601,77 @@ def test_the_ddm_fetcher_retries_the_rate_limit_403(monkeypatch):
     assert out["status"] == "error"
     assert "após 3 tentativas" in out["error"], out["error"]
     assert calls["n"] == 3
+
+
+def test_the_ddm_ladder_covers_500_and_transport_errors(monkeypatch):
+    """[1.0.0.50] THE ONE FAMILY PREDICATE — the 49 DDM ladder retried
+    {403, 429, 502, 503, 504} (NO 500) and answered transport errors
+    FAST with no retry at all (z.ai's F-3 + openai's P2 on the 49
+    reviews: three ladders, three disciplines was one too many). 500
+    and the transport class ride the same 4s · 10s ladder now
+    (data_sources/_retry.py owns the verdict set the whole tree
+    shares)."""
+    import time as _time
+    import httpx
+    from data_sources.ddm._base.fetcher_base import BaseDDMFetcher
+
+    class _Probe(BaseDDMFetcher):
+        SOURCE_NAME = "probe"
+
+    class _Resp:
+        def __init__(self, status):
+            self.status_code = status
+            self.text = "ok"
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError(
+                    f"{self.status_code} no", request=None,
+                    response=None)
+
+    def _drive(gets, key):
+        calls = {"n": 0}
+        sleeps = []
+        # the page cache is a CLASS-level dict shared across tests —
+        # clear it so every drive pays its own fetches
+        _Probe._cache.clear()
+
+        def _fake_get(url, headers=None):
+            calls["n"] += 1
+            r = gets[min(calls["n"] - 1, len(gets) - 1)]
+            if isinstance(r, Exception):
+                raise r
+            return _Resp(r)
+
+        monkeypatch.setattr(_Probe, "_client",
+                            classmethod(lambda cls: type(
+                                "C", (), {"get": staticmethod(_fake_get)})()))
+        monkeypatch.setattr(_time, "sleep",
+                            lambda s: sleeps.append(s))
+        out = _Probe.fetch_page(
+            "https://www.dadosdemercado.com.br/x", key, {})
+        return out, calls["n"], sleeps
+
+    # 500 rides the ladder (the 49 shape failed it immediately)
+    out, n, sleeps = _drive([500, 500, 200], "page:l50-a")
+    assert out["status"] == "ok" and n == 3, out
+    assert sleeps[:2] == [4.0, 10.0], sleeps
+
+    # a transport error rides the ladder too (the 49 shape failed
+    # fast — a connection reset never got the second chance a 503 got)
+    out, n, sleeps = _drive(
+        [httpx.ConnectError("reset"), httpx.ConnectError("reset"),
+         200], "page:l50-b")
+    assert out["status"] == "ok" and n == 3, out
+    assert sleeps[:2] == [4.0, 10.0], sleeps
+
+    # a transport error that survives the ladder answers the honest
+    # error dict (never a raw exception, never an infinite loop)
+    out, n, sleeps = _drive([httpx.ConnectError("reset")],
+                            "page:l50-c")
+    assert out["status"] == "error" and n == 3, out
+    assert sleeps == [4.0, 10.0], sleeps
+    assert "reset" in out["error"], out["error"]
 
 
 def test_the_dispatch_stagger_spreads_the_groups(monkeypatch):

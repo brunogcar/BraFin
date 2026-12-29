@@ -164,8 +164,12 @@ def test_the_bdi_ladder_is_one_constant_not_three_copies():
     exactly how costly a ladder ambiguity is). The literal now
     appears exactly ONCE (the _BDI_LADDER constant) and the three
     functions reference it."""
-    src = open("data_sources/b3/cotahist/query_engine.py",
-               encoding="utf-8").read()
+    # [1.0.0.50] the read rides a `with` — the bare open().read() left
+    # the handle to the GC, and `pytest -W error` (the user's own run)
+    # answered PytestUnraisableExceptionWarning on the collected file.
+    from pathlib import Path
+    src = Path("data_sources/b3/cotahist/query_engine.py").read_text(
+        encoding="utf-8")
     assert src.count('("AND bdi_code = 2", "")') == 1, (
         "the ladder literal must appear exactly once — the constant")
     assert '_BDI_LADDER = ("AND bdi_code = 2", "")' in src

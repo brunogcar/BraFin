@@ -123,12 +123,15 @@ def test_css_and_asset_versions():
     # [1.0.0.47] the family bump: JS v=221 → v=222 (the DCF+TIR boxes
     # ride the heatmap_boxes renderer — the value cell's chip support
     # in 20-company-charts). app.css stays v=209 (no css change).
+    # [1.0.0.50] the family bump: JS v=224 → v=225 (the carteira
+    # live no-data controls round + the shared mensal token) —
+    # app.css stays v=210 (no css change this round)
     # [1.0.0.49] the family bump: JS v=223 → v=224 (the kpi_boxes
     # renderer + the carteira live round) + app.css v=209 → v=210
     # (.val-kpi-boxes — the boxes grid). The changed set:
     # 20-company-charts.js (kpi_boxes) and 70-carteira-page.js (the
     # live mensal/anual round).
-    assert "00-bootstrap.js?v=224" in _BASE
+    assert "00-bootstrap.js?v=225" in _BASE
     assert "app.css?v=210" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
@@ -139,13 +142,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=224" in _BASE
+        assert f"{name}.js?v=225" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=210" in base
-    assert "00-bootstrap.js?v=224" in base
+    assert "00-bootstrap.js?v=225" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -159,6 +162,9 @@ def test_static_version_bumped():
     # [1.0.0.49] the 48 family joins the stale list
     assert '00-bootstrap.js?v=223"' not in base
     assert 'app.css?v=209"' not in base
+    # [1.0.0.50] the 49 family joins the stale list (the carteira
+    # live no-data controls round — JS only, css stays v=210)
+    assert '00-bootstrap.js?v=224"' not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
@@ -183,10 +189,11 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=224" in _BASE
+    assert "10-flight-charts.js?v=225" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=224" in _BASE
-    assert "30-ticker-tools.js?v=224" in _BASE
+    assert "20-company-charts.js?v=225" in _BASE
+    assert "30-ticker-tools.js?v=225" in _BASE
+    assert "70-carteira-page.js?v=225" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

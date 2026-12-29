@@ -1004,6 +1004,24 @@ def test_the_isin_pick_is_class_affine_not_alphabetical(
     assert eng._choose_isin("DUAL4", pairs) == "BRDUALACNPR6"
     pairs2 = [("BRDUALACNPR4", None), ("BRDUALACNPR6", None)]
     assert eng._choose_isin("DUAL4", pairs2) == "BRDUALACNPR4"
+    # [1.0.0.50] THE SHARED MARKER PARSER — the ticker-EMBEDDED ISIN
+    # shape (BR + TICKER + ACN* + digit — the feed ships it beside
+    # the root-shaped ones) identifies its lane too: the 48 lane
+    # filter read the fixed [9:11] slice, which lands off-marker on
+    # this shape, so a PN ticker fell back to recency/alphabetical
+    # and the ON row could win the group's rate (openai's P2 on the
+    # 48 review — _isin_share_class documented the very class the
+    # lane filter missed)
+    assert eng._isin_marker("BRDUAL4ACNPR1") == "PR"
+    assert eng._isin_marker("BRDUAL4ACNOR1") == "OR"
+    assert eng._isin_marker("BRBOVA11UNT0") == "UN"
+    assert eng._isin_marker("BRDUALACNOR3") == "OR"
+    assert eng._isin_marker(None) is None
+    pairs3 = [("BRDUALACNOR3", "2026-01-01"),    # the ON twin, NEWEST
+              ("BRDUAL4ACNPR1", "2024-01-01")]  # the PN lane, ticker-embedded, older
+    assert eng._choose_isin("DUAL4", pairs3) == "BRDUAL4ACNPR1", (
+        "the ticker's OWN lane wins even when the shape is "
+        "ticker-embedded and the ON twin is the more recent row")
 
 
 def test_the_batch_walk_rides_one_round_trip_per_catalog(

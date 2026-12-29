@@ -485,6 +485,21 @@ def _import_json_store(pg, root: Path, name: str,
     return
 
 
+# [1.0.0.50] THE BOOT WALK'S OWN FAILURE LEDGER — the user's boot
+# line ("2 falha(s) — o próximo boot repete o pass") named nothing;
+# every failed item now rides stderr with schema + name + error, and
+# the note carries the first few (capped — one line each).
+_FAIL_DETAILS: list[str] = []
+
+
+def _fail_note(schema: str, what: str, exc: BaseException) -> None:
+    msg = f"{schema}.{what}: {type(exc).__name__}: {exc}"
+    print(f"[pg-walk] FALHA ao criar {msg}", file=sys.stderr,
+          flush=True)
+    if len(_FAIL_DETAILS) < 6:
+        _FAIL_DETAILS.append(msg)
+
+
 def ensure_server_indexes(url: str) -> str:
     """[1.0.0.44 → 1.0.0.45] THE ONE-TIME SERVER-SIDE INDEX BACKFILL —
     every server migrated by 42/43 carries the data with PRIMARY KEYs
@@ -507,12 +522,20 @@ def ensure_server_indexes(url: str) -> str:
     retried) — the next boot re-walks, and every step is
     idempotent (the honest pg_indexes pre-read skips what exists).
 
+    [1.0.0.50] THE FAILURES NAME THEMSELVES (the user's own boot
+    line — "0 índice(s) + 0 identidade(s) criados; 2 falha(s) — o
+    próximo boot repete o pass" — named NOTHING): every failed
+    item rides stderr with its schema, its name and its error, and
+    the returned note carries the first few — a permanent DDL
+    refusal is diagnosable from the log alone.
+
     Returns the PT-BR note; never raises (a failed pass answers its
     own note and the next boot retries).
     """
     from data_sources._base.pg import (
         translate_create_index, _table_info_from_ddl,
     )
+    _FAIL_DETAILS.clear()
     try:
         pg = _open_pg(url)
     except Exception as e:
@@ -530,9 +553,15 @@ def ensure_server_indexes(url: str) -> str:
                 return ""
         schemas = []
         with pg.cursor() as c:
+            # [1.0.0.50] information_schema joins pg_catalog on the
+            # exclusion list — the walk visits BraFin's own schemas
+            # only (the user's server answered the pass over system
+            # schemas too: harmless, but every boot paid their
+            # sqlite_master misses)
             c.execute(
                 "SELECT nspname FROM pg_namespace WHERE nspname NOT "
-                "LIKE 'pg\\_%' AND nspname <> 'public' ORDER BY nspname")
+                "LIKE 'pg\\_%' AND nspname <> 'public' AND nspname "
+                "<> 'information_schema' ORDER BY nspname")
             schemas = [str(r[0]) for r in c.fetchall()]
         for schema in schemas:
             with pg.cursor() as c:
@@ -560,8 +589,9 @@ def ensure_server_indexes(url: str) -> str:
                         try:
                             c.execute(translate_create_index(str(sql)))
                             made_idx += 1
-                        except Exception:
+                        except Exception as _e:
                             failed += 1   # NOT stamped — retried next boot
+                            _fail_note(schema, f"índice {name}", _e)
                 except Exception:
                     pass                # no compat master in this schema
                 # 2 · the rowid-alias identity fix ([1.0.0.45] ANY
@@ -625,7 +655,7 @@ def ensure_server_indexes(url: str) -> str:
                                             "RELEASE SAVEPOINT "
                                             "brafin_walk")
                                         made_ident += 1
-                                    except Exception:
+                                    except Exception as _e:
                                         cc.execute(
                                             "ROLLBACK TO SAVEPOINT "
                                             "brafin_walk")
@@ -633,6 +663,9 @@ def ensure_server_indexes(url: str) -> str:
                                             "RELEASE SAVEPOINT "
                                             "brafin_walk")
                                         failed += 1
+                                        _fail_note(
+                                            schema,
+                                            f"identidade {_t}.{col}", _e)
                                 elif row and row[0]:
                                     # the identity was already healed —
                                     # the SEQUENCE may still sit at 1
@@ -664,16 +697,20 @@ def ensure_server_indexes(url: str) -> str:
                                                 "walk_setval")
                                         except Exception:
                                             pass
-                        except Exception:
+                        except Exception as _e:
                             failed += 1   # retried next boot
+                            _fail_note(schema, f"coluna {_t}.{col}", _e)
                 except Exception:
                     pass
         if failed:
             # NOT stamped — the next boot re-walks (every step above
             # is idempotent; the failures keep their own note)
-            return (f"{made_idx} índice(s) + {made_ident} identidade(s) "
+            note = (f"{made_idx} índice(s) + {made_ident} identidade(s) "
                     f"criados; {failed} falha(s) — o próximo boot "
                     "repete o pass")
+            if _FAIL_DETAILS:
+                note += " — " + " · ".join(_FAIL_DETAILS)
+            return note
         with pg.cursor() as c:
             c.execute(
                 "INSERT INTO public.brafin_maintenance (key, note) "

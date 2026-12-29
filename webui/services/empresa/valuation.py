@@ -725,7 +725,13 @@ class ValuationService:
         for gi in range(0, len(cols) - 1, 2):
             rows = []
             for row in heat.get("rows") or []:
-                if not isinstance(row, list) or len(row) <= gi + 1:
+                # [1.0.0.50] z.ai's F-5 on the 49 reviews — the guard
+                # asks only for the LABEL column: a row carrying the
+                # label but missing the value emits the pair with the
+                # honest "—" (the 49 guard `<= gi + 1` dropped the
+                # whole pair and left the `else "—"` pad below
+                # unreachable — a short row was a MISSING row)
+                if not isinstance(row, list) or len(row) <= gi:
                     continue
                 m = row[gi]
                 v = row[gi + 1] if len(row) > gi + 1 else "—"
