@@ -1097,9 +1097,13 @@ a.tab-btn.active:hover, a.tab-btn.active:focus-visible,
    cards recycled into a box). */
 .home-macro-widget-body {
   display: flex; flex-direction: column;
-  /* [1.0.0.55] 2px — the compact four-row band (see the grid's own
-     note below: everything tightened so the 2×2,5 default fits whole) */
-  gap: 2px;
+  /* [1.0.0.56] 4px — the vertical breathing back (the 55 squeeze
+     packed the four family rows to fit the 2×2,5 band; the user's
+     own round: "add a little bit more space between the vertical
+     spaces in those indicators, but it must fit that card size" —
+     the fonts grew with it and the whole body still lands ~50px
+     under the 2,5-row band) */
+  gap: 4px;
   padding: var(--space-2) var(--space-3) var(--space-2);
 }
 /* [1.0.0.53] THE FLAT CELL GRID (the user's report: "when i change
@@ -1116,29 +1120,37 @@ a.tab-btn.active:hover, a.tab-btn.active:focus-visible,
    first, and the whole body grew past its band). The spacing
    tightened with it (gap 2px, the family divider's own padding) so
    the four family rows fit the 2,5-row band whole; every label
-   keeps its ellipsis + the cell title owns the full read. */
+   keeps its ellipsis + the cell title owns the full read.
+   [1.0.0.56] THE USER'S OWN READ-ALOUD ("finally fits the size i
+   want … now you can increase a little bit the font size of the
+   indicators titles like TR, Meta selic, etc and add a little bit
+   more space between the vertical spaces, but it must fit that
+   card size"): label 9,5→10,5px · value 11→11,5px · grid gap 2→5px
+   · family divider 3→6px — measured, the four family rows land
+   ~165px against the ~214px the 2×2,5 band owns, so the card keeps
+   its size and breathes. */
 .home-macro-widget-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
+  gap: 5px;
 }
 .home-macro-widget-cell { min-width: 0; }
 /* the family band — each family's first cell carries the dotted
    divider the old row borders painted (works at every wrap) */
 .home-macro-widget-fam {
   border-top: 1px dotted var(--color-border);
-  padding-top: 3px;
+  padding-top: 6px;
 }
 .home-macro-widget-lbl {
   display: block;
-  font-size: 9.5px; color: var(--color-text-sec);
-  line-height: 1.15;
+  font-size: 10.5px; color: var(--color-text-sec);
+  line-height: 1.2;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .home-macro-widget-val {
   display: block;
-  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
-  line-height: 1.2;
+  font-family: var(--font-mono); font-size: 11.5px; font-weight: 600;
+  line-height: 1.25;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* [1.0.0.52] THE DELTA RIDES ITS OWN LINE UNDER THE VALUE (the

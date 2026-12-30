@@ -1697,17 +1697,39 @@ def test_the_valuation_overview_is_flat_again_53(database_root,
               if "Nota" in str(c)][0]
     # the Nota cell rides the heat contract — the SOFT palette the
     # Heatmap de Valuação owns (rgba(…,0.2) bg + the saturated text)
-    # [1.0.0.55] the Nota cell is PLAIN text now ("just display the
-    # score … and tooltip with boa, fraca neutra") — no fill, no
-    # suffix, the faixa rides the tooltip
+    # [1.0.0.55] the Nota cell went PLAIN ("just display the score …
+    # and tooltip with boa, fraca neutra"). [1.0.0.56] THE USER'S
+    # OWN CORRECTION ("keep nota with heatmap color scheme, i didnt
+    # say to remove it, i said just to display the score and add
+    # tooltip"): score-only text + the faixa tooltip + the 54
+    # translucent palette BACK — all three live together
     assert all(
         isinstance(r[nota_i], dict)
-        and r[nota_i].get("heat") is None
         and r[nota_i].get("text")
+        and isinstance(r[nota_i].get("heat"), dict)
+        and str(r[nota_i]["heat"].get("bg", "")).startswith("rgba(")
+        and r[nota_i]["heat"].get("color")
         and "régua" in str(r[nota_i].get("tooltip") or "")
         and any(b in str(r[nota_i].get("tooltip") or "")
                 for b in ("Boa", "Neutra", "Fraca"))
         for r in radar_tbl["rows"]), radar_tbl["rows"][:2]
+    # [1.0.0.56] the band's own palette discipline: Boa → green ·
+    # Neutra → amber · Fraca → red (the same trio the Heatmap de
+    # Valuação's own cells answer)
+    _BAND_COLORS = {"Boa": "#16a34a", "Neutra": "#d97706",
+                    "Fraca": "#dc2626"}
+    for r in radar_tbl["rows"]:
+        cell = r[nota_i]
+        for band, color in _BAND_COLORS.items():
+            if str(cell.get("tooltip", "")).startswith(band):
+                assert cell["heat"]["color"] == color, cell
+    # [1.0.0.56] THE EIXO TOOLTIP IS GONE (the user: "no need of
+    # tooltip for column eixo")
+    eixo_i = [i for i, c in enumerate(radar_tbl["columns"])
+              if "Eixo" in str(c)][0]
+    assert all(not (isinstance(r[eixo_i], dict)
+                    and r[eixo_i].get("tooltip"))
+                for r in radar_tbl["rows"]), radar_tbl["rows"][:2]
     # [1.0.0.54] the métrica-chave cell is a NAME/VALUE pair — the
     # name LEFT, the value RIGHT, the value in the metric's own heat
     met_i = [i for i, c in enumerate(radar_tbl["columns"])
@@ -1757,6 +1779,38 @@ def test_negative_equity_reads_zero_never_above_100_52(database_root):
     assert all(s is None or (0 <= s <= 100) for s in scores), scores
 
 
+def test_a_raising_ladder_paints_the_cell_plain_56(monkeypatch):
+    """[1.0.0.56] deepseek's P3-5 on the 55 reviews — _scheme_chip
+    swallows a raising ladder silently (the chip answers None, the
+    cell paints plain). The swallow is the DESIGNED degrade — a bad
+    chip never breaks the page — and this pin owns the contract on
+    the record: a raising ladder answers None, the build never
+    raises, and every other axis keeps its chip."""
+    _ZOO()
+    payload = {k: v for k, v in _FAKE_RATIOS.items() if k != "ticker"}
+    payload.update({"p_l": 5.01})
+
+    def _boom(v):
+        raise RuntimeError("ladder import bug")
+
+    # the ladders are imported INSIDE build_valuation_radar on every
+    # call — patching the module attr is the seam the local import
+    # re-reads
+    monkeypatch.setattr(
+        "skills._colors.multiples.pl_psr_range_color", _boom)
+    from skills.cvm.valuation.report.overview import build_valuation_radar
+    radar = build_valuation_radar(payload)
+    expl = {e["axis"]: e for e in radar["explanation"]}
+    # the P/L chip answers None (the raising ladder), the row itself
+    # never raises — the page survives a bad chip
+    assert expl["Valoração"].get("metric_heat") is None, expl["Valoração"]
+    assert expl["Valoração"]["score"], expl["Valoração"]
+    # every OTHER axis keeps its own chip (the swallow is per-ladder,
+    # never a page-wide degrade)
+    assert isinstance(expl["Rentabilidade"].get("metric_heat"), dict), (
+        expl["Rentabilidade"])
+
+
 def test_the_radar_table_wears_the_heatmap_palette_and_kv_cells_54(
         database_root, monkeypatch):
     """[1.0.0.52 → 1.0.0.54] the user's styling round, the 54 read —
@@ -1786,18 +1840,28 @@ def test_the_radar_table_wears_the_heatmap_palette_and_kv_cells_54(
     tbl = next(s for s in ov["sections"]
                if s.get("type") == "table"
                and "por que cada nota" in s.get("title", ""))
-    # [1.0.0.55] THE NOTA CELLS ARE PLAIN ("table colors are too
-    # bright in column nota — just display the score like 35 or 100
-    # and tooltip with boa, fraca neutra"): no heat, the score text
-    # alone, the faixa + the régua on the tooltip
+    # [1.0.0.55] the Nota cells went plain; [1.0.0.56] THE USER'S
+    # OWN CORRECTION ("keep nota with heatmap color scheme, i didnt
+    # say to remove it, i said just to display the score and add
+    # tooltip"): the 54 translucent palette is BACK beside the
+    # score-only text + the faixa tooltip, and the Eixo tooltip is
+    # GONE ("no need of tooltip for column eixo")
     for row in tbl["rows"]:
         nota = row[1]
         assert isinstance(nota, dict), row
-        assert nota.get("heat") is None, nota
+        assert isinstance(nota.get("heat"), dict), nota
+        assert str(nota["heat"].get("bg", "")).startswith("rgba("), nota
         assert "/" in nota.get("text", ""), nota   # "42/100"
         tip = str(nota.get("tooltip") or "")
         assert any(b in tip for b in ("Boa", "Neutra", "Fraca")), nota
         assert "régua" in tip, nota
+        eixo = row[0]
+        assert not (isinstance(eixo, dict) and eixo.get("tooltip")), row
+        # the band colors the palette the heatmap's own cells answer
+        for band, color in (("Boa", "#16a34a"), ("Neutra", "#d97706"),
+                            ("Fraca", "#dc2626")):
+            if tip.startswith(band):
+                assert nota["heat"]["color"] == color, nota
     # the Por quê cells carry the left flag (the header follows)
     for row in tbl["rows"]:
         why = row[3]

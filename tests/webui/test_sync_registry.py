@@ -1805,6 +1805,14 @@ def test_the_bridge_leg_waits_for_the_cad_leg_51(monkeypatch):
 
     monkeypatch.setattr(SyncService, "_run_bulk_sync", _fake_bulk)
     monkeypatch.setattr(syncmod, "_trigger_sync", _fake_trigger)
+    # [1.0.0.56] the fake cad engine never writes the REAL durable
+    # marker (a test db is absent), and the 56 rule consults it after
+    # a ledger success — scope the marker fresh here so this pin owns
+    # the WAIT mechanics only (the marker's own rule carries its own
+    # pins: the old-ledger-success + boot-clean + unparseable-stamp
+    # trio)
+    monkeypatch.setattr(SyncService, "_dep_durable_stale",
+                        lambda self, source: False)
     try:
         svc.trigger_sync_all(stale_only=False)
         assert _wait_until(lambda: set(state["runs"]) ==
@@ -1981,6 +1989,12 @@ def test_a_cad_that_failed_before_the_click_defers_too_54(monkeypatch):
 
     monkeypatch.setattr(syncmod, "_trigger_sync", _fake_trigger)
     monkeypatch.setattr(SyncService, "_run_bulk_sync", _fake_bulk)
+    # [1.0.0.56] the fake cad engine never writes the real durable
+    # marker; scope it fresh so the OVERWRITE half below (a successful
+    # cad → the next bridge click RUNS) reads the ledger's own verdict
+    # (the marker-vs-ledger precedence owns its own 56 pin)
+    monkeypatch.setattr(SyncService, "_dep_durable_stale",
+                        lambda self, source: False)
     # FIRST: a manual cad click, whose refresh fails honestly — the
     # ledger's cad tail becomes "failed" BEFORE any bridge exists
     svc.trigger_sync("cad")
@@ -2017,9 +2031,17 @@ def test_the_durable_marker_read_its_stale_rule_55(monkeypatch):
     """[1.0.0.55] openai's P1 on the 54 reviews — THE LEDGER'S OWN
     DURABLE FALLBACK, the unit half: a SILENT ledger consults the
     dependency's durable freshness marker (get_freshness + the
-    sync.stale_hours window). Stale/absent → defer; fresh → ready; a
-    marker that cannot be READ never defers (the pre-55 behavior
-    owns the unreadable case)."""
+    sync.stale_hours window). Stale/absent → defer; fresh → ready.
+
+    [1.0.0.56] openai's P2 on the 55 reviews — THE UNPARSEABLE STAMP
+    DEFERS now (the 55 shape failed OPEN: a stamp that exists but
+    cannot be parsed cannot prove the dependency fresh, and this is
+    a dependency-safety barrier, not a diagnostic display — the
+    honest answer is the self-healing "sincronize o CAD primeiro",
+    the next cad sync rewrites the stamp). A RAISED freshness walk
+    keeps the pre-55 fail-open: machinery is not a data verdict
+    (the preflight owns connectivity — a transient read error must
+    never wall a fresh dependency)."""
     import webui.services.sync as syncmod
     from webui.services.sync import SyncService
     from datetime import datetime, timedelta
@@ -2040,11 +2062,23 @@ def test_the_durable_marker_read_its_stale_rule_55(monkeypatch):
     monkeypatch.setattr(syncmod, "get_freshness", lambda: {})
     assert svc._dep_durable_stale("cad") is True, (
         "no marker at all = never synced in the durable record")
+    # [1.0.0.56] an EXISTING but unparseable stamp DEFERS (openai's
+    # P2 — the 55 pin pinned the fail-open the other direction)
+    monkeypatch.setattr(
+        syncmod, "get_freshness",
+        lambda: {"cad": "not-a-timestamp"})
+    assert svc._dep_durable_stale("cad") is True, (
+        "a stamp that cannot be parsed cannot prove freshness — the "
+        "self-healing defer, not a silent pass over an unreadable "
+        "record")
+    # a RAISED walk stays fail-open (machinery ≠ data verdict)
     def _boom():
         raise RuntimeError("server unreachable")
     monkeypatch.setattr(syncmod, "get_freshness", _boom)
     assert svc._dep_durable_stale("cad") is False, (
-        "an unreadable marker never defers (the pre-55 rule)")
+        "a raised freshness WALK never defers — the preflight owns "
+        "connectivity verdicts; a transient read error must not wall "
+        "a fresh dependency")
 
 
 def test_the_boot_clean_ledger_reads_the_durable_marker_55(monkeypatch):
@@ -2095,6 +2129,73 @@ def test_the_boot_clean_ledger_reads_the_durable_marker_55(monkeypatch):
                         lambda self, source: False)
     svc.trigger_sync("bridge")
     assert _wait_until(lambda: state["bridge_engine"] >= 1), state
+
+
+def test_an_old_ledger_success_never_beats_a_stale_marker_56(monkeypatch):
+    """[1.0.0.56] claude's P2-3 on the 55 reviews (RAN by the
+    reviewer): the ledger's SUCCESS verdict never ages out — a cad
+    that synced successfully SEVEN DAYS ago in this process answered
+    "ready" to every bridge click since, while the durable marker
+    said stale. The ledger's failed/deferred verdicts keep their
+    precedence (the last word in THIS process); a SUCCESS consults
+    the durable marker now — the stamp is written by EVERY
+    successful sync (any process), so it is the freshest truth about
+    the dependency's data, and a success older than the stale-hours
+    window defers with the honest dep_stale. A FRESH success reads a
+    fresh marker (the same sync wrote it) — no spurious defer."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    monkeypatch.setattr(syncmod, "syncable_sources",
+                        lambda: ["bridge", "cad"])
+    monkeypatch.setattr(SyncService, "_BARRIER_POLL_S", 0.02)
+    svc = SyncService()
+    st_lock = threading.Lock()
+    state = {"bridge_engine": 0}
+
+    def _fake_bulk(self, job_id, source):
+        if self is not svc:
+            return {"status": "ok"}
+        with st_lock:
+            state["bridge_engine"] += 1
+        return {"status": "ok"}
+
+    monkeypatch.setattr(SyncService, "_run_bulk_sync", _fake_bulk)
+    # a SUCCESSFUL cad run lands in the ledger (the stamp rides the
+    # same transaction in production — here the marker is patched,
+    # the ledger verdict is the real one)
+    monkeypatch.setattr(syncmod, "_trigger_sync",
+                        lambda source: {"status": "ok"})
+    monkeypatch.setattr(SyncService, "_dep_durable_stale",
+                        lambda self, source: False)
+    svc.trigger_sync("cad")
+    assert _wait_until(lambda: len(
+        [j for j in svc.all_jobs()
+         if j.get("source") == "cad"
+         and j.get("status") == "completed"]) >= 1), svc.all_jobs()
+    # [1] the FRESH-marker half: the young success + fresh marker →
+    # the engine RUNS (no spurious defer over the ledger's own truth)
+    svc.trigger_sync("bridge")
+    assert _wait_until(lambda: state["bridge_engine"] >= 1), state
+    # [2] claude's own repro: the ledger's success sits (a week-old
+    # process) while the DURABLE marker says stale — the 55 rule
+    # answered "ready" forever; the 56 rule defers, the engine never
+    # runs again until a fresh cad sync lands
+    monkeypatch.setattr(SyncService, "_dep_durable_stale",
+                        lambda self, source: True)
+    job = svc.trigger_sync("bridge")
+    jid = job["job_id"]
+    assert _wait_until(lambda: (svc.job_status(jid) or {}).get(
+        "status") == "deferred"), svc.job_status(jid)
+    st = svc.job_status(jid)
+    assert "desatualizado" in st["message"], st
+    assert "FALHOU" not in st["message"], st
+    with st_lock:
+        ran = state["bridge_engine"]
+    assert ran == 1, (
+        "the engine never ran over the stale cad — an old ledger "
+        "success is not a fresh one", state)
 
 
 def test_the_force_fail_fallback_writes_the_terminal_ledger_55(
@@ -2208,6 +2309,12 @@ def test_the_waiting_bridge_holds_no_locks_53(monkeypatch):
 
     monkeypatch.setattr(syncmod, "_trigger_sync", _fake_trigger)
     monkeypatch.setattr(SyncService, "_run_bulk_sync", _fake_bulk)
+    # [1.0.0.56] the fake cad engine never writes the real durable
+    # marker (a test db is absent) — scope it fresh so the final half
+    # (cad lands → the waiting bridge proceeds) reads the ledger's own
+    # verdict; the marker owns its own 56 pins
+    monkeypatch.setattr(SyncService, "_dep_durable_stale",
+                        lambda self, source: False)
     try:
         # a manual cad is live (blocked) — the registry carries it
         svc.trigger_sync("cad")

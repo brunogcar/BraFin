@@ -808,31 +808,52 @@ class ValuationService:
         or 100 and tooltip with boa, fraca neutra"; "Métrica-chave
         column, instead of heatmap here, apply individual color
         schemes for the metrics if applied, like p/l, roe, etc"):
-        (a) the Nota cell drops EVERY fill — plain score text, the
-        faixa (Boa/Neutra/Fraca) rides the tooltip with the régua;
+        (a) the Nota cell is PLAIN text now — no background, no suffix
+        — the score alone, and the faixa rides the TOOLTIP
+        (Boa/Neutra/Fraca + the régua the chart reads);
         (b) the métrica-chave value wears the metric's OWN
         Google-Sheets ladder (P/L → multiples' hill, ROE → the
         profitability blues, Liq. corrente → liquidity, D/E →
         leverage, Marg. líq. → margins; Receita 1A owns no ladder and
         stays plain — "if applied"), the same chips the Comparação
-        grid wears, with the ladder's range on the tooltip."""
+        grid wears, with the ladder's range on the tooltip.
+
+        [1.0.0.56] THE USER'S OWN CORRECTION ON THE 55 READ ("keep
+        nota with heatmap color scheme, i didnt say to remove it, i
+        said just to display the score and add tooltip"; "no need of
+        tooltip for column eixo"): BOTH live together now — the Nota
+        cell keeps the 55 SCORE-ONLY text + tooltip AND wears the 54
+        translucent heatmap palette again (the same {bg, color} the
+        Heatmap de Valuação wears — Boa ≥ 70 green · Neutra 40-69
+        amber · Fraca < 40 red), and the Eixo column drops its
+        tooltip ("O eixo do radar" said nothing the column's own name
+        didn't)."""
         if not radar or not radar.get("explanation"):
             return None
-        # [1.0.0.55] THE USER'S OWN SECOND ROUND ON THE TABLE ("table
-        # colors are too bright in column nota — just display the score
-        # like 35 or 100 and tooltip with boa, fraca neutra"): the Nota
-        # cell is PLAIN text now — no background, no suffix — the score
-        # alone, and the faixa rides the TOOLTIP (Boa/Neutra/Fraca + the
-        # régua the chart reads).
+        # [1.0.0.56] THE HEATMAP PALETTE IS BACK ON THE NOTA CELL —
+        # the 55 round over-read "just display the score" as "drop the
+        # color too"; the user's own words this round: "keep nota with
+        # heatmap color scheme, i didnt say to remove it". The 54
+        # translucent scheme (rgba bg + the saturated text) rides WITH
+        # the 55 score-only text + the faixa tooltip — the score, the
+        # band AND the régua all readable at once.
+        _BAND_HEAT = {
+            "Boa":   {"bg": "rgba(34,197,94,0.2)", "color": "#16a34a"},
+            "Neutra": {"bg": "rgba(245,158,11,0.2)", "color": "#d97706"},
+            "Fraca": {"bg": "rgba(220,38,38,0.2)", "color": "#dc2626"},
+        }
         rows: list[list] = []
         for e in radar["explanation"]:
             nota = str(e.get("score", "—"))
             band = str(e.get("band") or "—")
+            heat = _BAND_HEAT.get(band)
             nota_cell = {
                 "text": nota,
                 "tooltip": (band + " — a régua do radar: "
                             "Boa ≥ 70 · Neutra 40-69 · Fraca < 40"),
             }
+            if heat:
+                nota_cell["heat"] = heat
             # [1.0.0.54] the métrica-chave cell — NAME LEFT, VALUE
             # RIGHT. [1.0.0.55] the value wears the metric's OWN
             # ladder (the 54 round painted the radar's own
@@ -855,8 +876,10 @@ class ValuationService:
             else:
                 metric_cell = str(e.get("metric", "—"))
             rows.append([
-                {"text": str(e.get("axis", "")), "metric": True,
-                 "tooltip": "O eixo do radar — a mesma ordem do gráfico"},
+                # [1.0.0.56] THE EIXO TOOLTIP IS GONE (the user: "no
+                # need of tooltip for column eixo" — the column's own
+                # name says what it is)
+                {"text": str(e.get("axis", "")), "metric": True},
                 nota_cell,
                 metric_cell,
                 # [1.0.0.52] the Por quê column reads LEFT — the

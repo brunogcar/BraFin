@@ -1,4 +1,151 @@
-"""core/version.py — [1.0.0.55] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.56] THE ONE VERSION STAMP.
+
+[1.0.0.56] THE FOUR-FRONTIER-REVIEWS + THE USER'S-FOUR-REPORTS ROUND —
+the user's own reports (the radar nota column "keep nota with heatmap
+color scheme, i didnt say to remove it, i said just to display the
+score and add tooltip" + "no need of tooltip for column eixo"; the
+Posições PNG export "isnt seting font colors like on the table for
+the columns lucro % and lucro $ — positive green and negative red";
+the proventos "i still think 🎯 Meta mensal and 🎯 Meta anual are not
+displaying current mensal and anual proventos, as i got paid today
+some dividents and it didnt sumup in the totals"; the macro card
+"finally fits the size i want … now you can increase a little bit the
+font size of the indicators titles like TR, Meta selic, etc and add a
+little bit more space between the vertical spaces, but it must fit
+that card size") + the FOUR frontier reviews of the 55 commit
+(mistral · claude · deepseek · openai — every P1/P2/P3 executed,
+adjudicated or pinned) + the general bug hunt the round asked for.
+
+THE RADAR'S NOTA COLUMN — THE 55 ROUND OVER-READ (the user's own
+correction): "just display the score" never meant "drop the color".
+The Nota cell keeps the 55 SCORE-ONLY text ("42/100") + the
+faixa/régua tooltip AND wears the 54 TRANSLUCENT heatmap palette
+again (Boa ≥ 70 green · Neutra 40-69 amber · Fraca < 40 red — the
+exact {bg, color} the Heatmap de Valuação's own cells answer), and
+the Eixo column's tooltip is GONE ("O eixo do radar" said nothing
+the column's own name didn't). All four readable at once: the
+score, the band, the régua — the pins own both halves (the heat
+palette + the eixo-tooltip absence).
+
+THE 🎯 META MENSAL READS THE CURRENT MONTH (the twice-reported
+bug, root-caused): the bar's old read was the 12m AVERAGE, so a
+payment that landed TODAY moved the bar's number by only valor÷12
+— functionally invisible, exactly "it didnt sumup in the totals"
+(the anual twin was already the YTD and moves by the full valor).
+The mensal bar's own number is the CURRENT MONTH's gross receipts
+now (the payload carries month_received/month_br/month_label +
+the pct repointed to month ÷ goal; a payment today moves it by the
+FULL valor), the 12m average rides the tooltip beside its own pct
+(avg/avg_pct_br) and stays on its own KPI card — the pace context
+where it belongs. The pin drives a paid-today event through the
+real service: month_received 0 → 200,00 (100 shares × rate 2,0),
+pct 0 → 40% over the 500 goal, the label the PT month name.
+
+THE PROVENTOS TICK — BOTH FRONTIER FINDINGS (mistral's F1+F2 ·
+claude's P2-2, converged): the 55 tick KILLED itself on the first
+backgrounded tick (document.hidden sat in the same if as the
+self-clear, nothing re-armed it — the tab came back and the bars
+stayed frozen until a view switch, the exact staleness the tick
+was built to kill), and the 60s repaint WIPED the por-ativo sort
+(the state lives on the table element; the innerHTML kill) +
+flashed the ⏳ spinner (the pane collapsed and re-expanded every
+60s — a scroll jump). The hidden tab PAUSES now (a bare return,
+the interval stays armed — only LEAVING the view kills the tick),
+a visibilitychange listener refreshes on the way back (the
+40-sim module's own re-arm pattern), the remember/restore twin
+(the positions table's own 54 pair, provRememberSorts/
+provRestoreSorts keyed by header text) carries the sort across
+the wipe, and the tick's own refetch ({tick: true}) paints NO
+spinner — the old pane stays on screen until the new payload
+lands.
+
+THE PNG EXPORT'S SIGN COLORS (the user's report): the canvas
+painter read td.textContent and painted every .val-val cell the
+plain fg — the Lucro $/Lucro % cells' on-screen green/red never
+rode. The painter finds the cell's .val-pos/.val-neg/.val-zero
+span and paints the SPAN's own computed color (the theme's
+--color-success/--color-danger), so the export matches the table
+in every theme — the foot's own signed cell rides the same rule.
+
+THE MACRO CARD'S OWN BREATHING ROOM (the user's read-aloud on the
+2×2,5 fit): label 9,5 → 10,5px · value 11 → 11,5px · the grid gap
+2 → 5px · the family divider's padding 3 → 6px — measured, the
+four family rows land ~165px against the ~214px the 2,5-row band
+owns, so the card keeps its size and breathes.
+
+THE FOUR REVIEWS, EXECUTED WHOLE:
+· mistral F1 + claude P2-2 (the tick's hidden-tab kill) — the
+  pause/re-arm above, pinned.
+· mistral F2 + claude P2-2 (the sort wipe + the spinner flash) —
+  the twin + the {tick: true} spinner gate above, pinned.
+· mistral F3 + claude P2-1 + openai's family (the XLSX =-formula
+  cell): openpyxl auto-detects an =-leading cadastro name as a
+  LIVE FORMULA (demonstrated through the real route: data_type
+  'f'), the same injection class the 55 closed on the HTML side.
+  A text-format column's cell always types as a STRING now (the
+  value preserved, the executable cell gone), the A1 label cell
+  carries the same belt, and the pin poisons the SECTOR too
+  (mistral's F4 + deepseek's P3-2 — the 55 pin only poisoned
+  name).
+· claude P2-1 + deepseek P2-1 (the composite PM's blended lie):
+  a book with ANY short leg answered Σcost ÷ Σqty = 410,00 over
+  long 100@50 + short 90@10 — a "price" neither leg ever saw (the
+  short's PROCEEDS netting the long's cost). The 1.0.0.22 per-row
+  rule already blanks a mixed ticker's own PM; the foot's
+  composite owns the same honesty at book level now — a short
+  anywhere → "—". Pinned with claude's exact book.
+· deepseek P2-2 (the foot-vs-export % parity): adjudicated
+  ALREADY-CLOSED with a pin — the export's Total row owns exactly
+  the foot's column set (profit_pct carries NO numeric total on
+  either surface); the pin asserts it so a future render-every-
+  key refactor cannot open the "one surface lies" class.
+· claude P2-3 (an old ledger success beats a stale marker — RAN
+  by the reviewer: a cad success recorded 7 days ago answered
+  "ready" forever): a SUCCESS consults the durable marker now —
+  the stamp is written by every successful sync in ANY process,
+  so it is the freshest truth; a ledger success older than the
+  stale-hours window defers with the honest dep_stale (the
+  failed/deferred verdicts keep their precedence), a fresh one
+  reads a fresh marker — no spurious defer. Pinned both ways.
+· openai P1 (a recent marker conceals a newer failed attempt) —
+  ADJUDICATED NOT-TAKEN, on the record: the stale_hours window IS
+  the freshness contract — a failed refresh does not age data
+  that is still inside the window, and poisoning the verdict
+  until the next success would block bridge over legitimately
+  fresh data after any transient cad failure; the in-memory
+  ledger already owns the "failure is the last word" case within
+  a process life, and the window eventually catches persistent
+  failures (the 54 P1's own design).
+· openai P2 (an unparseable stamp fails open) — TAKEN at the
+  stamp level: a stamp that EXISTS but cannot be parsed defers
+  (the self-healing "sincronize o CAD primeiro" — the next sync
+  rewrites it); a RAISED freshness walk keeps the fail-open
+  (machinery ≠ data verdict — the preflight owns connectivity,
+  and a transient read error must never wall a fresh dependency).
+· mistral F5 (the B3 publication pin blind on the dev loop): the
+  36-flip contract rode the full tier alone (~2s of real
+  _TIMEOUT waiting, parked by the 38 diet). The F5 clock fake:
+  BOTH knobs shrink (_TIMEOUT 0.05 + _DEADLINE 0.7 — the wait
+  owns the whole-call budget, not the per-request one), the same
+  straggler lapse ~40× faster, and the pin is back on the dev
+  loop where the contract lives.
+· deepseek P3-1 (the dead-branch detector's while(1) false
+  positive): the loop arms flag only the FALSY literals now
+  (!1 · false · 0); while (1)/while (true) are the LIVE event-
+  loop idiom. Pinned with a doctored module carrying both shapes.
+· deepseek P3-5 (_scheme_chip's silent swallow): the designed
+  degrade owns its pin — a raising ladder answers None (the cell
+  paints plain), the build never raises, every OTHER axis keeps
+  its chip.
+· mistral F6 (the unreachable negative-D/E why-branch): on the
+  record, no action — the metric layer already answers None for
+  net-cash and negative-equity, so the guard is belt-and-braces
+  for other feeds; the why-text stays.
+
+THE JS family bumps to ?v=231, app.css to ?v=215 (the PNG sign
+colors + the mensal bar + the tick's pause/re-arm + the proventos
+sort twin in 70-carteira-page.js; the macro card's fonts + spacing
+in app.css).
 
 [1.0.0.55] THE USER'S-OWN-RULES + THE TWO-FRONTIER-REVIEWS BUG HUNT —
 the user's own reports (the Posições foot "Totals are not aligned
@@ -287,4 +434,4 @@ every P1/P2/P3 executed whole, each finding its own pin) — see the
 1.0.0.53 commit message for the full account.
 """
 
-__version__ = "1.0.0.55"
+__version__ = "1.0.0.56"

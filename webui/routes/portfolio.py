@@ -379,6 +379,12 @@ def get_positions_export(scope: str = "all", cols: str = "",
     head_fill = PatternFill("solid", fgColor="EEF1F5")
     ws.append([f"Posições — {label} — gerado em {stamp}"])
     ws["A1"].font = Font(bold=True, size=13)
+    # [1.0.0.56] the =-neutralizer's own belt (the label is USER
+    # data — an account name; the title f-string prefixes "Posições"
+    # today, but the guard is one line and the shape stays closed
+    # whatever the prefix becomes)
+    if ws["A1"].data_type == "f":
+        ws["A1"].data_type = "s"
     ws.append([])
     ws.append([_POS_EXPORT_COLS[k][0] for k in keys])
     for cell in ws[ws.max_row]:
@@ -396,10 +402,24 @@ def get_positions_export(scope: str = "all", cols: str = "",
         # wears (see _pos_export_color), applied per cell so the
         # workbook matches the screen
         for i, k in enumerate(keys, start=1):
-            col = _pos_export_color(k, ws.cell(row=ws.max_row,
-                                               column=i).value)
+            cell = ws.cell(row=ws.max_row, column=i)
+            # [1.0.0.56] THE =-NEUTRALIZER (three reviews converged —
+            # the 55 round closed the HTML sibling, the XLSX path rode
+            # raw): openpyxl auto-detects an =-leading string as a
+            # LIVE FORMULA cell (demonstrated through the real route:
+            # a cadastro name '=1+1' answered data_type 'f' — the
+            # workbook carries an executable cell and shows the
+            # evaluated result, not the name). A text-format column's
+            # cell always types as a string now — the value rides as
+            # the visible text it is. (The + - @ prefixes never
+            # auto-detect in openpyxl — verified 3.1.5; only the
+            # =-leading shape does.)
+            if (_POS_EXPORT_COLS[k][2] == "text"
+                    and cell.data_type == "f"):
+                cell.data_type = "s"
+            col = _pos_export_color(k, cell.value)
             if col:
-                ws.cell(row=ws.max_row, column=i).font = Font(color=col)
+                cell.font = Font(color=col)
     # the Total row — only the columns that own one; the label rides
     # the first column that owns NO total (a reordered list can put
     # a total column first — the foot's own rule)

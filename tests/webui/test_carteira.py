@@ -161,6 +161,45 @@ def test_the_positions_foot_totals_55(svc, monkeypatch):
     assert "peso_raw" not in t and "yoc_raw" not in t
 
 
+def test_the_composite_pm_blanks_a_short_book_56(svc, monkeypatch):
+    """[1.0.0.56] claude's P2-1 + deepseek's P2-1 (converged, ran by
+    both): a book carrying ANY short leg owns NO composite PM —
+    Σcost ÷ Σqty nets the short's PROCEEDS into the long's cost and
+    answers a blended "price" neither leg ever saw (long 100@50 +
+    short 90@10 reads (5000 − 900) ÷ 10 = R$ 410,00 — the exact
+    number claude's repro printed). The 1.0.0.22 per-row rule
+    already blanks a mixed ticker's own PM; the foot's composite owns
+    the same honesty at BOOK level now: a short anywhere → "—"."""
+    _, aid = _seed(svc)
+    # the net-long-with-a-short-leg book: PETR4 long 100@50 (cost
+    # +5000) · VALE3 short 90@10 (cost −900) — Σqty 10, Σcost 4100,
+    # the OLD foot answered 410,00 (a price neither leg ever saw)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=50.0,
+        date="2024-01-05")
+    _tx(svc, aid, ticker="VALE3", type="sell", quantity=90,
+        price=10.0, date="2024-01-06")
+    svc._test_quotes.update({"PETR4": 60.0, "VALE3": 12.0})
+    p = svc.positions("all")
+    t = p["totals"]
+    assert t["qty_raw"] == 10, t["qty_raw"]          # net long
+    assert t["pm_raw"] is None, (
+        "a book with a short leg owns NO composite PM — the blended "
+        "Σcost÷Σqty (410,00 over this book) is the short's proceeds "
+        "netting the long's cost, not a price", t["pm_raw"])
+    # the display twin answers None with it (the client renders "—")
+    assert t["pm"] is None, t
+    # the money totals keep their own honest sums (the short enters
+    # signed, per the v1.22 contract): Σcost 4100 · Σvalue 4920
+    assert t["cost"] == "R$ 4.100,00"
+    assert t["value"] == "R$ 4.920,00"
+    # and a PURE-LONG book keeps its composite (the 55 pin's own
+    # 2000÷300 = 6,67 rule — the blank is the SHORT's, never the
+    # composite's default)
+    svc2_book = svc.positions(f"account:{aid}")["positions"]
+    assert any(r["ticker"] == "PETR4" and not r["short"]
+               for r in svc2_book)
+
+
 def test_flip_buy_fees_split(svc):
     """short 50@20 + buy 100@10 fees 10 → realizado 495 (cover realizes
     50·(20−10) − 5 fee share), PM 10,10 (the excess fee share enters the
@@ -3292,9 +3331,16 @@ class TestV2115LiveOverlay:
         assert landed is True
         assert livemod._B3_NEG["PETR4"][2] == 1
 
-    @pytest.mark.full      # [1.0.0.38] the suite's slowest single pin
-    # (18s here, far worse on Windows) — a release-gate pin, not a
-    # dev-loop one; CI + `-m full` keep it.
+    # [1.0.0.38 → 1.0.0.56] UN-MARKED FROM `full`: mistral's F5 on
+    # the 55 reviews — this pin owns the B3 publication contract
+    # (the 36 flip, adjudicated twice) but rode the full tier alone
+    # (the 38 diet parked it at ~2s of REAL _TIMEOUT waiting), so a
+    # regression was invisible on the dev loop. The clock-fake
+    # variant it asked for is the SAME pin with the budget shrunk
+    # (_TIMEOUT 1.0 → 0.05 — the 2*_TIMEOUT deadline floor lapses in
+    # 0.1s instead of 2s; the straggler's gate/threading shape is
+    # untouched): ~0.3s, back on the dev loop where the contract
+    # lives.
     def test_an_older_requests_late_success_wins_over_a_newer_failure(
             self, monkeypatch):
         """[1.0.0.36] THE FLIPPED CONTRACT (claude 2's P2 + openai's
@@ -3309,9 +3355,16 @@ class TestV2115LiveOverlay:
         import threading as _threading
         import time as _time
         import data_sources.quotes.live as livemod
-        # a short timeout so the chunk wait lapses fast (the deadline's
-        # 2*_TIMEOUT floor — 2s budget, ~1s yahoo window)
-        monkeypatch.setattr(livemod, "_TIMEOUT", 1.0)
+        # a short timeout so the chunk wait lapses fast — [1.0.0.56]
+        # the F5 clock fake, BOTH knobs: the wait owns the WHOLE-CALL
+        # _DEADLINE budget (15s), not only _TIMEOUT, so both shrink —
+        # _TIMEOUT 0.05 + _DEADLINE 0.7 lands the chunk's wait at
+        # ~0.35s (the 0.25s submit gate still clears: yahoo_left ≈
+        # 0.34), the same lapse ~40× faster; the 38 full-tier mark
+        # retired with it — the B3 publication contract is back on
+        # the dev loop
+        monkeypatch.setattr(livemod, "_TIMEOUT", 0.05)
+        monkeypatch.setattr(livemod, "_DEADLINE", 0.7)
         monkeypatch.setattr(livemod, "_B3_CACHE", {})
         monkeypatch.setattr(livemod, "_B3_NEG", {})
         monkeypatch.setattr(livemod, "_B3_REQ", {})
@@ -3655,9 +3708,14 @@ class TestV2202Thesis:
         # [the shift-safe clock] the mid event rides TODAY − 200 days
         # (inside the 12m window, always PAID whatever the shifted
         # clock answers — a hand-built "{year}-06-15" crossed into a
-        # FUTURE year on the +8d CI leg)
+        # FUTURE year on the +8d CI leg). [1.0.0.56] the today event
+        # rides min(host-today, Brasília-today) — always PAID against
+        # the host's paid read (pay ≤ today) AND always inside the
+        # Brasília month key the bar reads (the boundary-proof twin
+        # of the same one-clock rule).
         mid = (_d.today() - _td(days=200)).isoformat()
-        now = _d.today().isoformat()
+        from webui.ports import brazil_now as _bn
+        now = min(_d.today(), _bn().date()).isoformat()
         _fake_events(monkeypatch, {"PETR4": [
             {"ex_date": mid, "pay_date": mid, "rate": 1.0,
              "type": "Dividendo"},
@@ -3677,6 +3735,32 @@ class TestV2202Thesis:
         assert g2["ytd"] > g1["ytd"], (g1["ytd"], g2["ytd"])
         assert g2["pct"] > g1["pct"], (g1["pct"], g2["pct"])
         assert g2["ytd_pct"] > g1["ytd_pct"], (g1, g2)
+        # [1.0.0.56] THE MENSAL BAR READS THE CURRENT MONTH (the
+        # user's report: "not displaying current mensal ... as i got
+        # paid today some dividents and it didnt sumup in the totals"
+        # — the old bar read the 12m AVERAGE, so today's payment
+        # moved it by only valor÷12): the CURRENT MONTH's receipts
+        # move by the FULL valor (100 shares × rate 2,0 = 200,00 —
+        # the mid event sits in another month and adds nothing), and
+        # the bar's own pct (month ÷ goal) moves with it. The 12m
+        # average keeps its own twins (avg/avg_pct) for the tooltip.
+        assert g1["month_received"] == 0.0, g1["month_received"]
+        assert g2["month_received"] == 200.0, g2["month_received"]
+        assert g2["pct"] == 40.0, g2["pct"]        # 200 ÷ goal 500
+        assert g2["month_br"] == "R$ 200,00", g2["month_br"]
+        assert g2["month_label"], g2["month_label"]
+        # the PT month name ("dezembro de 2026" — the one-clock read)
+        _MESES = ("janeiro", "fevereiro", "março", "abril", "maio",
+                  "junho", "julho", "agosto", "setembro", "outubro",
+                  "novembro", "dezembro")
+        assert g2["month_label"].startswith(
+            _MESES[_bn().date().month - 1]), g2["month_label"]
+        assert g2["month_label"].endswith(
+            str(_bn().date().year)), g2["month_label"]
+        # the 12m average twins ride beside (the tooltip's own read):
+        # avg = 300 ÷ 12 = 25 → avg_pct = 25 ÷ 500 = 5%
+        assert g2["avg_pct"] == 5.0, g2["avg_pct"]
+        assert g2["avg_pct_br"] == "5,0%", g2["avg_pct_br"]
 
 
 
@@ -6148,6 +6232,61 @@ def test_the_positions_export_colors_and_labels_55(svc, monkeypatch):
     assert ws3.auto_filter.ref == (
         f"A3:{get_column_letter(3)}{ws3.max_row - 2}"), \
         ws3.auto_filter.ref
+
+    # ── [1.0.0.56] F3 — THE =-NEUTRALIZER (mistral's F3 · claude's
+    # P2-1 · openai's P2-family, three reviews converged): a text
+    # cell starting with '=' must ride as a STRING in the XLSX —
+    # openpyxl auto-detects it as a LIVE FORMULA (demonstrated through
+    # this real route: data_type 'f') and the workbook carried an
+    # executable cell. F4 rides with it (mistral's F4 + deepseek's
+    # P3-2): the SECTOR poison — the 55 pin only poisoned name, and
+    # sector rides the same text branch unpinned.
+    with svc._lock:
+        svc._store.setdefault("tickers", {})["PETR4"]["name"] = "=1+1"
+        svc._store.setdefault("tickers", {}).setdefault(
+            "VALE3", {})["sector"] = '=HYPERLINK("http://x","c")'
+        svc._save()
+    rq = pfroute.get_positions_export(
+        scope="all", cols="ticker,name,sector", fmt="xlsx")
+    assert rq.status_code == 200
+    wsq = load_workbook(io.BytesIO(rq.body)).active
+    rowsq = {r[0].value: r for r in wsq.iter_rows(
+        min_row=4, max_row=wsq.max_row - 1, values_only=False)}
+    # the =-leading name rides as TEXT (data_type 's'), the value
+    # itself preserved — the visible string it is, never a formula
+    assert rowsq["PETR4"][1].data_type == "s", (
+        rowsq["PETR4"][1].data_type)
+    assert rowsq["PETR4"][1].value == "=1+1"
+    # the sector rides the same rule (F4 — the branch was shared but
+    # unpinned; a future special-case would have gone unseen)
+    assert rowsq["VALE3"][2].data_type == "s", (
+        rowsq["VALE3"][2].data_type)
+    assert rowsq["VALE3"][2].value == '=HYPERLINK("http://x","c")'
+    # the HTML sibling stays escaped for the same payload
+    rhq = pfroute.get_positions_export(
+        scope="all", cols="ticker,name,sector", fmt="html")
+    bq = rhq.body.decode("utf-8")
+    assert "=1+1" in bq and "&lt;img" not in bq
+    assert "HYPERLINK" in bq
+
+    # ── [1.0.0.56] deepseek's P2-2 CLOSED WITH A PIN — the export's
+    # Total row and the on-screen foot OWN the same column contract:
+    # a % column (profit_pct) carries NO numeric total on either
+    # surface (the foot renders it blank; the export's total row
+    # leaves the cell empty — the label rides it when it is the
+    # first non-total column). A future refactor rendering every
+    # totals key would surface a number the foot hides — the same
+    # "one surface lies about the other" class.
+    r4 = pfroute.get_positions_export(
+        scope="all", cols="qty,profit,profit_pct", fmt="xlsx")
+    ws4 = load_workbook(io.BytesIO(r4.body)).active
+    tot4 = [c.value for c in ws4[ws4.max_row]]
+    assert tot4[0] == 200, tot4          # Σqty
+    assert tot4[1] == 0, tot4            # Σprofit (+1000 −1000)
+    assert tot4[2] in (None, "Total"), (
+        "the % column owns NO numeric total — the export and the "
+        "foot read the same rule (deepseek's P2-2)", tot4)
+    assert not isinstance(tot4[2], (int, float)), tot4
 
 
 def test_the_positions_columns_markup_and_guards_54():

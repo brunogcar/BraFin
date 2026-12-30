@@ -50,7 +50,11 @@ pytestmark = pytest.mark.skipif(
 # answer to "the suite is silent because no test executes JS".
 GOLDEN_RUNS = [
     ["renderProventos", "PROV",
-     ["$", "esc", "renderProvEventos", "renderProvVisao"]],
+     # [1.0.0.56] provRememberSorts/provRestoreSorts join — the F2
+     # sort-state twin the 60s repaint now reads (closure helpers,
+     # the legitimate-new-helper class the ledger's own message names)
+     ["$", "esc", "provRememberSorts", "provRestoreSorts",
+      "renderProvEventos", "renderProvVisao"]],
     ["renderLiveHistory", "'mensal',LIVE_MENSAL",
      ["$", "Chart", "_wireLivePills", "chartSaveBtn", "chartTheme",
       "esc", "fmtDate", "fmtMonth", "kpiCardsHtml",
@@ -419,3 +423,37 @@ def test_the_dead_branch_detector_spares_a_live_condition_55(tmp_path):
         "a LIVE compound condition read as a dead branch — the "
         "detector's literal-only contract broke (openai's P3 on the "
         "54 reviews)", data.get("deadBranches"))
+
+
+def test_the_dead_branch_detector_spares_a_live_loop_56(tmp_path):
+    """[1.0.0.56] deepseek's P3-1 on the 55 reviews — the 55 regex
+    matched ``while``/``for`` with the SAME six literals ``if`` owns,
+    so the classic LIVE event-loop idiom (``while (1) { … break; }``)
+    would fail the JS gate with a "dead branch" verdict that is
+    wrong. The loop arms flag only the FALSY literals now
+    (``!1`` · ``false`` · ``0`` — a loop that never runs its body IS
+    dead); the truthy ones are the live idiom. The doctored module
+    carries BOTH shapes and must flag exactly the falsy one."""
+    src = (ROOT / "webui" / "static" / "js" / "modules"
+           / "70-carteira-page.js").read_text(encoding="utf-8")
+    anchor = ("  function renderProventos(j) {\n"
+              "    var box = $('cart-proventos');\n"
+              "    if (!box) return;\n")
+    assert anchor in src, "the renderProventos anchor moved — update the pin"
+    doctored = src.replace(
+        anchor,
+        anchor + ("    while (1) { if (box) break; }\n"
+                  "    while (true) { break; }\n"
+                  "    while (false) { which.boom(); }\n"), 1)
+    assert doctored != src, "the injection never landed"
+    fake = tmp_path / "70-carteira-page.js"
+    fake.write_text(doctored, encoding="utf-8")
+    data = _run_harness(fake)
+    found = data.get("deadBranches") or []
+    assert found, (
+        "the literal-false LOOP went unnamed — the falsy loop arm "
+        "must still flag", found)
+    assert all("while (false)" in f.get("found", "")
+               for f in found), (
+        "only the FALSY loop may flag — the live while (1) / while "
+        "(true) idioms must stay clean (deepseek's P3-1)", found)

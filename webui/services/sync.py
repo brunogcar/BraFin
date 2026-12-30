@@ -851,16 +851,30 @@ class SyncService:
         stale-hours window — the skipped-but-current leg, a success
         that predates the boot) keeps "ready"; a STALE or ABSENT
         marker defers with the honest "sincronize o CAD primeiro".
-        A marker that cannot be read never defers (the pre-55
-        behavior owns that case — the preflight owns connectivity
-        verdicts)."""
+        A marker whose STAMP EXISTS but cannot be parsed defers
+        ([1.0.0.56], openai's P2 — an unparseable stamp cannot prove
+        freshness and the re-sync heals it); a raised freshness WALK
+        (the outer exception — machinery, not data) keeps the
+        pre-55 fail-open: the preflight owns connectivity verdicts."""
         try:
             ts_str = get_freshness().get(source) or ""
             if not ts_str:
                 return True       # never synced in the durable record
             ts = _parse_sync_ts(ts_str)
             if ts is None:
-                return False      # unreadable — never defer
+                # [1.0.0.56] UNREADABLE STAMPS DEFER (openai's P2 on
+                # the 55 reviews — the 55 shape failed OPEN here): a
+                # stamp that EXISTS but cannot be parsed cannot prove
+                # the dependency fresh, and the barrier is a safety
+                # verdict, not a diagnostic display — the honest
+                # answer is "sincronize o CAD primeiro", a SELF-HEALING
+                # defer (the next cad sync rewrites the stamp). The
+                # outer exception branch keeps its fail-open — a
+                # raised freshness WALK is machinery, not a data
+                # verdict (the preflight owns connectivity), and it
+                # must never wall a fresh dependency behind a
+                # transient read error.
+                return True
             hours = settings_service().get(
                 "sync.stale_hours", SYNC_FRESHNESS_HOURS)
             try:
@@ -936,6 +950,24 @@ class SyncService:
                 if term is not None:
                     if term[0] in ("failed", "deferred"):
                         return "dep_failed"
+                    # [1.0.0.56] AN OLD LEDGER SUCCESS IS NOT A
+                    # FRESH ONE (claude's P2-3 on the 55 reviews,
+                    # RAN: a cad success recorded SEVEN DAYS ago in
+                    # this process answered "ready" forever — the
+                    # ledger entry never ages out, and a
+                    # stays-up-for-a-week server kept bridging over
+                    # the same stale cad.db). The ledger's failed and
+                    # deferred verdicts keep their precedence (the
+                    # last word in THIS process); a SUCCESS now
+                    # consults the durable marker too — the stamp is
+                    # written by EVERY successful sync (any process),
+                    # so it is the freshest truth about the
+                    # dependency's data, and an entry older than the
+                    # stale-hours window defers with dep_stale. A
+                    # fresh ledger success reads a fresh marker (the
+                    # same sync wrote it) — no spurious defer.
+                    if self._dep_durable_stale(source):
+                        return "dep_stale"
                     return "ready"
                 # [1.0.0.55] THE BOOT-CLEAN LEDGER — the dependency's
                 # OWN durable marker answers (openai's P1 on the 54

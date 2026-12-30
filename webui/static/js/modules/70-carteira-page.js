@@ -2646,7 +2646,22 @@ function initCarteiraPage() {
           var tk = text.toUpperCase();
           cellFg = tkSuffixColor(tk) || fg;
         } else {
-          cellFg = isTotal ? fg : (td.classList.contains('val-val') ? fg : muted);
+          // [1.0.0.56] THE SIGNED CELLS KEEP THEIR TABLE COLORS (the
+          // user's report: "exporting as png isnt setting font colors
+          // like on the table for the columns lucro % and lucro $ —
+          // positive green and negative red") — the Lucro $ / Lucro %
+          // cells wear a .val-pos/.val-neg span on screen; the canvas
+          // reads the SPAN's own computed color (the theme's
+          // --color-success / --color-danger), so the export matches
+          // the table in every theme. The foot's Lucro $ cell rides
+          // the same rule — the table's own foot colors it too.
+          var sgn = td.querySelector('.val-pos, .val-neg, .val-zero');
+          if (sgn) {
+            cellFg = getComputedStyle(sgn).color || fg;
+          } else {
+            cellFg = isTotal ? fg
+              : (td.classList.contains('val-val') ? fg : muted);
+          }
         }
         ctx.fillStyle = cellFg;
         ctx.font = isTotal ? headFont : (pill ? mono : sans);
@@ -2945,9 +2960,17 @@ function initCarteiraPage() {
     return provHeatBRL(v);
   }
 
-  function loadProventos() {
+  function loadProventos(opts) {
     var box = $('cart-proventos');
     if (!box) return;
+    // [1.0.0.56] THE TICK'S OWN REFETCH — `{tick: true}` rides the
+    // 60s interval and the back-from-hidden refresh: the ⏳ spinner
+    // is the view-entry paint ONLY (the 55 shape wrote it before
+    // every fetch, so the pane collapsed + re-expanded and the
+    // scroll jumped every 60s — the tick is a refresh, not a
+    // view change; the old pane stays on screen until the new
+    // payload lands).
+    var isTick = !!(opts && opts.tick);
     // [v2.2.0.3] openai F8 — kill the income-mix chart BEFORE the
     // pane is replaced: the old instance stayed registered against
     // its detached canvas (a failed or empty next response left it
@@ -2977,7 +3000,13 @@ function initCarteiraPage() {
     // liveHist rule — a re-render replaces the previous timer, never
     // adds; it self-clears the moment the pane is no longer the
     // visible view, and it skips the refetch while the browser tab is
-    // backgrounded.
+    // backgrounded. [1.0.0.56] F1 (both frontier reviews converged):
+    // a HIDDEN tab now PAUSES the tick, never kills it — the 55 shape
+    // cleared the interval on the first backgrounded tick and NOTHING
+    // re-armed it (the tab came back and the bars stayed frozen until
+    // the user re-entered the view — the exact staleness the tick was
+    // built to kill). Only LEAVING the view kills the tick; the
+    // visibilitychange listener below refreshes on the way back.
     if (st.provTimer) {
       clearInterval(st.provTimer);
       st.provTimer = null;
@@ -2985,14 +3014,35 @@ function initCarteiraPage() {
     st.provTimer = setInterval(function() {
       var p = $('cart-proventos');
       if (!p || p.hidden || !document.body.contains(p) ||
-          (st.view || '') !== 'proventos' || document.hidden) {
+          (st.view || '') !== 'proventos') {
         if (st.provTimer) clearInterval(st.provTimer);
         st.provTimer = null;
         return;
       }
-      loadProventos();
+      if (document.hidden) return;   // pause — the tick stays armed
+      loadProventos({ tick: true });
     }, 60000);
-    box.innerHTML = '<span class="loading">⏳ Calculando proventos…</span>';
+    // [1.0.0.56] F1's twin — the back-from-hidden refresh (the
+    // 40-sim module's own re-arm pattern): the tab coming back
+    // refreshes NOW when the proventos pane is the live view, not on
+    // the next 60s window. ONE listener for the module, armed on the
+    // first proventos load.
+    if (!st.provVisArm) {
+      st.provVisArm = true;
+      document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState !== 'visible') return;
+        try {
+          var p = $('cart-proventos');
+          if (p && !p.hidden && document.body.contains(p) &&
+              (st.view || '') === 'proventos') {
+            loadProventos({ tick: true });
+          }
+        } catch (e) { /* a re-arm never breaks the page */ }
+      });
+    }
+    if (!isTick) {
+      box.innerHTML = '<span class="loading">⏳ Calculando proventos…</span>';
+    }
     api('GET', '/proventos?scope=' + encodeURIComponent(wantScope) +
         (wantYear ? '&year=' + encodeURIComponent(wantYear) : ''))
       .then(function(res) {
@@ -3046,6 +3096,46 @@ function initCarteiraPage() {
     });
   }
 
+  // [1.0.0.56] F2 — THE PROVENTOS TABLES' SORT-STATE TWIN (the
+  // positions table owns posRememberSort/posRestoreSort since 54;
+  // the proventos pane's 60s repaint wipes the same state and nobody
+  // carried the pair over): the global sort handler stores the
+  // user's sort as data-sort-col/data-sort-dir ON THE TABLE ELEMENT
+  // (50-grid-system), so every innerHTML wipe kills it — a sort on
+  // the por-ativo table snapped back to server order on the first
+  // tick. The twin remembers {pane, header text, dir} before the
+  // wipe and re-applies it after the sub-panes render (the header
+  // TEXT is the key — the columns are static, the index would work
+  // too, but the text survives a future column insert).
+  function provRememberSorts(box) {
+    var mem = [];
+    box.querySelectorAll('table[data-sort-col]').forEach(function(t) {
+      var dir = t.getAttribute('data-sort-dir') || 'asc';
+      var col = parseInt(t.getAttribute('data-sort-col'), 10);
+      var th = t.querySelectorAll('thead th')[col];
+      var pane = t.closest('.cart-view');
+      if (!th || !pane || !pane.id) return;
+      mem.push({ pane: pane.id, header: (th.textContent || '').trim(),
+                 dir: dir });
+    });
+    return mem;
+  }
+
+  function provRestoreSorts(mem) {
+    (mem || []).forEach(function(m) {
+      var pane = document.getElementById(m.pane);
+      if (!pane) return;
+      var ths = pane.querySelectorAll('th.val-sortable');
+      for (var i = 0; i < ths.length; i += 1) {
+        if ((ths[i].textContent || '').trim() === m.header) {
+          ths[i].click();                 // asc
+          if (m.dir === 'desc') ths[i].click();   // second click flips
+          return;
+        }
+      }
+    });
+  }
+
   function renderProventos(j) {
     var box = $('cart-proventos');
     if (!box) return;
@@ -3090,6 +3180,10 @@ function initCarteiraPage() {
     // before the first render; the user's "assign URLs to the tabs").
     st.provLast = j;
     var tab = st.provTab || 'visao';
+    // [1.0.0.56] F2 — the sort state survives the wipe (see the
+    // provRememberSorts note above): remembered BEFORE the
+    // innerHTML, re-applied after the sub-panes render.
+    var _provSortMem = provRememberSorts(box);
     var pill = function(key, label, tip) {
       return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
         '" data-provtab="' + key + '" title="' + esc(tip) + '">' + label + '</button>';
@@ -3125,6 +3219,11 @@ function initCarteiraPage() {
     renderProvEventos(j);
     if (tab === 'previsao') loadProvPrevisao();
     if (tab === 'sust') loadProvSust();
+    // [1.0.0.56] F2 — the remembered sorts re-apply over the fresh
+    // panes (the visão + eventos tables render synchronously above;
+    // the previsão/sust panes own no sortable tables today, so the
+    // synchronous pair covers every sortable surface)
+    provRestoreSorts(_provSortMem);
   }
 
   // [v2.2.0.8] THE PROVENTOS SUBTAB'S OWN URL — the same deep-link
@@ -3207,12 +3306,22 @@ function initCarteiraPage() {
       // twin), sharing the line on wide screens and stacking under
       // 900px; each bar's own title/read/✏️/bar markup is untouched.
       html += '<div class="prov-goal-row">';
-      html += '<div class="prov-goal" title="A média mensal BRUTA dos ' +
-        'últimos 12 meses (' + valEsc(ig.avg_br) + ') rumo à meta de ' +
+      // [1.0.0.56] THE MENSAL BAR READS THE CURRENT MONTH (the user:
+      // "not displaying current mensal and anual proventos, as i got
+      // paid today some dividents and it didnt sumup in the totals"
+      // — the old read was the 12m AVERAGE, so a payment today moved
+      // the number by valor÷12 only). The bar's own number is the
+      // CURRENT MONTH's receipts now; the 12m average rides the
+      // tooltip beside it (the pace context the old bar owned).
+      html += '<div class="prov-goal" title="O recebido BRUTO em ' +
+        valEsc(ig.month_label || 'mês atual') + ' (' +
+        valEsc(ig.month_br) + ') rumo à meta de ' +
         (hasGoal ? valEsc(ig.goal_br) + '/mês' : '— (não definida)') +
-        ' — o ✏️ edita a meta DESTE escopo (conta ou usuário).">' +
+        ' — a média dos últimos 12 meses é ' + valEsc(ig.avg_br) +
+        '/mês (' + valEsc(ig.avg_pct_br || '—') +
+        ') — o ✏️ edita a meta DESTE escopo (conta ou usuário).">' +
         '<div class="prov-goal-head"><span>🎯 Meta mensal renda passiva</span>' +
-        '<span class="prov-goal-read">' + valEsc(ig.avg_br) + ' de ' +
+        '<span class="prov-goal-read">' + valEsc(ig.month_br) + ' de ' +
         (hasGoal ? valEsc(ig.goal_br) + '/mês · ' + valEsc(ig.pct_br)
                  : '—/mês') + '</span>' +
         '<button class="cart-icon-btn" data-goal-edit="1" ' +

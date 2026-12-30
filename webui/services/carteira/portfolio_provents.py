@@ -644,6 +644,12 @@ def proventos_report(scope: str, year: str = "",
     income_goal: dict[str, Any] | None = None
     try:
         from webui.services.settings import settings_service as _ss
+        # [v2.2.0.3] mistral S5 — the year/month read the Brasília
+        # clock (the one-clock convention), not the host's UTC date
+        # (a UTC host flips the year one BRT day early). [1.0.0.56]
+        # hoisted up: the mensal bar's own month key reads the same
+        # clock now.
+        from webui.ports import brazil_now as _brazil_now
         # [v2.2.0.2] THE GOAL IS PER-SCOPE (the user: "that is per
         # account on carteira, not global config"): the map
         # portfolio.income_goal_map ({scope: R$/mês}) answers first —
@@ -669,26 +675,47 @@ def proventos_report(scope: str, year: str = "",
         _goal_year = _goal_for("portfolio.income_goal_year_map",
                                "portfolio.income_goal_year")
         _avg = received_12m / 12.0
-        _pct = (min(1000.0, _avg / _goal * 100.0) if _goal > 0
-                else None)
+        # [1.0.0.56] THE MENSAL BAR READS THE CURRENT MONTH (the
+        # user's report: "i still think 🎯 Meta mensal and 🎯 Meta
+        # anual are not displaying current mensal and anual proventos,
+        # as i got paid today some dividents and it didnt sumup in the
+        # totals" — the bar's old read was the 12m AVERAGE, so a
+        # payment that landed TODAY moved the bar's number by only
+        # valor÷12: functionally invisible, exactly "it didnt sum up".
+        # The bar's own number is the CURRENT MONTH's gross receipts
+        # now (a payment today moves it by the full valor, same as the
+        # anual bar); the 12m average survives on the tooltip + the
+        # "Média Proventos Últ. 12 Meses" KPI card, where the pace
+        # read belongs).
+        _bnow = _brazil_now().date()
+        _yr = str(_bnow.year)
+        _MESES = ("janeiro", "fevereiro", "março", "abril", "maio",
+                  "junho", "julho", "agosto", "setembro", "outubro",
+                  "novembro", "dezembro")
+        _month_key = f"{_yr}-{_bnow.month:02d}"
+        _month_label = f"{_MESES[_bnow.month - 1]} de {_yr}"
+        _month_received = monthly.get(_month_key, 0.0)
+        _pct = (min(1000.0, _month_received / _goal * 100.0)
+                if _goal > 0 else None)
         _pct_txt = (f"{_pct:.1f}".replace(".", ",") + "%"
                     if _pct is not None else "")
+        _avg_pct = (min(1000.0, _avg / _goal * 100.0)
+                    if _goal > 0 else None)
+        _avg_pct_txt = (f"{_avg_pct:.1f}".replace(".", ",") + "%"
+                        if _avg_pct is not None else "")
         # [v2.2.0.2] "NO RITMO DE" — the YTD pace twin (mistral's
         # proposal 2, the roadmap item): the calendar-year read the
         # trailing-12m average can't answer ("am I on pace THIS
         # year?").
         # [v2.2.0.3] mistral S5 — the year/month read the Brasília
-        # clock (the one-clock convention), not the host's UTC date
-        # (a UTC host flips the year one BRT day early).
+        # clock (the one-clock convention, hoisted above with the
+        # month key), not the host's UTC date.
         # [v2.2.0.8] THE PACE READ — the user's correction: the pace
         # line's OWN number is the year's monthly AVERAGE (YTD ÷ 12),
         # not the annualized YTD/months×12 (the old take printed
         # "No ritmo de R$ 4.483,07/mês" beside "YTD R$ 4.483,07 em 12
         # meses" — the SAME number twice, the annualization adds
         # nothing once the year has ended).
-        from webui.ports import brazil_now as _brazil_now
-        _bnow = _brazil_now().date()
-        _yr = str(_bnow.year)
         _ytd = math.fsum(v for m, v in monthly.items()
                          if m.startswith(_yr))
         _months_elapsed = max(1, _bnow.month)
@@ -703,9 +730,18 @@ def proventos_report(scope: str, year: str = "",
         income_goal = {
             "goal": _goal, "monthly_avg": round(_avg, 2),
             "received_12m": round(received_12m, 2),
+            # [1.0.0.56] pct IS THE MENSAL BAR'S OWN READ now — the
+            # CURRENT MONTH vs the monthly goal (see the _pct note
+            # above); the 12m-average twins keep their own names
             "pct": (round(_pct, 1) if _pct is not None else None),
             "goal_br": _brl(_goal), "avg_br": _brl(_avg),
             "pct_br": _pct_txt or "—",
+            "month_received": round(_month_received, 2),
+            "month_br": _brl(_month_received),
+            "month_label": _month_label,
+            "avg_pct": (round(_avg_pct, 1)
+                        if _avg_pct is not None else None),
+            "avg_pct_br": _avg_pct_txt or "—",
             # [v2.2.0.8] the annual twins (the Meta anual bar)
             "goal_year": _goal_year,
             "goal_year_br": _brl(_goal_year),

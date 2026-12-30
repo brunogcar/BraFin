@@ -163,8 +163,13 @@ def test_css_and_asset_versions():
     # 20-company-charts.js; the macro 2×2,5 default + the ⚙️
     # inheritance in 80-settings-boot.js; the always-3-column macro
     # grid + the tightened family rows in app.css).
-    assert "00-bootstrap.js?v=230" in _BASE
-    assert "app.css?v=214" in _BASE
+    # [1.0.0.56] the family bump: JS v=230 → v=231 + app.css v=214 →
+    # v=215 (the four-reviews round — the PNG sign colors + the
+    # mensal bar's current-month read + the tick's pause/re-arm +
+    # the proventos sort twin in 70-carteira-page.js; the macro
+    # card's bigger titles + vertical breathing in app.css).
+    assert "00-bootstrap.js?v=231" in _BASE
+    assert "app.css?v=215" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
     # base.html's ?v=216 tag but NO pin asserted it (10-flight has its
@@ -174,19 +179,22 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=230" in _BASE
+        assert f"{name}.js?v=231" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=214" in base
-    assert "00-bootstrap.js?v=230" in base
+    assert "app.css?v=215" in base
+    assert "00-bootstrap.js?v=231" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
     assert '00-bootstrap.js?v=205"' not in base
     assert 'app.css?v=203"' not in base
     assert '00-bootstrap.js?v=214"' not in base
+    # [1.0.0.56] the 55 family joins the stale list
+    assert 'app.css?v=214"' not in base
+    assert '00-bootstrap.js?v=230"' not in base
     # [1.0.0.45] the two MISSED families join the stale list — a
     # browser holding them kept serving the 1.0.0.42 assets
     assert 'app.css?v=207"' not in base
@@ -237,13 +245,18 @@ def test_the_changed_module_is_explicitly_pinned():
     header's own note). [1.0.0.29] the changed set is the financeiro
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
-    30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=230" in _BASE
+    30-ticker-tools.js (the comparison column's own poll).
+    [1.0.0.56] the changed set is the four-reviews one —
+    70-carteira-page.js (the PNG sign colors + the mensal bar's
+    current-month read + the tick's pause/re-arm + the proventos sort
+    twin); the macro card's own CSS rides app.css (no other module
+    changed)."""
+    assert "10-flight-charts.js?v=231" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=230" in _BASE
-    assert "30-ticker-tools.js?v=230" in _BASE
-    assert "40-sim-widgets.js?v=230" in _BASE
-    assert "70-carteira-page.js?v=230" in _BASE
+    assert "20-company-charts.js?v=231" in _BASE
+    assert "30-ticker-tools.js?v=231" in _BASE
+    assert "40-sim-widgets.js?v=231" in _BASE
+    assert "70-carteira-page.js?v=231" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -498,18 +511,101 @@ class TestTheCaixaAndLucroFrontend:
         open never saw a payment date pass or a dividends sync land):
         ONE owned interval (the 49 liveHist rule — a re-render
         replaces the previous timer, never adds), self-clearing the
-        moment the pane stops being the visible view, skipping while
-        the browser tab is backgrounded. The math's pin lives in
-        test_carteira (the goal bars move with new paid events)."""
+        moment the pane stops being the visible view. The math's pin
+        lives in test_carteira (the goal bars move with new paid
+        events).
+
+        [1.0.0.56] F1 — THE HIDDEN TAB PAUSES, NEVER KILLS (mistral's
+        F1 + claude's P2-2 on the 55 reviews, converged): the 55
+        shape cleared the interval on the first backgrounded tick and
+        nothing re-armed it — the tick the round shipped for exactly
+        the user's staleness report died on the most common tab habit
+        there is. Pinned here: the kill condition owns only the
+        leaving-the-view shapes (document.hidden is NOT in it), the
+        hidden check is its own PAUSE (a bare return), the
+        visibilitychange re-arm exists (the 40-sim module's own
+        pattern), and the tick's own refetch ({tick: true}) skips the
+        ⏳ spinner (F2 — no flash/scroll jump every 60s)."""
         js = self._js70()
         assert "st.provTimer" in js, (
             "the pane's own interval key")
         assert "clearInterval(st.provTimer)" in js, (
             "a re-render replaces the previous timer — never adds")
-        assert "'proventos' || document.hidden" in js, (
-            "the tick skips a backgrounded tab")
+        assert "'proventos' || document.hidden" not in js, (
+            "the hidden tab must NOT kill the tick (the 56 pause "
+            "shape) — document.hidden owns its own bare-return pause")
+        assert "if (document.hidden) return;   // pause" in js, (
+            "the hidden tab PAUSES the tick — the interval stays "
+            "armed")
+        assert "visibilitychange" in js, (
+            "the back-from-hidden re-arm (the 40-sim pattern)")
+        assert "loadProventos({ tick: true })" in js, (
+            "the tick's own refetch — and the spinner skip")
+        assert "var isTick = !!(opts && opts.tick);" in js, (
+            "the tick flag the spinner gate reads")
+        assert "if (!isTick) {" in js, (
+            "the ⏳ spinner paints on view entry ONLY — a tick "
+            "refetch keeps the pane on screen (no collapse/flash)")
         assert ", 60000);" in js, (
             "the 60s cadence — the liveHist family's own")
+
+    def test_the_proventos_repaint_keeps_the_sorts_56(self):
+        """[1.0.0.56] F2 (mistral's F2 + claude's P2-2) — THE SORT
+        STATE SURVIVES THE 60s REPAINT: the global sort handler stores
+        the user's sort as data-sort-col/data-sort-dir ON THE TABLE
+        ELEMENT (50-grid-system), so the pane's innerHTML wipe killed
+        it every tick — a por-ativo sort snapped back to server order
+        after 60s. The remember/restore twin (the positions table's own
+        54 pair, carried to the surface the tick keeps re-rendering)
+        is pinned by its shipped strings."""
+        js = self._js70()
+        assert "function provRememberSorts(box)" in js, (
+            "the remember twin — read BEFORE the wipe")
+        assert "function provRestoreSorts(mem)" in js, (
+            "the restore twin — re-applied after the panes render")
+        # the twin is WIRED into the render (not just defined)
+        assert "var _provSortMem = provRememberSorts(box);" in js, (
+            "renderProventos remembers before the innerHTML wipe")
+        assert "provRestoreSorts(_provSortMem);" in js, (
+            "renderProventos restores after the sub-panes render")
+        # the key is the header TEXT (survives a column reorder), and
+        # the restore re-applies the direction (one click = asc, the
+        # second flips to desc — the handler's own contract)
+        assert "m.dir === 'desc'" in js, (
+            "a remembered DESC sort restores as desc")
+
+    def test_the_png_export_keeps_the_sign_colors_56(self):
+        """[1.0.0.56] The user's report: "exporting as png isnt setting
+        font colors like on the table for the columns lucro % and
+        lucro $" — the canvas painter reads the .val-pos/.val-neg
+        span's own computed color (the theme's success/danger), so
+        the exported image matches the table in every theme."""
+        js = self._js70()
+        assert "td.querySelector('.val-pos, .val-neg, .val-zero')" in js, (
+            "the painter finds the signed span inside the cell")
+        assert "getComputedStyle(sgn).color" in js, (
+            "the canvas paints the SPAN's own computed color — the "
+            "theme's green/red, not a hardcoded hex")
+
+    def test_the_mensal_bar_reads_the_current_month_56(self):
+        """[1.0.0.56] The user's report: "i still think 🎯 Meta mensal
+        and 🎯 Meta anual are not displaying current mensal and anual
+        proventos, as i got paid today some dividents and it didnt
+        sumup in the totals" — the bar's old read was the 12m AVERAGE
+        (a payment today moved it by valor÷12 — invisible). The bar
+        now reads the CURRENT MONTH's receipts (month_br/month_label
+        from the payload); the 12m average rides the tooltip (avg_br
+        + avg_pct_br) — pinned by the shipped strings; the math's own
+        pin lives in test_carteira."""
+        js = self._js70()
+        assert "valEsc(ig.month_br) + ' de '" in js, (
+            "the bar's head read is the CURRENT MONTH total")
+        assert "ig.month_label || 'mês atual'" in js, (
+            "the tooltip names the month")
+        assert "a média dos últimos 12 meses é" in js, (
+            "the 12m average survives on the tooltip")
+        assert "valEsc(ig.avg_pct_br || '—')" in js, (
+            "the 12m average's own pct rides beside it")
 
 
 # ═════════════════════════════════════════════════════════════════════════════

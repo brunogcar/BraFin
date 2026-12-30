@@ -5688,8 +5688,17 @@ class PortfolioService:
         # the composite PM needs a net-long book with a real cost
         # (a net-short or near-zero-net qty book would divide a
         # near-zero denominator — the honest "—" instead)
+        # [1.0.0.56] ...AND A PURE-LONG ONE (claude's P2-1 + deepseek's
+        # P2-1, converged): a book carrying ANY short leg answers a
+        # BLENDED "price" neither leg ever saw — long 100@50 + short
+        # 90@10 reads (5000−900)/10 = R$ 410,00, a number that is the
+        # short's PROCEEDS netting the long's cost, not a price. The
+        # 1.0.0.22 per-row rule already blanks a mixed ticker's own PM
+        # for exactly this; the foot's composite now owns the same
+        # honesty at book level — a short anywhere in the book → "—".
         pm_composite = (total_cost / total_qty
-                        if total_qty > 1e-9 and total_cost > 1e-9
+                        if (total_qty > 1e-9 and total_cost > 1e-9
+                            and not has_short)
                         else None)
 
         kpis = [

@@ -722,6 +722,15 @@ function selfTest() {
 // closed by `)`. Anything else (a compound condition, a wrapped
 // literal, a comparison) is the parser's job, not a regex's —
 // named on the record instead of half-detected.
+// [1.0.0.56] deepseek's P3-1 — THE LOOP ARMS READ THEIR OWN LITERALS
+// now: `while (1)` / `while (true)` / `for (;1;)` are LIVE idioms (a
+// `break`/`return` owns the exit — the classic event-loop shape),
+// so only the FALSY literals (!1 · false · 0) flag on while/for; the
+// truthy ones would fail the JS gate on the next legitimate
+// `while (1) { … }` with a "dead branch" verdict that is wrong. `if`
+// keeps all six literal shapes (an `if (true)` is not dead either,
+// but it IS the mispaste shape the 52 pin drove — the suspicion
+// stays for the branch that never runs its else).
 function deadBranchGate() {
   const out = [];
   // the override module (the mispaste pin drives a doctored COPY
@@ -738,7 +747,7 @@ function deadBranchGate() {
   for (const [f, full] of files) {
     const src = fs.readFileSync(full, 'utf8');
     const msk = mask(src);
-    const re = /\b(?:if|while|for)\s*\(\s*(?:!0|!1|false|true|0|1)\s*\)/g;
+    const re = /\b(?:if\s*\(\s*(?:!0|!1|false|true|0|1)\s*\)|(?:while|for)\s*\(\s*(?:!1|false|0)\s*\))/g;
     let m;
     while ((m = re.exec(msk))) {
       out.push({ file: f, at: m.index, found: m[0] });
