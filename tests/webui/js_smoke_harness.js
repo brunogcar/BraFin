@@ -585,6 +585,11 @@ function buildFixtures() {
       notes: ['nota'],
     },
     PROV: { status: 'ok', kpis: [{ label: 'K', value: '1' }] },
+    // [1.0.0.57] the proventos tick's own payload — the executed pin
+    // for "a tick never blanks a working pane": the error body
+    // returns at the opts.tick guard BEFORE any innerHTML/destroy
+    // (openai's P2-2 + mistral's tick note, run-level now)
+    PROV_ERR: { _error: 'boom' },
     // [1.0.0.52 → 1.0.0.53] the valuation overview's own shape — the
     // FLAT payload (the 52 ``tabs`` shape left with the round the
     // user reverted: "revert to just 1 page"; the renderer walks
@@ -625,7 +630,17 @@ function withMode(mode) {
   });
 }
 const RUNS = [
-  ['renderProventos', ['PROV'], fixtures],
+  // [1.0.0.57] renderProventos grew its SECOND param (opts — the
+  // tick flag the error/empty guards read), so the run feeds it an
+  // explicit empty object: the harness injects the recording scope
+  // AFTER the declared params, and a one-arg run left scope
+  // UNDEFINED (with (undefined) → "Cannot convert undefined or null
+  // to object" — the run IS the shape pin for the signature).
+  // The second run drives the tick contract itself: an error
+  // payload under {tick: true} must return before the pane is
+  // touched.
+  ['renderProventos', ['PROV', '{}'], fixtures],
+  ['renderProventos', ['PROV_ERR', '{tick: true}'], fixtures],
   ['renderLiveHistory', ["'mensal'", 'LIVE_MENSAL'], withMode('diario')],
   ['renderLiveHistory', ["'mensal'", 'MENSAL_NO_DATA'], withMode('diario')],
   ['renderLiveHistory', ["'mensal'", 'LIVE_MENSAL'], withMode('intradiario')],
@@ -731,6 +746,26 @@ function selfTest() {
 // keeps all six literal shapes (an `if (true)` is not dead either,
 // but it IS the mispaste shape the 52 pin drove — the suspicion
 // stays for the branch that never runs its else).
+// [1.0.0.57] THE SUPPORTED GRAMMAR, NAMED EXACTLY (mistral's F4 +
+// openai's P3-4 + z.ai's #9, all on the record): the detector is a
+// regex, not a parser, and its contract is now explicit —
+//   FLAGS   : `if (!0|!1|false|true|0|1)` (the mispaste shapes) ·
+//             `while (!1|false|0)` · `for (0)` (the invalid-literal
+//             shape, kept for compat) · `for (; !1|false|0 ;)` (the
+//             [1.0.0.57] addition — the cond-slot literal the 56
+//             regex missed because it required the literal right
+//             after `(`).
+//   SPARED  : `do { … } while (0)` — a do-while RUNS ITS BODY ONCE
+//             (the 56 verdict "a loop that never runs its body" is
+//             wrong for this form); the lookbehind excludes the
+//             brace-less-body shape `do { … } while (0)`, a
+//             nested-brace do-while would still false-positive
+//             (outside the contract — the parser note below).
+//   OUTSIDE : `0.0` · `0x0` · `0n` · `!true` · `while ("")` ·
+//             `while (null)` · any compound/wrapped condition — a
+//             parser-based check is the honest answer if the gate
+//             ever needs those (openai's own note); named here so
+//             "missed" is never confused with "clean".
 function deadBranchGate() {
   const out = [];
   // the override module (the mispaste pin drives a doctored COPY
@@ -744,13 +779,38 @@ function deadBranchGate() {
     : stock.map(([n, p]) =>
         (p === path.join(MODULES_DIR, '70-carteira-page.js'))
           ? [n, CARTEIRA] : [n, p]);
+  // [1.0.0.57] the loop arm runs with its own do-while spare (the
+  // head test below), the if arm stays literal-only, and the NEW
+  // for-cond arm catches `for ( ; lit ; )` — the shape the 56 regex
+  // missed (it required the literal right after `(`)
+  let m;
   for (const [f, full] of files) {
     const src = fs.readFileSync(full, 'utf8');
     const msk = mask(src);
-    const re = /\b(?:if\s*\(\s*(?:!0|!1|false|true|0|1)\s*\)|(?:while|for)\s*\(\s*(?:!1|false|0)\s*\))/g;
-    let m;
-    while ((m = re.exec(msk))) {
+    // the falsy-literal loop arm, with the do-while spare: a
+    // do-while RUNS ITS BODY ONCE (however falsy the cond reads),
+    // so a `while (0)` whose head ends in `do { … }` is spared —
+    // the C-macro idiom is a statement, not a dead loop
+    const reLoop = /(?:while|for)\s*\(\s*(?:!1|false|0)\s*\)/g;
+    while ((m = reLoop.exec(msk))) {
+      const head = msk.slice(Math.max(0, m.index - 200), m.index);
+      if (/\bdo\s*\{[^{}]*\}\s*$/.test(head)) continue;   // do-while
       out.push({ file: f, at: m.index, found: m[0] });
+    }
+    const reIf = /\bif\s*\(\s*(?:!0|!1|false|true|0|1)\s*\)/g;
+    while ((m = reIf.exec(msk))) {
+      out.push({ file: f, at: m.index, found: m[0] });
+    }
+    // [1.0.0.57] the for-cond arm: `for ( ; lit ; )`
+    const reFor = /\bfor\s*\(\s*;\s*(?:!1|false|0)\s*;/g;
+    while ((m = reFor.exec(msk))) {
+      out.push({ file: f, at: m.index, found: m[0] });
+    }
+    out.sort((a, b) => a.at - b.at);
+    // dedupe (the arms cannot overlap, but the sort owns the order)
+    for (let i = 1; i < out.length;) {
+      if (out[i].at === out[i - 1].at) out.splice(i, 1);
+      else i += 1;
     }
   }
   return out;

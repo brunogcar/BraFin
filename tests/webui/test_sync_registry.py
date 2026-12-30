@@ -261,6 +261,76 @@ def test_the_lending_pair_freshness_is_keyed_by_table():
         assert none_ == ""
 
 
+def test_the_freshness_walk_rides_the_per_file_memo_57(tmp_path):
+    """[1.0.0.57] THE PER-FILE FRESHNESS MEMO (mistral's F5 + openai's
+    P3-5 + deepseek's P3-4 + z.ai's #7, converged on the 56 reviews):
+    the barrier's success path walks EVERY catalog once per bridge
+    click, and the walk opened ~25 read-only connections with a query
+    each — verdicts that only change when a DB is WRITTEN. The memo
+    keys each probe to the file's own (mtime, size): an unchanged
+    file answers from memory; a sync that lands rewrites the file and
+    exactly that db re-probes (the signature IS the invalidation — no
+    TTL window, no stale verdict, in file mode)."""
+    import sqlite3
+
+    import skills._freshness as fr
+
+    # a db with a stamp
+    p = tmp_path / "memo_probe.db"
+    conn = sqlite3.connect(str(p))
+    conn.execute(
+        "CREATE TABLE sync_state (synced_at TEXT)")
+    conn.execute(
+        "INSERT INTO sync_state (synced_at) VALUES"
+        " ('2026-12-17T11:00:00')")
+    conn.commit()
+    conn.close()
+    fr._FRESHNESS_MEMO.clear()
+
+    # 1. the first read probes for real (the slow body runs)
+    calls = {"n": 0}
+    _real_slow = fr._check_db_freshness_slow
+
+    def _counting(db_path, table="sync_state", table_name=None):
+        calls["n"] += 1
+        return _real_slow(db_path, table, table_name)
+
+    fr._check_db_freshness_slow = _counting
+    try:
+        assert fr._check_db_freshness(p) == "2026-12-17T11:00:00"
+        assert calls["n"] == 1, calls
+        # 2. the second read — same file, same signature: MEMORY
+        assert fr._check_db_freshness(p) == "2026-12-17T11:00:00"
+        assert calls["n"] == 1, (
+            "an unchanged file cannot have changed its stamps — the "
+            "walk must answer from the memo (the ~25-connection walk "
+            "was the barrier's per-click cost)", calls)
+        # 3. the file is WRITTEN (a sync lands): the signature moves,
+        #    the probe re-opens exactly that db and answers the NEW
+        #    stamp — no stale window. The mtime is bumped EXPLICITLY
+        #    (os.utime): a fast test can land its UPDATE inside the
+        #    filesystem's own mtime granularity (~1ms steps on tmpfs)
+        #    and the write itself would not move the tick — a real
+        #    sync's commit+close always takes longer than the tick,
+        #    but the pin must not depend on machine speed
+        conn = sqlite3.connect(str(p))
+        conn.execute(
+            "UPDATE sync_state SET synced_at = '2026-12-18T09:00:00'")
+        conn.commit()
+        conn.close()
+        import os as _os
+        _st = p.stat()
+        _os.utime(p, ns=(_st.st_atime_ns + 5_000_000,
+                         _st.st_mtime_ns + 5_000_000))
+        assert fr._check_db_freshness(p) == "2026-12-18T09:00:00", (
+            "a rewritten db must re-probe — the memo's signature is "
+            "the file's own (mtime, size, inode)")
+        assert calls["n"] == 2, calls
+    finally:
+        fr._check_db_freshness_slow = _real_slow
+        fr._FRESHNESS_MEMO.clear()
+
+
 def test_the_contas_probe_is_quiet_for_the_six_54(monkeypatch, tmp_path):
     """[1.0.0.54] THE QUIET PROBE (the user's own docker log —
     ``ERROR: relation "contas" does not exist … SELECT

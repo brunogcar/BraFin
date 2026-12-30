@@ -749,6 +749,10 @@ def carteira_account_page(request: Request, account_id: str):
 # (positions) carries NO segment: the canonical conta URL stays clean and
 # /posicoes 302s to it.
 _CARTEIRA_VIEW_SLUGS: dict[str, str] = {
+    # [1.0.0.57] the 📋 Resumo view rides FIRST (the user's ask: a
+    # yearly summary tab before 📌 Posições — /carteira/conta/{id}/
+    # resumo)
+    "resumo": "resumo",
     "posicoes": "positions",
     "transacoes": "txs",
     "caixa": "caixa",

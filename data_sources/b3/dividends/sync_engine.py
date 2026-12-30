@@ -297,7 +297,19 @@ def _fetch_listed(url: str, timeout: float) -> "httpx.Response":
     transient class — connect/read/write/timeout all ride it) and a
     deterministic request-construction error fails FAST via the
     shared predicate (the DDM door's own discipline, one policy for
-    both httpx ladders)."""
+    both httpx ladders).
+    [1.0.0.57] THE USER'S REPORT ("[b3_div] never finishes as it
+    tries to fetch everything and its slow" — every root answered
+    ReadTimeout after ~38s): a TIMEOUT never rides the ladder. The
+    ladder was built for the portal's 403/429 RATE-LIMIT verdicts —
+    fast answers that deserve politeness sleeps and second listens;
+    a timeout is the source hanging, and the 56 shape retried it
+    TWICE with the family sleeps (3×8s + 4s + 10s = 38s per root, ×
+    15 roots ÷ 6 workers ≈ two-and-a-half minutes before the
+    breaker could even trip — the exact "never finishes" the user
+    filed). A timeout now raises after the FIRST attempt: the
+    circuit breaker + the health probe own the source-level verdict,
+    and a dead source aborts in ~25s instead of ~150s."""
     resp = None
     last_err: Exception | None = None
     for attempt in range(len(_LISTED_RETRY_AFTER) + 1):
@@ -306,6 +318,10 @@ def _fetch_listed(url: str, timeout: float) -> "httpx.Response":
         try:
             resp = httpx.get(url, timeout=timeout,
                              headers=_LISTED_HEADERS)
+        except httpx.TimeoutException as e:
+            # the source hung — never a rate limit; the breaker owns
+            # the verdict ([1.0.0.57], see the docstring above)
+            raise
         except httpx.HTTPError as e:    # transport — ladder and re-raise
             last_err = e
             continue
@@ -361,6 +377,16 @@ def _probe_source_alive() -> tuple[bool, str]:
     probe question ("is the source answering?") rides the exact
     request shape the walk itself sends.
 
+    [1.0.0.57] THE USER'S OWN REPORT ("also there is always this
+    error about PETR4, check fix or remove this warning, PETR -
+    PETR3 - PETR4 i dont know what should you look for in that db"):
+    the probe's NOTES no longer lead with the ticker — the user read
+    "sonda PETR4 falhou" as a PETR4 data problem and could not know
+    it is a HEALTH CHECK on the source. Every failure note now says
+    WHAT the probe is ("a fonte não está respondendo" + the
+    technical cause in parens); the ticker stays in the code comment
+    (the request shape's own documentation), not in the user's face.
+
     Returns (alive, note) — the note rides the progress log so the
     user reads WHY the walk continued (or died)."""
     params = {"issuingCompany": _PROBE_ISSUER[:4], "language": "pt-br"}
@@ -370,23 +396,26 @@ def _probe_source_alive() -> tuple[bool, str]:
     try:
         resp = _fetch_listed(url, _PROBE_TIMEOUT)
     except Exception as e:
-        return False, (f"sonda {_PROBE_ISSUER} falhou: "
-                       f"{type(e).__name__}")
+        return False, (f"a fonte não está respondendo "
+                      f"(sonda de saúde: {type(e).__name__})")
     if resp.status_code != 200:
-        return False, f"sonda {_PROBE_ISSUER}: HTTP {resp.status_code}"
+        return False, (f"a fonte não está respondendo "
+                      f"(sonda de saúde: HTTP {resp.status_code})")
     body = (resp.text or "").strip()
     if not body:
-        return False, f"sonda {_PROBE_ISSUER}: corpo vazio"
+        return False, ("a fonte não está respondendo "
+                       "(sonda de saúde: corpo vazio)")
     try:
         parsed = resp.json()
     except Exception:
-        return False, (f"sonda {_PROBE_ISSUER}: corpo não-JSON "
-                       "(a fonte não está saudável)")
+        return False, (f"a fonte não está saudável "
+                       "(sonda de saúde: corpo não-JSON)")
     if isinstance(parsed, str) and not parsed.strip():
-        return False, (f"sonda {_PROBE_ISSUER}: o payload degradado "
-                       "de corpo vazio (a interrupção conhecida)")
-    return True, (f"sonda {_PROBE_ISSUER}: a fonte respondeu "
-                  "(HTTP 200, JSON válido)")
+        return False, ("a fonte não está saudável "
+                       "(sonda de saúde: o payload degradado de "
+                       "corpo vazio — a interrupção conhecida)")
+    return True, ("a fonte respondeu (sonda de saúde: HTTP 200, "
+                  "JSON válido)")
 
 
 def _isin_cache_root() -> str:
@@ -1671,6 +1700,12 @@ def sync_all(
         result["breaker"] = breaker_left
         result["breaker_inflight"] = breaker_inflight
         result["breaker_completed"] = done
+        # [1.0.0.57] THE DETAIL NO LONGER REPEATS THE PROBE (the user's
+        # log carried "sonda PETR4 falhou: ReadTimeout" TWICE in one
+        # line — the breaker reason and the trailing parenthetical
+        # said the same thing twice): the probe's own note leads with
+        # the source-level read now ("a fonte não está respondendo
+        # (sonda de saúde: …)"), so the tail adds only the advice.
         result["detail"] = (
             "circuit breaker: "
             + (breaker_reason
@@ -1680,8 +1715,7 @@ def sync_all(
             + f" — {breaker_left} emissores não tentados, "
               f"{breaker_inflight} em voo, {done} concluídos"
             + (f"; {breaker_note}" if breaker_note else "")
-            + " (a fonte não está respondendo; rode novamente mais "
-              "tarde)"
+            + " — rode novamente mais tarde"
         )
     elif probes:
         result["detail"] = (

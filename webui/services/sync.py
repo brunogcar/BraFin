@@ -897,6 +897,15 @@ class SyncService:
         cad.db, the bulk marker stamped the source fresh (the
         stale-only scheduler then skipped the very retry the
         row-level synced_at="" design implied).
+        [1.0.0.57] THE SCOPE NOTE (mistral's F5 boundary, on the
+        record): the stale_hours-is-the-freshness-contract
+        adjudication holds because cad is ATOMIC (one transaction:
+        delete + insert + stamp commit together — a failed refresh
+        leaves the old data intact, never a fresh marker over
+        damaged rows). A future dependency whose engine writes
+        PER-TABLE destructive commits would reopen the question —
+        the barrier's dependency set is cad-only today, and any
+        addition must re-own this adjudication.
 
         [1.0.0.53] THE VERDICTS — a failed dependency is NOT a
         satisfied one (openai's P1 on the 52 reviews: _finish_job

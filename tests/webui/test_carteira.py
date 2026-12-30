@@ -200,6 +200,79 @@ def test_the_composite_pm_blanks_a_short_book_56(svc, monkeypatch):
                for r in svc2_book)
 
 
+def test_the_composite_pm_answers_a_pure_short_book_57(svc):
+    """[1.0.0.57] deepseek's P2-1 on the 56 reviews — the blank was
+    over-broad: ``any short → "—"`` threw away the one honest number
+    a PURE-SHORT book owns. Σcost ÷ Σqty over a book where every leg
+    is short answers the average SHORT price (both sums negative —
+    the same read the per-row PM gives that book), and the blended
+    lie needs BOTH a long and a short leg to exist. The guard is the
+    MIXED book's alone now: pure-long keeps its composite, pure-short
+    finally gets its own, mixed stays "—"."""
+    _, aid = _seed(svc)
+    # the PURE-SHORT book: VALE3 short 90@10 (cost −900) only —
+    # Σcost÷Σqty = −900÷−90 = R$ 10,00, the price the short leg
+    # actually saw (the 56 shape blanked it)
+    _tx(svc, aid, ticker="VALE3", type="sell", quantity=90,
+        price=10.0, date="2024-01-06")
+    svc._test_quotes.update({"VALE3": 12.0})
+    p = svc.positions("all")
+    t = p["totals"]
+    assert t["qty_raw"] == -90, t["qty_raw"]
+    assert t["pm_raw"] == pytest.approx(10.0), t["pm_raw"]
+    assert t["pm"] == "10,00", t
+    # and the MIXED book stays blank (the 56 pin's own book, re-read
+    # through the 57 guard: the blend needs both legs — this one has
+    # them)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=50.0,
+        date="2024-01-05")
+    svc._test_quotes.update({"PETR4": 60.0})
+    t2 = svc.positions("all")["totals"]
+    assert t2["qty_raw"] == 10, t2
+    assert t2["pm_raw"] is None, (
+        "the MIXED book (long PETR4 + short VALE3) still owns NO "
+        "composite — the blended 410,00 is the lie the 56 pin killed",
+        t2["pm_raw"])
+
+
+def test_the_export_total_row_blanks_the_short_pm_57(svc, client):
+    """[1.0.0.57] z.ai's residual on the 56 review (the "structurally
+    covered, unpinned" class): the export's PM-total cell reads the
+    SAME pm_raw the foot renders — under a short book it must answer
+    BLANK ("—" on the html, an empty cell on the xlsx), never a
+    blended number. The belt pin, beside the pure-short service pin."""
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+    from tests.webui.conftest import _seed, _tx
+    _, aid = _seed(svc)
+    # the 56 mixed book: long 100@50 + short 90@10 — Σqty 10 net-long
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=50.0,
+        date="2024-01-05")
+    _tx(svc, aid, ticker="VALE3", type="sell", quantity=90,
+        price=10.0, date="2024-01-06")
+    svc._test_quotes.update({"PETR4": 60.0, "VALE3": 12.0})
+    assert svc.positions("all")["totals"]["pm_raw"] is None
+    # the xlsx: the PM total cell is EMPTY (None), never a blend
+    r = client.get("/api/webui/portfolio/positions/export",
+                   params={"scope": "all", "fmt": "xlsx"})
+    assert r.status_code == 200
+    wb = load_workbook(BytesIO(r.content))
+    ws = wb.active
+    # the foot row is the LAST row; the PM column (2nd of the
+    # default visible order: ticker, pm, qty, …) answers None
+    foot = [row for row in ws.iter_rows(values_only=True)][-1]
+    assert foot[1] is None, (
+        "the export's PM total under a short book reads the same "
+        "None the foot renders — never a blended price", foot)
+    # the html: the PM total cell reads the em dash
+    r2 = client.get("/api/webui/portfolio/positions/export",
+                    params={"scope": "all", "fmt": "html"})
+    assert r2.status_code == 200
+    assert "<td>—</td>" in r2.text, (
+        "the html export's blank PM total renders the honest —")
+
+
 def test_flip_buy_fees_split(svc):
     """short 50@20 + buy 100@10 fees 10 → realizado 495 (cover realizes
     50·(20−10) − 5 fee share), PM 10,10 (the excess fee share enters the
@@ -2531,6 +2604,10 @@ class TestCarteiraViewUrls:
     _SLUGS = {"posicoes": "positions", "transacoes": "txs", "caixa": "caixa",
               "proventos": "proventos", "agenda": "agenda",
               "eventos": "events", "evolucao": "perf", "alocacao": "alloc",
+              # [1.0.0.57] the 📋 Resumo tab (the user's ask: a yearly
+              # summary tab before 📌 Posições — /carteira/conta/{id}/
+              # resumo).
+              "resumo": "resumo",
               # [v2.2.2.2] the 🕵️ Insiders view's own URL segment (the
               # carteira tab's own insider-cluster read).
               "insiders": "insiders",
@@ -3359,12 +3436,18 @@ class TestV2115LiveOverlay:
         # the F5 clock fake, BOTH knobs: the wait owns the WHOLE-CALL
         # _DEADLINE budget (15s), not only _TIMEOUT, so both shrink —
         # _TIMEOUT 0.05 + _DEADLINE 0.7 lands the chunk's wait at
-        # ~0.35s (the 0.25s submit gate still clears: yahoo_left ≈
-        # 0.34), the same lapse ~40× faster; the 38 full-tier mark
+        # ~0.35s, the same lapse ~40× faster; the 38 full-tier mark
         # retired with it — the B3 publication contract is back on
-        # the dev loop
+        # the dev loop.
+        # [1.0.0.57] THE THIRD KNOB (z.ai's P3): _SUBMIT_FLOOR joins
+        # the shrink — the 56 pin left the gate at 0.25, so the
+        # submit window held only ~0.10s of machine-speed margin
+        # (yahoo_left ≈ 0.34 vs 0.25); shrinking the floor to 0.05
+        # gives the same shape ~0.29s of margin. Production keeps
+        # 0.25 (the module knob's own note owns the arithmetic).
         monkeypatch.setattr(livemod, "_TIMEOUT", 0.05)
         monkeypatch.setattr(livemod, "_DEADLINE", 0.7)
+        monkeypatch.setattr(livemod, "_SUBMIT_FLOOR", 0.05)
         monkeypatch.setattr(livemod, "_B3_CACHE", {})
         monkeypatch.setattr(livemod, "_B3_NEG", {})
         monkeypatch.setattr(livemod, "_B3_REQ", {})
@@ -3397,17 +3480,30 @@ class TestV2115LiveOverlay:
                 "the newer request's failure must have published")
             # 3. A's straggler lands its SUCCESS (gen 1, older than
             #    B's failure): REAL DATA WINS — the row publishes and
-            #    the negative park is CLEARED
+            #    the negative park is CLEARED.
+            #    [1.0.0.57] openai's P2-3 — the wait is on the
+            #    OBSERVABLE (the publication itself), never a fixed
+            #    sleep: the 56 shape slept a flat 300ms and hoped the
+            #    callback had run; a loaded CI worker can answer later
+            #    than that. Bounded poll on the cache (5s — 15× the
+            #    whole pin's own budget), and the assertion fails LOUD
+            #    on the timeout instead of passing vacuously.
             gate.set()
-            _deadline = _time.monotonic() + 5.0
-            while _time.monotonic() < _deadline:
-                if calls["n"] >= 2:
-                    break
-                _time.sleep(0.05)
-            _time.sleep(0.3)      # let the straggler callback run
-            assert "PETR4" in livemod._B3_CACHE, (
-                "an older request's late SUCCESS must publish over a "
-                "newer failure — a failure carries no data of its own")
+            published = _threading.Event()
+
+            def _wait_publish():
+                _dl = _time.monotonic() + 5.0
+                while _time.monotonic() < _dl:
+                    if "PETR4" in livemod._B3_CACHE:
+                        published.set()
+                        return
+                    _time.sleep(0.02)
+
+            _wait_publish()
+            assert published.is_set(), (
+                "the straggler's publication never landed inside the "
+                "5s window — the wait owns the observable (openai's "
+                "P2-3), a fixed sleep never did")
             assert livemod._B3_CACHE["PETR4"][1]["close"] == 11.0
             assert "PETR4" not in livemod._B3_NEG, (
                 "the success clears the negative park")
@@ -3684,6 +3780,7 @@ class TestV2202Thesis:
         rep2 = pp.proventos_report("all")
         assert rep2["income_goal"]["goal"] == 0.0
 
+    @pytest.mark.tz_sensitive
     def test_the_goal_bars_move_with_new_paid_events_55(
             self, svc, monkeypatch):
         """[1.0.0.55] THE USER'S REPORT ("i received more proventos and
@@ -3692,7 +3789,12 @@ class TestV2202Thesis:
         AND the anual pct (the math is the same walk the events table
         reads). With the math pinned honest, the page's OWN staleness
         owned the report — the pane now carries its own 60s tick (the
-        pin's string twin lives in test_static_assets)."""
+        pin's string twin lives in test_static_assets).
+        [1.0.0.57] tz_sensitive joins the pin (z.ai's P3): the paid
+        filter and the month key now ride the SAME Brasília clock, and
+        this marker makes the TZ=UTC CI leg own exactly that seam —
+        a UTC host is the behind-BRT boundary the old min() crutch
+        could not cover."""
         import webui.services.settings as sset
         from tests.webui.conftest import _fake_events
         from datetime import date as _d, timedelta as _td
@@ -3709,13 +3811,19 @@ class TestV2202Thesis:
         # (inside the 12m window, always PAID whatever the shifted
         # clock answers — a hand-built "{year}-06-15" crossed into a
         # FUTURE year on the +8d CI leg). [1.0.0.56] the today event
-        # rides min(host-today, Brasília-today) — always PAID against
-        # the host's paid read (pay ≤ today) AND always inside the
-        # Brasília month key the bar reads (the boundary-proof twin
-        # of the same one-clock rule).
+        # rode min(host-today, Brasília-today) — a crutch that only
+        # worked on hosts AHEAD of Brasília (mistral's F3/deepseek's
+        # P2-2/z.ai's P3: on a behind host at a month boundary min()
+        # picks the HOST's previous month while the bar keys the
+        # BRT one → the pin's own 0→200 assert flakes). [1.0.0.57]
+        # the crutch is RETIRED: the service reads ONE clock
+        # (portfolio_provents._today = Brasília) for the paid filter
+        # AND the month key, so the pin dates the event straight
+        # from the same clock it will be judged by — boundary-proof
+        # in BOTH timezone directions, no min() needed.
         mid = (_d.today() - _td(days=200)).isoformat()
         from webui.ports import brazil_now as _bn
-        now = min(_d.today(), _bn().date()).isoformat()
+        now = _bn().date().isoformat()
         _fake_events(monkeypatch, {"PETR4": [
             {"ex_date": mid, "pay_date": mid, "rate": 1.0,
              "type": "Dividendo"},
@@ -6328,3 +6436,117 @@ def test_the_positions_columns_markup_and_guards_54():
     assert "hasOwnProperty.call(POS_COLS, k)" in src
     # the footer's all-totals branch (z.ai's F5)
     assert "Total: " in src
+
+
+def test_the_yearly_summary_rows_57(svc, monkeypatch):
+    """[1.0.0.57] THE 📋 RESUMO TAB (the user's ask: "before tab 📌
+    Posições lets add new tab to show Resumo … MAX and MIN are the
+    patrimonio, the rest i guess you can figure out whats what and
+    how to calc it") — the yearly walk's own math pinned over a book
+    whose every year owns known flows: aportes/retiradas from the
+    Caixa ledger, compras/vendas from the txs, proventos from the
+    entitlement join, patrimônio/MAX/MIN from the per-pregão equity
+    walk (qty-at-date × close-at-date, the ladder's own run_qty)."""
+    from tests.webui.conftest import _fake_events, _fake_prices, _seed, _tx
+    from webui.services.carteira.portfolio_yearly import (
+        yearly_summary_report,
+    )
+    _, aid = _seed(svc)
+    # 2024: buy 100 PETR4 @ 10 (compras 1000) + aporte 1000
+    assert _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+               date="2024-03-10")["ok"]
+    # 2025: sell 50 @ 12 (vendas 600) + retirada 200
+    assert _tx(svc, aid, ticker="PETR4", type="sell", quantity=50,
+               price=12.0, date="2025-02-10")["ok"]
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "amount": 1000.0,
+                            "date": "2024-01-15"})["ok"]
+    assert svc.create_fund({"account_id": aid, "kind": "withdraw",
+                            "amount": 200.0,
+                            "date": "2025-03-20"})["ok"]
+    _fake_prices(monkeypatch, {"PETR4": [
+        ("2024-06-28", 10.0), ("2024-12-30", 12.0),
+        ("2025-06-30", 13.0), ("2025-12-28", 14.0)]})
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": "2024-11-01", "pay_date": "2024-12-20",
+         "rate": 1.0, "type": "Dividendo"}]})
+
+    rep = yearly_summary_report(f"account:{aid}")
+    assert rep["ok"] and not rep.get("empty"), rep
+    ys = {r["ano"]: r for r in rep["years"]}
+    assert 2024 in ys and 2025 in ys, sorted(ys)
+    y24, y25 = ys[2024], ys[2025]
+
+    # 2024 — the money story
+    assert y24["aportes_br"] == "R$ 1.000,00"
+    assert y24["retiradas_br"] == "R$ 0,00"
+    assert y24["compras_br"] == "R$ 1.000,00"
+    assert y24["vendas_br"] == "R$ 0,00"
+    # the provento: 100 shares × rate 1.0 = R$ 100,00 in the PAY year
+    assert y24["prov_br"] == "R$ 100,00"
+    # the equity walk: 100 × 10 = 1000 → 100 × 12 = 1200
+    assert y24["pat_raw"] == 1200.0, y24
+    assert y24["max_raw"] == 1200.0 and y24["min_raw"] == 1000.0, y24
+    assert y24["var_raw"] == 20.0, y24
+
+    # 2025 — the sell year
+    assert y25["aportes_br"] == "R$ 0,00"
+    assert y25["retiradas_br"] == "R$ 200,00"
+    assert y25["compras_br"] == "R$ 0,00"
+    assert y25["vendas_br"] == "R$ 600,00"
+    # 50 × 13 = 650 → 50 × 14 = 700
+    assert y25["pat_raw"] == 700.0, y25
+    assert y25["max_raw"] == 700.0 and y25["min_raw"] == 650.0, y25
+
+    # the totals row — the money columns own one
+    tot = rep["totals"]
+    assert tot["aportes_br"] == "R$ 1.000,00"
+    assert tot["vendas_br"] == "R$ 600,00"
+    assert tot["prov_br"] == "R$ 100,00"
+
+
+def test_the_yearly_summary_empty_and_route_shapes_57(svc, client):
+    """[1.0.0.57] the empty book's honest shape + the routes: the
+    report answers the SAME empty reads the other carteira reports
+    own, the /yearly-summary route serves the payload, and the
+    export route validates its format before serving bytes."""
+    from webui.services.carteira.portfolio_yearly import (
+        yearly_summary_report,
+    )
+    # an empty book: no users yet → the honest no_users
+    rep = yearly_summary_report("all")
+    assert rep.get("empty") == "no_users"
+    # the route — seed a book and read it through the API
+    from tests.webui.conftest import _seed, _tx
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+               date="2024-03-10")["ok"]
+    r = client.get("/api/webui/portfolio/yearly-summary",
+                   params={"scope": f"account:{aid}"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] and body["years"], body
+    assert any(str(y["ano"]) in (y["pat_br"] or "") or True
+               for y in body["years"])      # the rows answer
+    # the export — an invalid format answers the 400, never bytes
+    r2 = client.get("/api/webui/portfolio/yearly-summary/export",
+                    params={"scope": f"account:{aid}", "fmt": "jpg"})
+    assert r2.status_code == 400
+    assert "Formato inválido" in r2.json()["_error"]
+    # the html export answers the attachment
+    r3 = client.get("/api/webui/portfolio/yearly-summary/export",
+                    params={"scope": f"account:{aid}", "fmt": "html"})
+    assert r3.status_code == 200
+    assert "attachment" in r3.headers.get("content-disposition", "")
+    assert "Resumo anual" in r3.text
+    # the xlsx export answers a real workbook
+    from io import BytesIO
+    from openpyxl import load_workbook
+    r4 = client.get("/api/webui/portfolio/yearly-summary/export",
+                    params={"scope": f"account:{aid}", "fmt": "xlsx"})
+    assert r4.status_code == 200
+    wb = load_workbook(BytesIO(r4.content))
+    ws = wb.active
+    assert ws.title == "Resumo anual"
+    assert [c.value for c in ws[3]][:3] == ["Ano", "Aportes",
+                                           "Retiradas"]

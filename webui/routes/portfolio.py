@@ -638,6 +638,200 @@ def get_resumo(scope: str = "all"):
     return _report(resumo_report, scope)
 
 
+# [1.0.0.57] THE 📋 RESUMO TAB (the user's ask: "before tab 📌
+# Posições lets add new tab to show Resumo") — the yearly summary's
+# own route: one row per year (aportes · retiradas · compras · vendas
+# · proventos · patrimônio · MAX/MIN · variação), the spreadsheet's
+# own columns computed from the app's engines.
+_YRLY_EXPORT_COLS: dict[str, tuple[str, str, str]] = {
+    "ano":       ("Ano", "ano", "int"),
+    "aportes":   ("Aportes", "aportes_raw", "num"),
+    "retiradas": ("Retiradas", "retiradas_raw", "num"),
+    "compras":   ("Compras", "compras_raw", "num"),
+    "vendas":    ("Vendas", "vendas_raw", "num"),
+    "prov":      ("Proventos", "prov_raw", "num"),
+    "pat":       ("Patrimônio (fim)", "pat_raw", "num"),
+    "max":       ("MAX", "max_raw", "num"),
+    "min":       ("MIN", "min_raw", "num"),
+    "var":       ("Variação", "var_raw", "pct"),
+}
+_YRLY_TOTAL_KEYS = ("aportes", "retiradas", "compras", "vendas", "prov")
+
+
+@router.get("/yearly-summary")
+def get_yearly_summary(scope: str = "all"):
+    """The 📋 Resumo tab — the yearly walk, one row per year."""
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    from webui.services.carteira.portfolio_yearly import (
+        yearly_summary_report,
+    )
+    return _report(yearly_summary_report, scope)
+
+
+@router.get("/yearly-summary/export")
+def get_yearly_summary_export(scope: str = "all", fmt: str = "xlsx"):
+    """[1.0.0.57] the Resumo table's own 💾 export — the SAME payload
+    the tab renders (real numbers on the xlsx, escaped cells on the
+    html), the sign colors riding the FONT (the user's ask), the
+    Total row over the money columns. The =-neutralizer belt rides
+    the title (the 56 rule)."""
+    bad = _scope_or_400(scope)
+    if bad:
+        return bad
+    if fmt not in ("xlsx", "html"):
+        return JSONResponse(
+            {"_error": "Formato inválido — use xlsx ou html."},
+            status_code=400)
+    from webui.services.carteira.portfolio_yearly import (
+        yearly_summary_report,
+    )
+    data = yearly_summary_report(scope)
+    if data.get("_error"):
+        return JSONResponse({"_error": data["_error"]}, status_code=503)
+    rows = data.get("years") or []
+    label = data.get("scope_label") or scope
+    from datetime import date
+    import math
+    stamp = date.today().strftime("%Y-%m-%d")
+    fname = f"resumo-anual-{stamp}." + fmt
+    keys = list(_YRLY_EXPORT_COLS)
+    GREEN, RED = "16A34A", "DC2626"
+
+    def _color(k: str, v) -> str | None:
+        """The FONT colors (the user's ask — never the background)."""
+        if v is None:
+            return None
+        if k == "var":
+            return GREEN if v > 0 else (RED if v < 0 else None)
+        if k in ("prov", "max"):
+            return GREEN if v > 0 else None
+        if k == "min":
+            return RED if v < 0 else None
+        return None
+
+    if fmt == "html":
+        from html import escape as _he
+
+        def _td(v, k):
+            if v is None:
+                return "<td>—</td>"
+            col = _color(k, v)
+            style = f' style="color:#{col}"' if col else ""
+            if _YRLY_EXPORT_COLS[k][2] == "pct":
+                txt = (("+" if v > 0 else "")
+                       + f"{v:.1f}".replace(".", ",") + "%")
+            else:
+                txt = _pos_export_num_ptbr(float(v), "num")
+            return f'<td class="num"{style}>{txt}</td>'
+        ths = "".join(f"<th>{_he(_YRLY_EXPORT_COLS[k][0])}</th>"
+                     for k in keys)
+        trs = "".join(
+            "<tr><td>" + str(r.get("ano")) + "</td>"
+            + "".join(_td(r.get(_YRLY_EXPORT_COLS[k][1]), k)
+                      for k in keys if k != "ano")
+            + "</tr>" for r in rows)
+        tot = data.get("totals") or {}
+        tot_tds = "".join(
+            ("<td>Total</td>" if k == "ano" else
+             (_td(None, k) if k not in _YRLY_TOTAL_KEYS else
+              _td(round(float(math.fsum(
+                  r.get(_YRLY_EXPORT_COLS[k][1]) or 0.0
+                  for r in rows)), 2), k)))
+            for k in keys)
+        html = (
+            "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset="
+            "\"utf-8\"><title>Resumo anual — BraFin</title><style>"
+            "body{font:14px system-ui,sans-serif;margin:24px;"
+            "background:#f6f7f9;color:#1c2430}"
+            "h1{font-size:18px;margin:0 0 2px}"
+            ".sub{color:#5b6675;font-size:12px;margin-bottom:14px}"
+            "table{border-collapse:collapse;background:#fff;"
+            "box-shadow:0 1px 3px rgba(0,0,0,.12)}"
+            "th,td{padding:6px 12px;border-bottom:1px solid #e4e8ee;"
+            "text-align:left;white-space:nowrap}"
+            "th{background:#eef1f5;font-size:12px}"
+            "td.num,th.num{text-align:right;font-variant-numeric:"
+            "tabular-nums}"
+            "tfoot td{font-weight:700;background:#f2f4f7}"
+            "</style></head><body>"
+            "<h1>📋 Resumo anual</h1>"
+            f"<div class=\"sub\">{_he(label)} · gerado em {stamp} · "
+            "BraFin</div>"
+            f"<table><thead><tr>{ths}</tr></thead>"
+            f"<tbody>{trs}</tbody>"
+            f"<tfoot><tr>{tot_tds}</tr></tfoot></table></body></html>")
+        return Response(
+            content=html, media_type="text/html; charset=utf-8",
+            headers={"Content-Disposition":
+                     f'attachment; filename="{fname}"'})
+
+    # fmt == xlsx
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Resumo anual"
+    head_font = Font(bold=True)
+    head_fill = PatternFill("solid", fgColor="EEF1F5")
+    ws.append([f"Resumo anual — {label} — gerado em {stamp}"])
+    ws["A1"].font = Font(bold=True, size=13)
+    # [1.0.0.56] the =-neutralizer's own belt (the label is USER
+    # data — an account name; the guard is one line)
+    if ws["A1"].data_type == "f":
+        ws["A1"].data_type = "s"
+    ws.append([])
+    ws.append([_YRLY_EXPORT_COLS[k][0] for k in keys])
+    for cell in ws[ws.max_row]:
+        cell.font = head_font
+        cell.fill = head_fill
+    for r in rows:
+        out = []
+        for k in keys:
+            v = r.get(_YRLY_EXPORT_COLS[k][1])
+            if k == "ano":
+                out.append(int(v))
+            elif v is None:
+                out.append(None)
+            else:
+                out.append(float(v))
+        ws.append(out)
+        for i, k in enumerate(keys, start=1):
+            cell = ws.cell(row=ws.max_row, column=i)
+            if k != "ano" and cell.data_type == "f":
+                cell.data_type = "s"
+            col = _color(k, cell.value)
+            if col:
+                cell.font = Font(color=col)
+    tot_row: list = []
+    for k in keys:
+        if k == "ano":
+            tot_row.append("Total")
+        elif k in _YRLY_TOTAL_KEYS:
+            tot_row.append(round(float(math.fsum(
+                r.get(_YRLY_EXPORT_COLS[k][1]) or 0.0
+                for r in rows)), 2))
+        else:
+            tot_row.append(None)
+    ws.append(tot_row)
+    for cell in ws[ws.max_row]:
+        cell.font = Font(bold=True)
+    # the width pass — the BRL strings are wide
+    from openpyxl.utils import get_column_letter
+    for i in range(1, len(keys) + 1):
+        ws.column_dimensions[get_column_letter(i)].width = 16
+    bio = BytesIO()
+    wb.save(bio)
+    return Response(
+        content=bio.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument"
+                   ".spreadsheetml.sheet",
+        headers={"Content-Disposition":
+                 f'attachment; filename="{fname}"'})
+
+
 # [v2.1.10] THE 90-DAY CASH-FLOW PROJECTION (roadmap — the 💰 Caixa's
 # Projeção subtab): the projected balance walk (recurrences + dated
 # dividend receipts) for the scope.

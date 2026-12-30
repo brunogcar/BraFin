@@ -43,11 +43,14 @@ PT-BR dashboard.
   says exactly what's fresh, stale or missing.
 - **A money engine, not a spreadsheet** — deterministic replay of
   your transaction book: preço médio with fee splits and long/short
-  legs, corporate-action re-bases, the 💰 Caixa ledger, TWR/XIRR vs
+  legs, corporate-action re-bases, the 💰 Caixa ledger, a yearly
+  📋 Resumo with patrimônio MAX/MIN per year, TWR/XIRR vs
   CDI/IBOV, and an IR helper for the Brazilian tax season.
 - **A proventos model that matches how B3 actually works** — data-com,
   data-ex and pagamento as separate fields, split-adjusted rates, JCP
-  gross/net named, B3 + DDM agendas merged with a deterministic rule.
+  gross/net named, B3 + DDM agendas merged with a deterministic rule,
+  and 🎯 metas de renda passiva (mensal e anual) that read the
+  Brasília clock — a payment that lands today moves today's bar.
 - **The tools the workbench ships with** — options analytics, the
   fundamental-analysis screener and company comparison, an 8-strategy
   backtest, multi-set watchlists with price alerts, nota-de-corretagem
@@ -61,13 +64,18 @@ PT-BR dashboard.
 
 | Page | What you get |
 |---|---|
-| 🏠 **Painel** | The 🕰️ digest, macro KPI cards, ticker KPI cards with 52-week charts, the day's movers, ⭐ carteira cards that update live |
-| 💼 **Carteira** | Users/accounts/transactions, positions with signed Lucro $/%, the 💰 Caixa movements, proventos per position, evolução patrimonial, TWR/XIRR, 🧪 Simular, IR helper |
+| 🏠 **Painel** | The 🕰️ digest, the 📊 Indicadores macro card (TR, Meta Selic, CDI…), ticker KPI cards with 52-week charts, the day's movers, ⭐ carteira cards that update live |
+| 💼 **Carteira** | 📋 Resumo (the year-by-year: aportes, retiradas, compras, vendas, proventos, patrimônio MAX/MIN — PNG/XLSX/HTML export), positions with signed Lucro $/%, the 💰 Caixa movements, proventos per position with 🎯 metas de renda, evolução patrimonial, TWR/XIRR, 🧪 Simular, IR helper |
 | 📈 **Mercado** | The B3 board, índices, family rankings |
 | 🏷️ **Tickers** | Multi-set watchlists, rankings, and the Extra family (termo, after-hours, block trading, rights, warrants) |
-| 🏭 **Empresa** | One page per ticker: Visão geral, Financeiro, Valuation, Proventos, Governança, IPE, Insiders, Acionistas |
+| 🏭 **Empresa** | One page per ticker: Visão geral, Financeiro, Valuation (the Radar — nota 0-100 per axis + the Heatmap de Valuação), Proventos, Governança, IPE, Insiders, Acionistas |
 | 🌎 **Macro** | BCB Focus, yield curve, real returns, inflation families — 20-year windows |
 | 🧰 **Ferramentas** | Company comparison, screener, the backtest simulator |
+
+Every table that matters carries its own 💾 Exportar menu — 🖼️ PNG
+(the canvas paints the table's own colors, sign greens/reds
+included), 📊 XLSX (real numbers, not formatted strings) and 📄 HTML
+(self-contained, escaped) — over exactly the columns you see.
 
 ## Screenshots
 
@@ -154,24 +162,15 @@ The full contracts: [docs/webui/API.md](docs/webui/API.md) ·
   [DETAILS — the data root](docs/DETAILS.md#the-data-root-database).
 - **`.env`** — optional, machine-local, no secrets; every knob in
   [DETAILS — configuration](docs/DETAILS.md#configuration-env).
-- **Tests + lint** — `python -m pytest -q` (1593 passed / 6 skipped
-  on a fresh clone, at 1.0.0.25 — the 6 §16 pins run when the synced
-  DBs exist; this round's pins: the two new sources riding the
-  freshness walk, the zero-listing session record, the column-aware
-  belt, the empty-BDR-class page, the distinct-ticker volume, the
-  unconditional ambiguity verdict, the markerless reorder and the
-  Windows launchers) and `ruff check .` (the CI
-  twin — [1.0.0.22] pyyaml joined requirements.txt: the lint-gates pin
-  imports it and the CI pytest job died without it). [1.0.0.21] the CI-gates pins (`tests/test_lint_gates.py`)
-  and the repo-shape pins (`tests/test_repo_hygiene.py`) JOIN the
-  pytest collection — the pins that guard the workflow now run
-  inside the workflow, and a nested project copy (the 1.0.0.20
-  `BraFin/` accident) can never land again. [1.0.0.20] the CI
-  workflow runs BOTH gates on every push to main and every PR — the
-  ruff truth gate (`ruff check .` — the rules curated in
-  `ruff.toml`) and the pytest fresh-clone suite (its own job; the
-  commit's check icon answers both). The
-  portability and isolation discipline:
+- **Tests + lint** — `python -m pytest -q` (the default tier, ~1.9k
+  green on a fresh clone — the real-catalog pins skip honestly when
+  the synced DBs don't exist; `python -m pytest -q -m "not slow"`
+  adds the not-slow tier, and the clock-shift legs re-run the suite
+  under +8/+400-day clocks in CI). The `ruff check .` truth gate and
+  the Node JS gate (`node tests/webui/js_smoke_harness.js` — 9
+  modules parse, the renderers execute, the free-name ledger and the
+  dead-branch detector own the client contract) run beside them in
+  CI on every push. The portability and isolation discipline:
   [DETAILS — tests](docs/DETAILS.md#tests--the-discipline-in-full).
 
 ## The docs map

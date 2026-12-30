@@ -27,9 +27,14 @@
 // the same contract the other pages already have (the user's ask: reload
 // lands on the right tab, and a link can point at a specific view).
 // slug ↔ view id (slug is what the URL carries; id is st.view's value).
+// [1.0.0.57] 'resumo' — the 📋 Resumo tab (the user's ask: a yearly
+// summary table BEFORE 📌 Posições — aportes, retiradas, compras,
+// vendas, proventos, patrimônio, MAX/MIN — /webui/carteira/conta/
+// {id}/resumo).
 var CART_VIEW_IDS = { posicoes: 'positions', transacoes: 'txs', caixa: 'caixa',
                        proventos: 'proventos', agenda: 'agenda', eventos: 'events',
                        evolucao: 'perf', alocacao: 'alloc',
+                       resumo: 'resumo',
                        // [v2.2.2.2] the 🕵️ Insiders tab (the user's
                        // ask: the insiders actions related to the
                        // companies each carteira holds — clusters).
@@ -72,6 +77,7 @@ var CART_VIEW_IDS = { posicoes: 'positions', transacoes: 'txs', caixa: 'caixa',
 var CART_VIEW_SLUGS = { positions: 'posicoes', txs: 'transacoes', caixa: 'caixa',
                         proventos: 'proventos', agenda: 'agenda', events: 'eventos',
                         perf: 'evolucao', alloc: 'alocacao',
+                        resumo: 'resumo',
                         // [v2.2.2.2] the 🕵️ Insiders view's own URL
                         // segment (/carteira/conta/{id}/insiders).
                         insiders: 'insiders' };

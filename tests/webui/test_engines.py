@@ -367,7 +367,19 @@ class TestBdrxSeed:
         tks = se._bdrx_tickers()
         assert tks == ["AAPL34", "MSFT34"]      # upper + deduped + sorted
 
-    def test_sync_all_unions_the_bdrx_universe(self, tmp_path, monkeypatch):
+    def test_sync_all_unions_the_bdrx_universe(self, tmp_path,
+                                               monkeypatch):
+        # [1.0.0.57] THE ROOT ISOLATION (the new b3-catalog tripwire
+        # caught this test writing the REAL dividends.db — the bulk
+        # marker stamp at sync_all's end rode connect(read_only=False)
+        # against the production root; the zoo-leak's own class, found
+        # by the belt built for it). The isolated root pattern the
+        # dividends bulk suite owns: cfg.database_root + the env var
+        # cleared (the resolver's own precedence).
+        from core.config import cfg
+        monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+        monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                            raising=False)
         import data_sources.b3.dividends.sync_engine as se
         monkeypatch.setattr(se, "_tracked_tickers", lambda: ["PETR4"])
         monkeypatch.setattr(se, "_acoes_tickers", lambda: [])

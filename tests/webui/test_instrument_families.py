@@ -73,13 +73,30 @@ def _instruments_db() -> Path | None:
         return None
 
 
+def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (name,)).fetchone()
+    return row is not None
+
+
 def _live_ctgy_values() -> tuple[list[str], list[str]]:
     """(equities_values, derivatives_values) — the REAL distinct
-    SctyCtgyNm sets read from the synced db ("" included)."""
+    SctyCtgyNm sets read from the synced db ("" included).
+    [1.0.0.57] z.ai's P1 belt — a file EXISTING is not a sync: a
+    PARTIAL catalog (a leaked synthetic file with no tables, the
+    1.0.0.56 zoo-leak shape) must skip like an absent one, never
+    crash the completeness pins as if it were reality."""
     p = _instruments_db()
     assert p is not None, "instruments.db ausente"
     conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
     try:
+        for _tbl in ("instruments", "instruments_derivatives"):
+            if not _table_exists(conn, _tbl):
+                raise unittest.SkipTest(
+                    f"catálogo parcial: '{_tbl}' ausente no "
+                    "instruments.db — este pin exige um sync real "
+                    "(o contrato CI §16)")
         eq = [str(r[0]) for r in conn.execute(
             "SELECT DISTINCT SctyCtgyNm FROM instruments")]
         dv = [str(r[0]) for r in conn.execute(
@@ -239,6 +256,13 @@ class TestTheNamedGaps(unittest.TestCase):
         p = _instruments_db()
         conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
         try:
+            # [1.0.0.57] z.ai's P1 belt — a partial catalog (the
+            # leaked-file shape) has no registration table: skip,
+            # never read a synthetic partial as BDI reality
+            if not _table_exists(conn, "instrument_registration"):
+                self.skipTest(
+                    "catálogo parcial: 'instrument_registration' "
+                    "ausente — este pin exige um sync real")
             n = conn.execute(
                 "SELECT COUNT(*) FROM instrument_registration").fetchone()
             self.assertGreater(n[0], 0,

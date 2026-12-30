@@ -49,12 +49,21 @@ pytestmark = pytest.mark.skipif(
 # real declaration behind it is the 50-class mispaste: the gate's own
 # answer to "the suite is silent because no test executes JS".
 GOLDEN_RUNS = [
-    ["renderProventos", "PROV",
+    # [1.0.0.57] the label grew the second arg (renderProventos'
+    # opts param — the harness feeds it now; see the RUNS note in
+    # the harness itself), and a SECOND proventos run joins: the
+    # error payload under {tick: true} — openai's P2-2 executed pin
+    # ("a tick never blanks a working pane": the error body returns
+    # at the opts.tick guard BEFORE any innerHTML/chart destroy, so
+    # its free-name ledger is exactly [$]).
+    ["renderProventos", "PROV,{}",
      # [1.0.0.56] provRememberSorts/provRestoreSorts join — the F2
      # sort-state twin the 60s repaint now reads (closure helpers,
      # the legitimate-new-helper class the ledger's own message names)
      ["$", "esc", "provRememberSorts", "provRestoreSorts",
       "renderProvEventos", "renderProvVisao"]],
+    ["renderProventos", "PROV_ERR,{tick: true}",
+     ["$"]],
     ["renderLiveHistory", "'mensal',LIVE_MENSAL",
      ["$", "Chart", "_wireLivePills", "chartSaveBtn", "chartTheme",
       "esc", "fmtDate", "fmtMonth", "kpiCardsHtml",
@@ -138,7 +147,7 @@ def test_the_gate_names_the_mispasted_free_variable(tmp_path):
     caught in seconds, whatever round reintroduces it."""
     src = (ROOT / "webui" / "static" / "js" / "modules"
            / "70-carteira-page.js").read_text(encoding="utf-8")
-    anchor = ("  function renderProventos(j) {\n"
+    anchor = ("  function renderProventos(j, opts) {\n"
               "    var box = $('cart-proventos');\n"
               "    if (!box) return;\n")
     assert anchor in src, "the renderProventos anchor moved — update the pin"
@@ -173,7 +182,7 @@ def test_the_gate_names_the_undeclared_write_52(tmp_path):
     the class: inject the exact write, the gate must name it."""
     src = (ROOT / "webui" / "static" / "js" / "modules"
            / "70-carteira-page.js").read_text(encoding="utf-8")
-    anchor = ("  function renderProventos(j) {\n"
+    anchor = ("  function renderProventos(j, opts) {\n"
               "    var box = $('cart-proventos');\n"
               "    if (!box) return;\n")
     assert anchor in src, "the renderProventos anchor moved — update the pin"
@@ -202,7 +211,7 @@ def test_the_mask_survives_regex_literals_and_templates_52(tmp_path):
     throw — this pin turns that loud)."""
     src = (ROOT / "webui" / "static" / "js" / "modules"
            / "70-carteira-page.js").read_text(encoding="utf-8")
-    anchor = ("  function renderProventos(j) {\n"
+    anchor = ("  function renderProventos(j, opts) {\n"
               "    var box = $('cart-proventos');\n"
               "    if (!box) return;\n")
     assert anchor in src, "the renderProventos anchor moved — update the pin"
@@ -238,7 +247,7 @@ def test_the_second_declarator_is_not_a_free_name_52(tmp_path):
     identifiers too."""
     src = (ROOT / "webui" / "static" / "js" / "modules"
            / "70-carteira-page.js").read_text(encoding="utf-8")
-    anchor = ("  function renderProventos(j) {\n"
+    anchor = ("  function renderProventos(j, opts) {\n"
               "    var box = $('cart-proventos');\n"
               "    if (!box) return;\n")
     assert anchor in src, "the renderProventos anchor moved — update the pin"
@@ -278,7 +287,7 @@ def test_the_mask_survives_keyword_position_regexes_53(tmp_path):
     initializer's names stay declared."""
     src = (ROOT / "webui" / "static" / "js" / "modules"
            / "70-carteira-page.js").read_text(encoding="utf-8")
-    anchor = ("  function renderProventos(j) {\n"
+    anchor = ("  function renderProventos(j, opts) {\n"
               "    var box = $('cart-proventos');\n"
               "    if (!box) return;\n")
     assert anchor in src, "the renderProventos anchor moved — update the pin"
@@ -316,7 +325,7 @@ def test_the_destructuring_claims_only_bindings_53(tmp_path):
     52 over-claim hid)."""
     src = (ROOT / "webui" / "static" / "js" / "modules"
            / "70-carteira-page.js").read_text(encoding="utf-8")
-    anchor = ("  function renderProventos(j) {\n"
+    anchor = ("  function renderProventos(j, opts) {\n"
               "    var box = $('cart-proventos');\n"
               "    if (!box) return;\n")
     assert anchor in src, "the renderProventos anchor moved — update the pin"
@@ -381,7 +390,7 @@ def test_the_dead_branch_detector_names_a_paste_54(tmp_path):
     ledger can see it; the masked-source detector owns the class."""
     src = (ROOT / "webui" / "static" / "js" / "modules"
            / "70-carteira-page.js").read_text(encoding="utf-8")
-    anchor = ("  function renderProventos(j) {\n"
+    anchor = ("  function renderProventos(j, opts) {\n"
               "    var box = $('cart-proventos');\n"
               "    if (!box) return;\n")
     assert anchor in src, "the renderProventos anchor moved — update the pin"
@@ -408,7 +417,7 @@ def test_the_dead_branch_detector_spares_a_live_condition_55(tmp_path):
     compound condition and must stay CLEAN."""
     src = (ROOT / "webui" / "static" / "js" / "modules"
            / "70-carteira-page.js").read_text(encoding="utf-8")
-    anchor = ("  function renderProventos(j) {\n"
+    anchor = ("  function renderProventos(j, opts) {\n"
               "    var box = $('cart-proventos');\n"
               "    if (!box) return;\n")
     assert anchor in src, "the renderProventos anchor moved — update the pin"
@@ -436,7 +445,7 @@ def test_the_dead_branch_detector_spares_a_live_loop_56(tmp_path):
     carries BOTH shapes and must flag exactly the falsy one."""
     src = (ROOT / "webui" / "static" / "js" / "modules"
            / "70-carteira-page.js").read_text(encoding="utf-8")
-    anchor = ("  function renderProventos(j) {\n"
+    anchor = ("  function renderProventos(j, opts) {\n"
               "    var box = $('cart-proventos');\n"
               "    if (!box) return;\n")
     assert anchor in src, "the renderProventos anchor moved — update the pin"
@@ -457,3 +466,54 @@ def test_the_dead_branch_detector_spares_a_live_loop_56(tmp_path):
                for f in found), (
         "only the FALSY loop may flag — the live while (1) / while "
         "(true) idioms must stay clean (deepseek's P3-1)", found)
+
+
+def test_the_dead_branch_detector_owns_the_for_cond_and_the_do_while_57(
+        tmp_path):
+    """[1.0.0.57] mistral's F4 + openai's P3-4 + z.ai's #9, converged
+    on the 56 reviews — the two shapes the 56 regex got wrong:
+
+    · ``for (; 0; )`` was MISSED (the regex required the literal
+      right after ``(``, so an empty-init for with a literal-falsy
+      COND sailed through — a dead loop by construction).
+    · ``do { … } while (0)`` FALSE-POSITIVED (the 56 justification
+      "a loop that never runs its body IS dead" is wrong for the
+      do-while form, which runs its body ONCE — the C-macro idiom
+      is a statement, not a dead loop).
+
+    The doctored module carries all five shapes: the for-cond flags,
+    BOTH do-whiles stay clean, and the live idioms keep their 56
+    spare."""
+    src = (ROOT / "webui" / "static" / "js" / "modules"
+           / "70-carteira-page.js").read_text(encoding="utf-8")
+    anchor = ("  function renderProventos(j, opts) {\n"
+              "    var box = $('cart-proventos');\n"
+              "    if (!box) return;\n")
+    assert anchor in src, "the renderProventos anchor moved — update the pin"
+    doctored = src.replace(
+        anchor,
+        anchor + ("    for (; 0; ) { which.boom1(); }\n"
+                  "    for (; false; ) { which.boom2(); }\n"
+                  "    do { zzRunOnce1(); } while (0);\n"
+                  "    do { zzRunOnce2(); } while (false);\n"
+                  "    while (1) { if (box) break; }\n"), 1)
+    assert doctored != src, "the injection never landed"
+    fake = tmp_path / "70-carteira-page.js"
+    fake.write_text(doctored, encoding="utf-8")
+    data = _run_harness(fake)
+    found = data.get("deadBranches") or []
+    flagged = [f.get("found", "") for f in found]
+    # the for-cond arm flags BOTH falsy conds (the 56 miss)
+    assert any("for (; 0;" in f for f in flagged), (
+        "the empty-init falsy-cond for went unnamed — the [1.0.0.57] "
+        "arm owns the cond slot now (mistral's F4)", flagged)
+    assert any("for (; false;" in f for f in flagged), flagged
+    # the do-whiles stay CLEAN — the body runs once (the 56
+    # false-positive, retired)
+    assert not any("while (0)" in f for f in flagged), (
+        "a do-while's body RUNS ONCE — `do { … } while (0)` is not a "
+        "dead branch however falsy the cond reads", flagged)
+    assert not any("while (false)" in f for f in flagged), (
+        "the do { … } while (false) twin stays clean too", flagged)
+    # the live idiom keeps its 56 spare
+    assert not any("while (1)" in f for f in flagged), flagged

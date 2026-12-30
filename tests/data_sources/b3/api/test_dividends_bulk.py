@@ -1051,9 +1051,16 @@ def test_the_probe_asks_with_the_liquid_ticker(monkeypatch):
     ("shouldnt it be PETR3 and PETR4 and not PETR"): the endpoint
     answers per ISSUING ROOT (issuingCompany=PETR serves PETR3/PETR4/
     PETR11 at once), and PETR4[:4] = PETR — so the probe's REQUEST is
-    byte-identical to the walk's own PETR root fetch, while the note
-    now names the ticker the user reads. Pinned: the built params
-    carry issuingCompany=PETR (the root), and the note says PETR4."""
+    byte-identical to the walk's own PETR root fetch. Pinned: the
+    built params carry issuingCompany=PETR (the root).
+    [1.0.0.57] THE NOTE NO LONGER NAMES THE TICKER — the user's own
+    report ("also there is always this error about PETR4, check fix
+    or remove this warning, PETR - PETR3 - PETR4 i dont know what
+    should you look for in that db"): the 16 shape's "sonda PETR4
+    falhou" read as a PETR4 data problem. The note now explains WHAT
+    the probe is — a health check on the SOURCE ("a fonte…", "sonda
+    de saúde") — and the ticker stays out of the user's face (the
+    request shape keeps it, the code comment documents it)."""
     import base64 as _b64
     import json as _json
     asked: dict = {}
@@ -1065,7 +1072,15 @@ def test_the_probe_asks_with_the_liquid_ticker(monkeypatch):
     monkeypatch.setattr(se2.httpx, "get", _fake_get)
     assert se2._PROBE_ISSUER == "PETR4"
     alive, note = se2._probe_source_alive()
-    assert alive is True and "PETR4" in note
+    assert alive is True
+    assert "sonda de saúde" in note, (
+        "the note must explain the probe is a HEALTH CHECK on the "
+        "source — the user's 57 report could not know what PETR4 "
+        "had to do with their dividends db", note)
+    assert "PETR4" not in note, (
+        "the ticker never leads the note anymore (the 57 report: "
+        "'i dont know what should you look for in that db')", note)
+    assert "a fonte respondeu" in note, note
     # the request itself carries the ROOT — the same bytes the walk sends
     b64 = asked["url"].rsplit("/", 1)[-1]
     params = _json.loads(_b64.b64decode(b64))
@@ -1931,3 +1946,64 @@ def test_the_listed_portal_ladder_fails_the_verdict_that_survives(
     monkeypatch.setattr(se2.httpx, "get", _boom)
     with pytest.raises(se2.httpx.ConnectError):
         se2._fetch_listed("https://portal/x", 8.0)
+
+
+def test_a_timeout_never_rides_the_ladder_57(monkeypatch):
+    """[1.0.0.57] THE USER'S REPORT ("[b3_div] never finishes as it
+    tries to fetch everything and its slow" — the log: every root
+    answered ReadTimeout after ~38s, 6 workers × 15 roots ≈
+    two-and-a-half minutes before the breaker tripped): the 49 ladder
+    was built for the portal's 403/429 RATE-LIMIT verdicts — fast
+    answers that deserve politeness sleeps and second listens. A
+    ReadTimeout is the source HANGING, and the 56 shape retried it
+    twice with the family sleeps (3×8s + 4s + 10s = 38s per root —
+    the exact wall the user watched). A timeout now raises after the
+    FIRST attempt: the circuit breaker + the health probe own the
+    source-level verdict, and a dead source aborts in ~25s instead of
+    ~150s. Pinned: ONE httpx.get call, ZERO sleeps, the very
+    exception class raised through."""
+    calls: list[int] = []
+    sleeps: list[float] = []
+
+    def _hang(*a, **k):
+        calls.append(1)
+        raise se2.httpx.ReadTimeout("the portal hung")
+
+    monkeypatch.setattr(se2.httpx, "get", _hang)
+    monkeypatch.setattr(se2.time, "sleep", sleeps.append)
+
+    with pytest.raises(se2.httpx.ReadTimeout):
+        se2._fetch_listed("https://portal/x", 8.0)
+
+    assert calls == [1], (
+        "a timeout answers after the FIRST attempt — the ladder is "
+        "the rate-limit family's, never the hanging source's", calls)
+    assert sleeps == [], (
+        "no politeness sleep after a hang: the breaker owns the "
+        "source-level verdict", sleeps)
+
+
+def test_a_connect_error_keeps_its_ladder_seat_57(monkeypatch):
+    """[1.0.0.57] the timeout cut is SURGICAL — a ConnectError (wifi
+    left the building mid-ladder, a TRANSIENT transport shape the 49
+    ladder owns) keeps its retries: only httpx.TimeoutException
+    raises first-attempt. The distinction is the ladder's own design
+    (a refused connect can be the router warming up; a read timeout on
+    an endpoint that answers healthy in <1s is the source gone)."""
+    calls: list[int] = []
+    sleeps: list[float] = []
+
+    class _Resp:
+        status_code = 200
+
+    def _flaky(*a, **k):
+        calls.append(1)
+        if len(calls) < 2:
+            raise se2.httpx.ConnectError("blip")
+        return _Resp()
+
+    monkeypatch.setattr(se2.httpx, "get", _flaky)
+    monkeypatch.setattr(se2.time, "sleep", sleeps.append)
+    resp = se2._fetch_listed("https://portal/x", 8.0)
+    assert resp.status_code == 200
+    assert len(calls) == 2 and sleeps == [4.0], (calls, sleeps)

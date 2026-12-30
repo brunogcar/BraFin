@@ -40,9 +40,10 @@ from __future__ import annotations
 import math
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
+from webui.ports import brazil_now as _brazil_now
 from webui.ports import fmt_num
 
 from webui.services.carteira.portfolio import portfolio_service
@@ -61,6 +62,21 @@ from webui.services._fmt import (
 )
 
 _MAX_EVENT_ROWS = 300          # the events table cap (newest first)
+
+
+def _today() -> date:
+    """[1.0.0.57] THE ONE CLOCK, COMPLETED — the 56 round moved the
+    🎯 Meta mensal bar's MONTH KEY to ``brazil_now()`` but left every
+    paid/cutoff/agenda read on ``date.today()`` (the HOST clock), so a
+    UTC host (docker's default) disagreed with its own bar for ~3h
+    every day and a whole day at month/year boundaries — the exact
+    "i got paid today and it didnt sumup" report class, executed by
+    mistral's F1 (card 200,00 vs bar 0,00) and named by all four
+    reviews. Every 'today' in this service now reads Brasília; the
+    host clock survives only as the never-in-practice fallback inside
+    brazil_now itself (the fixed −3 offset)."""
+    _bn = _brazil_now()
+    return _bn.date() if _bn is not None else datetime.now().date()
 
 # Module-level ProventosService (its per-ticker events cache is the
 # same 60s TTL the Proventos tab rides). [v2.2.0.9] G15 — the
@@ -209,7 +225,7 @@ def proventos_report(scope: str, year: str = "",
     if not txs:
         return {"ok": True, "empty": "no_txs"}
 
-    today = date.today().isoformat()
+    today = _today().isoformat()
     user_by_id = {u["id"]: u for u in snap["users"]}
 
     # Per-account raw positions (the memoized engine) + the tickers set.
@@ -242,8 +258,8 @@ def proventos_report(scope: str, year: str = "",
     no_pay_total = 0
     # [v2.0.19] The 12m window + the recent-payments disclosure window
     # (moved up — the per-ticker DY 12m column reads both).
-    one_year_ago_iso = (date.today() - timedelta(days=365)).isoformat()
-    _recent_cutoff_iso = (date.today() - _PAST_DUE_GRACE).isoformat()
+    one_year_ago_iso = (_today() - timedelta(days=365)).isoformat()
+    _recent_cutoff_iso = (_today() - _PAST_DUE_GRACE).isoformat()
     recent_paid_total = 0.0
     # [v2.0.19] DY 12m needs the CURRENT price per held ticker (the
     # last cotahist close — the same quote map the positions view
@@ -648,8 +664,8 @@ def proventos_report(scope: str, year: str = "",
         # clock (the one-clock convention), not the host's UTC date
         # (a UTC host flips the year one BRT day early). [1.0.0.56]
         # hoisted up: the mensal bar's own month key reads the same
-        # clock now.
-        from webui.ports import brazil_now as _brazil_now
+        # clock now. [1.0.0.57] the module-level import answers (the
+        # local shadow died with the one-clock completion).
         # [v2.2.0.2] THE GOAL IS PER-SCOPE (the user: "that is per
         # account on carteira, not global config"): the map
         # portfolio.income_goal_map ({scope: R$/mês}) answers first —
@@ -686,8 +702,11 @@ def proventos_report(scope: str, year: str = "",
         # now (a payment today moves it by the full valor, same as the
         # anual bar); the 12m average survives on the tooltip + the
         # "Média Proventos Últ. 12 Meses" KPI card, where the pace
-        # read belongs).
-        _bnow = _brazil_now().date()
+        # read belongs). [1.0.0.57] the key reads the ONE clock's
+        # helper (_today — the paid filter above rides it now too, so
+        # the seam mistral executed (host-paid vs BRT-keyed month
+        # disagreeing on a UTC box) is closed on both sides).
+        _bnow = _today()
         _yr = str(_bnow.year)
         _MESES = ("janeiro", "fevereiro", "março", "abril", "maio",
                   "junho", "julho", "agosto", "setembro", "outubro",
@@ -933,7 +952,7 @@ def received_12m_by_ticker(scope: str) -> dict[str, float]:
     long legs only — the same reading the 🪙 Proventos view's
     "Últimos 12 meses" card makes, per ticker.
     """
-    return _received_by_ticker(scope, (date.today() - timedelta(days=365)).isoformat())
+    return _received_by_ticker(scope, (_today() - timedelta(days=365)).isoformat())
 
 
 # [v2.1.10] THE TOTAL RECEIVED TWIN (the roadmap's adjusted-cost
@@ -1012,13 +1031,13 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
     snap = svc._snapshot()
     accounts = _scope_accounts(snap, scope)
     out: dict[str, dict[str, Any]] = {}
-    today = date.today().isoformat()
+    today = _today().isoformat()
     # [1.0.0.19] the trailing-12m window of the walk's own pace leg —
     # the SAME pay-date cutoff received_12m_by_ticker rides (paid
     # inside the window AND landed: the events list is already all-
     # PAID), so a no-sell/no-JCP book reads the identical number the
     # old gross map did.
-    cutoff12 = (date.today() - timedelta(days=365)).isoformat()
+    cutoff12 = (_today() - timedelta(days=365)).isoformat()
     if accounts:
         ids = {a["id"] for a in accounts}
         txs = [t for t in snap["txs"] if t.get("account_id") in ids]
@@ -1221,7 +1240,7 @@ def _received_by_ticker(scope: str, cutoff: str) -> dict[str, float]:
     snap = svc._snapshot()
     accounts = _scope_accounts(snap, scope)
     out: dict[str, float] = {}
-    today = date.today().isoformat()
+    today = _today().isoformat()
     if accounts:
         ids = {a["id"] for a in accounts}
         txs = [t for t in snap["txs"] if t.get("account_id") in ids]
@@ -1311,9 +1330,9 @@ def agenda_report(scope: str) -> dict[str, Any]:
     txs = [t for t in snap["txs"] if t.get("account_id") in account_ids]
     if not txs:
         return {"ok": True, "empty": "no_txs"}
-    today = date.today().isoformat()
+    today = _today().isoformat()
     # [v2.0.16] the past-due grace cutoff (deepseek 1 — see the constant)
-    _past_due_cutoff = (date.today() - _PAST_DUE_GRACE).isoformat()
+    _past_due_cutoff = (_today() - _PAST_DUE_GRACE).isoformat()
     user_by_id = {u["id"]: u for u in snap["users"]}
     from webui.ports import fmt_num
 
@@ -1650,7 +1669,7 @@ def agenda_report(scope: str) -> dict[str, Any]:
     # fix: show receivable and payable totals separately).
     total_recv = math.fsum(r["net"] for r in dated if not r.get("short"))
     total_pay = math.fsum(-r["net"] for r in dated if r.get("short"))
-    horizon = (date.today() + _AGENDA_HORIZON).isoformat()
+    horizon = (_today() + _AGENDA_HORIZON).isoformat()
     # [v2.0.17] openai 2 + mistral H-O1 — the grace window keeps
     # past-due rows inside ``dated`` (they belong in A receber and in
     # the próximo-pagamento card with the "(pendente desde dd/mm)"
@@ -1808,7 +1827,7 @@ def agenda_report(scope: str) -> dict[str, Any]:
         if not _no_date and _pay:
             try:
                 _days = (date.fromisoformat(str(_pay)[:10])
-                         - date.today()).days
+                         - _today()).days
             except ValueError:
                 _days = None
         # [v2.1.11] the DPA chip payload (the user's ask: "apply DPA
@@ -1853,7 +1872,7 @@ def agenda_report(scope: str) -> dict[str, Any]:
                                 str(r.get("account") or "")))
     _fc_windows = {}
     for _wd in (30, 60, 90):
-        _horizon = (date.today() + timedelta(days=_wd)).isoformat()
+        _horizon = (_today() + timedelta(days=_wd)).isoformat()
         _in = [r for r in _fc_all
                if not r.get("short")
                and today <= str(r.get("pay") or "9999") <= _horizon]
@@ -1945,7 +1964,7 @@ def projection_12m(scope: str) -> dict[str, Any]:
     snap = svc._snapshot()
     accounts = _scope_accounts(snap, scope)
     account_ids = {a["id"] for a in accounts}
-    today = date.today()
+    today = _today()
 
     held: dict[str, float] = {}
     for acc in accounts:
@@ -2232,7 +2251,7 @@ def position_detail(scope: str, ticker: str) -> dict[str, Any]:
     meta = snap["tickers"].get(tk) or {}
 
     # The ticker's proventos (same join, one ticker).
-    today = date.today().isoformat()
+    today = _today().isoformat()
     prov_rows = []
     for ev in _events(tk):
         ex = ev.get("ex_date") or ""

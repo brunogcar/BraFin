@@ -11,7 +11,24 @@ function initCarteiraPage() {
   if (!root || root._booted) return;
   root._booted = true;
 
+  // [1.0.0.57] THE BOOT EPOCH (mistral's F2 — the repo's own
+  // popstate pattern, one line of state): root._booted rides the
+  // #carteira-root ELEMENT, so an HTMX main-tab re-entry replaces
+  // the element and re-boots this closure with a FRESH st — the
+  // old boot's 60s interval and document-level visibilitychange
+  // listener then survived forever (the old closure's kill check
+  // read its own frozen st.view === 'proventos', which never
+  // fires, while its $() found the NEW pane — one leaked interval
+  // + one leaked listener per fast re-entry, double-rendering the
+  // same payload every minute). The epoch lives on WINDOW: every
+  // boot increments it; the interval callback and the listener
+  // compare their own st.bootEpoch against it and SELF-RETIRE the
+  // moment a newer boot exists — the old timer clears, the old
+  // listener removes itself, exactly once.
+  var bootEpoch = (window._carteiraBootEpoch =
+    (window._carteiraBootEpoch || 0) + 1);
   var st = {
+    bootEpoch: bootEpoch,
     users: [], accounts: [], watchlist: [], tickers: [],
     dir: null,          // GET /directory — users/user levels
     pos: null,          // GET /positions?scope=account:ID — account level
@@ -637,7 +654,7 @@ function initCarteiraPage() {
     });
     var views = { positions: 'cart-positions', txs: 'cart-txs',
                   proventos: 'cart-proventos', perf: 'cart-perf',
-                  alloc: 'cart-alloc',
+                  alloc: 'cart-alloc', resumo: 'cart-resumo',
                   caixa: 'cart-caixa', agenda: 'cart-agenda',
                   events: 'cart-events', insiders: 'cart-insiders' };
     Object.keys(views).forEach(function(k) {
@@ -656,6 +673,8 @@ function initCarteiraPage() {
     if (v === 'perf') loadPerf();
     if (v === 'alloc') loadAlloc();
     if (v === 'insiders') loadInsiders();
+    // [1.0.0.57] the Resumo tab's own lazy loader (the yearly table)
+    if (v === 'resumo') loadResumo();
   }
 
   // ── 👥 L0: the users landing (cards with their accounts' totals) ───────
@@ -1781,6 +1800,13 @@ function initCarteiraPage() {
     // v2.2.1.6 boxed chrome was the ask THEN; the consistency pass
     // now reads the bar as a floating toolbar again).
     html += '<div class="cart-viewbar"><div class="cart-pills" role="group" aria-label="Visão">' +
+      // [1.0.0.57] 📋 RESUMO — the FIRST tab (the user's ask: "before
+      // tab 📌 Posições lets add new tab to show Resumo"): the yearly
+      // summary table — aportes, retiradas, compras, vendas,
+      // proventos, patrimônio, MAX/MIN (the spreadsheet's own
+      // columns, computed from the app's engines).
+      '<button class="cart-pill' + (st.view === 'resumo' ? ' is-active' : '') +
+        '" data-view="resumo" title="O ano a ano da carteira — aportes, retiradas, compras, vendas, proventos e patrimônio (máx/mín) de cada ano">📋 Resumo</button>' +
       '<button class="cart-pill' + (st.view === 'positions' ? ' is-active' : '') +
         '" data-view="positions">📌 Posições</button>' +
       '<button class="cart-pill' + (st.view === 'txs' ? ' is-active' : '') +
@@ -1821,6 +1847,10 @@ function initCarteiraPage() {
         'title="Importar nota de corretagem (PDF) nesta conta">📥 Importar nota</button>' +
       '<button class="cart-btn" data-act="import-sheet" ' +
         'title="Importar planilha CSV/XLSX (Ticket, Data Compra, Quantidade, Valor Compra)">📊 Importar planilha</button></div>';
+    // [1.0.0.57] the 📋 Resumo pane — FIRST, before the positions
+    // pane (the tab's own position in the bar).
+    html += '<div id="cart-resumo" class="cart-view"' +
+      (st.view === 'resumo' ? '' : ' hidden') + '></div>';
     html += '<div id="cart-positions" class="cart-view"' +
       (st.view === 'positions' ? '' : ' hidden') + '></div>';
     html += '<div id="cart-txs" class="cart-view"' +
@@ -2971,20 +3001,19 @@ function initCarteiraPage() {
     // view change; the old pane stays on screen until the new
     // payload lands).
     var isTick = !!(opts && opts.tick);
-    // [v2.2.0.3] openai F8 — kill the income-mix chart BEFORE the
-    // pane is replaced: the old instance stayed registered against
-    // its detached canvas (a failed or empty next response left it
-    // alive forever — Chart.js keeps animating a canvas nobody
-    // sees, and the next mix chart stacked on top).
-    if (st.mixChart) {
-      try { st.mixChart.destroy(); } catch (e) {}
-      st.mixChart = null;
-    }
-    // [v2.2.0.8] the por ativo donut's twin
-    if (st.tkChart) {
-      try { st.tkChart.destroy(); } catch (e) {}
-      st.tkChart = null;
-    }
+    // [1.0.0.57] openai's P2-2 — the chart instances are NO LONGER
+    // destroyed at fetch start. The 56 shape killed st.mixChart/
+    // st.tkChart right here — on {tick: true} too — so during a
+    // slow request the canvases sat BLANK while the tables stayed
+    // (openai's words: "the tick destroys both charts before the
+    // replacement payload arrives"). The v2.2.0.3/v2.2.0.8 destroy
+    // calls live in renderProventos' THREE paths (error/empty/main)
+    // — i.e. exactly "after the response passed the generation
+    // check, immediately before replacing the old pane", which is
+    // the contract: alive while in flight, destroyed only when the
+    // new pane (or the deliberate error box) replaces the old one.
+    // A dropped stale response (gen check) never destroys: its
+    // canvas was never replaced.
     // [v2.0.11] same flight token as loadTxs (openai 1.7): a slow
     // account-A response can no longer overwrite account B's pane.
     var gen = (st.provGen = (st.provGen || 0) + 1);
@@ -3012,6 +3041,14 @@ function initCarteiraPage() {
       st.provTimer = null;
     }
     st.provTimer = setInterval(function() {
+      // [1.0.0.57] the epoch check FIRST (mistral's F2): a newer
+      // boot owns the page — this old closure's timer retires now,
+      // never ticks again
+      if (st.bootEpoch !== window._carteiraBootEpoch) {
+        if (st.provTimer) clearInterval(st.provTimer);
+        st.provTimer = null;
+        return;
+      }
       var p = $('cart-proventos');
       if (!p || p.hidden || !document.body.contains(p) ||
           (st.view || '') !== 'proventos') {
@@ -3026,11 +3063,20 @@ function initCarteiraPage() {
     // 40-sim module's own re-arm pattern): the tab coming back
     // refreshes NOW when the proventos pane is the live view, not on
     // the next 60s window. ONE listener for the module, armed on the
-    // first proventos load.
+    // first proventos load. [1.0.0.57] the listener carries the SAME
+    // epoch guard (mistral's F2): a newer boot retires it —
+    // removeEventListener removes ITS OWN handler (the named
+    // reference), so a re-entry never stacks document-level
+    // listeners, exactly the popstate pattern's shape.
     if (!st.provVisArm) {
       st.provVisArm = true;
-      document.addEventListener('visibilitychange', function() {
+      var provVisHandler = function() {
         if (document.visibilityState !== 'visible') return;
+        if (st.bootEpoch !== window._carteiraBootEpoch) {
+          document.removeEventListener('visibilitychange',
+                                      provVisHandler);
+          return;
+        }
         try {
           var p = $('cart-proventos');
           if (p && !p.hidden && document.body.contains(p) &&
@@ -3038,7 +3084,8 @@ function initCarteiraPage() {
             loadProventos({ tick: true });
           }
         } catch (e) { /* a re-arm never breaks the page */ }
-      });
+      };
+      document.addEventListener('visibilitychange', provVisHandler);
     }
     if (!isTick) {
       box.innerHTML = '<span class="loading">⏳ Calculando proventos…</span>';
@@ -3047,10 +3094,20 @@ function initCarteiraPage() {
         (wantYear ? '&year=' + encodeURIComponent(wantYear) : ''))
       .then(function(res) {
         if (gen !== st.provGen || scopeStr() !== wantScope) return;
-        renderProventos(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' });
+        // [1.0.0.57] the tick flag rides into the render — a tick
+        // that answers an error/empty payload KEEPS the live pane
+        // (the 56 shape replaced it with the error box; a refresh
+        // must never blank a working view — the next FULL load owns
+        // that transition)
+        renderProventos(res.ok ? res.j : { _error: (res.j && res.j._error) || 'Erro' },
+                        { tick: isTick });
       })
       .catch(function(err) {
         if (gen !== st.provGen || scopeStr() !== wantScope) return;
+        // [1.0.0.57] same contract on the transport error: a tick
+        // keeps the stale pane (silent degrade); a view entry owns
+        // the visible error box
+        if (isTick) return;
         renderProventos({ _error: 'Erro: ' + err.message });
       });
   }
@@ -3115,8 +3172,16 @@ function initCarteiraPage() {
       var th = t.querySelectorAll('thead th')[col];
       var pane = t.closest('.cart-view');
       if (!th || !pane || !pane.id) return;
-      mem.push({ pane: pane.id, header: (th.textContent || '').trim(),
-                 dir: dir });
+      // [1.0.0.57] deepseek's P3-3 — the table's own identity joins
+      // the key (the pane id + the sortable-table INDEX inside that
+      // pane): the header TEXT alone is ambiguous the day one pane
+      // carries two sortable tables sharing a column name ("Data"
+      // exists in the visão and eventos panes today — the pane id
+      // keeps them apart; this closes the within-pane twin)
+      var paneTables = Array.prototype.slice.call(
+        pane.querySelectorAll('table[data-sort-col]'));
+      mem.push({ pane: pane.id, tIdx: paneTables.indexOf(t),
+                 header: (th.textContent || '').trim(), dir: dir });
     });
     return mem;
   }
@@ -3125,7 +3190,13 @@ function initCarteiraPage() {
     (mem || []).forEach(function(m) {
       var pane = document.getElementById(m.pane);
       if (!pane) return;
-      var ths = pane.querySelectorAll('th.val-sortable');
+      // [1.0.0.57] the restore re-finds THE SAME TABLE (index inside
+      // the pane), then its matching header — the click lands on the
+      // table the user actually sorted, never a same-named twin
+      var tables = pane.querySelectorAll('table[data-sort-col]');
+      var t = tables[m.tIdx] || tables[0];
+      if (!t) return;
+      var ths = t.querySelectorAll('thead th');
       for (var i = 0; i < ths.length; i += 1) {
         if ((ths[i].textContent || '').trim() === m.header) {
           ths[i].click();                 // asc
@@ -3136,10 +3207,16 @@ function initCarteiraPage() {
     });
   }
 
-  function renderProventos(j) {
+  function renderProventos(j, opts) {
     var box = $('cart-proventos');
     if (!box) return;
     if (j._error) {
+      // [1.0.0.57] A TICK NEVER BLANKS A WORKING PANE (mistral's
+      // tick note + openai's P2-2 twin): the 60s refresh that
+      // answers an error keeps the live pane on screen (silent
+      // degrade — the charts stay, the tables stay); only a FULL
+      // load (view entry) owns the visible error box
+      if (opts && opts.tick) return;
       // [v2.2.0.3] openai F8 — the error path replaces the pane too:
       // the mix chart must not outlive its canvas.
       if (st.mixChart) {
@@ -3154,6 +3231,10 @@ function initCarteiraPage() {
       return;
     }
     if (j.empty) {
+      // [1.0.0.57] the empty payload rides the same tick contract
+      // (a book cannot vanish behind a refresh — the next FULL load
+      // owns the transition to the honest empty state)
+      if (opts && opts.tick) return;
       // [v2.2.0.3] openai F8 — same for the empty pane.
       if (st.mixChart) {
         try { st.mixChart.destroy(); } catch (e) {}
@@ -7326,6 +7407,209 @@ function initCarteiraPage() {
       },
     });
   }
+
+  // ═══ [1.0.0.57] 📋 RESUMO — the yearly summary tab ═══════════════════
+  // The user's ask: "before tab 📌 Posições lets add new tab to show
+  // Resumo … uploaded 2 pdfs from one spreadsheet … MAX and MIN are
+  // the patrimonio, the rest i guess you can figure out whats what
+  // and how to calc it. instead of color background, use the colors
+  // to the font. also add 💾 Exportar a tabela 🖼️ PNG 📊 XLSX 📄 HTML".
+  // One row per year: aportes · retiradas · compras · vendas ·
+  // proventos · patrimônio (fim) · MAX · MIN · variação — the FONT
+  // wears the sign colors (val-pos/val-neg), never the background.
+var _yrlyGen = 0;
+function loadResumo() {
+    var box = $('cart-resumo');
+    if (!box) return;
+    var gen = (_yrlyGen = _yrlyGen + 1);
+    box.innerHTML = '<span class="loading">⏳ Calculando o resumo…</span>';
+    api('GET', '/yearly-summary?scope=' + encodeURIComponent(scopeStr()))
+      .then(function(res) {
+        if (gen !== _yrlyGen) return;
+        renderResumo(res.ok ? res.j : { _error: 'Erro' });
+      })
+      .catch(function(err) {
+        if (gen !== _yrlyGen) return;
+        renderResumo({ _error: 'Erro: ' + err.message });
+      });
+  }
+
+function renderResumo(j) {
+    var box = $('cart-resumo');
+    if (!box) return;
+    if (j._error) {
+      box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
+      return;
+    }
+    if (j.empty) {
+      box.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
+        '<p>Registre transações ou aportes para ver o ano a ano da ' +
+        'carteira.</p></div>';
+      return;
+    }
+    // the FONT colors (the user's ask — never the background): the
+    // palette rides the same val-pos/val-neg spans the tables own
+    var sgn = function(v) {
+      if (v == null) return 'val-zero';
+      return v > 0 ? 'val-pos' : (v < 0 ? 'val-neg' : 'val-zero');
+    };
+    var td = function(v, cls) {
+      return '<td class="num">' +
+        (cls ? '<span class="' + cls + '">' + v + '</span>' : v) +
+        '</td>';
+    };
+    var head = ['Ano', 'Aportes', 'Retiradas', 'Compras', 'Vendas',
+                'Proventos', 'Patrimônio', 'MAX', 'MIN', 'Variação'];
+    var rows = '';
+    (j.years || []).forEach(function(y) {
+      rows += '<tr><td><b>' + y.ano + '</b>' +
+        (y.current ? ' <span class="cart-muted">(até agora)</span>'
+                   : '') + '</td>' +
+        td(y.aportes_br || '—') +
+        td(y.retiradas_br || '—') +
+        td(y.compras_br || '—') +
+        td(y.vendas_br || '—') +
+        td(y.prov_br === '—' ? '—' : y.prov_br, 'val-pos') +
+        td(y.pat_br) +
+        td(y.max_br === '—' ? '—' : y.max_br, 'val-pos') +
+        td(y.min_br === '—' ? '—' : y.min_br, 'val-neg') +
+        td(y.var_br || '—', sgn(y.var_raw)) +
+        '</tr>';
+    });
+    var t = j.totals || {};
+    var foot = '<tr><td><b>Total</b></td>' +
+      '<td class="num"><b>' + (t.aportes_br || '—') + '</b></td>' +
+      '<td class="num"><b>' + (t.retiradas_br || '—') + '</b></td>' +
+      '<td class="num"><b>' + (t.compras_br || '—') + '</b></td>' +
+      '<td class="num"><b>' + (t.vendas_br || '—') + '</b></td>' +
+      '<td class="num"><b><span class="val-pos">' + (t.prov_br || '—') +
+      '</span></b></td>' +
+      '<td class="num">—</td><td class="num">—</td>' +
+      '<td class="num">—</td><td class="num">—</td></tr>';
+    var notes = (j.notes || []).map(function(n) {
+      return '<p class="cart-muted">' + esc(n) + '</p>';
+    }).join('');
+    // the 💾 export quartet — the Posições family's own menu shape
+    var tools = '<div class="pos-tools">' +
+      '<button type="button" class="pos-tool-btn" data-yrly-export="1" ' +
+        'title="💾 Exportar a tabela — PNG, XLSX ou HTML">💾 Exportar</button>' +
+      '<div class="pos-pop" id="yrly-export-pop" hidden></div>' +
+      '</div>';
+    box.innerHTML = tools +
+      '<div class="cart-table-wrap"><table class="val-table cart-table" id="cart-yrly-table"><thead><tr>' +
+      head.map(function(h) { return '<th>' + h + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + rows + '</tbody><tfoot>' + foot +
+      '</tfoot></table></div>' + notes;
+    renderYrlyExportPop();
+  }
+
+function renderYrlyExportPop() {
+    var pop = $('yrly-export-pop');
+    if (!pop) return;
+    pop.innerHTML = '<div class="pos-pop-title">💾 Exportar a tabela</div>' +
+      '<div class="pos-pop-row">' +
+      '<button type="button" class="cart-btn" data-yrly-dl="png">🖼️ PNG</button>' +
+      '<button type="button" class="cart-btn" data-yrly-dl="xlsx">📊 XLSX</button>' +
+      '<button type="button" class="cart-btn" data-yrly-dl="html">📄 HTML</button></div>' +
+      '<p class="cart-muted pos-pop-note">O resumo anual — um ano por ' +
+        'linha, as mesmas colunas da tabela.</p>';
+  }
+
+  // [1.0.0.57] the Resumo PNG painter — the Posições painter's own
+  // shape over the yearly table (the FONT colors ride the computed
+  // color of each cell's span, the theme's own palette)
+function exportYrlyImage(fmt) {
+    var table = $('cart-yrly-table');
+    if (!table) return;
+    var trs = table.querySelectorAll('tr');
+    if (!trs.length) return;
+    var cs = getComputedStyle(document.body);
+    var bg = (cs.backgroundColor || '#ffffff');
+    var fg = (cs.color || '#111111');
+    var title = '📋 Resumo anual — ' + (st.level && st.level.kind === 'account'
+      ? 'esta conta'
+      : (st.level && st.level.kind === 'user'
+         ? 'as contas deste usuário' : 'todas as contas'));
+    var cols = 10, pad = 12, rowH = 30, headH = 34, titleH = 40;
+    var W = Math.max(860, pad * 2 + cols * 92);
+    var H = titleH + headH + (trs.length - 1) * rowH + pad * 2;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var cv = document.createElement('canvas');
+    cv.width = Math.round(W * dpr);
+    cv.height = Math.round(H * dpr);
+    var ctx = cv.getContext('2d');
+    ctx.scale(dpr, dpr);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = fg;
+    ctx.font = '700 14px system-ui, sans-serif';
+    ctx.fillText(title, pad, 26);
+    var colW = (W - pad * 2) / cols;
+    // the header
+    ctx.font = '700 11px system-ui, sans-serif';
+    var ths = trs[0].querySelectorAll('th');
+    for (var c = 0; c < cols; c += 1) {
+      var label = ths[c] ? ths[c].textContent : '';
+      ctx.textAlign = (c === 0) ? 'left' : 'right';
+      ctx.fillText(label, pad + colW * c + (c === 0 ? 0 : colW),
+                   titleH + 21);
+    }
+    // the rows — each cell reads its span's own computed color when
+    // it has one (the val-pos/val-neg font palette)
+    var y = titleH + headH;
+    ctx.font = '500 12px system-ui, sans-serif';
+    for (var r = 1; r < trs.length; r += 1) {
+      var cells = trs[r].querySelectorAll('td');
+      for (var c2 = 0; c2 < cols && c2 < cells.length; c2 += 1) {
+        var tdNode = cells[c2];
+        var span = tdNode.querySelector('.val-pos, .val-neg, .val-zero');
+        ctx.fillStyle = span ? getComputedStyle(span).color : fg;
+        ctx.textAlign = (c2 === 0) ? 'left' : 'right';
+        ctx.fillText((tdNode.textContent || '').trim(),
+                     pad + colW * c2 + (c2 === 0 ? 0 : colW),
+                     y + 19);
+      }
+      y += rowH;
+    }
+    var a = document.createElement('a');
+    a.href = cv.toDataURL('image/png');
+    a.download = 'resumo-anual-' + new Date().toISOString().slice(0, 10)
+      + '.png';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+var _yrlyToolsWired = false;
+function wireYrlyTools() {
+    if (_yrlyToolsWired) return;
+    _yrlyToolsWired = true;
+    document.body.addEventListener('click', function(e) {
+      var expBtn = e.target.closest
+        ? e.target.closest('[data-yrly-export]') : null;
+      if (expBtn) {
+        var pop = $('yrly-export-pop');
+        if (pop && pop.hidden) renderYrlyExportPop();
+        if (pop) pop.hidden = !pop.hidden;
+        return;
+      }
+      var dl = e.target.closest ? e.target.closest('[data-yrly-dl]')
+                                : null;
+      if (dl) {
+        var pop2 = $('yrly-export-pop');
+        if (pop2) pop2.hidden = true;
+        var fmt = dl.getAttribute('data-yrly-dl');
+        if (fmt === 'png') {
+          exportYrlyImage('png');
+        } else {
+          window.location.href = '/api/webui/portfolio/yearly-summary/export'
+            + '?scope=' + encodeURIComponent(scopeStr())
+            + '&fmt=' + encodeURIComponent(fmt);
+        }
+      }
+    });
+  }
+  wireYrlyTools();
 
 function loadAlloc() {
     var box = $('cart-alloc');

@@ -236,6 +236,62 @@ def _tripwire_receipts_snapshot() -> dict[str, bytes]:
 _TRIPWIRE_RECEIPTS_SNAPSHOT = _tripwire_receipts_snapshot()
 
 
+# ── [1.0.0.57] THE B3-CATALOG TWINS JOIN THE WIRE (z.ai's P1 belt on
+# the 56 reviews) — the second leak surface through the real root. The
+# 56 round shipped a test whose _ZOO() seeded a synthetic catalog
+# through the REAL machinery (connect read_only=False + ensure_schema)
+# with no root isolation: a fresh clone's run left a table-less partial
+# instruments.db that the completeness pins then read as a real sync
+# (3-RED on every tier), and on a box whose root carries a REAL catalog
+# the run APPENDED 8 zoo rows to the user's production instruments.db.
+# A pre-existing twin left database/b3/dividends.db the same way. The
+# JSON stores and the receipts were already wired; the b3 catalogs are
+# now the third watched surface: each watched catalog is shadow-COPIED
+# once at import (restore, not just report — the 40-round promise),
+# and its (size, mtime_ns) shape is compared after EVERY test. Same
+# concurrent-writer contract as above: close the app while the suite
+# runs, or an innocent test fails by name while a live sync's rows are
+# rolled back.
+import atexit as _trip_atexit
+import shutil as _trip_shutil
+import tempfile as _trip_tempfile
+
+_TRIPWIRE_B3_NAMES = ("instruments.db", "dividends.db")
+_TRIPWIRE_B3_FILES = tuple(
+    _TRIPWIRE_ROOT / "b3" / _n
+    for _n in _TRIPWIRE_B3_NAMES
+) if _TRIPWIRE_ROOT is not None else ()
+_TRIPWIRE_B3_SHADOW_DIR = (
+    _trip_tempfile.mkdtemp(prefix="brafin-tripwire-b3-")
+    if _TRIPWIRE_B3_FILES else None)
+if _TRIPWIRE_B3_SHADOW_DIR is not None:          # pragma: no cover
+    _trip_atexit.register(
+        _trip_shutil.rmtree, _TRIPWIRE_B3_SHADOW_DIR, True)
+
+
+def _tripwire_b3_snapshot() -> dict:
+    """{(path): (size, mtime_ns, shadow_path|None)} — the shadow copy
+    rides for the restore; a copy failure degrades to report-only."""
+    out: dict = {}
+    for p in _TRIPWIRE_B3_FILES:
+        if not p.exists():
+            out[str(p)] = None
+            continue
+        shadow = None
+        try:
+            shadow = _TripPath(_TRIPWIRE_B3_SHADOW_DIR) / p.name
+            _trip_shutil.copy2(p, shadow)
+        except OSError:
+            shadow = None
+        st = p.stat()
+        out[str(p)] = (st.st_size, st.st_mtime_ns,
+                       str(shadow) if shadow else None)
+    return out
+
+
+_TRIPWIRE_B3_SNAPSHOT = _tripwire_b3_snapshot()
+
+
 @pytest.fixture(autouse=True)
 def _user_data_tripwire(request):
     """Any test that touches the real root's user stores fails here —
@@ -289,6 +345,28 @@ def _user_data_tripwire(request):
             except OSError:
                 pass
             dirty.append("webui_receipts/")
+    # [1.0.0.57] the b3-catalog half — shape compared, bytes restored
+    # from the import-time shadow copy (a leaked synthetic catalog is
+    # deleted back to absence; an appended zoo row is rolled back)
+    for p in _TRIPWIRE_B3_FILES:
+        snap = _TRIPWIRE_B3_SNAPSHOT.get(str(p))
+        st_now = p.stat() if p.exists() else None
+        if snap is None:
+            if st_now is not None:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+                dirty.append(f"b3/{p.name}")
+            continue
+        if st_now is None or (st_now.st_size, st_now.st_mtime_ns) != (
+                snap[0], snap[1]):
+            if snap[2]:
+                try:
+                    _trip_shutil.copy2(snap[2], p)
+                except OSError:
+                    pass
+            dirty.append(f"b3/{p.name}")
     if dirty:
         raise AssertionError(
             f"TRIPWIRE: {request.node.nodeid} modificou o(s) arquivo(s) "

@@ -96,6 +96,63 @@ def _check_db_freshness(db_path: Path, table: str = "sync_state",
     """
     if not _probe_openable(db_path):
         return ""
+    # [1.0.0.57] THE PER-FILE FRESHNESS MEMO (mistral's F5 + openai's
+    # P3-5 + deepseek's P3-4 + z.ai's #7, all four reviews): the
+    # barrier's success path walks EVERY catalog once per bridge
+    # click, and the walk opened ~25 read-only connections with a
+    # query each — single-digit ms in file mode, a connect storm in
+    # external mode, for verdicts that only change when a DB is
+    # WRITTEN. The memo keys each (database, table, table_name) probe
+    # to the file's own (mtime, size): an unchanged file cannot have
+    # changed its stamps, so an unchanged signature answers from
+    # memory; a sync that lands rewrites the file and the next walk
+    # re-probes exactly that db (no stale window — the signature IS
+    # the invalidation). External mode (no local file to stat): a
+    # short TTL owns the window instead — a server write shows on
+    # the next walk after 1s.
+    try:
+        _sig = _freshness_memo_sig(db_path)
+    except Exception:
+        _sig = None
+    if _sig is not None:
+        _hit = _FRESHNESS_MEMO.get((str(db_path), table,
+                                    table_name or ""))
+        if _hit is not None and _hit[0] == _sig:
+            return _hit[1]
+    _memo_val = _check_db_freshness_slow(db_path, table, table_name)
+    if _sig is not None:
+        _FRESHNESS_MEMO[(str(db_path), table, table_name or "")] = (
+            _sig, _memo_val)
+    return _memo_val
+
+
+# the memo itself: {(db_path, table, table_name): (signature, stamp)}
+_FRESHNESS_MEMO: dict[tuple[str, str, str], tuple[tuple, str]] = {}
+_FRESHNESS_TTL = 1.0          # external mode's no-file window (seconds)
+
+
+def _freshness_memo_sig(db_path):
+    """The probe's own cheap signature: (mtime_ns, size, inode) of the
+    file — or a TTL bucket in external mode (no local file to stat).
+    The inode joins the key for the same reason the [1.0.0.41] read
+    pool's key carries it: a restore that PRESERVES mtime and size
+    (copy2 / rsync -a) is a different file and must not be served a
+    memoized stamp — and a same-inode rewrite always moves the mtime
+    on any real commit."""
+    from time import monotonic as _mono
+    try:
+        st = Path(db_path).stat()
+    except OSError:
+        # external mode owns the reads (the probe_openable gate above
+        # already passed) — TTL signature
+        return ("ttl", round(_mono() / _FRESHNESS_TTL))
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def _check_db_freshness_slow(db_path: Path, table: str = "sync_state",
+                             table_name: str | None = None) -> str:
+    """The probe's own body (see _check_db_freshness for the memo that
+    wraps it — the docstring of record)."""
     try:
         conn = _open_ro(db_path)
         # Try common column names for the timestamp (mirrors cvm heuristic).

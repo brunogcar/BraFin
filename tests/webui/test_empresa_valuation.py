@@ -286,10 +286,14 @@ def test_company_ratios_and_valuation_share_one_mode(monkeypatch):
     assert err == {"_error": "ticker inválido"}
 
 
-def test_company_ratios_partial_path_shapes(monkeypatch):
+def test_company_ratios_partial_path_shapes(database_root, monkeypatch):
     """[v2.2.1.16] the mode's inner partial/error paths surface the
     ValuationService._ratios shapes (a price-less ticker answers
-    {"_error": Preço indisponível …} on BOTH paths)."""
+    {"_error": Preço indisponível …} on BOTH paths).
+    [1.0.0.57] z.ai's P3 — the ratios path opened the dividends
+    catalog through the real machinery with no root isolation, so a
+    run left <repo>/database/b3/dividends.db on the PRODUCTION root
+    (the zoo-leak's twin, pre-existing at 55). The fixture joins."""
     _patch_snapshot_deps(monkeypatch, price=None)
     from webui.services.empresa.company import CompanyService
     out = CompanyService().ratios("PETR4")
@@ -1779,13 +1783,20 @@ def test_negative_equity_reads_zero_never_above_100_52(database_root):
     assert all(s is None or (0 <= s <= 100) for s in scores), scores
 
 
-def test_a_raising_ladder_paints_the_cell_plain_56(monkeypatch):
+def test_a_raising_ladder_paints_the_cell_plain_56(database_root, monkeypatch):
     """[1.0.0.56] deepseek's P3-5 on the 55 reviews — _scheme_chip
     swallows a raising ladder silently (the chip answers None, the
     cell paints plain). The swallow is the DESIGNED degrade — a bad
     chip never breaks the page — and this pin owns the contract on
     the record: a raising ladder answers None, the build never
-    raises, and every other axis keeps its chip."""
+    raises, and every other axis keeps its chip.
+    [1.0.0.57] z.ai's P1 — this was the only _ZOO() caller in the
+    file WITHOUT the database_root fixture, so its synthetic catalog
+    went to the PRODUCTION root: a fresh clone then went 3-RED (the
+    completeness pins read a table-less partial file as a real sync)
+    and a real-catalog box grew 8 zoo rows per run. The fixture
+    joins; the tripwire (see tests/conftest.py) now watches the b3
+    catalogs too."""
     _ZOO()
     payload = {k: v for k, v in _FAKE_RATIOS.items() if k != "ticker"}
     payload.update({"p_l": 5.01})

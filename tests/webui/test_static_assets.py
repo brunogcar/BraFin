@@ -168,8 +168,13 @@ def test_css_and_asset_versions():
     # mensal bar's current-month read + the tick's pause/re-arm +
     # the proventos sort twin in 70-carteira-page.js; the macro
     # card's bigger titles + vertical breathing in app.css).
-    assert "00-bootstrap.js?v=231" in _BASE
-    assert "app.css?v=215" in _BASE
+    # [1.0.0.57] the family bump: JS v=231 → v=232 + app.css v=215 →
+    # v=216 (the 📋 Resumo tab — the yearly summary table with its
+    # FONT-sign colors + the 💾 export quartet, the resumo slug
+    # maps in 60-alerts-global.js, and the tick's keep-charts-alive
+    # + boot-epoch round in 70-carteira-page.js).
+    assert "00-bootstrap.js?v=232" in _BASE
+    assert "app.css?v=216" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
     # base.html's ?v=216 tag but NO pin asserted it (10-flight has its
@@ -179,13 +184,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=231" in _BASE
+        assert f"{name}.js?v=232" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=215" in base
-    assert "00-bootstrap.js?v=231" in base
+    assert "app.css?v=216" in base
+    assert "00-bootstrap.js?v=232" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -195,6 +200,10 @@ def test_static_version_bumped():
     # [1.0.0.56] the 55 family joins the stale list
     assert 'app.css?v=214"' not in base
     assert '00-bootstrap.js?v=230"' not in base
+    # [1.0.0.57] the 56 family joins the stale list (the resumo
+    # tab + the tick round)
+    assert 'app.css?v=215"' not in base
+    assert '00-bootstrap.js?v=231"' not in base
     # [1.0.0.45] the two MISSED families join the stale list — a
     # browser holding them kept serving the 1.0.0.42 assets
     assert 'app.css?v=207"' not in base
@@ -250,13 +259,16 @@ def test_the_changed_module_is_explicitly_pinned():
     70-carteira-page.js (the PNG sign colors + the mensal bar's
     current-month read + the tick's pause/re-arm + the proventos sort
     twin); the macro card's own CSS rides app.css (no other module
-    changed)."""
-    assert "10-flight-charts.js?v=231" in _BASE
+    changed).
+    [1.0.0.57] the changed set is the resumo one — 70-carteira-page.js
+    (the 📋 Resumo tab's family + the tick's keep-charts-alive/
+    boot-epoch round) and 60-alerts-global.js (the resumo slug maps)."""
+    assert "10-flight-charts.js?v=232" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=231" in _BASE
-    assert "30-ticker-tools.js?v=231" in _BASE
-    assert "40-sim-widgets.js?v=231" in _BASE
-    assert "70-carteira-page.js?v=231" in _BASE
+    assert "20-company-charts.js?v=232" in _BASE
+    assert "30-ticker-tools.js?v=232" in _BASE
+    assert "40-sim-widgets.js?v=232" in _BASE
+    assert "70-carteira-page.js?v=232" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -573,6 +585,126 @@ class TestTheCaixaAndLucroFrontend:
         # second flips to desc — the handler's own contract)
         assert "m.dir === 'desc'" in js, (
             "a remembered DESC sort restores as desc")
+
+    def test_the_proventos_tick_keeps_charts_and_pane_alive_57(self):
+        """[1.0.0.57] THE FOUR-REVIEWS TICK ROUND (openai P2-2 +
+        mistral F2 + mistral's tick note + deepseek P3-3):
+
+        · CHARTS ALIVE WHILE IN FLIGHT — the 56 shape destroyed
+          st.mixChart/st.tkChart at loadProventos' start (on {tick:
+          true} too), so a slow request left both canvases BLANK
+          while the tables stayed. The destroy calls now live only
+          in renderProventos' three paths — "after the response
+          passed the generation check, immediately before the old
+          pane is replaced" (openai's own words).
+        · A TICK NEVER BLANKS THE PANE — an error/empty payload
+          under {tick: true} returns at the opts.tick guard BEFORE
+          any innerHTML (the executed twin rides the JS gate's
+          PROV_ERR run).
+        · THE BOOT EPOCH — root._booted rides the ELEMENT, so an
+          HTMX re-entry re-boots a fresh closure while the old
+          boot's interval + document-level listener leaked forever
+          (the frozen st.view kill-check never fired). The epoch
+          lives on window; the interval callback and the listener
+          self-retire when a newer boot exists — and the listener
+          REMOVES ITSELF (never stacks).
+        · THE SORT TWIN'S TABLE IDENTITY — the remember/restore
+          pair keys the sortable-table INDEX inside the pane beside
+          the header text (deepseek P3-3: same-named columns in one
+          pane can never cross-restore)."""
+        js = self._js70()
+        seg = js[js.index("function loadProventos(opts) {"):
+                 js.index("function provRememberSorts")]
+        assert ".destroy()" not in seg, (
+            "loadProventos must NOT destroy the charts at fetch "
+            "start — the canvases stayed BLANK during a slow tick "
+            "(openai's P2-2). The destroy calls belong to "
+            "renderProventos' paths, after the gen check")
+        assert "var isTick" in seg and "api('GET', '/proventos" in seg
+        # the tick flag rides into the render + the catch keeps the
+        # stale pane on transport errors
+        assert "{ tick: isTick }" in seg, (
+            "the render learns the tick (the error/empty guards)")
+        assert "if (isTick) return;" in seg, (
+            "a transport-error tick keeps the live pane")
+        assert js.count("if (opts && opts.tick) return;") == 2, (
+            "BOTH renderProventos guards (error + empty) keep the "
+            "pane under a tick — a refresh never blanks a working "
+            "view")
+        # the boot epoch: the window key + the two self-retire
+        # checks + the listener's own removeEventListener
+        assert "window._carteiraBootEpoch" in js, (
+            "the boot epoch lives on WINDOW (the element-riding "
+            "_booted guard never sees an HTMX re-entry)")
+        assert js.count(
+            "st.bootEpoch !== window._carteiraBootEpoch") == 2, (
+            "BOTH the interval callback AND the visibilitychange "
+            "listener self-retire against a newer boot (mistral's "
+            "F2)")
+        assert "removeEventListener('visibilitychange'," in js, (
+            "the old boot's listener REMOVES ITSELF — document-level "
+            "listeners never stack across re-entries")
+        # the sort twin's table identity (deepseek P3-3)
+        assert "tIdx: paneTables.indexOf(t)" in js, (
+            "the sort memory keys the TABLE inside the pane — a "
+            "same-named column in a second sortable table can "
+            "never receive another table's sort")
+        assert "tables[m.tIdx] || tables[0]" in js, (
+            "the restore re-finds THE SAME TABLE before clicking "
+            "its header")
+
+    def test_the_resumo_tab_rides_first_57(self):
+        """[1.0.0.57] THE 📋 RESUMO TAB (the user's ask: "before tab
+        📌 Posições lets add new tab to show Resumo … instead of
+        color background, use the colors to the font … also add 💾
+        Exportar a tabela 🖼️ PNG 📊 XLSX 📄 HTML to those tables"):
+        the pill rides FIRST in the bar, the pane rides FIRST in the
+        DOM, the slug maps own the /resumo URL, the loader is wired
+        into switchView, the numbers wear the FONT palette
+        (val-pos/val-neg spans, never a background class), and the
+        💾 menu carries the quartet."""
+        js = self._js70()
+        alerts = (REPO / "webui" / "static" / "js" / "modules"
+                  / "60-alerts-global.js").read_text(encoding="utf-8")
+        # the pill rides BEFORE the positions pill
+        i_resumo = js.index('data-view="resumo"')
+        i_pos = js.index('data-view="positions"')
+        assert i_resumo < i_pos, (
+            "the 📋 Resumo tab rides FIRST — before 📌 Posições")
+        # the pane rides before the positions pane
+        assert js.index('id="cart-resumo"') < js.index(
+            'id="cart-positions"'), (
+            "the Resumo pane rides first in the DOM too")
+        # the slug maps (the /resumo deep link + the pill's own URL)
+        assert "resumo: 'resumo'" in alerts, (
+            "CART_VIEW_SLUGS owns the resumo slug")
+        assert "resumo: 'resumo'" in alerts.replace(
+            "CART_VIEW_SLUGS", ""), (
+            "CART_VIEW_IDS owns the resumo slug too")
+        # switchView wires the loader + the pane map
+        assert "resumo: 'cart-resumo'" in js, (
+            "the switchView pane map lists the resumo view")
+        assert "if (v === 'resumo') loadResumo();" in js, (
+            "the lazy loader is wired")
+        # the FONT colors (the user's ask — never a background)
+        assert "function renderResumo(j)" in js
+        assert "'val-pos'" in js and "'val-neg'" in js, (
+            "the FONT palette rides the cells")
+        # the export quartet
+        assert 'data-yrly-export="1"' in js, (
+            "the 💾 Exportar button")
+        assert 'data-yrly-dl="png"' in js and \
+            'data-yrly-dl="xlsx"' in js and \
+            'data-yrly-dl="html"' in js, (
+            "the 🖼️ PNG · 📊 XLSX · 📄 HTML quartet")
+        assert "exportYrlyImage('png')" in js, (
+            "the PNG painter rides the canvas")
+        assert "/yearly-summary/export" in js, (
+            "the XLSX/HTML legs ride the server route")
+        # the PNG painter reads the SPAN's own computed color (the
+        # sign palette rides the font, the same rule the positions
+        # painter owns)
+        assert "querySelector('.val-pos, .val-neg, .val-zero')" in js
 
     def test_the_png_export_keeps_the_sign_colors_56(self):
         """[1.0.0.56] The user's report: "exporting as png isnt setting

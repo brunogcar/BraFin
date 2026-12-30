@@ -1313,6 +1313,15 @@ def _b3_catalog_hint(tk: str) -> str | None:
 # chunked POSTs), all inside the same 15s whole-call budget.
 _B3_MAX = 40
 
+# [1.0.0.57] THE SUBMIT GATE'S OWN KNOB (z.ai's P3 on the 56
+# reviews): the 0.25s floor lived as a magic number inside the
+# chunk loop, so the dev-loop straggler pin could shrink _TIMEOUT
+# and _DEADLINE but NOT the gate itself — the pin's submit window
+# held only ~0.10s of machine-speed margin (yahoo_left ≈ 0.34 vs
+# the 0.25 gate) and a contended scheduler could flake it. The pin
+# shrinks all three knobs TOGETHER now; production keeps 0.25.
+_SUBMIT_FLOOR = 0.25
+
 
 def _yahoo_b3(tk: str) -> tuple[dict[str, Any] | None, str | None]:
     """One B3 ticker's LIVE read on the shared Yahoo session.
@@ -1584,15 +1593,17 @@ def b3_quotes(tickers: list[str], ttl: float | None = None,
                 chunk = to_fetch[i:i + _B3_MAX]
                 # Yahoo's own remaining budget — the FULL deadline minus
                 # the TV reserve (the fallback keeps its window).
-                # [v2.1.15.4] F1 — the gate is a 0.25s FLOOR, not a
-                # whole _TIMEOUT: the chunk's wait is capped to
-                # min(remaining, yahoo_left) below, so the reserve is
-                # structurally protected and Yahoo may START whenever
-                # any useful window is left (see the F1 note above).
+                # [v2.1.15.4] F1 — the gate is a _SUBMIT_FLOOR-sized
+                # FLOOR ([1.0.0.57] the module knob, 0.25s in
+                # production), not a whole _TIMEOUT: the chunk's wait
+                # is capped to min(remaining, yahoo_left) below, so
+                # the reserve is structurally protected and Yahoo may
+                # START whenever any useful window is left (see the
+                # F1 note above).
                 yahoo_left = (budget - tv_reserve
                               - (time.monotonic() - t0))
                 remaining = budget - (time.monotonic() - t0)
-                if yahoo_left <= 0.25:
+                if yahoo_left <= _SUBMIT_FLOOR:
                     break            # budget spent — TradingView gets the rest
                 for tk in chunk:
                     futs[ex.submit(_b3_yahoo, tk)] = tk

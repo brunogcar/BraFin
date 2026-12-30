@@ -5688,18 +5688,30 @@ class PortfolioService:
         # the composite PM needs a net-long book with a real cost
         # (a net-short or near-zero-net qty book would divide a
         # near-zero denominator — the honest "—" instead)
-        # [1.0.0.56] ...AND A PURE-LONG ONE (claude's P2-1 + deepseek's
-        # P2-1, converged): a book carrying ANY short leg answers a
-        # BLENDED "price" neither leg ever saw — long 100@50 + short
-        # 90@10 reads (5000−900)/10 = R$ 410,00, a number that is the
-        # short's PROCEEDS netting the long's cost, not a price. The
-        # 1.0.0.22 per-row rule already blanks a mixed ticker's own PM
-        # for exactly this; the foot's composite now owns the same
-        # honesty at book level — a short anywhere in the book → "—".
+        # [1.0.0.56] ...AND NOT A MIXED ONE (claude's P2-1 + deepseek's
+        # P2-1, converged): a book carrying BOTH a long and a short
+        # leg answers a BLENDED "price" neither leg ever saw — long
+        # 100@50 + short 90@10 reads (5000−900)/10 = R$ 410,00, a
+        # number that is the short's PROCEEDS netting the long's cost,
+        # not a price. The 1.0.0.22 per-row rule already blanks a
+        # mixed ticker's own PM for exactly this; the foot's composite
+        # owns the same honesty at book level.
+        # [1.0.0.57] deepseek's P2-1 on the 56 reviews — the blank
+        # must be the MIXED book's alone: the 56 shape wrote
+        # ``not has_short`` (ANY short → "—"), which threw away the
+        # one honest number a PURE-SHORT book owns — Σcost ÷ Σqty
+        # with both negative answers the average SHORT price, the
+        # same read the per-row PM gives that book. The guard is
+        # has_long AND has_short now (the blended lie needs both
+        # legs; pure-long keeps its composite, pure-short finally
+        # gets its own).
+        has_long = any(m["qty"] > 1e-9 for m in merged.values())
+        _pm_pure_long = (total_qty > 1e-9 and total_cost > 1e-9
+                         and not has_short)
+        _pm_pure_short = (total_qty < -1e-9 and total_cost < -1e-9
+                          and not has_long)
         pm_composite = (total_cost / total_qty
-                        if (total_qty > 1e-9 and total_cost > 1e-9
-                            and not has_short)
-                        else None)
+                        if (_pm_pure_long or _pm_pure_short) else None)
 
         kpis = [
             kpi("Patrimônio", _brl_auto(total_value) if complete else "—",
