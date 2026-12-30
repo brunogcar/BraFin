@@ -730,6 +730,12 @@ INVENTORY: dict[str, set[str]] = {
     "skills.cvm.valuation.report.history_charts":
         {"webui.services.empresa.valuation"},
     "skills.cvm.valuation.report.intrinsic": {"webui.services.empresa.valuation"},
+    # [1.0.0.53] the ONE DCF model's own home (roadmap #4 — the
+    # headline card and the sensitivity Base read the same core):
+    # normalized_fcf_per_share_at — the base the card's tooltip
+    # names (5Y mediana vs the TTM fallback label)
+    "skills.cvm.calculations.metrics.dcf_intrinsic_value":
+        {"webui.services.empresa.valuation"},
     "skills.cvm.valuation.report.liquidity": {"webui.services.empresa.valuation"},
     "skills.cvm.valuation.report.multiples": {"webui.services.empresa.valuation"},
     "skills.cvm.valuation.report.overview": {"webui.services.empresa.valuation"},

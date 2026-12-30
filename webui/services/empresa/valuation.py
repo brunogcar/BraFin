@@ -613,12 +613,17 @@ class ValuationService:
         # Resultado, Balanço | Valores — the user's own pairs), and
         # the radar's side_by_side_next flag. A pre-bump cached row
         # would serve the stacked layout with no explanation table.
-        # [1.0.0.52] Bumped again (_v8 → _v9): THE TABS ROUND — the
-        # payload carries ``tabs`` (Indicadores · Radar · Mercado &
-        # Resultado · Balanço & Ações), the radar's Nota column wears
-        # the band heat cells and the Por quê column reads left; a
-        # pre-bump cached row would serve the flat one-big-page layout.
-        return self._cached_payload("valuation_overview_v9", ticker,
+        # [1.0.0.52] Bumped (_v8 → _v9): THE TABS ROUND.
+        # [1.0.0.53] Bumped again (_v9 → _v10): THE TABS ROUND, REVERTED
+        # — the user's own follow-up ("you created subtabs, i dont
+        # think thats necessary for that page, i just asked you to
+        # color code and aligh one table — with those changes still
+        # applied, revert to just 1 page"): the payload is FLAT again
+        # (no ``tabs`` key — the renderer walks the one page), the
+        # 52 styling keeps (the Nota heat cells, the Por quê left
+        # column, the pair's card surface). A pre-bump cached row
+        # would still carry the 52 tabs shape.
+        return self._cached_payload("valuation_overview_v10", ticker,
                                     lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
@@ -744,66 +749,20 @@ class ValuationService:
         # second round — "page still confusing without tabs to each
         # section, to split the content, its harder to check one big
         # page, i prefer with tabs, with everything in their place"):
-        # the overview payload rides as TABS now — Indicadores (the
-        # four boxes) · Radar (the chart + its explanation table,
-        # side by side as 51 shipped) · Mercado & Resultado (the
-        # five 49 boxes) · Balanço & Ações (the 51 pair), with any
-        # future builder section falling into an honest trailing
-        # "Outros". The sections list STAYS in the payload (the flat
-        # contract every other consumer — the public API, the skills
-        # dashboard — reads unchanged); the webui renderer prefers
-        # ``tabs`` when it is present, and only when there are two or
-        # more groups (a fenced bank page with one group renders flat
-        # as ever).
-        tabs = self._overview_tabs(sections)
+        # the overview payload rode as TABS (Indicadores · Radar ·
+        # Mercado & Resultado · Balanço & Ações).
+        # [1.0.0.53] THE REVERT — the user's own follow-up ("you
+        # created subtabs, i dont think thats necessary for that
+        # page, i just asked you to color code and aligh one table —
+        # with those changes still applied, revert to just 1 page"):
+        # the TABS key is GONE, the flat sections list is the whole
+        # payload again, and the 52 STYLING stays (the radar table's
+        # Nota heat cells, the Por quê left column, the pair's card
+        # surface — the parts of the round the ask was actually
+        # about).
         payload = {"ticker": tk, "status": "ok", "kpis": kpis,
                    "sections": sections, "issuer_policy": pol}
-        if tabs:
-            payload["tabs"] = tabs
         return payload
-
-    _OVERVIEW_TAB_OF_TITLE = {
-        "Métricas de Mercado": "Mercado & Resultado",
-        "Resultado (TTM)": "Mercado & Resultado",
-        "Balanço Patrimonial": "Balanço & Ações",
-        "Valores por Ação": "Balanço & Ações",
-    }
-    _OVERVIEW_TAB_ORDER = ("Indicadores", "Radar", "Mercado & Resultado",
-                           "Balanço & Ações", "Outros")
-
-    @classmethod
-    def _overview_tabs(cls, sections: list) -> list[dict]:
-        """[1.0.0.52] the flat overview sections → the tab groups the
-        valuation page renders (one pill per group, the group's own
-        order preserved inside its pane). The radar's explanation
-        table follows the radar chart — both live on the Radar tab so
-        the 51 side-by-side pair stays intact inside its own pane.
-        A lone "Outros" group (the bank fence's policy note, a
-        future builder section) rides the FIRST tab — never a
-        one-section tab of its own."""
-        groups: dict[str, list] = {}
-        for s in sections:
-            if not isinstance(s, dict):
-                continue
-            title = str(s.get("title") or "")
-            if s.get("type") == "heatmap_boxes":
-                g = "Indicadores"
-            elif title.startswith("Radar"):
-                # the chart ("Radar de Valoração — …") AND its
-                # explanation table ("Radar — por que cada nota") — the
-                # 51 side-by-side pair stays on ONE pane
-                g = "Radar"
-            else:
-                g = cls._OVERVIEW_TAB_OF_TITLE.get(title, "Outros")
-            groups.setdefault(g, []).append(s)
-        if "Outros" in groups and len(groups) == 1:
-            return []          # nothing recognized — stay flat
-        outros = groups.pop("Outros", None)
-        out = [{"name": g, "sections": groups[g]}
-               for g in cls._OVERVIEW_TAB_ORDER if g in groups]
-        if outros and out:
-            out[0]["sections"] = outros + out[0]["sections"]
-        return out if len(out) >= 2 else []
 
     @staticmethod
     def _radar_explanation_table(radar: dict | None) -> dict | None:
@@ -1180,7 +1139,12 @@ class ValuationService:
         """
         # [1.0.0.46] bumped (_v3 → _v4): the Margem de Segurança · TIR ·
         # Earnings Yield cells gained the heatmap heat contract
-        return self._cached_payload("valuation_intrinsic_v5", ticker,
+        # [1.0.0.53] Bumped (_v5 → _v6): ONE MODEL, NOT TWO — the
+        # headline DCF now rides the sensitivity Base scenario's
+        # 5Y-median normalized model (TTM the labeled fallback) and
+        # the row tooltip names the base; a pre-bump cached row
+        # would keep serving the old two-number card.
+        return self._cached_payload("valuation_intrinsic_v6", ticker,
                                     lambda: self._build_intrinsic(ticker))
 
     def _build_intrinsic(self, ticker: str) -> dict[str, Any]:
@@ -1209,7 +1173,23 @@ class ValuationService:
                 if "_error" in r:
                     return {"ticker": tk, "_error": r["_error"]}
                 sections: list[dict] = []
-                summary = self._intrinsic_summary(r)
+                # [1.0.0.53] ONE MODEL, NOT TWO (roadmap #4 — the
+                # headline DCF card and the sensitivity table's Base
+                # scenario are the SAME number now: the 5Y-median
+                # normalized FCF model is canonical, TTM-FCF the
+                # LABELED fallback). The label rides the headline
+                # row's tooltip — the card names which base it used.
+                from skills.cvm.calculations.metrics. \
+                    dcf_intrinsic_value import (
+                        normalized_fcf_per_share_at)
+                try:
+                    _norm_ok = (normalized_fcf_per_share_at(tk, today)
+                                is not None)
+                except Exception:
+                    _norm_ok = False
+                dcf_base = ("5Y mediana normalizada" if _norm_ok
+                            else "TTM (fallback — histórico < 5 anos)")
+                summary = self._intrinsic_summary(r, dcf_base)
                 if summary:
                     sections.append(summary)
                 sections.extend(build_dcf_sensitivity_section(tk, today) or [])
@@ -1230,7 +1210,8 @@ class ValuationService:
         return {"ticker": tk, "status": "ok", "sections": sections,
                 "issuer_policy": pol}
 
-    def _intrinsic_summary(self, r: dict[str, Any]) -> dict | None:
+    def _intrinsic_summary(self, r: dict[str, Any],
+                           dcf_base: str = "") -> dict | None:
         """DCF + TIR summary table from the registry's intrinsic metrics.
 
         [1.0.0.42] THREE GROUPS, SIDE BY SIDE (the user's ask — the
@@ -1377,6 +1358,11 @@ class ValuationService:
             brows = []
             for label, key, spec, (tip_kind, tip_src) in specs:
                 tip = _gt(tip_src) if tip_kind == "k" else tip_src
+                # [1.0.0.53] the headline DCF row NAMES its base — the
+                # 5Y median (canonical) or the TTM fallback — the
+                # same label the sensitivity table's note carries
+                if key == "dcf_intrinsic_value" and dcf_base:
+                    tip = f"{tip} Base FCF: {dcf_base}."
                 brows.append(list(_pair(label, key, spec, tip)))
             boxes.append({"label": glabel, "rows": brows})
         if not any_val:

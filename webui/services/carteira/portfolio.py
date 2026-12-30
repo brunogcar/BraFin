@@ -5571,6 +5571,38 @@ class PortfolioService:
                 "profit_pct": None if mixed else _signed_pct(
                     profit / abs(m["cost"]) if profit is not None
                     and abs(m["cost"]) > 1e-9 else None),
+                # [1.0.0.53] THE POSIÇÕES TABLE'S OWN NEW COLUMNS (the
+                # user's list — Div. (12m) · Div. (12m) % · Div.
+                # (Total) · Div. (Total) % · Peso): the dividend cash
+                # columns ride the maps the YOC/Custo-Coberto family
+                # already owns, so every surface answers the SAME
+                # number —
+                #   Div. (12m)     — the cash the position received in
+                #                    the last 12 months (the same
+                #                    gross map the YOC 12m tooltip reads);
+                #   Div. (12m) %  — ÷ Total Hoje (the yield on CURRENT
+                #                    market value — YOC 12m owns the
+                #                    ÷ custo read);
+                #   Div. (Total)   — the all-time received cash (the
+                #                    per-lot net the Custo Coberto
+                #                    family rides);
+                #   Div. (Total) % — ÷ Total Original (yield on cost);
+                #   Peso — Total Hoje ÷ the book's long Total Hoje
+                #                    (the allocation report's own LONG
+                #                    base — a short paints no weight),
+                #                    computed in the peso pass below.
+                "div12": _r12,
+                "div12_br": _brl_auto(float(_r12)) if _r12 else None,
+                "div12_pct": (
+                    _r12 / value if _r12 is not None and value
+                    and value > 1e-9 else None),
+                "div12_pct_br": None,   # filled by _signed_pct below
+                "div_total": _rt,
+                "div_total_br": _brl_auto(float(_rt)) if _rt else None,
+                "div_total_pct": (
+                    _rt / m["cost"] if _rt is not None
+                    and not mixed and abs(m["cost"]) > 1e-9 else None),
+                "div_total_pct_br": None,
                 "accounts": holders,
                 # sort keys (raw floats; the formatted cells also parse)
                 "_v": value,          # None = no quote → sorts last
@@ -5578,6 +5610,23 @@ class PortfolioService:
             rows.append(row)
         rows.sort(key=lambda r: -(r["_v"] if r["_v"] is not None
                                   else float("-inf")))
+        # [1.0.0.53] THE PESO PASS — the position's weight on the
+        # portfolio (Total Hoje ÷ the book's LONG Total Hoje — the
+        # allocation report's own base, so the two surfaces can never
+        # disagree; a short paints no weight, a book with any missing
+        # quote answers no weights — a partial sum would lie).
+        _long_value = math.fsum(r["_v"] for r in rows
+                                if r["_v"] is not None and r["_v"] > 0)
+        _peso_ok = bool(complete and _long_value > 1e-9)
+        for r in rows:
+            _peso = (r["_v"] / _long_value
+                     if _peso_ok and r["_v"] is not None
+                     and r["_v"] > 0 else None)
+            r["peso"] = _peso
+            r["peso_br"] = (f"{fmt_num(_peso * 100.0, decimals=1)}%"
+                            if _peso is not None else None)
+            r["div12_pct_br"] = _signed_pct(r["div12_pct"])
+            r["div_total_pct_br"] = _signed_pct(r["div_total_pct"])
         _legs["rows_build"] = round(time.monotonic() - _t, 3)
 
         # Totals + KPIs — "—" whenever ANY held ticker lacks a quote (a

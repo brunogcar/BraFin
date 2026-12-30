@@ -4344,14 +4344,23 @@ function homeMacroWidgetCard(card, width) {
   if (card.subtitle) {
     h += '<div class="home-card-sub">' + valEsc(card.subtitle) + '</div>';
   }
+  // [1.0.0.53] THE FLAT CELL GRID (the user's report: "when i change
+  // from 3 cols to 2, spaces dont resize but the 3rd item goes under
+  // the first, i want to make that card work with just 2 columns") —
+  // the per-family row divs retired: their fixed 3-cell template
+  // wrapped the third cell under the first at the 2-col card. ONE
+  // grid owns the body now — the cells flow, two per line at the
+  // card's own 2-column default (three on a wide card), and each
+  // family's first cell carries the band marker (the dotted divider
+  // the old row borders painted).
   h += '</div><div class="home-macro-widget-body">';
   if (!rows.length) {
     h += '<div class="home-alert-empty">' +
       valEsc(card.empty || 'Sem leituras macro disponíveis.') + '</div>';
   }
-  rows.forEach(function(row) {
-    h += '<div class="home-macro-widget-row">';
-    (row || []).forEach(function(k) {
+  h += '<div class="home-macro-widget-grid">';
+  rows.forEach(function(row, ri) {
+    (row || []).forEach(function(k, ci) {
       var tip = (k.label || '') + ': ' + (k.value || '—') +
         (k.tooltip ? ' · ' + k.tooltip : '');
       // [1.0.0.52] THE DELTA UNDER THE VALUE (the user's ask: "make
@@ -4359,7 +4368,9 @@ function homeMacroWidgetCard(card, width) {
       // +0,0015 p.p.") — the delta rides its OWN line inside the cell
       // (a block line under the value, never the inline suffix that
       // bloated the cell past the 2-column card width).
-      h += '<div class="home-macro-widget-cell" title="' + valEsc(tip) + '">' +
+      h += '<div class="home-macro-widget-cell' +
+        (ri > 0 && ci === 0 ? ' home-macro-widget-fam' : '') +
+        '" title="' + valEsc(tip) + '">' +
         '<span class="home-macro-widget-lbl">' + valEsc(k.label || '') +
         '</span>' +
         '<span class="home-macro-widget-val">' +
@@ -4372,8 +4383,8 @@ function homeMacroWidgetCard(card, width) {
           : '') +
         '</div>';
     });
-    h += '</div>';
   });
+  h += '</div>';
   return h + '</div></div>';
 }
 

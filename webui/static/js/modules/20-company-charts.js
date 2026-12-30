@@ -94,36 +94,14 @@ function renderValSubtab(sub, panel, data) {
     html += '<div class="fin-cache-note"><span class="fin-cache-bolt">⚡</span> ' + esc(data.cache_note) + '</div>';
   }
   if (data.kpis && data.kpis.length) html += PageGrids.kpis(panel.id, data.kpis);
-  // [1.0.0.52] THE VALUATION PAGE'S OWN TABS (the user's ask, second
-  // round — "page still confusing without tabs to each section, to
-  // split the content, its harder to check one big page, i prefer
-  // with tabs, with everything in their place"): a FLAT payload that
-  // carries ``tabs`` renders as the val-subnav pills + one val-pane
-  // per group — the SAME pill infra the Múltiplos/Fundamentos
-  // subnavs own (valSubNav toggles the panes; a pane shown late
-  // resizes its charts). The KPI cards stay above the pills (the
-  // page's summary, always visible); payloads without tabs (every
-  // other flat subtab — proventos overview, histórico, opções…)
-  // render exactly as before.
-  if (data.tabs && data.tabs.length > 1) {
-    html += '<div class="val-subnav" role="tablist" aria-label="Seções da visão geral">';
-    data.tabs.forEach(function(t, ti) {
-      html += '<button type="button" class="subtab-btn' +
-        (ti === 0 ? ' active' : '') +
-        '" role="tab" aria-selected="' + (ti === 0 ? 'true' : 'false') +
-        '" data-valsub="' + esc('val-' + panel.id + '-t' + ti) + '">' +
-        valEsc(t.name || ('Aba ' + (ti + 1))) + '</button>';
-    });
-    html += '</div>';
-    data.tabs.forEach(function(t, ti) {
-      html += '<div class="val-pane" id="val-' + panel.id + '-t' + ti +
-        '"' + (ti ? ' style="display:none"' : '') + '>' +
-        valSectionsHtml(t.sections || [], panel) + '</div>';
-    });
-    panel.innerHTML = html || '<div class="loading">Sem dados</div>';
-    mountValCharts(panel);
-    return;
-  }
+  // [1.0.0.53] THE TABS BRANCH, RETIRED WITH ITS ROUND — the 52
+  // overview payload rode a ``tabs`` shape (the val-subnav pills,
+  // one pane per group); the user's own follow-up reverted the page
+  // to ONE page ("you created subtabs, i dont think thats necessary
+  // for that page… revert to just 1 page") and every flat subtab —
+  // this one included — renders through the SAME single walk again.
+  // The val-subnav infra stays (the Múltiplos/Fundamentos subnavs own
+  // it — those were never the valuation overview's).
   html += valSectionsHtml(data.sections || [], panel);
   panel.innerHTML = html || '<div class="loading">Sem dados</div>';
   mountValCharts(panel);
@@ -4471,6 +4449,9 @@ function appendSyncLog(log, d) {
   var msgs = { 'sync.started': 'sincronização iniciada',
                'sync.completed': 'sincronização concluída',
                'sync.partial': 'sincronização parcial',
+               // [1.0.0.53] the barrier's defer — a retry notice, not
+               // the red FALHOU (z.ai's F-7 on the 52 reviews)
+               'sync.deferred': 'sincronização ADIADA — a próxima passada repete',
                'sync.failed': 'sincronização FALHOU' };
   var line = document.createElement('div');
   line.className = 'sync-line sync-ev-' + ev.replace('.', '-');
@@ -4489,8 +4470,11 @@ function appendSyncLog(log, d) {
   // [1.0.0.13] sync.partial joins the finishing events — a partial
   // run (some issuers degraded / the DDM snapshot verdict) changes
   // the table's badges exactly like a completed one.
+  // [1.0.0.53] sync.deferred joins too — the deferred bridge leg is
+  // a finished job; the table's stale badges still own the truth.
   if ((ev === 'sync.completed' || ev === 'sync.failed' ||
-       ev === 'sync.partial') && typeof htmx !== 'undefined') {
+       ev === 'sync.partial' || ev === 'sync.deferred') &&
+      typeof htmx !== 'undefined') {
     var st = document.getElementById('sync-status');
     if (st) htmx.ajax('GET', '/api/webui/sync/status', '#sync-status');
   }

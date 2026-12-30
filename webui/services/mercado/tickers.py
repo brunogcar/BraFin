@@ -618,25 +618,20 @@ class TickersService:
                   if not self._EXTRA_SUBS[k].get("src")}
         root = _data_root_key()
         sig: tuple = ()
-        try:
-            from data_sources.b3.api.catalog import db_path
-            import os as _os
-            _p = db_path("instruments")
-            sig = (_os.path.getmtime(_p), _os.path.getsize(_p))
-        except Exception:
-            sig = ()
-        # [1.0.0.52] THE GENERATION TWIN — in DIRECT-WRITE external
-        # mode the file's mtime never moves (the 47 round's own
-        # lesson), so the (mtime, size) key alone served the counts
-        # memo forever-stale after every sync. The external generation
-        # bumps on EVERY finished sync and busts it — the same twin the
-        # maps memo rides.
-        try:
-            from webui.services.empresa.proventos import \
-                _EXTERNAL_EVENTS_GEN as _gen
-            sig = sig + (_gen,)
-        except Exception:
-            sig = sig + (0,)
+        # [1.0.0.52 → 1.0.0.53] THE SIGNATURE'S OWN THREE LEGS (openai's
+        # P2 + P3 + z.ai's F-2 on the 52 reviews): the 52 twin rode
+        # the IN-PROCESS events generation — a sync from ANOTHER
+        # process (mcp_server.py, a CLI run — doors this repo ships)
+        # never bumped it, so direct-write external mode served the
+        # counts forever-stale until THIS process finished a sync;
+        # and it bumped on EVERY finished sync, so an unrelated
+        # DFP/CAD/DDM landing rebuilt the catalog pass for nothing.
+        # ONE signature builder owns the story now — the resolved
+        # path + the wal-aware file twin + the instruments catalog's
+        # own server stamp (external mode only): see
+        # _extra_maps_signature (the counts memo keeps its per-root
+        # entry on top, the belt the v2.2.1.12 round already owned).
+        sig = self._extra_maps_signature()
         hit = self._counts_memo.get(root)
         # [v2.2.1.13] deepseek 2 — the empty signature IS a state: the
         # match rides the comparison alone (no `and sig`), so a missing
@@ -1161,34 +1156,94 @@ class TickersService:
     # finding: every Extra subtab render rebuilt the three maps from
     # the catalog, and switching between the seven subs re-paid the
     # whole pass each time; the counts pass was already memoized, the
-    # maps were not). The memo rides the instruments DB's own (mtime,
-    # size) signature PLUS the external generation counter — in
-    # DIRECT-WRITE external mode the file's mtime never moves (the
-    # 47 round's own lesson), so the mtime key alone would serve a
-    # stale map forever after every sync; the generation bumps on
-    # EVERY finished sync (sync.py's _finish_job → bump_external_events)
-    # and busts it. The counts memo below rides the same twin key.
+    # maps were not).
     _maps_memo: dict = {}
+    # [1.0.0.53] the instruments catalog's own server-stamp memo —
+    # 3s (the same window the proventos events stamp rides): keeps
+    # the extra round trip at one per window, never one per call.
+    _INSTR_STAMP_MEMO: tuple[float, str] = (0.0, "")
+
+    @staticmethod
+    def _instruments_server_stamp() -> str:
+        """[1.0.0.53] The newest synced_at the INSTRUMENTS catalog
+        carries — the cross-process change signal for the external
+        leg of the Extra signatures (z.ai's F-2 on the 52 reviews: the
+        52 generation counter was in-process only; a sync from
+        mcp_server.py or a CLI run never bumped it). The stamp is
+        SCOLED to the catalog itself (openai's P3: the counter busted
+        the memos on every unrelated DFP/CAD/DDM landing — the stamp
+        moves only when the instruments rows actually changed,
+        whatever process wrote them). Best-effort by design: a
+        catalog that cannot be read answers "" (the file twin still
+        owns the local-file story)."""
+        import time as _time
+        now = _time.monotonic()
+        hit_at, hit = TickersService._INSTR_STAMP_MEMO
+        if hit and now - hit_at < 3.0:
+            return hit
+        stamp = ""
+        try:
+            conn = _instruments_connect("instruments",
+                                         read_only=True)
+            try:
+                row = conn.execute(
+                    "SELECT MAX(synced_at) AS m FROM "
+                    "sync_state").fetchone()
+                stamp = str(row["m"] if row is not None else "")
+            finally:
+                conn.close()
+        except Exception:
+            stamp = ""
+        TickersService._INSTR_STAMP_MEMO = (now, stamp)
+        return stamp
 
     @staticmethod
     def _extra_maps_signature() -> tuple:
-        """(mtime, size, generation) — the file twin busts on a
-        replaced DB, the generation twin busts on every landed sync
-        (the external-mode half the (mtime, size) key cannot see)."""
+        """(path, wal-mtime, size, server-stamp-or-None) — the maps
+        memo's change signal, owned in ONE place (the counts memo
+        rides the same legs). [1.0.0.53] the three review asks, one
+        signature:
+        · THE RESOLVED PATH (openai's P2): the 52 sig had no root
+          identity — a data-root switch to another instruments DB
+          with the same (mtime, size) served the PREVIOUS root's
+          maps. The path leg is the root identity the section memo
+          already carried;
+        · THE WAL-AWARE FILE TWIN (mtime, size): a replaced DB busts
+          it — and the wal-aware mtime catches a sync whose writes
+          still ride the -wal sidecar (the 23/24 rounds' own lesson,
+          the shared catalog seam);
+        · THE SERVER STAMP, in external mode only (z.ai's F-2):
+          MAX(synced_at) over the instruments catalog's own
+          sync_state — the cross-process, catalog-scoped signal that
+          replaces the 52 in-process generation counter (which
+          busted on every unrelated sync AND never saw another
+          process's write). File mode answers None — the file twin
+          owns that story."""
+        from pathlib import Path as _Path
+        import os as _os
+        path = None
+        sig: tuple = ()
         try:
             from data_sources.b3.api.catalog import db_path
-            import os as _os
             p = db_path("instruments")
-            sig = (_os.path.getmtime(p), _os.path.getsize(p))
+            path = str(_Path(p).resolve())
+            try:
+                from data_sources._base.catalog import \
+                    wal_aware_mtime_ns
+                mtime = wal_aware_mtime_ns(p)
+            except Exception:
+                mtime = _os.path.getmtime(p)
+            sig = (path, mtime, _os.path.getsize(p))
         except Exception:
-            sig = ()
+            sig = (None,)
         try:
-            from webui.services.empresa.proventos import \
-                _EXTERNAL_EVENTS_GEN as _gen
-            sig = sig + (_gen,)
+            if _os.environ.get(
+                    "WEBUI_DB_SOURCE", "").strip().lower() == "external":
+                return sig + (TickersService
+                              ._instruments_server_stamp(),)
+            return sig + (None,)
         except Exception:
-            sig = sig + (0,)
-        return sig
+            return sig + (None,)
 
     @classmethod
     def _extra_maps_snapshot(cls, conn) -> dict:

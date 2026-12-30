@@ -326,6 +326,21 @@ class SyncService:
         # — the exact race it exists to close, reproduced by the 51
         # pin). The barrier waits while a dispatch is in flight too.
         self._dispatch_n = 0
+        # [1.0.0.53] THE TERMINAL LEDGER — _finish_job records each
+        # source's LAST terminal verdict with its monotonic stamp, so
+        # the bridge barrier can tell "the cad leg of THIS pass
+        # failed" (a failure newer than the bridge job's own
+        # registration) from "cad is simply not running" (an old
+        # failure, or none at all — the engine-side availability gate
+        # owns that case). openai's P1 on the 52 reviews: _finish_job
+        # frees _running_by_source on EVERY terminal outcome, so a
+        # FAILED cad satisfied the barrier — bridge ran against the
+        # populated-but-stale cad.db and its bulk marker stamped the
+        # source fresh over data the failed refresh never wrote.
+        self._last_terminal: dict[str, tuple[str, float]] = {}
+        # [1.0.0.53] each job's own registration stamp (the barrier's
+        # "since" — see _last_terminal above).
+        self._job_reg: dict[str, float] = {}
         # [v1.20] periodic auto-sync scheduler state
         self._sched_stop = threading.Event()
         self._sched_thread: threading.Thread | None = None
@@ -489,6 +504,9 @@ class SyncService:
                     if queued else f"Sincronizando {source}…"),
             }
             self._running_by_source[source] = job_id
+            # [1.0.0.53] the registration stamp — the barrier's "since"
+            # (a dependency failure older than this is NOT this pass's).
+            self._job_reg[job_id] = time.monotonic()
         return dict(self._jobs[job_id])
 
     def _manual_host_slot(self, source: str) -> "threading.BoundedSemaphore | None":
@@ -509,8 +527,10 @@ class SyncService:
                           why: str) -> None:
         """[1.0.0.51] the fail-closed lock resolution's honest
         unwind — the job never started, so it can never run: fail it,
-        free the registry, tell the SSE stream."""
-        self._finish_job(job_id, source, "failed", f"Sync {source}: {why}")
+        free the registry, tell the SSE stream. [1.0.0.53] rides
+        _force_fail_job (a dead _finish_job never strands the
+        registry — see its own docstring)."""
+        self._force_fail_job(job_id, source, f"Sync {source}: {why}")
         self._publish({"event": "sync.failed", "job_id": job_id,
                        "source": source, "status": "failed",
                        "message": why})
@@ -577,8 +597,8 @@ class SyncService:
             # the registry, tell the SSE stream, return the job).
             print(f"[webui-sync] thread start FAILED for {source}: {e}",
                   file=sys.stderr)
-            self._finish_job(
-                job["job_id"], source, "failed",
+            self._force_fail_job(
+                job["job_id"], source,
                 f"Sync {source}: não foi possível iniciar a thread — "
                 f"tente novamente")
             self._publish({"event": "sync.failed", "job_id": job["job_id"],
@@ -608,6 +628,20 @@ class SyncService:
         job_id = str(job.get("job_id") or "")
         if not job_id:
             return None
+        if source == "bridge":
+            # [1.0.0.53] A PROMOTION NEVER OWNS THE BARRIER WAIT
+            # (openai's P2 on the 52 reviews): the promotion acquires
+            # the file lock + the manual slot in the CALLER'S thread —
+            # waiting on cad there would block the route AND hold the
+            # locks. When the cad dependency is not INSTANTLY ready
+            # the promotion refuses (None — the click keeps the
+            # honest queue answer); the chain's own turn runs the
+            # full barrier before its locks.
+            with self._lock:
+                _since = self._job_reg.get(job_id)
+            if self._await_source_terminal(
+                    "cad", 0.0, since=_since) != "ready":
+                return None
         try:
             lk = self._file_lock(_exec_lock_key(source))
         except _LockKeyUnresolved:
@@ -670,16 +704,18 @@ class SyncService:
             # the same honest unwind as the start failure above.
             print(f"[webui-sync] promotion FAILED for {source}: {e}\n"
                   f"{traceback.format_exc()}", file=sys.stderr)
-            try:
-                self._finish_job(
-                    job_id, source, "failed",
-                    f"Sync {source}: falha ao adiantar a sync — "
-                    "tente novamente")
-                self._publish({"event": "sync.failed",
-                               "job_id": job_id, "source": source,
-                               "status": "failed"})
-            except Exception:
-                pass
+            # [1.0.0.53] the belt goes through _force_fail_job — a
+            # _finish_job that PERSISTENTLY raises must not strand
+            # the job "running" (z.ai's F-5 on the 52 reviews: the
+            # swallow answered the stranded dict, every later click
+            # already_running).
+            self._force_fail_job(
+                job_id, source,
+                f"Sync {source}: falha ao adiantar a sync — "
+                "tente novamente")
+            self._publish({"event": "sync.failed",
+                           "job_id": job_id, "source": source,
+                           "status": "failed"})
             return self.job_status(job_id) or {
                 "job_id": job_id, "source": source,
                 "status": "failed",
@@ -717,41 +753,78 @@ class SyncService:
                     pass
             lk.release()
 
+    def _force_fail_job(self, job_id: str, source: str,
+                        message: str) -> None:
+        """[1.0.0.53] THE LAST-RESORT UNWIND (openai's P3 + z.ai's F-5
+        on the 52 reviews): the belts call _finish_job inside their
+        own except, but a _finish_job that PERSISTENTLY raises left
+        the job "running" in the registry — job_status answers the
+        stranded dict (truthy), so the `or {...}` fallback never
+        fired, _running_by_source kept the mapping, and every later
+        click answered already_running until restart. The unwind
+        paths go through here now: _finish_job first, and when it
+        cannot land, a direct under-the-lock stamp frees the
+        registry. (A registry primitive that cannot even do dict
+        writes is past saving — named on stderr, not swallowed.)"""
+        try:
+            self._finish_job(job_id, source, "failed", message)
+            return
+        except Exception:
+            pass
+        try:
+            with self._lock:
+                j = self._jobs.get(job_id)
+                if j is not None:
+                    j["status"] = "failed"
+                    j["progress"] = 100
+                    j["message"] = message
+                if self._running_by_source.get(source) == job_id:
+                    del self._running_by_source[source]
+                self._job_reg.pop(job_id, None)
+        except Exception as e:
+            print(f"[webui-sync] AVISO: nem o force-fail pôde limpar o "
+                  f"job {job_id} ({source}) — {type(e).__name__}: {e}; "
+                  f"o registro pode precisar de restart", file=sys.stderr)
+
     def _await_source_terminal(self, source: str,
-                               timeout: float = 900.0) -> bool:
-        """[1.0.0.51 → 1.0.0.52] THE CAD → BRIDGE CROSS-CHAIN BARRIER
-        (openai's P2 on the 50 reviews, hardened by all four 51
-        reviews): bridge consumes cad's data but rides the LISTADOS
-        chain (its ISIN pages fetch sistemaswebb3); the two chains
-        dispatch independently, so the listados chain could reach
-        bridge while the CVM chain was still walking dfp/itr — bridge
-        linked against a missing or mid-refresh cad.db, answered
-        "ok" with no_cad warnings and the marker stamped the source
-        fresh (the stale-only scheduler then skipped the very retry
-        the row-level synced_at="" design implied).
+                               timeout: float = 900.0,
+                               since: float | None = None) -> str:
+        """[1.0.0.51 → 1.0.0.53] THE CAD → BRIDGE CROSS-CHAIN BARRIER
+        (openai's P2 on the 50 reviews, hardened by every review
+        round since): bridge consumes cad's data but rides the
+        LISTADOS chain (its ISIN pages fetch sistemaswebb3); the two
+        chains dispatch independently, so the listados chain could
+        reach bridge while the CVM chain was still walking dfp/itr —
+        bridge linked against a missing or mid-refresh cad.db, the
+        bulk marker stamped the source fresh (the stale-only
+        scheduler then skipped the very retry the row-level
+        synced_at="" design implied).
 
-        [1.0.0.52] TWO HARDENINGS, the reviews' converged asks:
-        · THE BARRIER IS THE WORKER'S OWN PRECONDITION NOW (claude's
-          "one precondition that both the chain and the promotion go
-          through" — the 51 await lived only in the chain worker, so
-          a manual click or a PROMOTED bridge skipped it and ran
-          against a mid-refresh cad): _run_sync itself waits for the
-          cad leg before bridge's first byte — manual, promoted and
-          chain doors all go through the one check.
-        · THE TIMEOUT FAILS CLOSED (openai's P2 on 51 + claude's P3:
-          after 15 min the 51 wait returned silently and bridge ran
-          anyway — the availability gate checks that CAD EXISTS, not
-          that the refresh finished, so the bridge could stamp fresh
-          over stale data). The wait now answers a verdict: True =
-          the dependency is terminal, False = timed out still live —
-          and _run_sync DEFERS the bridge leg on False (the job
-          fails honestly, the marker is never touched, the
-          stale-only pass retries the whole leg later).
+        [1.0.0.53] THE VERDICTS — a failed dependency is NOT a
+        satisfied one (openai's P1 on the 52 reviews: _finish_job
+        frees _running_by_source on EVERY terminal outcome, so a
+        FAILED cad used to satisfy the barrier and bridge ran
+        against the stale cad.db):
+          "ready"      — the dependency is not live at all, or its
+                         last terminal verdict landed rows
+                         (completed/partial — the three-way rule);
+          "timeout"   — still live (or a dispatch is in flight) at
+                         the deadline;
+          "dep_failed" — the dependency FAILED (or deferred) after
+                         ``since`` — this pass's leg died, the
+                         dependent must defer too.
+        ``since`` is the dependent job's own registration stamp
+        (the caller's bridge job — see _job_reg); None means "the
+        instant of this call", so only a failure observed DURING
+        the wait defers.
 
-        Only when cad is queued/running in THIS registry does the
-        wait happen (a fresh cad, or cad not in the pass, is already
-        terminal — the common case answers instantly)."""
+        Only when cad is queued/running in THIS registry (or a
+        dispatch is still in flight — the registration race) does
+        the wait happen; a fresh cad, or cad not in the pass, is
+        already terminal — the common case answers instantly."""
         waited = False
+        if since is None:
+            since = time.monotonic()
         deadline = time.monotonic() + timeout
         while True:
             with self._lock:
@@ -761,10 +834,15 @@ class SyncService:
                     and self._jobs[jid].get("status")
                     in ("running", "queued"))
                 dispatching = self._dispatch_n > 0
+                term = self._last_terminal.get(source)
             if not live and not dispatching:
-                return True
+                if (term is not None
+                        and term[0] in ("failed", "deferred")
+                        and term[1] >= since):
+                    return "dep_failed"
+                return "ready"
             if time.monotonic() >= deadline:
-                return False
+                return "timeout"
             if not waited:
                 waited = True
                 print(f"[webui-sync] bridge: aguardando o CAD terminar "
@@ -772,6 +850,66 @@ class SyncService:
                       f"segura o membro bridge)", file=sys.stderr,
                       flush=True)
             time.sleep(self._BARRIER_POLL_S)
+
+    def _bridge_barrier_or_defer(self, job_id: str, source: str,
+                                 timeout: float) -> bool:
+        """[1.0.0.53] THE BARRIER AS A PRE-LOCK PRECONDITION (openai's
+        P2 on the 52 reviews): the 52 check lived INSIDE _run_sync —
+        AFTER the manual door had taken the host slot and the file
+        lock — so a bridge waiting up to 15 min on the CVM chain's
+        cad held the isin_index.db lock (b3-isin's own file, the
+        seam the 50 round welded) and the listados portal's manual
+        slot for the whole wait. The wait now happens BEFORE any
+        lock is taken:
+          · the manual door (_run_sync_locked) waits before the slot;
+          · the chain's member turn waits before the member's file
+            lock (a deferred member ends its turn; the chain walks);
+          · a PROMOTION never owns the wait — when the dependency is
+            not INSTANTLY ready the promotion refuses (the honest
+            queue answer; the chain's own turn runs the barrier);
+          · _run_sync keeps only an INSTANT recheck (the window
+            between the outer pass and the first byte — a cad that
+            started in it defers the leg, never a WAIT holding the
+            locks).
+
+        True = ready (the caller acquires the locks and runs). False
+        = the job is finished "deferred" — z.ai's F-7 on the 52
+        reviews: the defer is a RETRY notice, not the red FALHOU the
+        52 status painted — the engine never ran, the marker was
+        never touched, the next stale-only pass repeats the leg."""
+        if source != "bridge":
+            return True
+        with self._lock:
+            since = self._job_reg.get(job_id)
+        verdict = self._await_source_terminal("cad", timeout, since=since)
+        if verdict == "ready":
+            return True
+        if verdict == "dep_failed":
+            msg = ("Sync bridge: adiado — o CAD FALHOU nesta passada "
+                   "(o marker não foi tocado; a próxima passada repete "
+                   "o bridge quando o CAD terminar)")
+            line = ("bridge: sincronização ADIADA — o CAD falhou nesta "
+                    "passada (o marker não foi tocado; a próxima "
+                    "passada repete)")
+        elif timeout > 0:
+            msg = ("Sync bridge: adiado — o CAD ainda está em execução "
+                   f"(prazo de {int(round(timeout / 60))} min); a "
+                   "próxima passada repete o bridge")
+            line = ("bridge: sincronização ADIADA — o CAD não terminou "
+                    "no prazo (o marker não foi tocado; a próxima "
+                    "passada repete)")
+        else:
+            msg = ("Sync bridge: adiado — o CAD voltou a executar antes "
+                   "do início; a próxima passada repete o bridge")
+            line = ("bridge: sincronização ADIADA — o CAD voltou a "
+                    "executar na janela de partida (o marker não foi "
+                    "tocado)")
+        self._finish_job(job_id, source, "deferred", msg)
+        syslog.log("warning", "sync", line)
+        self._publish({"event": "sync.deferred", "job_id": job_id,
+                       "source": source, "status": "deferred",
+                       "message": msg})
+        return False
 
     def _run_sync_locked(self, job_id: str, source: str,
                          initial_delay: float = 0.0,
@@ -795,6 +933,14 @@ class SyncService:
                         f"Partida espaçada (~{initial_delay:.0f}s) — "
                         f"anti-rajada de sync")
             time.sleep(initial_delay)
+        # [1.0.0.53] THE BARRIER BEFORE THE LOCKS (openai's P2 on the
+        # 52 reviews) — a bridge leg waits for its cad dependency
+        # BEFORE acquiring the manual host slot and the file lock, so
+        # the wait never blocks b3-isin's file or the portal's manual
+        # slot (see _bridge_barrier_or_defer for the four doors).
+        if not self._bridge_barrier_or_defer(
+                job_id, source, self._BARRIER_TIMEOUT_S):
+            return
         # [1.0.0.51] the MANUAL HOST SLOT — acquired BEFORE the file
         # lock (never the reverse: the promotion takes the file lock
         # non-blockingly first, so a blocking manual job holding the
@@ -914,6 +1060,14 @@ class SyncService:
                 except _LockKeyUnresolved as _ke:
                     self._fail_locked_job(job_id, src, str(_ke))
                     continue
+                # [1.0.0.53] THE BARRIER BEFORE THE MEMBER'S FILE LOCK
+                # (openai's P2 on the 52 reviews — the 52 check ran
+                # inside _run_sync, i.e. WITH the lock held; see
+                # _bridge_barrier_or_defer). A deferred member ends
+                # its own turn here; the chain walks on.
+                if not self._bridge_barrier_or_defer(
+                        job_id, src, self._BARRIER_TIMEOUT_S):
+                    continue
                 lk = self._file_lock(_key)
                 with lk:
                     with self._lock:
@@ -950,6 +1104,7 @@ class SyncService:
         if len(finished) > self._MAX_FINISHED_JOBS:
             for jid in finished[: len(finished) - self._MAX_FINISHED_JOBS]:
                 self._jobs.pop(jid, None)
+                self._job_reg.pop(jid, None)
 
     def _finish_job(self, job_id: str, source: str, status: str, message: str) -> None:
         with self._lock:
@@ -959,6 +1114,15 @@ class SyncService:
                 self._jobs[job_id]["message"] = message
             if self._running_by_source.get(source) == job_id:
                 del self._running_by_source[source]
+            # [1.0.0.53] THE TERMINAL LEDGER (see __init__) — the
+            # barrier's "did THIS pass's dependency fail" read. A
+            # FAILED/DEFERRED cad answers dep_failed for every bridge
+            # job registered before it; a COMPLETED/PARTIAL cad lands
+            # rows (the three-way verdict's own rule — partial is
+            # data that landed, never a failure), so those stay
+            # "ready" verdicts.
+            self._last_terminal[source] = (status, time.monotonic())
+            self._job_reg.pop(job_id, None)
         # [1.0.0.47] A LANDED SYNC INVALIDATES THE EVENTS CACHE — in
         # external mode the proventos events sig reads the server, not
         # the local mtimes (which never move), so the generation
@@ -1003,29 +1167,16 @@ class SyncService:
         FALHOU.
         """
         try:
-            # [1.0.0.52] THE BARRIER IS THE WORKER'S OWN PRECONDITION —
-            # every door (manual trigger_sync · the promoted worker
-            # · the chain's member turn) runs through THIS check, so
-            # no dispatch of bridge can start its first byte while
-            # the same pass's cad leg is still queued/running. On a
-            # timeout the leg DEFERS (fails closed): the marker is
-            # never touched, the source stays honestly stale and the
-            # next stale-only pass retries the whole leg.
-            if source == "bridge" and not self._await_source_terminal(
-                    "cad", self._BARRIER_TIMEOUT_S):
-                _msg = ("Sync bridge: deferrido — o CAD ainda está em "
-                        "execução (timeout de 15 min); a próxima "
-                        "passada repete o bridge")
-                self._finish_job(job_id, source, "failed", _msg)
-                syslog.log("warning", "sync",
-                           "bridge: sincronização DEFERIDA — o CAD "
-                           "não terminou no prazo (o marker não foi "
-                           "tocado; a próxima passada repete)")
-                self._publish({"event": "sync.failed",
-                               "job_id": job_id, "source": source,
-                               "status": "failed",
-                               "message": "deferido — o CAD ainda "
-                                           "executa"})
+            # [1.0.0.53] THE INSTANT RECHECK — the full barrier wait
+            # moved BEFORE the locks (see _bridge_barrier_or_defer);
+            # what stays here is the last window: the outer pass said
+            # ready, the locks were taken, and a NEW cad dispatch may
+            # have started in between. One instant look — a live
+            # dependency DEFERS the leg (fail closed: never a run
+            # against a mid-refresh cad, and never a WAIT holding the
+            # locks — openai's P2 on the 52 reviews). The marker is
+            # never touched and the stale-only pass retries later.
+            if not self._bridge_barrier_or_defer(job_id, source, 0.0):
                 return
             push_since = time.time()   # [1.0.0.43] the push's mtime gate
             self._publish({"event": "sync.started", "job_id": job_id, "source": source})

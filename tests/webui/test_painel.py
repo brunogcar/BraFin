@@ -763,10 +763,11 @@ def test_the_first_run_seed_is_the_minimal_grid(tmp_path, monkeypatch):
         "alert:macro",
     ]
     last = seed[-1]
-    assert last["width"] == "large"      # 3 columns
-    # [1.0.0.11] the user's own resize: "📊 Indicadores macro make
-    # default size 3 x 2,5" — the 3×2,5 default (was 3×3).
-    assert last["height"] == 2.5         # 2,5 row units — the 3×2,5 default
+    # [1.0.0.53] the user's own resize: "default size for that car i
+    # want 2 cols 4 rows" — the 2×4 default (was 3×2,5), over the
+    # flat two-column cell grid.
+    assert last["width"] == "medium"     # 2 columns
+    assert last["height"] == 4           # 4 row units — the 2×4 default
 
 
 # ── [1.0.0.14] THE PAINEL LIVE READ ──────────────────────────────────────────
@@ -1047,3 +1048,12 @@ def test_the_macro_widget_swaps_12m_and_ano_52(tmp_path, monkeypatch):
         "the delta must ride its own element under the value")
     assert ".home-macro-widget-delta {\n  display: block;" in css, (
         "the delta's own line — the block rule")
+    # [1.0.0.53] THE FLAT CELL GRID — no per-family row template (the
+    # user's report: the third cell wrapped under the first at the
+    # 2-col card); two columns own the body, three only on a wide card
+    assert ".home-macro-widget-grid {" in css, (
+        "the flat cell grid owns the widget's body")
+    assert "home-macro-widget-row" not in js, (
+        "the per-family row template is gone — the cells flow")
+    assert "home-macro-widget-fam" in js, (
+        "each family's first cell carries the band marker")

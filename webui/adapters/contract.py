@@ -789,27 +789,13 @@ def validate_payload(payload: Any) -> list[str]:
                 issues.extend(validate_section(sec, f"sections[{i}]"))
     elif "kpis" not in payload:
         issues.append("payload: needs kpis and/or sections (or groups)")
-    # [1.0.0.52] THE VALUATION TABS — a FLAT payload may carry a
-    # ``tabs`` key (the valuation overview's own pills: Indicadores ·
-    # Radar · Mercado & Resultado · Balanço & Ações): one {name,
-    # sections} group per pill, validated with the same section walk
-    # (the client prefers tabs when present; the flat ``sections``
-    # list stays the canonical fallback the public API reads).
-    if "tabs" in payload:
-        tabs = payload["tabs"]
-        if not isinstance(tabs, list):
-            issues.append("payload.tabs: not a list")
-        else:
-            for ti, t in enumerate(tabs):
-                tp = f"tabs[{ti}]"
-                if not isinstance(t, dict) or not isinstance(
-                        t.get("name"), str):
-                    issues.append(f"{tp}: needs a name")
-                    continue
-                tsecs = t.get("sections")
-                if not isinstance(tsecs, list):
-                    issues.append(f"{tp}.sections: not a list")
-                    continue
-                for si, sec in enumerate(tsecs):
-                    issues.extend(validate_section(sec, f"{tp}.section"))
+    # [1.0.0.52 → 1.0.0.53] THE TABS KEY, RETIRED WITH ITS ROUND — the
+    # 52 valuation overview carried a ``tabs`` shape (one {name,
+    # sections} group per pill); the user's own follow-up reverted the
+    # page to ONE page and the shape left with it (a flat payload is
+    # the whole contract again — the renderer and the public API
+    # never see the key). The 52 walk's own label bug (f"{tp}.section"
+    # dropped the section index — two bad sections in one tab
+    # collapsed to one) left with it; the sections walk above owns
+    # every section's validation.
     return issues

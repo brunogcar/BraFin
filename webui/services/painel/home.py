@@ -740,13 +740,14 @@ _ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3, "div_heat": 3,
                      # the band with the 0,5-step granularity the
                      # heights speak.
                      "sim": 3.5,
-                     # [1.0.0.11] THE MACRO WIDGET 3×2,5 (the user's ask:
-                     # "make default size 3 x 2,5" — 3 cols × 2,5 row
-                     # units, was 3): the four family rows (TR · juros ·
-                     # IPCA · IGP-M · INPC) read whole with room to
-                     # breathe at the WIDER 3-col default (the seed entry
-                     # keeps width large = 3 cols).
-                     "macro": 2.5,
+                     # [1.0.0.53] THE MACRO WIDGET 2×4 (the user's
+                     # ask: "default size for that car i want 2 cols 4
+                     # rows" — was 3×2,5): the widget's own grid is
+                     # TWO internal columns now (the flat cell grid —
+                     # no dangling third cell under the first), the
+                     # number fonts a step smaller so the whole
+                     # twelve-cell read fits the 4-row band.
+                     "macro": 4.0,
                      # [v2.2.1.16] THE DPA-CUT RULE (the painel item):
                      # a handful of one-line rows (the latest DPA vs
                      # the trailing 4 average) — the compact 2-unit
@@ -1139,12 +1140,12 @@ def _seed_layout() -> list[dict[str, Any]]:
     # fresh machine opened with THIRTEEN alert/carteira widgets on top
     # of the wall of macro/ranking cards). The seed now plants EXACTLY
     # ONE: 📊 Indicadores macro — the user's named survivor, at its
-    # [1.0.0.11] 3×2,5 default (width large = 3 columns · height 2,5
+    # [1.0.0.53] 2×4 default (width medium = 2 columns · height 4
     # row units, the size the user asked for). Every other card stays
     # ONE click away in the ⚙️ box (the catalog rides the payload
     # unchanged); a saved layout keeps its own truth, as ever.
     entries.append({"id": "alert:macro", "section": "alert",
-                    "row": 0, "col": 0, "width": "large",
+                    "row": 0, "col": 0, "width": "medium",
                     "height": _ALERT_KEY_HEIGHT["macro"]})
     return entries
 

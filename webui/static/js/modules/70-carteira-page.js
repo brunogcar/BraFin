@@ -31,6 +31,9 @@ function initCarteiraPage() {
     _liveSub: (root.getAttribute('data-livesub') || ''),
     // [v2.2.0.8] the proventos deep link's subtab
     _provSub: (root.getAttribute('data-provsub') || ''),
+    // [1.0.0.53] the mensal pane's own MODE deep link (Fechamento /
+    // Intradiário — the fourth level of the perf:live family)
+    _mensalMode: (root.getAttribute('data-mensalmode') || ''),
     fundRows: null,        // [v2.0.9] id → movement row (the edit modal)
     storeError: null,   // [v1.22] degraded-store banner (corrupt file)
     pendingNote: null,  // [v1.22] {text, until} — post-mutation warnings
@@ -64,6 +67,14 @@ function initCarteiraPage() {
   // [v2.1.15.4] the LIVE sub-subtab rides the same pattern.
   if (st._perfSub) { st.perfTab = st._perfSub; st._perfSub = ''; }
   if (st._liveSub) { st.liveTab = st._liveSub; st._liveSub = ''; }
+  // [1.0.0.53] the mensal mode lands before the pane mounts (the
+  // first loadLiveHistory('mensal') branches on it — the intradiário
+  // deep link opens its own 15-minute payload, never the daily one
+  // that would flash first)
+  if (st._mensalMode) {
+    st.liveMensalMode = st._mensalMode;
+    st._mensalMode = '';
+  }
   // [v2.2.0.8] the proventos deep link's subtab (readView stashed it
   // on the root — the perf precedent)
   if (st._provSub) { st.provTab = st._provSub; st._provSub = ''; }
@@ -201,6 +212,16 @@ function initCarteiraPage() {
     } else if (v === 'evolucao-live-mensal') {
       root.setAttribute('data-perfsub', 'live');
       root.setAttribute('data-livesub', 'mensal');
+    } else if (v === 'evolucao-live-mensal-fechamento') {
+      // [1.0.0.53] the mensal pane's OWN modes reach the URL (the
+      // user's ask) — the fourth level of the perf:live family
+      root.setAttribute('data-perfsub', 'live');
+      root.setAttribute('data-livesub', 'mensal');
+      root.setAttribute('data-mensalmode', 'diario');
+    } else if (v === 'evolucao-live-mensal-intradiario') {
+      root.setAttribute('data-perfsub', 'live');
+      root.setAttribute('data-livesub', 'mensal');
+      root.setAttribute('data-mensalmode', 'intradiario');
     }
     return CART_VIEW_IDS[v] || 'positions';
   }
@@ -275,6 +296,16 @@ function initCarteiraPage() {
     if (vseg === 'evolucao-live') { wantPerf = 'live'; wantLive = 'diario'; }
     if (vseg === 'evolucao-live-anual') { wantPerf = 'live'; wantLive = 'anual'; }
     if (vseg === 'evolucao-live-mensal') { wantPerf = 'live'; wantLive = 'mensal'; }
+    // [1.0.0.53] the mensal MODE slugs — a Back/Forward between
+    // Fechamento and Intradiário repaints the pane in the popped
+    // mode (the same repaint the live family owns)
+    var wantMode = null;
+    if (vseg === 'evolucao-live-mensal-fechamento') {
+      wantPerf = 'live'; wantLive = 'mensal'; wantMode = 'diario';
+    }
+    if (vseg === 'evolucao-live-mensal-intradiario') {
+      wantPerf = 'live'; wantLive = 'mensal'; wantMode = 'intradiario';
+    }
     // [v2.2.0.8] the Proventos subtabs (visao = the bare proventos
     // default; the dash slugs arm the sub)
     var wantProv = null;
@@ -289,8 +320,10 @@ function initCarteiraPage() {
     // URL asks for. [1.0.0.17] LIVE is the default now.
     var prevPerf = st.perfTab || 'live';
     var prevLive = st.liveTab || 'diario';
-    if (wantPerf) st.perfTab = wantPerf;
+      if (wantPerf) st.perfTab = wantPerf;
     if (wantLive) st.liveTab = wantLive;
+    var prevMode = st.liveMensalMode || 'diario';
+    if (wantMode) st.liveMensalMode = wantMode;
     var vid = (vseg && CART_VIEW_IDS[vseg]) || 'positions';
     var sameLevel = st.level.kind === kind &&
       (kind === 'users' || String(st.level.id) === String(id));
@@ -308,7 +341,8 @@ function initCarteiraPage() {
       else if (vid === 'perf' && wantPerf &&
                (prevPerf !== wantPerf ||
                 (wantPerf === 'live' && wantLive &&
-                 prevLive !== wantLive))) {
+                 (prevLive !== wantLive ||
+                  (wantMode && prevMode !== wantMode))))) {
         loadPerf();
       }
       // [v2.2.0.8] the proventos twin — a Back/Forward between
@@ -1889,42 +1923,90 @@ function initCarteiraPage() {
       valEsc(text) + '</span>';
   }
 
+  // ── [1.0.0.53] THE POSIÇÕES TABLE'S OWN COLUMN SETTINGS ─────────────────
+  // The user's ask ("lets make it editable to show and hide columns
+  // like ⚙️ Configurações > 🔎 Observados & Cadastro > 🧱 Colunas — I
+  // want to add new columns with Div. (12m), Div. (12m) %, Div.
+  // (Total), Div. (Total) %, Peso"): ONE catalog, a localStorage-
+  // persisted visibility+order (the same grammar the ⭐ Colunas
+  // manager owns — checkbox to hide, ▲▼ to order, "+" to show), and a
+  // 🧱 popover on the table's own toolbar. The DEFAULT visible order
+  // is the user's own list:
+  //   Ticker · Nome · Setor · Qtd · PM · Total Original · Valor Hoje ·
+  //   Total Hoje · Lucro $ · Lucro % · Div. (12m) · Div. (12m) % · Peso
+  // (PM Ajustado · Custo Coberto · YOC 12m · Div. (Total) ·
+  // Div. (Total) % stay available, hidden by default — the 🧱 popover
+  // shows them).
+  var POS_COLS = {
+    ticker:  { title: 'Ticker', num: false },
+    name:    { title: 'Nome', num: false },
+    sector:  { title: 'Setor', num: false },
+    qty:     { title: 'Qtd', num: true },
+    pm:      { title: 'PM', num: true,
+               tip: 'ℹ️ Preço médio de compra' },
+    pm_adj:  { title: 'PM Ajustado', num: true,
+               tip: 'Custo real por ação, lote a lote: o custo dos lotes remanescentes − o provento que ELES receberam (JCP líquido de IRRF 15%) ÷ a quantidade' },
+    covered: { title: 'Custo Coberto', num: true,
+               tip: 'Proventos acumulados recebidos pela posição (JCP líquido de IRRF 15%) ÷ o custo dela — quanto do custo o dividendo já pagou de volta' },
+    price:   { title: 'Valor Hoje', num: true },
+    cost:    { title: 'Total Original', num: true },
+    value:   { title: 'Total Hoje', num: true },
+    profit:  { title: 'Lucro $', num: true },
+    profit_pct: { title: 'Lucro %', num: true },
+    div12:   { title: 'Div. (12m)', num: true,
+               tip: 'Proventos recebidos pela posição nos últimos 12 meses' },
+    div12_pct: { title: 'Div. (12m) %', num: true,
+               tip: 'Proventos recebidos nos últimos 12 meses ÷ Total Hoje — o yield sobre o valor ATUAL (o YOC 12m é sobre o custo)' },
+    div_total: { title: 'Div. (Total)', num: true,
+               tip: 'Proventos recebidos pela posição desde a primeira compra (JCP líquido de IRRF 15%, lote a lote)' },
+    div_total_pct: { title: 'Div. (Total) %', num: true,
+               tip: 'Proventos recebidos desde a primeira compra ÷ Total Original — o yield sobre o custo' },
+    yoc12:   { title: 'YOC 12m', num: true,
+               tip: 'Proventos recebidos nos últimos 12 meses ÷ custo médio da posição' },
+    peso:    { title: 'Peso', num: true,
+               tip: 'Total Hoje ÷ o patrimônio long do livro — o peso da posição na carteira (a mesma base do Alocação)' },
+  };
+  var POS_COLS_DEFAULT = ['ticker', 'name', 'sector', 'qty', 'pm',
+    'cost', 'price', 'value', 'profit', 'profit_pct', 'div12',
+    'div12_pct', 'peso'];
+  var POS_COLS_KEY = 'webui_cart_pos_cols_v1';
+
+  function posVisibleCols() {
+    try {
+      var v = JSON.parse(localStorage.getItem(POS_COLS_KEY) || '[]');
+      if (Array.isArray(v)) {
+        v = v.filter(function(k) { return POS_COLS[k]; });
+        if (v.length) return v;
+      }
+    } catch (e) { /* the default owns a corrupt store */ }
+    return POS_COLS_DEFAULT.slice();
+  }
+
+  function posSaveCols(v) {
+    try {
+      localStorage.setItem(POS_COLS_KEY, JSON.stringify(v));
+    } catch (e) { /* private mode etc — the view still re-renders */ }
+  }
+
+  var _posLastData = null;
+
   function renderPositionsTable(d) {
+    _posLastData = d;
     var box = $('cart-positions');
     if (!box) return;
-    var head = '<tr>' +
-      '<th class="val-sortable">Ticker</th><th>Nome</th><th>Setor</th>' +
-      '<th class="th-num val-sortable" title="ℹ️ Preço médio de compra">PM</th>' +
-      // [v2.1.10] PM AJUSTADO (roadmap): o custo REAL das ações depois
-      // do que os dividendos já pagaram de volta.
-      // [v2.1.12] THE HONEST BASIS (openai's v2.1.10 caveats): lote a
-      // lote — cada lote carrega SÓ o provento que recebeu enquanto
-      // existiu (vendas removem lotes FIFO com o seu caixa) e o JCP
-      // conta LÍQUIDO do IRRF de 15% (como o caixa que caiu na conta).
-      '<th class="th-num val-sortable" title="Custo real por ação, lote a lote: o custo dos lotes remanescentes − o provento que ELES receberam (JCP líquido de IRRF 15%) ÷ a quantidade">PM Ajustado</th>' +
-      // [1.0.0.18] CUSTO COBERTO (mistral's roadmap ask — the payback
-      // read): os proventos acumulados que a posição recebeu ÷ o custo
-      // dela — “quanto do custo o dividendo já pagou de volta”. O
-      // tooltip conta o outro meio: no ritmo dos últimos 12 meses,
-      // quantos anos até o dividendo pagar a posição INTEIRA.
-      '<th class="th-num val-sortable" title="Proventos acumulados recebidos pela posição (JCP líquido de IRRF 15%) ÷ o custo dela — quanto do custo o dividendo já pagou de volta (o tooltip estima os anos até pagar a posição inteira)">Custo Coberto</th>' +
-      '<th class="th-num val-sortable">Valor Hoje</th>' +
-      '<th class="th-num val-sortable">Qtd</th>' +
-      '<th class="th-num val-sortable">Total Original</th>' +
-      '<th class="th-num val-sortable">Total Hoje</th>' +
-      '<th class="th-num val-sortable">Lucro $</th>' +
-      '<th class="th-num val-sortable">Lucro %</th>' +
-      // [v2.0.19] YOC 12m (the roadmap's ask): proventos recebidos nos
-      // últimos 12 meses ÷ o custo médio DESTA posição — o yield que a
-      // posição pagou no último ano, com o chip da mesma escada do DY.
-      '<th class="th-num val-sortable" title="Proventos recebidos nos últimos 12 meses ÷ custo médio da posição">YOC 12m</th>' +
-      '<th></th></tr>';
+    var vis = posVisibleCols();
+    var head = '<tr>' + vis.map(function(k) {
+      var c = POS_COLS[k];
+      return '<th' + (c.num ? ' class="th-num val-sortable"'
+        : ' class="val-sortable"') +
+        (c.tip ? ' title="' + valEsc(c.tip) + '"' : '') + '>' +
+        valEsc(c.title) + '</th>';
+    }).join('') + '<th></th></tr>';
 
     var rows = (d.positions || []).map(function(r) {
       var shortFlag = r.short
         ? ' ' + flagHtml('🚨', 'Posição vendida a descoberto (short) — a ' +
             'quantidade está negativa; a cobertura exige compras.') : '';
-      // [v1.22] Long in one account + short in another: no consolidated PM.
       var mixFlag = r.mixed
         ? ' ' + flagHtml('🔀', 'Posição mista: long em uma conta e short ' +
             'em outra — o PM consolidado não se aplica; veja por conta.') : '';
@@ -1934,13 +2016,6 @@ function initCarteiraPage() {
             ? 'Sem PM consolidado — o mesmo ticker está comprado em uma conta e vendido em outra.'
             : 'Sem cotação') + '">—</span>'
         : valNumHtml(r.pm);
-      // [v2.1.10] the adjusted-cost cell: PM ajustado + the adjusted
-      // YOC on the tooltip (the same divyield ladder chip the YOC 12m
-      // column wears would crowd the table — the number rides plain,
-      // the yield on hover).
-      // [v2.1.12] the tooltip names the honest basis (per-lot + JCP
-      // líquido) — the "—" says WHY it can't be derived (shorts /
-      // inplit arrivals have no honest per-lot history here).
       var pmAdjCell = r.pm_adj == null
         ? '<span class="muted" title="' + esc('Sem base por lote' +
             (r.mixed ? ' consolidável (posição mista)' : '') +
@@ -1951,10 +2026,6 @@ function initCarteiraPage() {
             ' — proventos recebidos pelos lotes ÷ (custo deles − o que receberam)') + '" ' +
             'data-sort-value="' + esc(String(r.pm_adj_raw)) + '">' +
             valNumHtml(r.pm_adj) + '</span>';
-      // [1.0.0.18] THE PAYBACK CELL — the covered % the user reads,
-      // the years-to-payback the tooltip tells (the same per-lot
-      // walk's own numbers: recv_net ÷ cost, and the remaining ÷ the
-      // 12m pace).
       var covTip;
       if (r.covered_br == null) {
         covTip = 'Sem base por lote' +
@@ -1964,15 +2035,6 @@ function initCarteiraPage() {
         covTip = 'Proventos recebidos: ' + (r.recv_total_br || '—') +
           ' · Custo: já pago — os dividendos cobriram a posição INTEIRA.';
       } else if (r.payback_years_br) {
-        // [1.0.0.19] THE PACE'S OWN NUMBER — the parenthetical read
-        // received_12m_br (the YOC column's GROSS, all-lots 12m map),
-        // so the anos estimate divided by a pace from another family
-        // (the walk's surviving-lot net pace, JCP líquido, can read
-        // ~10× smaller). The rows carry recv_net_12m_br now — the
-        // SAME walk's net leg payback_years actually divides by
-        // (portfolio.py's own [1.0.0.19]); the graceful fallback keeps
-        // the old gross figure on a row that doesn't carry the field
-        // yet (never undefined).
         covTip = 'Proventos recebidos: ' + (r.recv_total_br || '—') +
           ' · No ritmo dos últimos 12 meses (' +
           (r.recv_net_12m_br || r.received_12m_br || 'sem recebimentos') + '), faltam ~' +
@@ -1987,25 +2049,22 @@ function initCarteiraPage() {
         : '<span class="val-cov" title="' + valEsc(covTip) + '"' +
             ' data-sort-value="' + esc(String(r.covered)) + '">' +
             esc(r.covered_br) + '</span>';
-      // [v1.22.3] Illiquid paper: the quote is from an OLDER session —
-      // say so next to the price ("cotação de 21/11").
       var staleFlag = r.stale_quote && r.quote_date
         ? ' ' + flagHtml('🕰️', 'Cotação de ' + esc(fmtDate(r.quote_date)) +
                          ' — o papel não negociou na última sessão.') : '';
-      // [v2.1.15] THE LIVE MARKER — the quote reads the LIVE chain
-      // (Yahoo intraday over the synced cotahist): 🟢 ao vivo with the
-      // as-of time (the ⭐ live-quote vocabulary).
       var liveFlag = r.live_quote
         ? ' ' + flagHtml('🟢', 'Cotação ao vivo' +
             (r.live_as_of ? ' — atualizada ' + esc(String(r.live_as_of)) : '') +
             ' (Yahoo, intradiária) — o fechamento do cotahist fica por baixo.')
         : '';
-      // [v1.28.3] The Valor Hoje (the row's MAIN price) wears
-      // the band pill; PM (a cost basis, not a market price) stays
-      // plain — "just apply to main price".
-      var priceCell = (r.price_pill
-        ? homePricePill(r.price_pill, r.price)
-        : valNumHtml(r.price)) + liveFlag + staleFlag;
+      // [1.0.0.53] THE DOT MOVED BEFORE the price (the user's ask:
+      // "in column Valor hoje, move the dot from after the ticker to
+      // before it") — the 🟢 ao-vivo marker (and the 🕰️ stale twin)
+      // used to render AFTER the pill; the dot leads now.
+      var priceCell = liveFlag + staleFlag +
+        (r.price_pill
+          ? homePricePill(r.price_pill, r.price)
+          : valNumHtml(r.price));
       var sellTitle = r.short
         ? '❌ Vender mais ' + esc(r.ticker) + ' (aumentar o short)'
         : '❌ Vender ' + esc(r.ticker) + ' — fecha a posição (ajuste a quantidade para vender menos)';
@@ -2014,32 +2073,56 @@ function initCarteiraPage() {
         : '✅ Comprar mais ' + esc(r.ticker) + ' (aumenta a posição)';
       var sellQty = r.short ? '' : Math.abs(r.raw_qty || 0);
       var buyQty = r.short ? Math.abs(r.raw_qty || 0) : '';
-      return '<tr>' +
-        '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
-          tkPillHtml(r.ticker) + '</a></td>' +
-        '<td class="cart-name">' + esc(r.name) + '</td>' +
-        '<td class="cart-sector" title="' + esc(r.sector) + '">' + esc(r.sector) + '</td>' +
-        '<td class="val-val">' + pmCell + '</td>' +
-        '<td class="val-val">' + pmAdjCell + '</td>' +
-        '<td class="val-val">' + covCell + '</td>' +
-        '<td class="val-val">' + priceCell + '</td>' +
-        '<td class="val-val">' + qtyCell + '</td>' +
-        '<td class="val-val">' + valNumHtml(r.cost) + '</td>' +
-        '<td class="val-val">' + valNumHtml(r.value) + '</td>' +
-        // [1.0.0.2] THE LUCRO $ COLUMN READS ITS SIGN (the user's ask:
-        // "column lucro $ — if positive green, if negative red") —
-        // the Lucro % sibling always wore signedHtml; the Lucro $ cell
-        // rendered the signed server string PLAIN. Both cells (rows
-        // + the Total foot) ride the same colored vocabulary now.
-        '<td class="val-val">' + signedHtml(r.profit) + '</td>' +
-        '<td class="val-val">' + signedHtml(r.profit_pct) + '</td>' +
-        '<td class="val-val" title="' + valEsc('Proventos 12m: ' + (r.received_12m_br || '—') + ' ÷ custo') + '">' +
+      // [1.0.0.53] THE NEW COLUMNS — the dividend cash family + the
+      // weight. Each cell keeps its raw sort key beside the formatted
+      // read (the sortable walk reads data-sort-value when present).
+      var div12Cell = r.div12_br
+        ? '<span data-sort-value="' + esc(String(r.div12)) + '">' +
+          valNumHtml(r.div12_br) + '</span>'
+        : '<span class="muted">—</span>';
+      var div12PctCell = r.div12_pct_br
+        ? signedHtml(r.div12_pct_br)
+        : '<span class="muted">—</span>';
+      var divTotalCell = r.div_total_br
+        ? '<span data-sort-value="' + esc(String(r.div_total)) + '">' +
+          valNumHtml(r.div_total_br) + '</span>'
+        : '<span class="muted">—</span>';
+      var divTotalPctCell = r.div_total_pct_br
+        ? signedHtml(r.div_total_pct_br)
+        : '<span class="muted">—</span>';
+      var pesoCell = r.peso_br
+        ? '<span data-sort-value="' + esc(String(r.peso)) + '">' +
+          esc(r.peso_br) + '</span>'
+        : '<span class="muted" title="' + valEsc(
+            r.short ? 'Peso é a fatia do patrimônio LONG — um short não pinta peso.'
+                    : 'Sem cotação completa — o peso precisa do livro inteiro cotado.') +
+          '">—</span>';
+      var cells = {
+        ticker: '<td class="cart-tk"><a href="/webui/company/' + encodeURIComponent(r.ticker) + '">' +
+          tkPillHtml(r.ticker) + '</a></td>',
+        name: '<td class="cart-name">' + esc(r.name) + '</td>',
+        sector: '<td class="cart-sector" title="' + esc(r.sector) + '">' + esc(r.sector) + '</td>',
+        pm: '<td class="val-val">' + pmCell + '</td>',
+        pm_adj: '<td class="val-val">' + pmAdjCell + '</td>',
+        covered: '<td class="val-val">' + covCell + '</td>',
+        price: '<td class="val-val">' + priceCell + '</td>',
+        qty: '<td class="val-val">' + qtyCell + '</td>',
+        cost: '<td class="val-val">' + valNumHtml(r.cost) + '</td>',
+        value: '<td class="val-val">' + valNumHtml(r.value) + '</td>',
+        profit: '<td class="val-val">' + signedHtml(r.profit) + '</td>',
+        profit_pct: '<td class="val-val">' + signedHtml(r.profit_pct) + '</td>',
+        div12: '<td class="val-val">' + div12Cell + '</td>',
+        div12_pct: '<td class="val-val">' + div12PctCell + '</td>',
+        div_total: '<td class="val-val">' + divTotalCell + '</td>',
+        div_total_pct: '<td class="val-val">' + divTotalPctCell + '</td>',
+        yoc12: '<td class="val-val" title="' + valEsc('Proventos 12m: ' + (r.received_12m_br || '—') + ' ÷ custo') + '">' +
           (r.yoc_12m_br
             ? fundChipHtml(r.yoc_12m_chip, r.yoc_12m_br)
-            : '<span class="muted">—</span>') + '</td>' +
+            : '<span class="muted">—</span>') + '</td>',
+        peso: '<td class="val-val">' + pesoCell + '</td>',
+      };
+      return '<tr>' + vis.map(function(k) { return cells[k]; }).join('') +
         '<td class="cart-actions">' +
-          // [v1.22.3] position-detail drawer — the full PM ladder +
-          // proventos of this ticker.
           '<button class="cart-icon-btn" data-pd="' + esc(r.ticker) +
             '" title="🔍 Detalhes da posição — escada de PM, proventos e lucro realizado">🔍</button>' +
           '<button class="cart-icon-btn" data-qb="' + esc(r.ticker) + '" data-qq="' +
@@ -2050,18 +2133,294 @@ function initCarteiraPage() {
     }).join('');
 
     var t = d.totals || {};
+    // [1.0.0.53] THE DYNAMIC FOOT — the Total row spans whatever the
+    // visible set leaves it (the 52 hard-coded colspan=9 over a
+    // 13-column table already drifted); each total cell renders only
+    // when its column is visible.
+    var footCells = [];
+    if (vis.indexOf('value') >= 0) {
+      footCells.push('<td class="val-val">' + valNumHtml(t.value) + '</td>');
+    }
+    if (vis.indexOf('profit') >= 0) {
+      footCells.push('<td class="val-val">' + signedHtml(t.profit) + '</td>');
+    }
+    if (vis.indexOf('profit_pct') >= 0) {
+      footCells.push('<td class="val-val">' + signedHtml(t.profit_pct) + '</td>');
+    }
     var foot = '<tr class="cart-total">' +
-      '<td colspan="9">Total</td>' +
-      '<td class="val-val">' + valNumHtml(t.value) + '</td>' +
-      '<td class="val-val">' + signedHtml(t.profit) + '</td>' +
-      '<td class="val-val">' + signedHtml(t.profit_pct) + '</td>' +
-      '<td></td></tr>';
+      '<td colspan="' + Math.max(1, vis.length - footCells.length) + '">Total</td>' +
+      footCells.join('') + '<td></td></tr>';
+
+    // [1.0.0.53] THE TABLE'S OWN TOOLBAR — 🧱 Colunas + 💾 export,
+    // top-right of the table (the user's asks). The popovers render
+    // lazily on first open (renderPosColsPop / the export menu).
+    var tools = '<div class="pos-tools">' +
+      '<button type="button" class="pos-tool-btn" data-pos-cols="1" ' +
+        'title="🧱 Colunas — mostrar/ocultar e ordenar as colunas da tabela">🧱 Colunas</button>' +
+      '<button type="button" class="pos-tool-btn" data-pos-export="1" ' +
+        'title="💾 Exportar a tabela como imagem (PNG/JPG)">💾</button>' +
+      '<div class="pos-pop" id="pos-export-pop" hidden></div>' +
+      '<div class="pos-pop" id="pos-cols-pop" hidden></div>' +
+      '</div>';
 
     box.innerHTML = (d.positions && d.positions.length)
-      ? '<div class="cart-table-wrap"><table class="val-table cart-table"><thead>' + head +
+      ? tools + '<div class="cart-table-wrap"><table class="val-table cart-table"><thead>' + head +
         '</thead><tbody>' + rows + '</tbody><tfoot>' + foot + '</tfoot></table></div>'
       : '<div class="cart-empty"><h3>Posição zerada</h3><p>Todas as posições ' +
         'já foram vendidas — registre uma nova compra para vê-la aqui.</p></div>';
+    wirePosTools();
+  }
+
+  // ── [1.0.0.53] the 🧱 popover + the 💾 export menu ─────────────────────
+  function posClosePops(except) {
+    ['pos-cols-pop', 'pos-export-pop'].forEach(function(id) {
+      if (id !== except) {
+        var el = document.getElementById(id);
+        if (el) el.hidden = true;
+      }
+    });
+  }
+
+  function renderPosColsPop() {
+    var pop = $('pos-cols-pop');
+    if (!pop) return;
+    var vis = posVisibleCols();
+    var hidden = Object.keys(POS_COLS).filter(function(k) {
+      return vis.indexOf(k) < 0;
+    });
+    var h = '<div class="pos-pop-title">🧱 Colunas da tabela Posições</div>' +
+      '<p class="cart-muted pos-pop-note">Desmarque para ocultar · ' +
+      'ordene com ▲▼ · o padrão é o seu pedido.</p>' +
+      vis.map(function(k, i) {
+        return '<div class="pos-pop-row">' +
+          '<label class="hm-card-label"><input type="checkbox" checked ' +
+          'data-poscol="' + esc(k) + '"><span class="cart-mname">' +
+          esc(POS_COLS[k].title) + '</span></label>' +
+          '<span class="pos-pop-acts">' +
+          '<button type="button" class="cart-icon-btn" data-poscol-up="' + i +
+            '" title="▲ Subir"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
+          '<button type="button" class="cart-icon-btn" data-poscol-dn="' + i +
+            '" title="▼ Descer"' + (i === vis.length - 1 ? ' disabled' : '') + '>▼</button>' +
+          '</span></div>';
+      }).join('');
+    if (hidden.length) {
+      h += '<div class="hm-hidden-row pos-pop-hidden"><span class="hm-hidden-title">Ocultas:</span>' +
+        hidden.map(function(k) {
+          return '<button type="button" class="cart-btn hm-enable" data-poscol-show="' +
+            esc(k) + '" title="Mostrar na tabela">+ ' + esc(POS_COLS[k].title) + '</button>';
+        }).join('') + '</div>';
+    }
+    pop.innerHTML = h;
+  }
+
+  function renderPosExportPop() {
+    var pop = $('pos-export-pop');
+    if (!pop) return;
+    pop.innerHTML = '<div class="pos-pop-title">💾 Exportar a tabela</div>' +
+      '<div class="pos-pop-row"><button type="button" class="cart-btn" ' +
+      'data-pos-dl="png">🖼️ PNG (recomendado)</button>' +
+      '<button type="button" class="cart-btn" data-pos-dl="jpg">🖼️ JPG</button></div>';
+  }
+
+  // a column change re-renders the table (which rebuilds the
+  // popover's own DOM) — refresh the table FIRST, then re-open
+  // the popover so the tuning session stays live.
+  function posRefresh(withPop) {
+    renderPositionsTable(_posLastData || {});
+    if (withPop) {
+      renderPosColsPop();
+      var pop = $('pos-cols-pop');
+      if (pop) pop.hidden = false;
+    }
+  }
+
+  var _posToolsWired = false;
+  function wirePosTools() {
+    if (_posToolsWired) return;
+    _posToolsWired = true;
+    document.body.addEventListener('click', function(e) {
+      var colsBtn = e.target.closest ? e.target.closest('[data-pos-cols]') : null;
+      var expBtn = e.target.closest ? e.target.closest('[data-pos-export]') : null;
+      if (colsBtn) {
+        posClosePops('pos-cols-pop');
+        var pop = $('pos-cols-pop');
+        if (pop && pop.hidden) renderPosColsPop();
+        if (pop) pop.hidden = !pop.hidden;
+        return;
+      }
+      if (expBtn) {
+        posClosePops('pos-export-pop');
+        var epop = $('pos-export-pop');
+        if (epop && epop.hidden) renderPosExportPop();
+        if (epop) epop.hidden = !epop.hidden;
+        return;
+      }
+      var show = e.target.closest ? e.target.closest('[data-poscol-show]') : null;
+      if (show) {
+        var k = show.getAttribute('data-poscol-show');
+        var v = posVisibleCols();
+        if (v.indexOf(k) < 0) v.push(k);
+        posSaveCols(v);
+        posRefresh(true);
+        return;
+      }
+      var up = e.target.closest ? e.target.closest('[data-poscol-up]') : null;
+      var dn = e.target.closest ? e.target.closest('[data-poscol-dn]') : null;
+      if (up || dn) {
+        var v2 = posVisibleCols();
+        var i = parseInt((up || dn).getAttribute(up ? 'data-poscol-up'
+                                                   : 'data-poscol-dn'), 10);
+        var j = up ? i - 1 : i + 1;
+        if (i >= 0 && i < v2.length && j >= 0 && j < v2.length) {
+          var tmp = v2[i]; v2[i] = v2[j]; v2[j] = tmp;
+          posSaveCols(v2);
+          posRefresh(true);
+        }
+        return;
+      }
+      var dl = e.target.closest ? e.target.closest('[data-pos-dl]') : null;
+      if (dl) {
+        posClosePops();
+        exportPositionsImage(dl.getAttribute('data-pos-dl') === 'jpg'
+          ? 'jpeg' : 'png');
+        return;
+      }
+      // a click outside the popovers closes them
+      if (!e.target.closest || !e.target.closest('.pos-pop')) posClosePops();
+    });
+    document.body.addEventListener('change', function(e) {
+      var chk = e.target.closest ? e.target.closest('[data-poscol]') : null;
+      if (!chk) return;
+      var k = chk.getAttribute('data-poscol');
+      var v = posVisibleCols().filter(function(x) { return x !== k; });
+      posSaveCols(v);
+      posRefresh(true);
+    });
+  }
+
+  // [1.0.0.53] THE 💾 EXPORT — a canvas painter over the table AS
+  // DISPLAYED (the visible columns, the current order): the theme's
+  // own colors, the price pills' bands, the ticker pills' hues. PNG
+  // preferred (the user's ask), JPG offered.
+  function exportPositionsImage(fmt) {
+    var box = $('cart-positions');
+    var table = box ? box.querySelector('table.cart-table') : null;
+    if (!table) return;
+    var trs = table.querySelectorAll('tr');
+    if (!trs.length) return;
+    var cs = getComputedStyle(document.body);
+    var bg = (cs.backgroundColor || '#ffffff');
+    var fg = (cs.color || '#111111');
+    var muted = 'rgba(128,128,128,0.9)';
+    var mono = '500 12px "Consolas", ui-monospace, monospace';
+    var sans = '500 12px system-ui, sans-serif';
+    var headFont = '700 12px system-ui, sans-serif';
+
+    // column x-widths from the DOM (the table's own layout)
+    var ths = table.querySelectorAll('thead th');
+    var widths = [];
+    var totalW = 0;
+    for (var i = 0; i < ths.length; i += 1) {
+      var w = Math.max(56, Math.ceil(ths[i].getBoundingClientRect().width));
+      widths.push(w);
+      totalW += w;
+    }
+    var rowH = 30, headH = 34, pad = 12;
+    var titleH = 40;
+    var n = trs.length;
+    var H = titleH + headH + (n - 1) * rowH + pad * 2;
+    var W = Math.max(640, totalW + pad * 2);
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var cv = document.createElement('canvas');
+    cv.width = Math.round(W * dpr);
+    cv.height = Math.round(H * dpr);
+    var ctx = cv.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    // background + title
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = fg;
+    ctx.font = '700 15px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Posições', pad, titleH / 2 + 4);
+    ctx.fillStyle = muted;
+    ctx.font = sans;
+    var _d = new Date();
+    var stamp = ('0' + _d.getDate()).slice(-2) + '/' + ('0' + (_d.getMonth() + 1)).slice(-2) + '/' + _d.getFullYear();
+    ctx.textAlign = 'right';
+    ctx.fillText(stamp, W - pad, titleH / 2 + 4);
+    ctx.textAlign = 'left';
+
+    // header row
+    var y = titleH;
+    ctx.fillStyle = 'rgba(128,128,128,0.14)';
+    ctx.fillRect(pad, y, W - pad * 2, headH);
+    ctx.fillStyle = fg;
+    ctx.font = headFont;
+    var x = pad;
+    var firstTr = trs[0];
+    var headThs = firstTr ? firstTr.children : [];
+    for (var c = 0; c < widths.length; c += 1) {
+      var label = headThs[c] ? (headThs[c].textContent || '').trim() : '';
+      ctx.fillText(label, x + 6, y + headH / 2, widths[c] - 10);
+      x += widths[c];
+    }
+    y += headH;
+
+    // body + total rows
+    for (var r = 1; r < trs.length; r += 1) {
+      var isTotal = trs[r].classList.contains('cart-total');
+      if (!isTotal && r % 2 === 1) {
+        ctx.fillStyle = 'rgba(128,128,128,0.07)';
+        ctx.fillRect(pad, y, W - pad * 2, rowH);
+      }
+      var tds = trs[r].children;
+      var xx = pad;
+      for (var c2 = 0; c2 < widths.length; c2 += 1) {
+        if (!tds[c2]) { xx += widths[c2]; continue; }
+        var td = tds[c2];
+        var text = (td.textContent || '').trim();
+        var cellFg = isTotal ? fg : muted;
+        // the price band pill keeps its own colors
+        var pill = td.querySelector('.home-price-pill');
+        if (pill) {
+          var pb = pill.style.background || 'rgba(128,128,128,0.25)';
+          ctx.fillStyle = pb;
+          var tw = ctx.measureText(text).width + 12;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(xx + 4, y + 6, tw, rowH - 12, 8);
+          else ctx.rect(xx + 4, y + 6, tw, rowH - 12);
+          ctx.fill();
+          ctx.fillStyle = pill.style.color || fg;
+        } else if (td.classList.contains('cart-tk')) {
+          // the ticker pill's hue rides the ticker text
+          var tk = text.toUpperCase();
+          cellFg = tkSuffixColor(tk) || fg;
+        } else {
+          cellFg = isTotal ? fg : (td.classList.contains('val-val') ? fg : muted);
+        }
+        ctx.fillStyle = cellFg;
+        ctx.font = isTotal ? headFont : (pill ? mono : sans);
+        ctx.fillText(text, xx + 6, y + rowH / 2, widths[c2] - 10);
+        xx += widths[c2];
+      }
+      y += rowH;
+    }
+
+    cv.toBlob(function(blob) {
+      if (!blob) return;
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'posicoes-' + stamp.replace(/\//g, '-') +
+        (fmt === 'jpeg' ? '.jpg' : '.png');
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function() {
+        URL.revokeObjectURL(a.href);
+        a.remove();
+      }, 500);
+    }, fmt === 'jpeg' ? 'image/jpeg' : 'image/png', 0.92);
   }
 
   // [v1.22.3] The ledger view: FILTER BAR + PAGINATION over GET /txs.
@@ -5617,6 +5976,91 @@ function initCarteiraPage() {
       });
   }
 
+
+  // ── [1.0.0.53] THE 💾 CHART EXPORT (the user's ask: "add 💾 at top
+  // right of that charts, to export that chart as png or jpg, i prefer
+  // png if possible" — every evolução-live view): the button rides the
+  // chart card's own header (right side); the painter copies the
+  // Chart.js canvas over the THEME'S background (Chart.js paints a
+  // transparent canvas — a raw toDataURL would answer a black PNG).
+  function chartSaveBtn(canvasId) {
+    return '<span class="chart-save-wrap">' +
+      '<button type="button" class="pos-tool-btn chart-save-btn" data-chart-save="' +
+      esc(canvasId) + '" title="💾 Exportar o gráfico (PNG/JPG)">💾</button>' +
+      '<span class="pos-pop chart-save-pop" hidden data-chart-save-pop="' +
+      esc(canvasId) + '">' +
+      '<button type="button" class="cart-btn" data-chart-dl="png:' +
+      esc(canvasId) + '">🖼️ PNG (recomendado)</button>' +
+      '<button type="button" class="cart-btn" data-chart-dl="jpg:' +
+      esc(canvasId) + '">🖼️ JPG</button>' +
+      '</span></span>';
+  }
+
+  function exportChartImage(canvasId, fmt) {
+    var cv = document.getElementById(canvasId);
+    if (!cv) return;
+    var cs = getComputedStyle(document.body);
+    var out = document.createElement('canvas');
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    out.width = cv.width;
+    out.height = cv.height;
+    var ctx = out.getContext('2d');
+    // the theme's own background, then the chart over it
+    ctx.fillStyle = cs.backgroundColor || '#ffffff';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(cv, 0, 0);
+    var _d = new Date();
+    var stamp = ('0' + _d.getDate()).slice(-2) + '-' +
+      ('0' + (_d.getMonth() + 1)).slice(-2) + '-' + _d.getFullYear();
+    out.toBlob(function(blob) {
+      if (!blob) return;
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'evolucao-' + canvasId + '-' + stamp +
+        (fmt === 'jpg' ? '.jpg' : '.png');
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function() {
+        URL.revokeObjectURL(a.href);
+        a.remove();
+      }, 500);
+    }, fmt === 'jpg' ? 'image/jpeg' : 'image/png', 0.92);
+  }
+
+  var _chartSaveWired = false;
+  function wireChartSave() {
+    if (_chartSaveWired) return;
+    _chartSaveWired = true;
+    document.body.addEventListener('click', function(e) {
+      var btn = e.target.closest ? e.target.closest('[data-chart-save]') : null;
+      if (btn) {
+        var id = btn.getAttribute('data-chart-save');
+        document.querySelectorAll('[data-chart-save-pop]').forEach(function(p) {
+          if (p.getAttribute('data-chart-save-pop') !== id) p.hidden = true;
+        });
+        var pop = document.querySelector(
+          '[data-chart-save-pop="' + id + '"]');
+        if (pop) pop.hidden = !pop.hidden;
+        return;
+      }
+      var dl = e.target.closest ? e.target.closest('[data-chart-dl]') : null;
+      if (dl) {
+        var parts = (dl.getAttribute('data-chart-dl') || '').split(':');
+        document.querySelectorAll('[data-chart-save-pop]').forEach(function(p) {
+          p.hidden = true;
+        });
+        exportChartImage(parts[1] || '', parts[0] === 'jpg' ? 'jpg' : 'png');
+        return;
+      }
+      // a click outside the popovers closes them
+      if (!e.target.closest || !e.target.closest('.chart-save-pop')) {
+        document.querySelectorAll('[data-chart-save-pop]').forEach(function(p) {
+          p.hidden = true;
+        });
+      }
+    });
+  }
+
   // [1.0.0.48] THE MENSAL INTRADIÁRIO loader — its own payload (the
   // month's 15m bars), lazy per scope, the remembered mode's read
   function loadLiveMonthIntraday(force) {
@@ -5691,6 +6135,8 @@ function initCarteiraPage() {
     }
     var th = chartTheme();
     var GOLD = '#d97706', GREEN = '#16a34a', SP_BLUE = '#3b82f6';
+    // [1.0.0.53] the date-dedupe state for the intradiário x axis
+    var _lastIntraDate = null;
     var kpis = [
       { label: 'Início do mês', value: j.start_br || '—',
         tooltip: 'O valor da carteira na primeira barra do mês (Σ qty × preço).' },
@@ -5713,7 +6159,8 @@ function initCarteiraPage() {
     html += pillsBar;
     html += '<div class="chart-section live-chart-section">' +
       '<div class="chart-header"><div class="reg-title">⚡ Acumulado do mês — ' +
-      esc(fmtMonth(j.month_ym || '')) + '</div></div>' +
+      esc(fmtMonth(j.month_ym || '')) + '</div>' +
+      chartSaveBtn('cart-live-mensal-intra-chart') + '</div>' +
       '<div class="chart-container live-chart-container"><canvas id="cart-live-mensal-intra-chart" height="225"></canvas></div>' +
       '</div>';
     html += '<ul class="cart-notes-list">' +
@@ -5722,6 +6169,7 @@ function initCarteiraPage() {
     html += liveHistRetryKit('mensal');
     pane.innerHTML = html;
     _wireMensalPills(pane);
+    wireChartSave();
     liveHistArmRetry('mensal');
 
     var cv = $('cart-live-mensal-intra-chart');
@@ -5785,11 +6233,31 @@ function initCarteiraPage() {
           tooltip: { callbacks: {
             label: function(item) {
               return item.dataset.label + ': ' + fmtBRL(item.parsed.y);
+            },
+            // [1.0.0.53] the tooltip keeps the FULL stamp (the
+            // axis retired the clock, not the hover)
+            title: function(items) {
+              return String((j.labels || [])[items[0].dataIndex] || '');
             } } }
         },
         scales: {
           x: { ticks: { color: th.text, maxTicksLimit: 12,
-                        maxRotation: 0, autoSkip: true },
+                        maxRotation: 0, autoSkip: true,
+                        // [1.0.0.53] THE CLOCK RETIRES (the user's
+                        // ask: "no need to display the clock, just
+                        // the date") — only the FIRST visible tick
+                        // of a date prints it (a running dedupe over
+                        // the rendered tick sequence); the TOOLTIP
+                        // keeps the full 01/12 10:00 stamp.
+                        callback: function(val) {
+                          var l = String(j.labels[val] || '');
+                          var d = l.split(' ')[0] || l;
+                          if (d !== _lastIntraDate) {
+                            _lastIntraDate = d;
+                            return d;
+                          }
+                          return '';
+                        } },
                grid: { display: false } },
           y: { ticks: { color: th.text,
                         callback: function(v) { return fmtCompact(v); } },
@@ -5806,6 +6274,19 @@ function initCarteiraPage() {
         var v = b.getAttribute('data-livemensal') || 'diario';
         if (v === (st.liveMensalMode || 'diario')) return;
         st.liveMensalMode = v;
+        // [1.0.0.53] THE MODE REACHES THE URL (the user's ask:
+        // "add urls for 📅 Fechamento and ⚡ Intradiário") — the
+        // live family's own view-pill pattern, one slug per mode,
+        // pushed quietly (a mode click is a tuning, not a page)
+        if (st.level && st.level.kind === 'account') {
+          var mslug = v === 'intradiario'
+            ? 'evolucao-live-mensal-intradiario'
+            : 'evolucao-live-mensal-fechamento';
+          try {
+            history.replaceState({ webuiNav: 'self' }, '',
+              levelUrl(st.level) + '/' + mslug + location.search);
+          } catch (err) { /* noop */ }
+        }
         if (v === 'intradiario') { loadLiveMonthIntraday(); return; }
         loadLiveHistory('mensal');
       });
@@ -6022,7 +6503,8 @@ function initCarteiraPage() {
       // the card (the pane's own sub-tab row above the chart card).
       html += pillsOutside;
       html += '<div class="chart-section live-chart-section">' +
-        '<div class="chart-header"><div class="reg-title">' + head + '</div></div>' +
+        '<div class="chart-header"><div class="reg-title">' + head + '</div>' +
+        chartSaveBtn('cart-live-' + which + '-chart') + '</div>' +
         pillsInside +
         '<div class="chart-container live-chart-container"><canvas id="cart-live-' + which + '-chart" height="225"></canvas></div>' +
         '</div>';
@@ -6052,6 +6534,7 @@ function initCarteiraPage() {
     html += liveHistRetryKit(which);
     pane.innerHTML = html;
     liveHistArmRetry(which);
+    wireChartSave();
     // [1.0.0.48] the pills' own wiring (the period bar re-loads
     // with the chosen window; the granularity bar swaps the
     // mensal render) — [1.0.0.50] the shared helper wires the
@@ -6339,7 +6822,8 @@ function initCarteiraPage() {
       // [v2.2.0.11] the company chart style — title inside the card,
       // the card surface behind it (the bare box bled the page bg).
       html += '<div class="chart-section live-chart-section">' +
-        '<div class="chart-header"><div class="reg-title">⚡ Ganho do dia — carteira × IBOV × S&P 500</div></div>' +
+        '<div class="chart-header"><div class="reg-title">⚡ Ganho do dia — carteira × IBOV × S&P 500</div>' +
+        chartSaveBtn('cart-perf-diario-chart') + '</div>' +
         '<div class="chart-container live-chart-container"><canvas id="cart-perf-diario-chart" height="210"></canvas></div>' +
         '</div>';
     }
@@ -6349,6 +6833,7 @@ function initCarteiraPage() {
     html += diarioRetryKit();
     pane.innerHTML = html;
     diarioArmRetry();
+    wireChartSave();
 
     var cv = $('cart-perf-diario-chart');
     if (!cv || typeof Chart === 'undefined' || !j.chart) return;

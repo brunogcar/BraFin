@@ -2262,3 +2262,114 @@ def test_the_walk_refuses_to_stamp_when_the_setval_fails(rig_env,
             cur.execute("SELECT key FROM public.brafin_maintenance "
                         "WHERE key = 'indexes_v2'")
             assert cur.fetchone(), "the healed walk must stamp"
+
+
+def test_the_walk_survives_a_locked_schema_and_names_it_53(rig_env):
+    """[1.0.0.53] z.ai's F-1 + openai's P2 on the 52 reviews, the
+    two-role rig pin (the standing rule the 52 round earned: every
+    privilege-shape claim ships with a second role on the real
+    server) — TO_REGCLASS RAISES ON A NO-USAGE SCHEMA (probed on the
+    real PG: InsufficientPrivilege, never NULL), information_schema.
+    schemata HIDES the schema (the 52 named-failure branch was
+    unreachable dead code), and the raise had NO per-schema catch —
+    one other application's locked schema killed the walk MID-LOOP:
+    every schema after it silently lost its index maintenance, no
+    stamp, nothing named. The walk now names the refusing schema as
+    its OWN failure and keeps walking: the healthy schema AFTER the
+    locked one still gets its index, and the pass never stamps over
+    the failure."""
+    import psycopg
+    from urllib.parse import urlsplit, urlunsplit
+    from database.migrate_pg import ensure_server_indexes
+
+    locked, healthy, role = "a_locked53", "zhealthy53", "walker53"
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            # self-sufficient (the poison pin's own shape): the walk's
+            # maintenance table, so this pin runs green even alone
+            cur.execute(
+                'CREATE TABLE IF NOT EXISTS public.brafin_maintenance '
+                '(key text PRIMARY KEY, done_at timestamptz NOT NULL '
+                'DEFAULT now(), note text)')
+            cur.execute("DELETE FROM public.brafin_maintenance "
+                        "WHERE key LIKE 'indexes%'")
+            cur.execute(f'DROP SCHEMA IF EXISTS "{locked}" CASCADE')
+            cur.execute(f'CREATE SCHEMA "{locked}"')
+            # the LOCKED schema is a real BraFin-shaped one — the
+            # refusal is the PRIVILEGE, never an absent master
+            cur.execute(
+                f'CREATE TABLE "{locked}"."sqlite_master" '
+                '(type text, name text, tbl_name text, rootpage'
+                ' bigint, sql text)')
+            cur.execute(f'DROP SCHEMA IF EXISTS "{healthy}" CASCADE')
+            cur.execute(f'CREATE SCHEMA "{healthy}"')
+            cur.execute(
+                f'CREATE TABLE "{healthy}"."quotes" '
+                "(ticker text, dt text, price real)")
+            cur.execute(
+                f'CREATE TABLE "{healthy}"."sqlite_master" '
+                '(type text, name text, tbl_name text, rootpage'
+                ' bigint, sql text)')
+            cur.execute(
+                f'INSERT INTO "{healthy}"."sqlite_master" '
+                "(type, name, tbl_name, rootpage, sql) VALUES "
+                "('index', 'idx_z53', 'quotes', 0, "
+                "'CREATE INDEX idx_z53 ON quotes(ticker)')")
+            # the walker: a role with USAGE on the HEALTHY schema only
+            # — plus what a realistic migration role owns: CREATE on
+            # public (the maintenance table is the walk's own first
+            # statement — PostgreSQL ACL-checks CREATE even over an
+            # IF NOT EXISTS that skips) and full rights on that
+            # table's row (the stamp the pass writes on success).
+            # The healthy schema is the walker's OWN (CREATE INDEX
+            # requires the TABLE ownership, not just CREATE on the
+            # schema) — the locked one stays another application's.
+            cur.execute(f'DROP ROLE IF EXISTS "{role}"')
+            cur.execute(f'CREATE ROLE "{role}" LOGIN')
+            cur.execute(f'ALTER SCHEMA "{healthy}" OWNER TO "{role}"')
+            cur.execute(
+                f'ALTER TABLE "{healthy}"."quotes" OWNER TO "{role}"')
+            cur.execute(
+                f'ALTER TABLE "{healthy}"."sqlite_master" OWNER TO '
+                f'"{role}"')
+            cur.execute('GRANT USAGE, CREATE ON SCHEMA public '
+                        f'TO "{role}"')
+            cur.execute(f'GRANT SELECT, INSERT, UPDATE '
+                        'ON public.brafin_maintenance '
+                        f'TO "{role}"')
+    # [1.0.0.53] the walker's own URI — the rig's trust-auth shape is
+    # ``postgresql://postgres:@/postgres?host=<socket>``; swap the
+    # netloc's user (urlsplit's SplitResult has no username field to
+    # _replace — the netloc is rebuilt whole)
+    u = urlsplit(rig_env["url"])
+    _auth = role + (f":{u.password}" if u.password else "")
+    _host = (u.hostname or "") + (f":{u.port}" if u.port else "")
+    walker_url = urlunsplit(u._replace(netloc=f"{_auth}@{_host}"))
+    note = ensure_server_indexes(walker_url)
+    # the locked schema is NAMED (its own failure, never a quiet
+    # skip, never a mid-loop death) and the pass reports failures
+    import database.migrate_pg as mp
+    assert "falha" in note, note
+    assert locked in note or locked in "".join(mp._FAIL_DETAILS), note
+    # the healthy schema — sorted AFTER the locked one — still
+    # walked: its index LANDED (the 52 shape silently skipped it)
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute("SELECT indexname FROM pg_indexes "
+                        "WHERE schemaname = %s", (healthy,))
+            names = {str(r[0]) for r in cur.fetchall()}
+            assert "idx_z53" in names, names
+            cur.execute("SELECT key FROM public.brafin_maintenance "
+                        "WHERE key = 'indexes_v2'")
+            assert not cur.fetchone(), (
+                "a walk that named a locked schema must NEVER stamp — "
+                "the next boot re-walks and retries it")
+    # cleanup: the walker role is this pin's own — drop its objects,
+    # its grants, then the role (DROP ROLE alone refuses over
+    # dependent privileges/ownership)
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        with pg.cursor() as cur:
+            cur.execute(f'DROP SCHEMA IF EXISTS "{healthy}" CASCADE')
+            cur.execute(f'DROP SCHEMA IF EXISTS "{locked}" CASCADE')
+            cur.execute(f'DROP OWNED BY "{role}"')
+            cur.execute(f'DROP ROLE IF EXISTS "{role}"')

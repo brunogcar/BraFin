@@ -1150,8 +1150,8 @@ def test_the_policy_wiring_contracts():
 
     val = _read("webui/services/empresa/valuation.py")
     assert "from webui.services.empresa.issuer_policy import" in val
-    for ns in ("valuation_overview_v9", "valuation_multiples_v5",
-               "valuation_intrinsic_v5", "valuation_fundamentals_v5",
+    for ns in ("valuation_overview_v10", "valuation_multiples_v5",
+               "valuation_intrinsic_v6", "valuation_fundamentals_v5",
                "valuation_all_v8", "valuation_red_flags_v5"):
         assert ns in val, ns
     pol = _read("webui/services/empresa/issuer_policy.py")
@@ -1646,18 +1646,18 @@ def test_the_radar_explanation_and_the_side_by_side_pairs_51(
     assert validate_payload(ov) == [], validate_payload(ov)
 
 
-def test_the_valuation_overview_rides_tabs_52(database_root, monkeypatch):
-    """[1.0.0.52] THE USER'S SECOND-ROUND ASK ("page still confusing
-    without tabs to each section, to split the content, its harder to
-    check one big page, i prefer with tabs, with everything in their
-    place — i asked you last time and you didnt do"): the overview
-    payload carries ``tabs`` now — Indicadores (the four boxes) ·
-    Radar (the chart + its explanation table, the 51 side-by-side pair
-    intact inside its own pane) · Mercado & Resultado (the five 49
-    boxes) · Balanço & Ações (the 51 pair). The FLAT ``sections`` list
-    stays in the payload byte-for-byte (the public API and every
-    other consumer reads it unchanged), and a payload that matches
-    nothing renders flat as ever."""
+def test_the_valuation_overview_is_flat_again_53(database_root,
+                                                  monkeypatch):
+    """[1.0.0.53] THE TABS ROUND, REVERTED — the user's own follow-up
+    ("you created subtabs, i dont think thats necessary for that
+    page, i just asked you to color code and aligh one table — with
+    those changes still applied, revert to just 1 page"): the overview
+    payload carries NO ``tabs`` key (the renderer walks the one flat
+    page again), while the 52 STYLING the ask was actually about
+    stays — the radar's explanation table beside the chart, the Nota
+    column's heat cells, the Por quê left column. The contract walk
+    retired the tabs shape with it (a flat payload is the whole
+    contract again)."""
     _ZOO()
     payload = {k: v for k, v in _FAKE_RATIOS.items() if k != "ticker"}
     payload.update({
@@ -1668,43 +1668,42 @@ def test_the_valuation_overview_rides_tabs_52(database_root, monkeypatch):
     monkeypatch.setattr(ValuationService, "_ratios",
                         lambda self, tk: dict(payload))
     monkeypatch.setattr(ValuationService, "_fingerprint",
-                        staticmethod(lambda tk: "fp-52"))
+                        staticmethod(lambda tk: "fp-53"))
     svc = ValuationService()
     ov = svc._build_overview("PGMN3")
 
-    # the tabs carry, in the page's own reading order
-    tabs = ov.get("tabs") or []
-    assert [t["name"] for t in tabs] == [
-        "Indicadores", "Radar", "Mercado & Resultado", "Balanço & Ações"
-    ], tabs
-    by_name = {t["name"]: t for t in tabs}
-    # Indicadores — the heatmap boxes
-    assert all(s["type"] == "heatmap_boxes"
-               for s in by_name["Indicadores"]["sections"])
-    # Radar — the chart AND its explanation table (the pair survives
-    # the split, side by side inside the pane)
-    radar_secs = by_name["Radar"]["sections"]
-    assert [s.get("type") for s in radar_secs] == ["chart", "table"]
-    # Mercado & Resultado — the five boxes; Balanço & Ações — the pair
-    assert {s["title"] for s in
-            by_name["Mercado & Resultado"]["sections"]} == {
-        "Métricas de Mercado", "Resultado (TTM)"}
-    assert {s["title"] for s in
-            by_name["Balanço & Ações"]["sections"]} == {
-        "Balanço Patrimonial", "Valores por Ação"}
-    # the FLAT list stays — every section the tabs carry is in it,
-    # same order, same objects (the public API contract is unchanged)
-    flat = ov["sections"]
-    assert len(flat) == sum(len(t["sections"]) for t in tabs)
-    for t in tabs:
-        for s in t["sections"]:
-            assert s in flat
-    # the renderer side: the tabs branch rides the payload (the JS
-    # gate's renderValSubtab run owns the runtime half)
+    # THE REVERT: no tabs key, no pills — one flat page
+    assert "tabs" not in ov, ov.get("tabs")
+    # the flat sections carry the whole page in reading order: the
+    # heatmap boxes, the radar chart + its explanation table (the 51
+    # pair, the styling the ask kept), and the four 51/49 boxes
+    types = [s.get("type") for s in ov["sections"]]
+    assert "heatmap_boxes" in types
+    assert "chart" in types and "table" in types
+    titles = [s.get("title") for s in ov["sections"]
+              if isinstance(s, dict)]
+    assert "Métricas de Mercado" in titles
+    assert "Resultado (TTM)" in titles
+    assert "Balanço Patrimonial" in titles
+    assert "Valores por Ação" in titles
+    # the radar's explanation table kept its 52 STYLING: the Nota
+    # heat cells and the Por quê left column (the ask's own words)
+    radar_tbl = next(s for s in ov["sections"]
+                     if s.get("type") == "table" and
+                     "Radar" in str(s.get("title") or ""))
+    nota_i = [i for i, c in enumerate(radar_tbl["columns"])
+              if "Nota" in str(c)][0]
+    # the Nota cell rides the heat contract — a strict #rrggbb chip
+    # (the 52 styling the revert kept)
+    assert any(
+        isinstance(r[nota_i], dict)
+        and isinstance(r[nota_i].get("heat"), dict)
+        and str(r[nota_i]["heat"].get("bg", "")).startswith("#")
+        for r in radar_tbl["rows"]), radar_tbl["rows"][:1]
+    # the contract walk accepts the flat payload (the tabs shape is
+    # retired — a payload that still carries it must name itself)
     import webui.adapters.contract as _c
-    assert _c.validate_payload({"ticker": "PGMN3", "status": "ok",
-                               "sections": flat, "tabs": tabs}) == [], (
-        "the tabs payload must pass the contract walk")
+    assert _c.validate_payload(ov) == [], _c.validate_payload(ov)
 
 
 def test_negative_equity_reads_zero_never_above_100_52(database_root):
@@ -1773,3 +1772,97 @@ def test_the_radar_table_wears_band_heat_and_left_porque_52(
                encoding="utf-8")
     assert ".val-pair-grid.val-sbs-chart-pair .val-section {" in css
     assert "background: var(--color-bg-card);" in css
+
+
+def test_the_headline_dcf_and_the_base_scenario_are_one_number_53(
+        monkeypatch):
+    """[1.0.0.53] roadmap #4, the user's own pick — ONE MODEL, NOT
+    TWO: the headline DCF card (``dcf_intrinsic_value_at`` — the
+    registry metric the summary card, the financials indicadores and
+    the valuation dashboard all read) and the sensitivity table's
+    Base scenario used to be two different numbers (the card rode the
+    raw TTM-FCF 2-stage DCF with its own 8% growth cap; the table's
+    Base rode the 5Y-median normalized model with the [-10%, +30%]
+    band) — the two could legitimately disagree on the same card,
+    quietly undermining every number beside them. The headline now
+    rides the SAME call as the Base scenario: one number, whatever
+    engines answer. The TTM fallback is LABELED (a company with
+    < 5Y of history)."""
+    import skills.cvm.calculations.metrics.dcf_intrinsic_value as dcfmod
+    import skills.cvm.valuation.report.intrinsic as rep
+
+    D = "2026-12-30"
+    # deterministic engines: 5Y of FCO/FCI periods (the normalized
+    # base can compute), WACC, shares, price, growth
+    periods_fco = [{"date": f"202{y}-06-30", "ttm_fco": 1.0e9}
+                   for y in (1, 2, 3, 4, 5, 6)]
+    periods_fci = [{"date": f"202{y}-06-30", "ttm_fci": -0.2e9}
+                   for y in (1, 2, 3, 4, 5, 6)]
+
+    def _patch(modname, fname, fn):
+        import importlib
+        monkeypatch.setattr(importlib.import_module(modname), fname, fn)
+
+    _patch("skills.cvm.calculations.engines.dfc.operating_cf",
+           "operating_cf_periods", lambda c: periods_fco)
+    _patch("skills.cvm.calculations.engines.dfc.investing_cf",
+           "investing_cf_periods", lambda c: periods_fci)
+    # the TTM peak (2.0e9) sits ABOVE the 5Y median periods
+    # (1.0e9) — the fallback is a genuinely different base
+    _patch("skills.cvm.calculations.engines.dfc.operating_cf",
+           "operating_cf_at", lambda c, d: 2.0e9)
+    _patch("skills.cvm.calculations.engines.dfc.investing_cf",
+           "investing_cf_at", lambda c, d: -0.2e9)
+    _patch("skills.cvm.calculations.engines.shares", "shares_at",
+           lambda c, d: 100.0e6)
+    _patch("skills.cvm.calculations.engines.price", "price_at",
+           lambda c, d: 20.0)
+    _patch("skills.cvm.calculations.metrics.wacc", "wacc_at",
+           lambda c, d: 0.12)
+    _patch("skills.cvm.calculations.metrics.revenue_growth",
+           "revenue_growth_1y_at", lambda c, d: 0.06)
+    # the metric binds its engines at MODULE import — the headline's
+    # own binding needs the same deterministic fake
+    monkeypatch.setattr(dcfmod, "revenue_growth_1y_at",
+                        lambda c, d: 0.06)
+
+    headline = dcfmod.dcf_intrinsic_value_at("PGMN3", D)
+    assert headline is not None and headline > 0, headline
+
+    # the sensitivity table's Base row — the SAME number
+    secs = rep.build_dcf_sensitivity_section("PGMN3", D)
+    table = next(s for s in secs if s.get("type") == "table")
+    base_row = next(r for r in table["rows"]
+                    if r[0].get("text") == "Base")
+    base_val = float(base_row[3].replace("R$ ", "").replace(",", "."))
+    # the table cell carries the DISPLAY rounding (2 decimals) — the
+    # one-number contract holds within it
+    assert base_val == pytest.approx(headline, abs=0.01), (
+        "the headline DCF card and the sensitivity Base scenario must "
+        "be ONE number (the 5Y-median model canonical)", headline,
+        base_val)
+    # the base is LABELED — the canonical 5Y median names itself on
+    # both surfaces
+    assert "5Y mediana" in base_row[0]["tooltip"], base_row[0]
+    assert "um só modelo" in base_row[0]["tooltip"], base_row[0]
+
+    # THE LABELED FALLBACK: < 5Y of history — the TTM twin rides and
+    # BOTH surfaces name it (never a quiet model switch)
+    monkeypatch.setattr(
+        dcfmod, "normalized_fcf_per_share_at",
+        lambda c, d: None)
+    monkeypatch.setattr(rep, "_normalized_fcf_per_share",
+                        lambda c, d: None)
+    headline_ttm = dcfmod.dcf_intrinsic_value_at("PGMN3", D)
+    assert headline_ttm is not None and headline_ttm > 0
+    assert headline_ttm != pytest.approx(headline), (
+        "the TTM fallback is a genuinely different base — the label "
+        "must name it")
+    secs_ttm = rep.build_dcf_sensitivity_section("PGMN3", D)
+    table_ttm = next(s for s in secs_ttm if s.get("type") == "table")
+    base_ttm = next(r for r in table_ttm["rows"]
+                    if r[0].get("text") == "Base")
+    assert float(base_ttm[3].replace("R$ ", "")
+                 .replace(",", ".")) == pytest.approx(headline_ttm,
+                                                      abs=0.01)
+    assert "TTM (fallback" in base_ttm[0]["tooltip"], base_ttm[0]

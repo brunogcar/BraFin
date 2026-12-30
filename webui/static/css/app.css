@@ -1100,28 +1100,34 @@ a.tab-btn.active:hover, a.tab-btn.active:focus-visible,
   gap: var(--space-1);
   padding: var(--space-2) var(--space-3) var(--space-2);
 }
-.home-macro-widget-row {
+/* [1.0.0.53] THE FLAT CELL GRID (the user's report: "when i change
+   from 3 cols to 2, spaces dont resize but the 3rd item goes under
+   the first, i want to make that card work with just 2 columns") —
+   ONE grid owns the body, TWO columns at the card's own 2-col
+   default (the cells flow — no per-family row template wrapping a
+   dangling third cell); a wide card reads three. */
+.home-macro-widget-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  /* [v2.2.1.17] U5 — the user's report: too much space between the
-     columns; the column gap rides the tight step now (4px, the
-     row-gap keeps its own). */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-1);
 }
-/* the family row's own divider — the four groups read as bands */
-.home-macro-widget-row + .home-macro-widget-row {
+.home-macro-widget-cell { min-width: 0; }
+/* the family band — each family's first cell carries the dotted
+   divider the old row borders painted (works at every wrap) */
+.home-macro-widget-fam {
   border-top: 1px dotted var(--color-border);
   padding-top: var(--space-1);
 }
-.home-macro-widget-cell { min-width: 0; }
 .home-macro-widget-lbl {
   display: block;
-  font-size: 10px; color: var(--color-text-sec);
+  font-size: 9.5px; color: var(--color-text-sec);
+  line-height: 1.2;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .home-macro-widget-val {
   display: block;
-  font-family: var(--font-mono); font-size: 12.5px; font-weight: 600;
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+  line-height: 1.25;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* [1.0.0.52] THE DELTA RIDES ITS OWN LINE UNDER THE VALUE (the
@@ -1132,14 +1138,15 @@ a.tab-btn.active:hover, a.tab-btn.active:focus-visible,
    painel-w-medium (2 columns) again. */
 .home-macro-widget-delta {
   display: block;
-  font-size: 10.5px; font-weight: 600;
-  line-height: 1.25;
+  font-size: 10px; font-weight: 600;
+  line-height: 1.2;
   white-space: nowrap;
 }
-/* a narrow card folds the three-per-row band to two + one */
+/* the flat grid's own width switch — a WIDE card (3+ painel cols)
+   reads three per line; the card's own 2-col default stays two */
 .home-macro-widget { container-type: inline-size; }
-@container (max-width: 380px) {
-  .home-macro-widget-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container (min-width: 520px) {
+  .home-macro-widget-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .home-card-sub {
   font-size: 11px;
@@ -2917,6 +2924,10 @@ a.tab-btn, .subtab-nav a.subtab-btn {
  * green completed and the red failed (a partial run landed data;
  * the DDM degraded-snapshot verdict wears it too). */
 .sync-line.sync-ev-sync-partial { color: var(--color-warning, #d97706); }
+/* [1.0.0.53] THE DEFERRED VERDICT — the barrier's defer is a RETRY
+ * notice, never the red FALHOU line (z.ai's F-7 on the 52 reviews):
+ * blue, the app's neutral info tint. */
+.sync-line.sync-ev-sync-deferred { color: var(--color-info, #3b82f6); }
 .sync-line.sync-ev-sync-progress { color: var(--color-text-sec); opacity: 0.85; }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -7178,3 +7189,43 @@ ul.cart-manage-list > li.hm-dragging {
 #sp-sec-sim .cart-table-wrap { font-size: 11px; }
 #sp-sec-sim .cart-notes-list { font-size: 11px; margin: var(--space-1) 0; }
 #sp-sec-sim .cart-note-line { font-size: 11px; }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   [1.0.0.53] THE POSIÇÕES TABLE'S OWN TOOLBAR — 🧱 Colunas + 💾 export
+   (the user's asks: editable show/hide columns like the ⭐ Colunas
+   manager, and the table as PNG/JPG — PNG preferred). The popover
+   reuses the hm-* vocabulary the Observados & Cadastro manager owns.
+   ══════════════════════════════════════════════════════════════════════════ */
+.pos-tools { display: flex; justify-content: flex-end; align-items: center;
+             gap: 6px; position: relative; margin-bottom: 8px; }
+.pos-tool-btn { background: var(--color-card, #1d222a); color: var(--color-text);
+                border: 1px solid var(--color-border, #2a313b);
+                border-radius: 8px; padding: 4px 12px;
+                font: 600 12px/1.4 system-ui, sans-serif; cursor: pointer; }
+.pos-tool-btn:hover { color: var(--color-accent, #5eb0ef);
+                      border-color: var(--color-accent, #5eb0ef); }
+.pos-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+           background: var(--color-card, #1d222a);
+           border: 1px solid var(--color-border, #2a313b);
+           border-radius: 10px; padding: 12px 14px; min-width: 280px;
+           max-height: 60vh; overflow-y: auto;
+           box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.pos-pop[hidden] { display: none; }
+.pos-pop-title { font: 700 13px/1.3 system-ui, sans-serif; margin-bottom: 4px; }
+.pos-pop-note { margin: 0 0 8px; font-size: 11.5px; }
+.pos-pop-row { display: flex; align-items: center; justify-content: space-between;
+               gap: 8px; padding: 3px 0; }
+.pos-pop-acts { display: flex; gap: 4px; }
+.pos-pop-hidden { margin-top: 8px; }
+
+/* [1.0.0.53] THE 💾 CHART EXPORT — the button rides the chart card's
+   own header (right side); the popover reuses the pos-pop vocabulary.
+   The .chart-header flexes so the title keeps its left seat. */
+.chart-section .chart-header { display: flex; align-items: center;
+                               justify-content: space-between;
+                               gap: var(--space-3, 10px); }
+.chart-save-wrap { position: relative; display: inline-flex;
+                   align-items: center; }
+.chart-save-pop { right: 0; top: calc(100% + 6px); min-width: 200px;
+                  display: flex; flex-direction: column; gap: 6px; }
+.chart-save-pop[hidden] { display: none; }

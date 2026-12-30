@@ -776,6 +776,12 @@ _CARTEIRA_VIEW_SLUGS: dict[str, str] = {
     "evolucao-live": "perf:live",
     "evolucao-live-anual": "perf:live:anual",
     "evolucao-live-mensal": "perf:live:mensal",
+    # [1.0.0.53] the mensal pane's OWN modes reach the URL (the
+    # user's ask: "add urls for 📅 Fechamento and ⚡ Intradiário") —
+    # the fourth level of the perf:live family: the 📅 Mensal view
+    # with the granularity bar pre-armed on its mode.
+    "evolucao-live-mensal-fechamento": "perf:live:mensal:fechamento",
+    "evolucao-live-mensal-intradiario": "perf:live:mensal:intradiario",
     # [1.0.0.33] THE DRIFT THE 1.0.0.33 AUDIT CAUGHT: the JS twin
     # (CART_VIEW_IDS in 60-alerts-global.js) has carried
     # 'evolucao-taxas' → 'perf' since [v2.2.0] (the 💸 Taxas subtab)

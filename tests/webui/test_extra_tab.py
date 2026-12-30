@@ -2584,11 +2584,15 @@ class TestTheV22112Round(unittest.TestCase):
                 out2 = svc.extra_section(sub="rights")
                 self.assertEqual(out2["counts"]["rights"], 2)
                 self.assertEqual(out2["counts"]["warrants"], 1)
-                # the code pin — the (mtime, size) signature keys the
-                # memo (a sync that replaces the DB busts it)
+                # the code pin — the memo rides ONE signature builder
+                # ([1.0.0.53] the path + wal-aware file twin + the
+                # external-mode server stamp; the 52 generation twin
+                # retired — see TestTheExtraMapsMemo100053Round)
                 self.assertIn("self._counts_memo", self.TK)
-                self.assertIn('sig = (_os.path.getmtime(_p), '
-                              '_os.path.getsize(_p))', self.TK)
+                self.assertIn(
+                    "sig = self._extra_maps_signature()", self.TK)
+                self.assertIn(
+                    "_extra_maps_signature", self.TK)
                 # [v2.2.1.14] the null-safe form — the five counts ride
                 # COUNT(*) over SELECT DISTINCT <the grouped columns>
                 # (openai 3: the old COUNT(DISTINCT CASE … THEN ||'ed
@@ -3935,20 +3939,26 @@ class TestTheSimWidgets10019Round(unittest.TestCase):
         # owns (green ● = the live chain answered, red ○ = not on the
         # live chain — the last close); a user-typed price keeps the
         # muted "informado" text (it is not a quote at all)
+        # [1.0.0.53] THE DOT LEADS THE PRICE (the user's ask: "you
+        # added dots, but add it to the left side instead of right
+        # side") — provDot renders BEFORE the price; the muted
+        # "informado" label (a text, never a dot) stays after
         self.assertIn(
             "return ' <span class=\"muted\">informado</span>';",
             self.JS)
         self.assertIn(
-            "return ' ' + liveDotHtml({ live: true, stale: false },",
+            "return liveDotHtml({ live: true, stale: false },",
             self.JS)
         self.assertIn(
-            "return ' ' + liveDotHtml({ live: false, stale: false },",
+            "return liveDotHtml({ live: false, stale: false },",
             self.JS)
         self.assertIn("Preço simulado com a cotação ao vivo", self.JS)
         self.assertIn(
             "Sem cotação ao vivo — o último fechamento foi usado",
             self.JS)
         self.assertIn("+ provTxt(t.ticker) + '</td>'", self.JS)
+        self.assertIn("'<td class=\"val-val\">' + provDot(t.ticker) +",
+            self.JS)
         self.assertIn(".muted {", self.CSS)
 
 
@@ -5067,78 +5077,162 @@ class TestThe10029InteractionsRound(unittest.TestCase):
                 shutil.rmtree(r, ignore_errors=True)
 
 
-class TestTheExtraMapsMemo100052Round(unittest.TestCase):
-    """[1.0.0.52] THE EXTERNAL-DB ROUND'S OWN MEMO — the audit's top
-    finding: every Extra subtab render rebuilt the three catalog maps
-    (name · mains · class vocabulary) from the ~169k-row instruments
-    catalog, so switching between the seven subtabs re-paid the whole
-    pass each time (the counts pass was already memoized; the maps
-    were not). The maps ride ONE memoized snapshot now, and BOTH the
-    maps memo and the counts memo carry the EXTERNAL GENERATION twin —
-    in DIRECT-WRITE mode the file's mtime never moves (the 47 round's
-    own lesson), so the mtime key alone served stale maps forever
-    after every sync."""
+class TestTheExtraMapsMemo100053Round(unittest.TestCase):
+    """[1.0.0.52 → 1.0.0.53] THE MEMO'S OWN SIGNATURE, REWORKED on the
+    52 reviews (openai's P2 + P3, z.ai's F-2): the 52 twin rode the
+    IN-PROCESS events generation counter — a sync from ANOTHER
+    process (mcp_server.py, a CLI run — doors this repo ships) never
+    bumped it (forever-stale in direct-write external mode), and it
+    busted on EVERY finished sync (an unrelated DFP/CAD/DDM landing
+    rebuilt the ~169k-row maps for nothing). The signature owns its
+    story now: the resolved PATH (openai's P2 — a root switch with
+    the same mtime/size served the previous root's maps), the
+    wal-aware file twin, and the instruments catalog's own server
+    stamp — external mode only, the cross-process, catalog-scoped
+    signal."""
 
-    def test_the_maps_memo_rides_the_generation_twin(self):
-        """The snapshot is memoized on (mtime, size, generation): a
-        generation bump (every finished sync — the same counter the
-        proventos events cache rides) busts it, the external-mode half
-        the file signature cannot see. A hit hands the caller a COPY
-        (the memo's own rows stay pristine)."""
+    def test_the_maps_memo_hits_and_hands_a_copy(self):
+        """The snapshot is memoized: a second read pays no new catalog
+        query, and a hit hands the caller a COPY (the memo's own rows
+        stay pristine) — the 52 contract unchanged."""
         from webui.services.mercado import tickers as tmod
         calls = {"n": 0}
 
         class _Conn:
             def execute(self, sql, params=()):
                 calls["n"] += 1
-                class _R(list):
-                    pass
                 return []
 
-        # the snapshot builder is called ONCE per miss; force the
-        # memo empty, then hit it twice — the second must not rebuild
         tmod.TickersService._maps_memo.clear()
-        snap1 = tmod.TickersService._extra_maps_snapshot(_Conn())
+        tmod.TickersService._extra_maps_snapshot(_Conn())
         n_after_build = calls["n"]
-        snap2 = tmod.TickersService._extra_maps_snapshot(_Conn())
+        snap1 = tmod.TickersService._extra_maps_snapshot(_Conn())
         assert calls["n"] == n_after_build, (
             "the second snapshot read must be a MEMO HIT — no new "
             "catalog query ran", calls)
-        # a hit hands a COPY — mutating the caller's view never
-        # poisons the memo's own rows
         snap1["name"]["ZZZZ"] = "mutada"
-        assert "ZZZZ" not in             tmod.TickersService._maps_memo["snap"]["name"]
-        # the generation twin: a bump busts the memo (the external
-        # half — the file's mtime never moves in direct-write mode).
-        # the counter is a process global other files' sig pins read
-        # (the proventos events sig walks the DELTA on it) — save and
-        # RESTORE it, never leave it moved behind us
+        assert "ZZZZ" not in (
+            tmod.TickersService._maps_memo["snap"]["name"])
+        tmod.TickersService._maps_memo.clear()
+
+    def test_an_unrelated_sync_no_longer_busts_the_memos(self):
+        """[1.0.0.53] openai's P3 on the 52 reviews — THE
+        OVER-INVALIDATION: the 52 signature rode the events
+        generation counter, which bumps on EVERY finished sync, so a
+        DFP/CAD/DDM landing rebuilt the instruments maps for
+        nothing. The counter is GONE from the signature: an unrelated
+        bump changes nothing (the catalog-scoped stamp owns the
+        external story, the file twin the local one)."""
+        from webui.services.mercado import tickers as tmod
         import webui.services.empresa.proventos as prov
-        _g0 = prov._EXTERNAL_EVENTS_GEN
+        sig1 = tmod.TickersService._extra_maps_signature()
+        g0 = prov._EXTERNAL_EVENTS_GEN
         try:
             prov.bump_external_events()
-            tmod.TickersService._extra_maps_snapshot(_Conn())
-            assert calls["n"] > n_after_build, (
-                "a finished sync's generation bump must bust the maps "
-                "memo")
-        finally:
-            prov._EXTERNAL_EVENTS_GEN = _g0
-            tmod.TickersService._maps_memo.clear()
-
-    def test_the_counts_memo_signature_carries_the_generation_too(self):
-        """The counts pass's (mtime, size) key alone served the badge
-        forever-stale in external mode; the signature now carries the
-        generation twin — the same bust the maps memo rides."""
-        from webui.services.mercado import tickers as tmod
-        sig1 = tmod.TickersService._extra_maps_signature()
-        import webui.services.empresa.proventos as prov
-        g0 = prov._EXTERNAL_EVENTS_GEN
-        prov._EXTERNAL_EVENTS_GEN = g0 + 1
-        try:
             sig2 = tmod.TickersService._extra_maps_signature()
-            assert sig1 != sig2, (
-                "the instruments signature must move when a sync lands "
-                "(the external-mode twin)")
+            assert sig1 == sig2, (
+                "an unrelated sync's generation bump must NOT rebuild "
+                "the instruments maps — only the catalog's own change "
+                "signal busts them", sig1, sig2)
         finally:
             prov._EXTERNAL_EVENTS_GEN = g0
-        tmod.TickersService._maps_memo.clear()
+            tmod.TickersService._maps_memo.clear()
+
+    def test_the_signature_carries_the_root_identity(self):
+        """[1.0.0.53] openai's P2 on the 52 reviews — THE ROOT-SWITCH
+        HOLE: the 52 signature was (mtime, size, generation) with no
+        path identity, so a data-root switch to another instruments
+        DB with the same mtime and size served the PREVIOUS root's
+        maps. The resolved path is the signature's first leg now —
+        same file stats, different root, different signature."""
+        import os
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from webui.services.mercado import tickers as tmod
+        import data_sources.b3.api.catalog as api_cat
+        sigs = []
+        roots = []
+        real_getmtime, real_getsize = os.path.getmtime, os.path.getsize
+        try:
+            for name in ("rootA", "rootB"):
+                tmp = Path(tempfile.mkdtemp(prefix=f"sig_{name}_"))
+                roots.append(tmp)
+                dbdir = tmp / "b3"
+                dbdir.mkdir()
+                (dbdir / "instruments.db").write_bytes(b"x" * 16)
+                # the ADVERSARIAL twin: identical mtime and size — the
+                # path leg is the only thing that can separate them
+                os.utime(dbdir / "instruments.db",
+                         (1000000.0, 1000000.0))
+
+                def _fake_db_path(table_name,
+                                  _p=dbdir / "instruments.db"):
+                    return _p
+
+                orig_db_path = api_cat.db_path
+                orig_stamp = tmod.TickersService._INSTR_STAMP_MEMO
+                api_cat.db_path = _fake_db_path
+                # pin the stamp memo OUTSIDE its window (deterministic
+                # legs — this pin is about the PATH leg)
+                tmod.TickersService._INSTR_STAMP_MEMO = (0.0, "fixed")
+                try:
+                    os.path.getmtime = lambda p: 1000000.0
+                    os.path.getsize = lambda p: 16
+                    sigs.append(
+                        tmod.TickersService._extra_maps_signature())
+                finally:
+                    api_cat.db_path = orig_db_path
+                    tmod.TickersService._INSTR_STAMP_MEMO = orig_stamp
+            assert sigs[0][1:] == sigs[1][1:], (
+                "the file twin must be IDENTICAL here — the path leg "
+                "is the separator under test", sigs)
+            assert sigs[0][0] != sigs[1][0], (
+                "two roots with identical file stats must answer "
+                "DIFFERENT signatures — the resolved path is the "
+                "root identity", sigs)
+        finally:
+            os.path.getmtime = real_getmtime
+            os.path.getsize = real_getsize
+            tmod.TickersService._maps_memo.clear()
+            for r in roots:
+                shutil.rmtree(r, ignore_errors=True)
+
+    def test_the_server_stamp_is_the_cross_process_signal(self):
+        """[1.0.0.53] z.ai's F-2 on the 52 reviews — THE
+        CROSS-PROCESS TWIN: the 52 generation counter never saw a
+        sync from ANOTHER process (mcp_server.py, a CLI run); in
+        external mode the signature reads the instruments catalog's
+        own MAX(synced_at) — the server's change signal, whatever
+        process wrote it. A stamp move busts; the 3s-window memo
+        keeps the reads bounded."""
+        import os
+        import time as _time
+        from webui.services.mercado import tickers as tmod
+        orig = os.environ.get("WEBUI_DB_SOURCE")
+        try:
+            os.environ["WEBUI_DB_SOURCE"] = "external"
+            tmod.TickersService._INSTR_STAMP_MEMO = (
+                _time.monotonic(), "stamp-one")
+            sig1 = tmod.TickersService._extra_maps_signature()
+            assert sig1[-1] == "stamp-one", sig1
+            # ANOTHER process's sync lands on the server — the stamp
+            # memo window expires and the new MAX(synced_at) rides
+            tmod.TickersService._INSTR_STAMP_MEMO = (
+                _time.monotonic(), "stamp-two-landed")
+            sig2 = tmod.TickersService._extra_maps_signature()
+            assert sig2[-1] == "stamp-two-landed", sig2
+            assert sig1 != sig2, (
+                "a server-side instruments write from ANY process "
+                "must bust the signature", sig1, sig2)
+            # the 3s memo window: a fresh stamp is served within it
+            tmod.TickersService._INSTR_STAMP_MEMO = (
+                _time.monotonic(), "stamp-two-landed")
+            sig3 = tmod.TickersService._extra_maps_signature()
+            assert sig3[-1] == "stamp-two-landed", sig3
+        finally:
+            if orig is None:
+                os.environ.pop("WEBUI_DB_SOURCE", None)
+            else:
+                os.environ["WEBUI_DB_SOURCE"] = orig
+            tmod.TickersService._maps_memo.clear()

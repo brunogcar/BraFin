@@ -691,32 +691,53 @@ def ensure_server_indexes(url: str) -> str:
                 "<> 'information_schema' ORDER BY nspname")
             schemas = [str(r[0]) for r in c.fetchall()]
         for schema in schemas:
-            with pg.cursor() as c:
-                c.execute(f'SET search_path TO "{schema}", public')
-                # [1.0.0.51] THE MASTER'S EXISTENCE owns the skip
-                # verdict now (openai's diagnostic blind spot on the
-                # 50 reviews: a schema whose master exists but
-                # REFUSES its read answered the same quiet "no
-                # master" skip — nothing counted, nothing named).
-                c.execute(
-                    "SELECT to_regclass(%s) IS NOT NULL",
-                    (f'"{schema}".sqlite_master',))
-                has_master = bool(c.fetchone()[0])
-                # [1.0.0.52] deepseek's P3 on 51 — THE PRIVILEGE-
-                # INVISIBLE SCHEMA: to_regclass answers NULL not only
-                # when the relation is ABSENT but also when the role
-                # cannot SEE it (no USAGE on the schema) — the same
-                # quiet "no master" skip over a schema that exists and
-                # refuses, the exact blind spot the 51 fix narrowed.
-                # The probe separates the two: a schema the catalog
-                # knows but this role cannot use is a NAMED failure
-                # (the honest diagnose-from-the-log contract), never
-                # a silent skip.
-                if not has_master:
+            # [1.0.0.53] z.ai's F-1 + openai's P2 on the 52 reviews,
+            # PROBED on a real PG 17 (the two-role rig): to_regclass
+            # on a schema the role cannot USE RAISES
+            # InsufficientPrivilege — it does NOT answer NULL — and
+            # the raise had NO per-schema catch, so ONE other
+            # application's locked schema killed the walk MID-LOOP:
+            # every schema sorted after it silently lost its index
+            # maintenance (the healthy schema never walked, no stamp,
+            # nothing named), and the 52 "named failure" branch below
+            # was unreachable dead code besides (information_schema.
+            # schemata HIDES a schema the role has no privilege on).
+            # A schema that refuses the probe is its OWN named
+            # failure now — the walk keeps walking the rest of the
+            # server (the failing schema cannot be walked anyway:
+            # its master is invisible to this role).
+            try:
+                with pg.cursor() as c:
+                    c.execute(f'SET search_path TO "{schema}", public')
+                    # [1.0.0.51] THE MASTER'S EXISTENCE owns the skip
+                    # verdict now (openai's diagnostic blind spot on
+                    # the 50 reviews: a schema whose master exists but
+                    # REFUSES its read answered the same quiet "no
+                    # master" skip — nothing counted, nothing named).
                     c.execute(
-                        "SELECT 1 FROM information_schema.schemata "
-                        "WHERE schema_name = %s",
-                        (schema,))
+                        "SELECT to_regclass(%s) IS NOT NULL",
+                        (f'"{schema}".sqlite_master',))
+                    has_master = bool(c.fetchone()[0])
+            except Exception as _probe_err:
+                failed += 1
+                _fail_note(schema, "pass índices", _probe_err)
+                continue
+            if not has_master:
+                # [1.0.0.52 → 1.0.0.53] the privilege-invisible
+                # schema's own belt: on a server where to_regclass
+                # answers NULL instead of raising (the 52 premise,
+                # kept as defense — the raise is what real PG 17
+                # does), this branch still separates "exists but no
+                # USAGE" from "not a BraFin schema" — through
+                # pg_catalog.pg_namespace, the catalog that ALWAYS
+                # lists the schema (the 52 probe read
+                # information_schema.schemata, which HIDES a schema
+                # the role has no privilege on — dead code, per
+                # z.ai's real-server probe).
+                with pg.cursor() as c:
+                    c.execute(
+                        "SELECT 1 FROM pg_catalog.pg_namespace "
+                        "WHERE nspname = %s", (schema,))
                     if c.fetchone() is not None:
                         c.execute(
                             "SELECT has_schema_privilege("
@@ -727,6 +748,7 @@ def ensure_server_indexes(url: str) -> str:
                                 "o schema existe mas o papel não tem "
                                 "USAGE — o sqlite_master é invisível a "
                                 "este papel"))
+            with pg.cursor() as c:
                 # [1.0.0.44] THE HONEST COUNT — ``IF NOT EXISTS`` makes
                 # a re-run of an existing index a silent NO-OP that
                 # still EXECUTES without error, so the walk reported

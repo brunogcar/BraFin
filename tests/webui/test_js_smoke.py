@@ -52,33 +52,33 @@ GOLDEN_RUNS = [
     ["renderProventos", "PROV",
      ["$", "esc", "renderProvEventos", "renderProvVisao"]],
     ["renderLiveHistory", "'mensal',LIVE_MENSAL",
-     ["$", "Chart", "_wireLivePills", "chartTheme", "esc", "fmtDate",
-      "fmtMonth", "kpiCardsHtml", "liveHistArmRetry",
-      "liveHistRetryKit"]],
+     ["$", "Chart", "_wireLivePills", "chartSaveBtn", "chartTheme",
+      "esc", "fmtDate", "fmtMonth", "kpiCardsHtml",
+      "liveHistArmRetry", "liveHistRetryKit", "wireChartSave"]],
     ["renderLiveHistory", "'mensal',MENSAL_NO_DATA",
      ["$", "_wireLivePills", "esc", "fmtMonth", "liveHistArmRetry",
       "liveHistRetryKit"]],
     ["renderLiveHistory", "'mensal',LIVE_MENSAL",
      ["$", "loadLiveMonthIntraday"]],
     ["renderLiveHistory", "'anual',LIVE_ANUAL",
-     ["$", "Chart", "_wireLivePills", "chartTheme", "esc", "fmtDate",
-      "kpiCardsHtml", "liveHistArmRetry", "liveHistRetryKit"]],
+     ["$", "Chart", "_wireLivePills", "chartSaveBtn", "chartTheme",
+      "esc", "fmtDate", "kpiCardsHtml", "liveHistArmRetry",
+      "liveHistRetryKit", "wireChartSave"]],
     ["renderLiveMonthIntraday", "INTRA",
      ["$", "Chart", "_mensalPillsBar", "_wireMensalPills",
-      "chartTheme", "esc", "fmtMonth", "kpiCardsHtml",
-      "liveHistArmRetry", "liveHistRetryKit"]],
+      "chartSaveBtn", "chartTheme", "esc", "fmtMonth", "kpiCardsHtml",
+      "liveHistArmRetry", "liveHistRetryKit", "wireChartSave"]],
     # [1.0.0.52] THE SECOND MODULE (claude's P3 on 51 — "the carteira
     # module alone has 206 functions, and the other eight modules
     # have no runtime cases"): 20-company-charts.js joins the run set
     # with the valuation renderer — this round's headline change (the
     # TABS branch) lives in renderValSubtab, and the gate executes it
-    # with BOTH payload shapes (the flat one every other subtab
-    # rides + the tabs payload the valuation overview now ships).
+    # with the valuation renderer — the 52 round's headline change
+    # lived in renderValSubtab; the 53 revert retired the tabs shape
+    # ("revert to just 1 page") and the gate keeps executing the
+    # FLAT walk (the one the renderer owns again).
     ["renderValSubtab", "'overview',PANEL,VAL_FLAT",
      ["PageGrids", "mountValCharts", "valSectionsHtml"]],
-    ["renderValSubtab", "'overview',PANEL,VAL_TABS",
-     ["PageGrids", "esc", "mountValCharts", "valEsc",
-      "valSectionsHtml"]],
 ]
 
 
@@ -256,3 +256,94 @@ def test_the_second_declarator_is_not_a_free_name_52(tmp_path):
             f"{name} is a DECLARED local — the multi-declarator/"
             "destructuring walk must claim it (deepseek's P3 + z.ai's "
             "F-3)", prov)
+
+
+def test_the_mask_survives_keyword_position_regexes_53(tmp_path):
+    """[1.0.0.53] openai's P2 + z.ai's F-4 on the 52 reviews — THE
+    KEYWORD BRANCH WAS DEAD CODE: the 52 condition gated on
+    ``prev === ' '``, but prev is only ever assigned NON-whitespace,
+    so a regex after ``return`` read as DIVISION — its quote opened
+    string mode, the brace-matched extractor mis-bounded the body,
+    and two PRODUCTION sites already carry the shape today
+    (20-company-charts.js's and 30-ticker-tools.js's ``return
+    /…/``), passing only because their classes happen to be
+    balanced. The keyword branch reads the nearest identifier run
+    now; this pin injects the exact shape (a quote AND a brace
+    inside the class, right after ``return``) and owns the class:
+    the mask must survive it, the run stays clean, and the
+    initializer's names stay declared."""
+    src = (ROOT / "webui" / "static" / "js" / "modules"
+           / "70-carteira-page.js").read_text(encoding="utf-8")
+    anchor = ("  function renderProventos(j) {\n"
+              "    var box = $('cart-proventos');\n"
+              "    if (!box) return;\n")
+    assert anchor in src, "the renderProventos anchor moved — update the pin"
+    doctored = src.replace(
+        anchor,
+        anchor + (
+            "    var zzKw53 = false;\n"
+            "    var zzGuard53 = function (v) {\n"
+            "      if (!v) return /['\"}]{2}/.test('}}');\n"
+            "      return false;\n"
+            "    };\n"
+            "    zzKw53 = zzGuard53(null);\n"
+            "    if (zzKw53 && zzGuard53.source) { return; }\n"),
+        1)
+    assert doctored != src, "the injection never landed"
+    fake = tmp_path / "70-carteira-page.js"
+    fake.write_text(doctored, encoding="utf-8")
+    data = _run_harness(fake)
+    prov = next(r for r in data["runs"] if r["fn"] == "renderProventos")
+    assert not prov["error"], prov
+    assert "zzKw53" not in prov["synthesized"], prov
+    assert "zzGuard53" not in prov["synthesized"], prov
+
+
+def test_the_destructuring_claims_only_bindings_53(tmp_path):
+    """[1.0.0.53] openai's P3 on the 52 reviews — THE OVER-CLAIM: the
+    52 walk added EVERY identifier inside a destructuring pattern,
+    so a property KEY (``{labels: localLabels}`` claimed ``labels``
+    too) HID a genuine free reference from the ledger. The walk
+    claims only what the pattern really BINDS now — the value side of
+    ``key: target``, the shorthands, the rest elements, the left of
+    a default, nested patterns — and this pin owns both directions:
+    every binding stays a declared local, and a body read of the
+    property KEY names itself in the ledger (the exact reference the
+    52 over-claim hid)."""
+    src = (ROOT / "webui" / "static" / "js" / "modules"
+           / "70-carteira-page.js").read_text(encoding="utf-8")
+    anchor = ("  function renderProventos(j) {\n"
+              "    var box = $('cart-proventos');\n"
+              "    if (!box) return;\n")
+    assert anchor in src, "the renderProventos anchor moved — update the pin"
+    doctored = src.replace(
+        anchor,
+        anchor + (
+            "    const {labels53: zzLocal53, zzShort53,"
+            " zzNest53: {zzInner53}} = {labels53: 1, zzShort53: 2,"
+            " zzNest53: {zzInner53: 3}};\n"
+            "    const [zzHoleA53, , zzDef53 = 7, ...zzRest53] ="
+            " [1, 2, 3, 4, 5];\n"
+            "    var zzSum53 = zzLocal53 + zzShort53 + zzInner53"
+            " + zzHoleA53 + zzDef53 + zzRest53.length;\n"
+            "    if (typeof labels53 !== 'undefined' || zzSum53 < 0)"
+            " { return; }\n"),
+        1)
+    assert doctored != src, "the injection never landed"
+    fake = tmp_path / "70-carteira-page.js"
+    fake.write_text(doctored, encoding="utf-8")
+    data = _run_harness(fake)
+    prov = next(r for r in data["runs"] if r["fn"] == "renderProventos")
+    assert not prov["error"], prov
+    # every BINDING is a declared local — none lands in the ledger
+    for name in ("zzLocal53", "zzShort53", "zzInner53", "zzHoleA53",
+                 "zzDef53", "zzRest53"):
+        assert name not in prov["synthesized"], (
+            f"{name} is a BINDING of the destructured declaration — "
+            "the constrained grammar must claim it", prov)
+    # the property KEY is NOT a binding: the body's read of
+    # ``labels53`` is a genuine free reference the 52 over-claim hid
+    assert "labels53" in prov["synthesized"], (
+        "``labels53`` is a property KEY, never a binding — its body "
+        "read must name itself in the ledger (the 52 over-claim hid "
+        "exactly this class)", prov)

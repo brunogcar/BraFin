@@ -40,73 +40,204 @@ from skills.cvm.calculations.growth_helpers import get_terminal_growth, project_
 from skills.cvm.calculations._registry import MetricSpec, register_metric
 
 
-def dcf_intrinsic_value_at(company: str, date: str) -> float | None:
-    """Compute DCF Intrinsic Value per share at a specific date.
+# ── [1.0.0.53] THE ONE DCF MODEL'S OWN CORE ──────────────────────────────
+# Moved here from skills/cvm/valuation/report/intrinsic.py (the report
+# module delegates to these now): the roadmap's own pick — "the
+# headline DCF card and the sensitivity table's Base scenario become
+# ONE number (the 5Y-median FCF model canonical, TTM-FCF the labeled
+# fallback)". The model lives with the metric it serves; the report
+# and the headline read the SAME functions, so they can never drift
+# apart again.
 
-    2-stage model:
-      Stage 1: 5Y explicit FCF projections (growth = revenue_growth_1y)
-      Stage 2: Terminal Value (growth = IPCA 12M, capped at 8%)
+def normalized_fcf_per_share_at(company: str, date: str) -> float | None:
+    """5Y median of annual FCF per share (owner-earnings smoothing).
 
-    Returns:
-        Intrinsic value PER SHARE in BRL, or None if:
-        - FCF, WACC, or shares unavailable
-        - WACC <= terminal growth (terminal value undefined)
-        - FCF <= 0 (can't project from negative FCF)
+    TTM FCF captures cyclical peaks — for a Brazilian oil major at an
+    oil-price peak, TTM FCF yield can be 28% — not a sustainable
+    steady-state for a perpetuity. Buffett's "owner earnings"
+    approach: the MEDIAN (never the mean — commodity cycles have fat
+    tails) over the last 5 years of FCO+FCI periods, divided by the
+    CURRENT share count (avoids share-count noise from buybacks and
+    issuances).
+
+    Returns None if fewer than 3 annual periods are available (the
+    labeled TTM fallback owns that history).
     """
-    # Get TTM FCF
+    try:
+        from datetime import datetime, timedelta
+        from statistics import median
+        from skills.cvm.calculations.engines.dfc.operating_cf import operating_cf_periods
+        from skills.cvm.calculations.engines.dfc.investing_cf import investing_cf_periods
+        from skills.cvm.calculations.engines.shares import shares_at
+    except ImportError:
+        return None
+
+    shares = shares_at(company, date)
+    if shares is None or shares <= 0:
+        return None
+
+    cutoff_str = (datetime.fromisoformat(date) - timedelta(days=365 * 5)).isoformat()[:10] if date else None
+
+    fco_by_date = {p["date"]: p.get("ttm_fco") for p in operating_cf_periods(company) if p.get("date")}
+    fci_by_date = {p["date"]: p.get("ttm_fci") for p in investing_cf_periods(company) if p.get("date")}
+
+    all_dates = sorted(set(fco_by_date) & set(fci_by_date))
+    if cutoff_str:
+        all_dates = [d for d in all_dates if d >= cutoff_str and d <= date]
+
+    if len(all_dates) < 3:
+        return None
+
+    fcf_values: list[float] = []
+    for d in all_dates:
+        fco = fco_by_date.get(d)
+        fci = fci_by_date.get(d)
+        if fco is None or fci is None:
+            continue
+        fcf = fco + fci
+        if fcf > 0:  # skip negative-FCF periods for the median (cycle troughs)
+            fcf_values.append(fcf / shares)
+
+    if len(fcf_values) < 3:
+        return None
+
+    return median(fcf_values)
+
+
+def dcf_at_growth_ttm_at(
+    company: str,
+    date: str,
+    growth_rate: float,
+    terminal_growth_override: float | None = None,
+) -> float | None:
+    """TTM-base 2-stage DCF — THE LABELED FALLBACK (a company with
+    < 5Y of history) and the sensitivity builder's decline-scenario
+    mirror. The old report-side ``_dcf_at_growth`` +
+    ``_dcf_at_growth_with_override``, ONE function: override=None
+    keeps the strict WACC <= terminal refusal; an override rides the
+    terminal capped to WACC − 50bps (denominator safety).
+    """
+    try:
+        from skills.cvm.calculations.engines.dfc.operating_cf import operating_cf_at
+        from skills.cvm.calculations.engines.dfc.investing_cf import investing_cf_at
+        from skills.cvm.calculations.engines.shares import shares_at
+        from skills.cvm.calculations.growth_helpers import project_fcf, PROJECTION_YEARS
+        from skills.cvm.calculations.metrics.wacc import wacc_at
+    except ImportError:
+        return None
+
     fco = operating_cf_at(company, date)
     fci = investing_cf_at(company, date)
     if fco is None or fci is None:
         return None
     base_fcf = fco + fci
     if base_fcf <= 0:
-        return None  # Can't project from negative FCF
+        return None
 
-    # Get WACC (discount rate)
     wacc = wacc_at(company, date)
     if wacc is None or wacc <= 0:
         return None
 
-    # [v2.1 v2] Get growth rate — use revenue_growth_1y (CAGR 1Y = simple 1Y).
-    # Cap at 8% (Damodaran EM upper bound) to prevent terminal value explosion.
-    growth_rate = revenue_growth_1y_at(company, date)
-    if growth_rate is None:
-        growth_rate = 0.05
-    elif growth_rate > 0.08:
-        growth_rate = 0.08
-    elif growth_rate < -0.05:
-        growth_rate = -0.05
+    if terminal_growth_override is not None:
+        terminal_growth = min(terminal_growth_override, wacc - 0.005)
+    else:
+        terminal_growth = get_terminal_growth()
+        if wacc <= terminal_growth:
+            return None
 
-    # Get terminal growth (IPCA 12M)
-    terminal_growth = get_terminal_growth()
-
-    # WACC must be > terminal growth for terminal value to be finite
-    if wacc <= terminal_growth:
-        return None
-
-    # Get shares outstanding
     shares = shares_at(company, date)
     if shares is None or shares <= 0:
         return None
 
-    # Stage 1: Project FCF for 5 years
     fcf_projections = project_fcf(base_fcf, growth_rate, PROJECTION_YEARS)
+    pv_stage1 = sum(fcf_t / (1.0 + wacc) ** t for t, fcf_t in enumerate(fcf_projections, 1))
+    fcf_terminal = fcf_projections[-1] * (1.0 + terminal_growth)
+    tv = fcf_terminal / (wacc - terminal_growth)
+    pv_tv = tv / (1.0 + wacc) ** PROJECTION_YEARS
+    return (pv_stage1 + pv_tv) / shares
 
-    # Discount Stage 1 cash flows
-    pv_stage1 = 0.0
-    for t, fcf_t in enumerate(fcf_projections, 1):
-        pv_stage1 += fcf_t / (1.0 + wacc) ** t
 
-    # Stage 2: Terminal Value
+def dcf_at_growth_normalized_at(
+    company: str,
+    date: str,
+    growth_rate: float,
+    terminal_growth_override: float | None = None,
+) -> float | None:
+    """2-stage DCF over the NORMALIZED base (5Y median per share) —
+    THE CANONICAL MODEL. Same structure as the TTM twin, but the
+    base FCF is the 5Y median per-share value instead of the TTM
+    peak. Falls back to the TTM twin when the normalized base cannot
+    be computed (< 3 annual periods — the labeled fallback, never a
+    quiet model switch).
+    """
+    base_fcf_per_share = normalized_fcf_per_share_at(company, date)
+    if base_fcf_per_share is None:
+        return dcf_at_growth_ttm_at(
+            company, date, growth_rate,
+            terminal_growth_override=terminal_growth_override)
+
+    try:
+        from skills.cvm.calculations.engines.shares import shares_at
+        from skills.cvm.calculations.growth_helpers import (
+            get_terminal_growth, project_fcf, PROJECTION_YEARS,
+        )
+        from skills.cvm.calculations.metrics.wacc import wacc_at
+    except ImportError:
+        return None
+
+    wacc = wacc_at(company, date)
+    if wacc is None or wacc <= 0:
+        return None
+
+    if terminal_growth_override is not None:
+        terminal_growth = min(terminal_growth_override, wacc - 0.005)
+    else:
+        terminal_growth = get_terminal_growth()
+        if wacc <= terminal_growth:
+            return None
+
+    # Stage 1: project the NORMALIZED per-share FCF (project_fcf
+    # caps growth to [-10%, +30%] — the same band as the TTM path).
+    fcf_projections = project_fcf(base_fcf_per_share, growth_rate, PROJECTION_YEARS)
+    pv_stage1 = sum(fcf_t / (1.0 + wacc) ** t for t, fcf_t in enumerate(fcf_projections, 1))
+
+    # Stage 2: Terminal Value (may be negative — captures decline).
     fcf_terminal = fcf_projections[-1] * (1.0 + terminal_growth)
     tv = fcf_terminal / (wacc - terminal_growth)
     pv_tv = tv / (1.0 + wacc) ** PROJECTION_YEARS
 
-    # Intrinsic Value = PV(Stage 1) + PV(Terminal Value)
-    intrinsic_value = pv_stage1 + pv_tv
+    return pv_stage1 + pv_tv
 
-    # Per share
-    return intrinsic_value / shares
+
+def dcf_intrinsic_value_at(company: str, date: str) -> float | None:
+    """Compute DCF Intrinsic Value per share at a specific date.
+
+    [1.0.0.53] ONE MODEL, NOT TWO (the roadmap's own pick — the
+    headline DCF card and the sensitivity table's Base scenario used
+    to be two different numbers: the card rode the raw TTM-FCF
+    2-stage DCF while the table's Base rode the 5Y-median normalized
+    model, so the two could legitimately disagree on the same card
+    — quietly undermining every number beside them). The headline
+    now rides the SAME call as the Base scenario: the 5Y-median
+    normalized FCF base is CANONICAL, TTM-FCF the labeled fallback
+    (a company with < 5Y of history), and the margin of safety
+    follows (it reads this value).
+
+    Base growth = revenue_growth_1y capped to [-10%, +30%] (the
+    same cap and 0.04 fallback the sensitivity builder owns — the
+    cap the labels disclose, not an unclamped input); terminal
+    growth = IPCA-anchored, exactly the Base scenario's call.
+    """
+    base_growth = 0.04
+    try:
+        rg = revenue_growth_1y_at(company, date)
+        if rg is not None:
+            base_growth = max(-0.10, min(0.30, rg))
+    except Exception:
+        pass
+    return dcf_at_growth_normalized_at(
+        company, date, base_growth,
+        terminal_growth_override=get_terminal_growth())
 
 
 def dcf_margin_of_safety_at(company: str, date: str) -> float | None:

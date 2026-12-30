@@ -314,7 +314,7 @@ try), and its COMPLETENESS is pinned by execution —
 `tests/webui/test_screener_prewarm.py`'s census subprocess walks the
 five worker-path files' function-level imports and fails on any cold
 one. The 1.0.0.36 package rows (`skills.cvm.valuation` ·
-`skills.cvm.valuation.modes` · `skills.cvm.calculations` ·
+`skills.cvm.valuation.modes` · `skills.cvm.calculations` ([1.0.0.53] the ONE DCF model's core — dcf_intrinsic_value — lives here, the headline card's own base label reads it) ·
 `data_sources.b3.cotahist`) retired with the import statements that
 carried them; if a new chain joins the worker path, the census pin
 fails until it joins `_PREWARM_MODULES` — the same-commit rule,

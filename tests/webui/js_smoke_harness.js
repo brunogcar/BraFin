@@ -104,7 +104,16 @@ function mask(src) {
     'of', 'new', 'delete', 'void', 'do', 'else', 'case', 'yield',
     'await', 'throw']);
   const isIdent = (ch) => /[\w$]/.test(ch || '');
-  let lastWord = '';      // the trailing identifier run (keyword check)
+  // [1.0.0.53] openai's P2 + z.ai's F-4 on the 52 reviews — the 52
+  // keyword branch was DEAD CODE (`prev === ' '` never fired: prev
+  // is only assigned NON-whitespace), so a `/` after `return` read
+  // as division and its quotes/braces mis-bounded the extracted
+  // body. The nearest identifier run owns the call now: the CURRENT
+  // word mid-run, else the last COMPLETED word (whitespace closes a
+  // run without erasing it — `x / 2` stays division, `return /re/`
+  // is a regex, `x/2` reads the open run `x`).
+  let word = '';          // the CURRENT identifier run
+  let lastWord = '';      // the last COMPLETED run (keyword check)
   while (i < n) {
     const c = src[i];
     if (mode === 'line') {
@@ -175,7 +184,7 @@ function mask(src) {
       blank(i); mode = 'tpl'; i += 1; continue;
     }
     if (c === '/' && (RE_AFTER.has(prev) || i === 0
-        || (prev === ' ' && KEYWORDS.has(lastWord)))) {
+        || KEYWORDS.has(word || lastWord))) {
       blank(i); mode = 're'; i += 1; continue;
     }
     if (c === '}' && tplStack.length) {
@@ -190,7 +199,16 @@ function mask(src) {
     if (c === '{' && tplStack.length) tplStack[tplStack.length - 1] += 1;
     if (!/\s/.test(c)) {
       prev = c;
-      lastWord = isIdent(c) ? (lastWord + c) : '';
+      if (isIdent(c)) word += c;
+      else {
+        // a '.' makes the previous run a PROPERTY (`a.return / 2` is
+        // division, never a regex) — the keyword check reads nothing
+        if (c === '.') lastWord = '';
+        word = '';
+      }
+    } else if (word) {
+      lastWord = word;
+      word = '';
     }
     i += 1;
   }
@@ -300,8 +318,17 @@ function declaredNames(body, params) {
   //     answered wrong values and the ledger carried a spurious
   //     entry. Every declarator of a declaration is claimed now.
   //   · DESTRUCTURING heads (`const {labels, cum} = …`, `const [a, b]
-  //     = …`) — every identifier inside the pattern is a local of the
-  //     same scope and is claimed.
+  //     = …`) — every BINDING inside the pattern is claimed.
+  //     [1.0.0.53] openai's P3 on the 52 reviews — the 52 walk added
+  //     EVERY identifier in the pattern, so a property KEY
+  //     (`{labels: localLabels}` claimed `labels` too) hid a genuine
+  //     free reference from the ledger. The parser is CONSTRAINED
+  //     now: it claims only what the pattern really BINDS (the value
+  //     side of `key: target`, the shorthand names, the rest
+  //     elements, the left of a default) and silently SKIPS anything
+  //     it cannot safely interpret — an unparsed part under-claims
+  //     (a spurious ledger entry, the safe direction), never hides a
+  //     real free read (the over-claim was the bug).
   // Both walks stay textual (a nested function's declaration still
   // claims its name for the whole body — the documented limit); the
   // claims only ever name identifiers that literally appear as
@@ -312,20 +339,75 @@ function declaredNames(body, params) {
   while ((m = re.exec(body))) names.add(m[1]);
   const dre = /(?:^|[^\w$.])(?:var|let|const)\s+([^;\n]+)[;\n]/g;
   while ((m = dre.exec(body))) {
-    let seg = m[1];
-    const dmx = /^\s*([\{\[][\s\S]*?[\]\}])\s*=/.exec(seg);
-    if (dmx) {
-      const idre = /[A-Za-z_$][\w$]*/g;
-      let im;
-      while ((im = idre.exec(dmx[1]))) names.add(im[0]);
-      seg = seg.slice(dmx[0].length);
-    }
-    for (const part of seg.split(',')) {
-      const pm = /^\s*([A-Za-z_$][\w$]*)\s*(?:=|$)/.exec(part);
+    // ONE declarator at a time: the top-level commas split the
+    // declaration, so a destructuring head never swallows its
+    // siblings (`const {a, b} = x, c = 2;` claims a, b, c — never
+    // the initializer `x`)
+    for (const part of splitTop(m[1])) {
+      const p = part.trim();
+      const dmx = /^([\{\[][\s\S]*[\]\}])\s*=(?![=>])/.exec(p);
+      if (dmx) { claimPattern(dmx[1], names); continue; }
+      const dbx = /^([\{\[][\s\S]*[\]\}])$/.exec(p);
+      if (dbx) { claimPattern(dbx[1], names); continue; }
+      const pm = /^([A-Za-z_$][\w$]*)\s*(?:=|$)/.exec(p);
       if (pm) names.add(pm[1]);
     }
   }
   return names;
+}
+
+// [1.0.0.53] THE CONSTRAINED DESTRUCTURING GRAMMAR — see the walk
+// above. `splitTop` cuts at depth-0 commas; `claimPattern` owns the
+// ARRAY shape (holes, rests, defaults, nested patterns); `claimObj`
+// owns the OBJECT shape (the KEY never binds — only the target after
+// the depth-0 `:`, or the shorthand). Anything else is skipped.
+function splitTop(seg) {
+  const parts = [];
+  let depth = 0, cur = '', q = '';
+  for (const ch of seg) {
+    if (q) { cur += ch; if (ch === q) q = ''; continue; }
+    if (ch === '"' || ch === "'" || ch === '`') { q = ch; cur += ch; continue; }
+    if ('([{'.includes(ch)) { depth += 1; cur += ch; continue; }
+    if (')]}'.includes(ch)) { depth -= 1; cur += ch; continue; }
+    if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push(cur);
+  return parts;
+}
+function claimTarget(tgt, names) {
+  // one binding target: identifier · nested object pattern · nested
+  // array pattern · anything else (computed/unknown) skipped
+  let t = tgt.trim();
+  if (t.startsWith('...')) t = t.slice(3).trim();
+  const de = /^(.+?[^=!<>])=(?![=>])/.exec(t);
+  if (de) t = de[1].trim();          // a default: only the LEFT binds
+  let pm = /^([A-Za-z_$][\w$]*)$/.exec(t);
+  if (pm) { names.add(pm[1]); return; }
+  pm = /^\{([\s\S]*)\}$/.exec(t);
+  if (pm) { claimObj(pm[1], names); return; }
+  pm = /^\[([\s\S]*)\]$/.exec(t);
+  if (pm) { claimPattern(pm[1], names); }
+}
+function claimPattern(seg, names) {
+  for (const raw of splitTop(seg)) claimTarget(raw, names);
+}
+function claimObj(seg, names) {
+  for (const raw of splitTop(seg)) {
+    const part = raw.trim();
+    // the depth-0 `:` separates key from target — the KEY never binds
+    let depth = 0, q = '', colon = -1;
+    for (let k = 0; k < part.length; k += 1) {
+      const ch = part[k];
+      if (q) { if (ch === q) q = ''; continue; }
+      if (ch === '"' || ch === "'" || ch === '`') { q = ch; continue; }
+      if ('([{'.includes(ch)) depth += 1;
+      else if (')]}'.includes(ch)) depth -= 1;
+      else if (ch === ':' && depth === 0) { colon = k; break; }
+    }
+    if (colon >= 0) claimTarget(part.slice(colon + 1), names);
+    else claimTarget(part, names);   // shorthand (or a hole — skips)
+  }
 }
 
 function runRenderer(fns, fixtures, fnName, argExprs) {
@@ -443,10 +525,10 @@ function buildFixtures() {
       notes: ['nota'],
     },
     PROV: { status: 'ok', kpis: [{ label: 'K', value: '1' }] },
-    // [1.0.0.52] the valuation overview's own shapes — the FLAT
-    // payload every other subtab rides, and the TABS payload this
-    // round adds (renderValSubtab's tabs branch): the renderer must
-    // walk both without touching a sibling's variable.
+    // [1.0.0.52 → 1.0.0.53] the valuation overview's own shape — the
+    // FLAT payload (the 52 ``tabs`` shape left with the round the
+    // user reverted: "revert to just 1 page"; the renderer walks
+    // the one page again).
     PANEL: makeElement(),
     VAL_FLAT: {
       status: 'ok',
@@ -454,27 +536,6 @@ function buildFixtures() {
       sections: [
         { type: 'table', title: 'T', columns: ['A', 'B'],
           rows: [['1', '2']] },
-      ],
-    },
-    VAL_TABS: {
-      status: 'ok',
-      kpis: [{ label: 'K', value: '1', tooltip: 't' }],
-      sections: [
-        { type: 'heatmap_boxes', title: 'H', boxes: [] },
-        { type: 'chart', title: 'Radar de Valoração', side_by_side_next: true,
-          chart_data: { type: 'radar', data: { labels: ['a'],
-            datasets: [{ data: [1] }] } } },
-      ],
-      tabs: [
-        { name: 'Indicadores',
-          sections: [{ type: 'heatmap_boxes', title: 'H', boxes: [] }] },
-        { name: 'Radar',
-          sections: [
-            { type: 'chart', title: 'Radar de Valoração',
-              side_by_side_next: true,
-              chart_data: { type: 'radar', data: { labels: ['a'],
-                datasets: [{ data: [1] }] } } },
-          ] },
       ],
     },
   };
@@ -518,7 +579,6 @@ const runs = RUNS.map(([fnName, args, fx]) =>
 // FLAT and the TABS payload shapes
 const CHART_RUNS = [
   ['renderValSubtab', ["'overview'", 'PANEL', 'VAL_FLAT']],
-  ['renderValSubtab', ["'overview'", 'PANEL', 'VAL_TABS']],
 ];
 for (const [fnName, args] of CHART_RUNS) {
   runs.push(runRenderer(chartFns, fixtures, fnName, args));

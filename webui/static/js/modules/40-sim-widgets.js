@@ -1001,22 +1001,29 @@ function _homeSimResultsHtml(j) {
   ((j && j.auto_tickers) || []).forEach(function(tk) {
     autoSet[tk] = true;
   });
-  var provTxt = function(tk) {
-    if (!autoSet[tk]) return ' <span class="muted">informado</span>';
+  // [1.0.0.53] THE DOT MOVED BEFORE the price (the user's ask:
+  // "you added dots, but add it to the left side instead of right
+  // side") — the dot LEADS the price now; the muted "informado"
+  // label is a TEXT (not a dot — the vocabulary is about quotes)
+  // and stays after the price.
+  var provDot = function(tk) {
+    if (!autoSet[tk]) return '';
     var p = _simCadence.prov[tk];
     // [1.0.0.52] THE DOT VOCABULARY (the user's ask: "instead of ao
     // vivo, use dots with colors like the other cards on painel") —
     // the same liveDotHtml every painel card owns: green ● = the
     // live chain answered, red ○ = not on the live chain (the last
-    // close), nothing when the provenance is still unresolved. A
-    // user-typed price stays the muted "informado" text (it is not
-    // a quote at all — the dot vocabulary is about quotes).
+    // close), nothing when the provenance is still unresolved.
     if (p && p.src === 'live')
-      return ' ' + liveDotHtml({ live: true, stale: false },
-        'Preço simulado com a cotação ao vivo (Yahoo/TradingView)');
+      return liveDotHtml({ live: true, stale: false },
+        'Preço simulado com a cotação ao vivo (Yahoo/TradingView)') + ' ';
     if (p && p.src === 'eod')
-      return ' ' + liveDotHtml({ live: false, stale: false },
-        'Sem cotação ao vivo — o último fechamento foi usado');
+      return liveDotHtml({ live: false, stale: false },
+        'Sem cotação ao vivo — o último fechamento foi usado') + ' ';
+    return '';
+  };
+  var provTxt = function(tk) {
+    if (!autoSet[tk]) return ' <span class="muted">informado</span>';
     return '';
   };
   // the fresh answer the provenance fetch's repaint fence reads (a
@@ -1126,7 +1133,8 @@ function _homeSimResultsHtml(j) {
         '<td class="val-val">' + esc(t.qty_br) +
           (legs ? '<br><span class="muted">' + legs + '</span>' : '') +
           '</td>' +
-        '<td class="val-val">' + (t.price_color
+        '<td class="val-val">' + provDot(t.ticker) +
+          (t.price_color
           ? homePricePill(t.price_color, t.price_br)
           : esc(t.price_br)) + provTxt(t.ticker) + '</td>' +
         '<td class="val-val">' + _hsDeltaHtml(t.delta_realized_br) + '</td></tr>';

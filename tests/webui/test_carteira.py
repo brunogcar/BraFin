@@ -2459,6 +2459,12 @@ class TestCarteiraViewUrls:
               "evolucao-live": "perf:live",
               "evolucao-live-anual": "perf:live:anual",
               "evolucao-live-mensal": "perf:live:mensal",
+            # [1.0.0.53] the mensal pane's own modes (the user's
+            # ask: URLs for 📅 Fechamento and ⚡ Intradiário)
+            "evolucao-live-mensal-fechamento":
+                "perf:live:mensal:fechamento",
+            "evolucao-live-mensal-intradiario":
+                "perf:live:mensal:intradiario",
               # [1.0.0.33] THE DRIFT FIXTURE FIX — the 1.0.0.33 audit
               # caught the ROUTE map missing the JS side's v2.2.0
               # 'evolucao-taxas' entry, and this fixture (siding with
@@ -5661,3 +5667,162 @@ class TestThePersistedTerminalSet:
         # and the tombstone set is consumed exactly once (a second
         # flush with nothing dirty is a no-op, never raising)
         livemod._b3_term_flush_unlocked()
+
+
+# ── [1.0.0.53] the batched liquidity read's OWN pin (z.ai's F-3 on
+# the 52 reviews: the 52 rewrite's equivalence was proven by probes
+# OUTSIDE the suite — no test anywhere asserted vol20/traded20/days)
+def test_the_batched_liquidity_read_answers_the_windows_53(
+        svc, cotahist_db):
+    """[1.0.0.53] z.ai's F-3 on the 52 reviews — THE BATCHED REWRITE
+    HAD NO PIN: the 52 round rewrote the money-visible
+    Liquidez/Prazo-de-Saída numbers from two cotahist aggregates per
+    LONG ticker into ONE (symbol, refdate)-grouped batched read, the
+    twin-symbol merge and the DIR/70 exclusions folded in Python, and
+    nothing in the suite asserted a single window value (the
+    commit's own philosophy — "each finding its own pin; the
+    alternative is untested claims" — applies to rewrites too). This
+    pin seeds the adversarial calendar and asserts every window
+    against hand-computed values:
+      · a TWIN-SHARED date (PETR4 + PETR4F the same session — the
+        volumes sum, the date counts ONCE as a traded session);
+      · an F-SOLO date (PETR4F alone — the merge must carry it);
+      · a DIR/REC-only session (excluded from the volume, still a
+        MARKET session in the calendar);
+      · a zero-volume print (a session the paper didn't trade);
+      · a market_type 70 leilão-only session (excluded, still a
+        market session);
+      · two sessions INSIDE the 60-window but OUTSIDE the 20-window.
+
+    Hand math: 22 market sessions (2026-12-01..22); the 20-window
+    covers 12-03..12-22, the 60-window all 22. In the 20-window the
+    PETR4+PETR4F merged calendar sums 1500 + 300 + 0 + 15×100 =
+    3300 → vol20 = 3300/20 = 165,00 and traded20 = 17 of 20 pregões;
+    the 60-window sums 3300 + 200 + 200 = 3700 → vol60 = 3700/22. A
+    PETR4 position worth 1000 answers days5 = 1000/(165×5%) = 121,2
+    and days10 = 60,6."""
+    import sqlite3 as s3
+    from webui.services._fmt import brl_compact
+
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    svc._test_quotes["PETR4"] = 10.0
+    svc._test_refdates["PETR4"] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+
+    def _row(symbol, refdate, market, volume, spec=None):
+        return (symbol, refdate, market, volume, spec)
+
+    rows = [
+        # the twin-shared session: 1000 + 500 = 1500, ONE traded date
+        _row("PETR4", "2026-12-22", 10, 1000.0),
+        _row("PETR4F", "2026-12-22", 20, 500.0),
+        # the F-solo session: the twin merge must carry it
+        _row("PETR4F", "2026-12-21", 20, 300.0),
+        # the DIR/REC-only session: excluded, still a market session
+        _row("PETR4", "2026-12-20", 10, 999_999.0, "DIR/REC 2026"),
+        # the zero-volume print: a session the paper didn't trade
+        _row("PETR4", "2026-12-19", 10, 0.0),
+        # the leilão-only session (market_type 70): excluded, still a
+        # market session
+        _row("PETR4", "2026-12-18", 70, 5000.0),
+    ]
+    # 15 ordinary sessions inside BOTH windows: 12-03..12-17
+    for d in range(3, 18):
+        rows.append(_row("PETR4", f"2026-12-{d:02d}", 10, 100.0))
+    # two sessions inside the 60-window, OUTSIDE the 20-window
+    rows.append(_row("PETR4", "2026-12-02", 10, 200.0))
+    rows.append(_row("PETR4", "2026-12-01", 10, 200.0))
+
+    conn = s3.connect(str(cotahist_db))
+    for (sym, ref, mkt, vol, spec) in rows:
+        conn.execute(
+            "INSERT INTO cotahist (refdate, symbol, corp_name,"
+            " bdi_code, market_type, spec_code, close, volume,"
+            " trade_count, _ingested_at)"
+            " VALUES (?, ?, 'X', 2, ?, ?, 10.0, ?, 100, 'x')",
+            (ref, sym, mkt, spec, vol))
+    conn.commit()
+    conn.close()
+
+    from webui.services.carteira.portfolio_views import allocation_report
+    rep = allocation_report("all")
+    liq = next(r for r in rep["liquidity"]["rows"]
+               if r["ticker"] == "PETR4")
+    # the 20-window: 3300 over 20 market sessions, 17 traded
+    assert liq["vol20_br"] == brl_compact(3300.0 / 20), liq
+    assert liq["traded20"] == 17, liq
+    assert liq["traded20_br"] == "17 de 20 pregões", liq
+    # the 60-window: 3700 over all 22 sessions, 19 traded
+    assert liq["vol60_br"] == brl_compact(3700.0 / 22), liq
+    # the exit days at 5/10/20% participation — the 1000-position
+    # over the 165,00 average
+    assert liq["days5_br"] == "121,2", liq
+    assert liq["days10_br"] == "60,6", liq
+    assert liq["days20_br"] == "30,3", liq
+    assert liq["days10"] == pytest.approx(1000.0 / (165.0 * 0.10)), liq
+    # the thin-name flag: the position is ~6× the 20-day average
+    assert liq["thin"] is True, liq
+    assert liq["no_volume"] is False, liq
+
+
+# ── [1.0.0.53] the posições table's own new columns (the user's list)
+def test_positions_dividend_and_peso_columns_53(svc, monkeypatch):
+    """[1.0.0.53] THE DIV. (12m)/(TOTAL) % + PESO COLUMNS — the user's
+    own list ("i want to add new columns with Div. (12m), Div. (12m) %,
+    Div. (Total), Div. (Total) %, Peso - the weight that stock has on
+    its portifolio"). Div. (12m) is the cash the position received in
+    the window (the same gross map the YOC 12m tooltip reads); the
+    (12m) % is ÷ Total Hoje (the yield on CURRENT value — YOC owns the
+    ÷ custo read); the (Total) pair rides the per-lot net the Custo
+    Coberto family owns, ÷ custo; Peso is Total Hoje ÷ the book's LONG
+    patrimônio (the allocation report's own base — a short paints no
+    weight). Hand math: PETR4 3300 @ 10 (cost 33.000) quoted at 33 →
+    value 108.900, a 12m receipt of 3.300 and an accumulated 9.900;
+    VALE3 100 @ 10 (cost 1.000) quoted at 10 → value 1.000."""
+    import webui.services.carteira.portfolio_provents as pp
+    from datetime import date as _d, timedelta as _td
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=3300, price=10.0,
+        date="2024-01-05")
+    _tx(svc, aid, ticker="VALE3", quantity=100, price=10.0,
+        date="2024-01-06")
+    recent = (_d.today() - _td(days=10)).isoformat()
+    old = (_d.today() - _td(days=400)).isoformat()
+    from tests.webui.conftest import _fake_events
+    _fake_events(monkeypatch, {"PETR4": [
+        {"ex_date": recent, "pay_date": recent, "rate": 1.0,
+         "type": "Dividendo"},          # +3.300 inside the 12m window
+        {"ex_date": old, "pay_date": old, "rate": 2.0,
+         "type": "Dividendo"},          # +6.600 accumulated, outside
+    ]})
+    svc._test_quotes.update({"PETR4": 33.0, "VALE3": 10.0})
+    pp._RECV12_CACHE.clear()
+    pp._ADJ_CACHE.clear()
+    rep = svc.positions("all")
+    petr = next(r for r in rep["positions"]
+                if r["ticker"] == "PETR4")
+    vale = next(r for r in rep["positions"]
+                if r["ticker"] == "VALE3")
+    # Div. (12m) — the cash landed in the window
+    assert petr["div12"] == pytest.approx(3300.0, abs=0.01)
+    assert petr["div12_br"] == "R$ 3.300,00"
+    # Div. (12m) % — ÷ Total Hoje (108.900): 3.300/108.900 ≈ 3,03%
+    assert petr["div12_pct"] == pytest.approx(
+        3300.0 / 108900.0, abs=1e-6)
+    assert petr["div12_pct_br"] == "+3,03%"
+    # Div. (Total) — the accumulated per-lot net (9.900)
+    assert petr["div_total"] == pytest.approx(9900.0, abs=0.5)
+    # Div. (Total) % — ÷ Total Original (33.000): 9.900/33.000 = 30%
+    assert petr["div_total_pct"] == pytest.approx(0.30, abs=0.001)
+    assert petr["div_total_pct_br"] == "+30,00%"
+    # Peso — the LONG book is 108.900 + 1.000 = 109.900
+    assert petr["peso"] == pytest.approx(108900.0 / 109900.0,
+                                          abs=1e-6)
+    assert vale["peso"] == pytest.approx(1000.0 / 109900.0, abs=1e-6)
+    assert petr["peso_br"] == "99,1%"
+    assert vale["peso_br"] == "0,9%"
+    # VALE3 received nothing — the honest "—" (None), never a fake 0
+    assert vale["div12"] is None and vale["div_total"] is None
+    assert vale["peso_br"] == "0,9%"

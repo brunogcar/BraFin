@@ -788,7 +788,10 @@ function initHomeManage(fromPanel) {
                     // default size 3 x 2,5" (Indicadores macro) — the
                     // full server's _ALERT_KEY_HEIGHT mirror, the
                     // drift the old four-key copy carried retired.
-                    sim: 3.5, macro: 2.5, div_cut: 2, results: 2 };
+                    // [1.0.0.53] the macro widget 2×4 (the
+                    // user's ask: "default size for that car i
+                    // want 2 cols 4 rows") — the server's twin.
+                    sim: 3.5, macro: 4, div_cut: 2, results: 2 };
     // [1.0.0.10] THE TICKER DEFAULT 2,5 (the user's ask: "make
     // default size for widgets 2 col 2.5 row" — the width default
     // stays medium = 2 cols): a NEW 📊 KPIs tickers widget rides 2,5

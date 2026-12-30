@@ -53,6 +53,11 @@ var CART_VIEW_IDS = { posicoes: 'positions', transacoes: 'txs', caixa: 'caixa',
                        'evolucao-live': 'perf',
                        'evolucao-live-anual': 'perf',
                        'evolucao-live-mensal': 'perf',
+                       // [1.0.0.53] the mensal pane's own modes
+                       // (Fechamento/Intradiário) — readView arms
+                       // data-mensalmode beside the livesub.
+                       'evolucao-live-mensal-fechamento': 'perf',
+                       'evolucao-live-mensal-intradiario': 'perf',
                        // [v2.2.0] the 💸 Taxas subtab (the fee-drag
                        // analyzer's UI — backend shipped at .9).
                        'evolucao-taxas': 'perf',
