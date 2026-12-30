@@ -877,16 +877,20 @@ def _all_alert_keys() -> list[tuple[str, str]]:
 # [v2.2.1.16] THE USER'S MACRO WIDGET — the curated twelve, in the
 # user's own grouping: the TR · Meta Selic · Selic mercado 12m trio
 # first, then the three inflation families (IPCA · IGP-M · INPC) each
-# as its mês · 12m · ano row. The widget reads the SAME KPI machinery
+# as its mês · ano · 12m row. The widget reads the SAME KPI machinery
 # the individual cards do (one _kpis pass per payload — see _compute),
 # so every cell carries the same honest value, tooltip and delta the
 # card would; the widget never re-reads a source the payload already
 # read.
+# [1.0.0.52] THE (12m)/(ano) SWAP (the user's ask: "also on IPCA,
+# IGP-m and INPC, swap places of the (12m) and (ano)") — the
+# inflation rows read mês · ano · 12m now (the calendar year before
+# the trailing window); the juros trio keeps its own order.
 _MACRO_WIDGET_ROWS: tuple[tuple[str, ...], ...] = (
     ("tr", "meta_selic", "selic_mercado_12m"),
-    ("ipca_mes", "ipca_12m", "ipca_ano"),
-    ("igpm_mes", "igpm_12m", "igpm_ano"),
-    ("inpc_mes", "inpc_12m", "inpc_ano"),
+    ("ipca_mes", "ipca_ano", "ipca_12m"),
+    ("igpm_mes", "igpm_ano", "igpm_12m"),
+    ("inpc_mes", "inpc_ano", "inpc_12m"),
 )
 _MACRO_WIDGET_KEYS: list[str] = [
     k for row in _MACRO_WIDGET_ROWS for k in row]
@@ -4890,8 +4894,8 @@ class HomeService:
         """[v2.2.1.16] THE USER'S MACRO WIDGET — the ⚠️Avisos family's
         curated read: the twelve indicators the user named, grouped in
         four rows of THREE (TR · Meta Selic · Selic mercado 12m, then
-        the IPCA · IGP-M · INPC families as their mês · 12m · ano
-        rows). Every cell is the SAME read the individual KPI card
+        the IPCA · IGP-M · INPC families as their mês · ano · 12m
+        rows — [1.0.0.52] the user's own swap). Every cell is the SAME read the individual KPI card
         would show — value, tooltip, delta, the degradation honesty
         (a source that's down renders its "—" with its own why) — the
         builder only GROUPS; it never re-reads (the stash comes from
@@ -4909,7 +4913,7 @@ class HomeService:
                         "passada do payload — o widget reúne os doze "
                         "que importam para a renda: TR e juros na "
                         "primeira linha, as três famílias de inflação "
-                        "depois (mês · 12m · ano)."),
+                        "depois (mês · ano · 12m)."),
             "rows": [],
             "empty": ("Nenhuma leitura macro disponível — sincronize as "
                       "fontes (sgs · ddm) na página Sincronização."),

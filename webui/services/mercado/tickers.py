@@ -625,6 +625,18 @@ class TickersService:
             sig = (_os.path.getmtime(_p), _os.path.getsize(_p))
         except Exception:
             sig = ()
+        # [1.0.0.52] THE GENERATION TWIN — in DIRECT-WRITE external
+        # mode the file's mtime never moves (the 47 round's own
+        # lesson), so the (mtime, size) key alone served the counts
+        # memo forever-stale after every sync. The external generation
+        # bumps on EVERY finished sync and busts it — the same twin the
+        # maps memo rides.
+        try:
+            from webui.services.empresa.proventos import \
+                _EXTERNAL_EVENTS_GEN as _gen
+            sig = sig + (_gen,)
+        except Exception:
+            sig = sig + (0,)
         hit = self._counts_memo.get(root)
         # [v2.2.1.13] deepseek 2 — the empty signature IS a state: the
         # match rides the comparison alone (no `and sig`), so a missing
@@ -815,17 +827,19 @@ class TickersService:
                 if conn is not None:
                     out["counts"].update(
                         self._extra_catalog_counts(conn))
-                    # [v2.2.1.5] openai 3.1 — the SHARED map builders (the
-                    # early block used to re-inline a third copy of the
-                    # name/mains logic; drift risk: one copy edited, the
-                    # other stale — one vocabulary now).
-                    name_by_root = self._extra_name_map(conn)
-                    mains_by_root = self._extra_mains_map(conn)
+                    # [1.0.0.52] THE MEMOIZED MAP BUNDLE — the three
+                    # builders read the catalog through ONE memoized
+                    # snapshot now (the external-DB round: switching
+                    # between the seven Extra subtabs re-built every
+                    # map from the ~169k-row catalog each time).
+                    _maps = self._extra_maps_snapshot(conn)
+                    name_by_root = _maps["name"]
+                    mains_by_root = _maps["mains"]
                     # [v2.2.1.9] the CLASS VOCAB map — the termo table's
                     # Categoria/Mercado columns read each class symbol's
                     # own instruments row (PETR4T → PETR4's SctyCtgyNm/
                     # MktNm; a termo symbol never rides the catalog).
-                    cls_vocab = self._extra_class_vocab(conn)
+                    cls_vocab = _maps["cls"]
                 if meta["src"] == "derivatives":
                     self._extra_termo_rows(out, name_by_root, mains_by_root,
                                            cls_vocab)
@@ -913,6 +927,11 @@ class TickersService:
             out["counts"].update(self._extra_src_counts())
             out["total"] = out["counts"].get(sub_id, 0)
 
+            # [1.0.0.52] THE MEMOIZED MAP BUNDLE — the catalog branch's
+            # own reads go through the same snapshot the source-DB subs
+            # ride (one build, every subtab reuses).
+            _maps = self._extra_maps_snapshot(conn)
+
             # [v2.2.1.2] the row read's own COMPOSITE GROUP KEY (the
             # same TckrSymb+SgmtNm+MktNm triple the shared counts
             # helper rides — one deduplicated listing set everywhere).
@@ -927,7 +946,8 @@ class TickersService:
             # [v2.2.1.5] openai 3.1 — the SHARED builder (the early
             # source-DB block and this catalog branch read the same
             # maps now; the local third copy is gone).
-            name_by_root = self._extra_name_map(conn)
+            # [1.0.0.52] the maps ride the memoized snapshot.
+            name_by_root = _maps["name"]
 
             # [v2.2.1.2] THE MAIN-TICKER MAP (the user's ask: "after
             # Empresa we should try to link to the real company MAIN
@@ -938,7 +958,7 @@ class TickersService:
             # own listed tickers (ON/PN/UNIT/FUNDS/BDR, ordered by the
             # numeric suffix: 3, 4, 11 …; ABCB10F-style suffixed rows
             # are NOT mains, a rights BBDC1 is NOT a main).
-            mains_by_root = self._extra_mains_map(conn)
+            mains_by_root = _maps["mains"]
 
             # [WebUI v2.2.1.4] NOTE — the SOURCE-DB subs (termo ·
             # after_hours) returned EARLY above (their own readers,
@@ -965,9 +985,10 @@ class TickersService:
                 " GROUP BY " + grp, params).fetchall()
 
             # [v2.2.1.5] the SHARED builders — assigned above (the
-            # local third copy left with openai 3.1's dedup).
-            name_by_root = (name_by_root or self._extra_name_map(conn))
-            mains_by_root = (mains_by_root or self._extra_mains_map(conn))
+            # local third copy left with openai 3.1's dedup);
+            # [1.0.0.52] both ride the memoized snapshot's own views.
+            name_by_root = (name_by_root or _maps["name"])
+            mains_by_root = (mains_by_root or _maps["mains"])
 
             def _issuer_root(d: dict) -> str:
                 """The row's ISSUER root — a stock-future's own shape
@@ -1135,6 +1156,66 @@ class TickersService:
     # source-DB block re-inlined a third copy of the name/mains logic;
     # one edit could leave the two paths disagreeing — one vocabulary
     # now, consumed by BOTH the catalog branch and the source-DB subs).
+    #
+    # [1.0.0.52] THE MAPS MEMO (the external-DB round — the audit's top
+    # finding: every Extra subtab render rebuilt the three maps from
+    # the catalog, and switching between the seven subs re-paid the
+    # whole pass each time; the counts pass was already memoized, the
+    # maps were not). The memo rides the instruments DB's own (mtime,
+    # size) signature PLUS the external generation counter — in
+    # DIRECT-WRITE external mode the file's mtime never moves (the
+    # 47 round's own lesson), so the mtime key alone would serve a
+    # stale map forever after every sync; the generation bumps on
+    # EVERY finished sync (sync.py's _finish_job → bump_external_events)
+    # and busts it. The counts memo below rides the same twin key.
+    _maps_memo: dict = {}
+
+    @staticmethod
+    def _extra_maps_signature() -> tuple:
+        """(mtime, size, generation) — the file twin busts on a
+        replaced DB, the generation twin busts on every landed sync
+        (the external-mode half the (mtime, size) key cannot see)."""
+        try:
+            from data_sources.b3.api.catalog import db_path
+            import os as _os
+            p = db_path("instruments")
+            sig = (_os.path.getmtime(p), _os.path.getsize(p))
+        except Exception:
+            sig = ()
+        try:
+            from webui.services.empresa.proventos import \
+                _EXTERNAL_EVENTS_GEN as _gen
+            sig = sig + (_gen,)
+        except Exception:
+            sig = sig + (0,)
+        return sig
+
+    @classmethod
+    def _extra_maps_snapshot(cls, conn) -> dict:
+        """The three catalog maps, memoized — the same bundle every
+        Extra subtab reads (name · mains · class vocabulary). A hit is
+        a dict copy (the callers may mutate their view; the memo's own
+        rows must stay pristine)."""
+        sig = cls._extra_maps_signature()
+        hit = cls._maps_memo.get("sig")
+        if hit == sig:
+            snap = cls._maps_memo.get("snap")
+            if snap is not None:
+                return {"name": dict(snap["name"]),
+                        "mains": {k: list(v) for k, v in
+                                  snap["mains"].items()},
+                        "cls": {k: dict(v) for k, v in
+                                snap["cls"].items()}}
+        snap = {"name": cls._extra_name_map(conn),
+                "mains": cls._extra_mains_map(conn),
+                "cls": cls._extra_class_vocab(conn)}
+        cls._maps_memo["sig"] = sig
+        cls._maps_memo["snap"] = snap
+        return {"name": dict(snap["name"]),
+                "mains": {k: list(v) for k, v in
+                          snap["mains"].items()},
+                "cls": {k: dict(v) for k, v in snap["cls"].items()}}
+
     @staticmethod
     def _extra_name_map(conn) -> dict[str, str]:
         """issuer-root → company name (every named deduplicated catalog

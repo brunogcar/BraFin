@@ -1,378 +1,169 @@
-"""core/version.py — [1.0.0.51] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.52] THE ONE VERSION STAMP.
 
-[1.0.0.51] THE PG-WALK CASE-FIX ROUND + THE REVIEWS-EXECUTED +
-THE VALUATION LAYOUT — the user's own reports (the boot line
-naming itself at last: `b3.índice idx_after_hours_TckrSymb /
-idx_after_hours_RptDt: UndefinedColumn: column "tckrsymb" does not
-exist` — the 50 failure-ledger did its job and named the two
-forever-failures; "everytime you change the page its for the
-worse, now you did a single huge page without tabs"; the valuation
-layout list — the Radar's explanation table, the Mercado|Resultado
-and Balanço|Valores pairs, all 5 boxes; the mensal pills "inside
-the 📅 Acumulado do mês chart"; the anual legend that "is red or
-green depending on the first entry"; the anual selector "not
-default like /company/PGMN3 — Cotação Histórica"; "priority still
-is external DB for now, make it more efficient") + the three
-frontier reviews of the 49+50 commits (deepseek · openai · z.ai)
-executed whole.
+[1.0.0.52] THE TABS + THE FIVE-REVIEWS + THE EXTERNAL-DB-MAPS
+ROUND — the user's own reports ("page still confusing without tabs
+to each section, to split the content, its harder to check one big
+page, i prefer with tabs, with everything in their place, i asked
+you last time and you didnt do"; the painel list — the Simular
+card's "instead of ao vivo, use dots with colors like the other
+cards on painel", the macro card's delta "below the %" + "swap
+places of the (12m) and (ano)" + "try make that card fit on 2
+cols"; the radar table's box/Por quê-left/Nota-color asks; the
+anual legend "now the letters font are black, and since im in dark
+theme, normally i think is grey"; "check the other LLMs reviews,
+asked more frontier models this time"; "i also want you to review
+the commit"; "priority still is external DB for now, make it more
+efficient"; "still almost 1800 tests and over 4 minutes, still
+alot"; "lint / pytest errors") + the FIVE frontier reviews of the
+50+51 commits (claude · deepseek · openai · claude 2 · z.ai — the
+widest review round yet) executed whole, with every P1/P2 the
+reviews agreed on closed and pinned.
 
-THE PG-WALK CASE-FOLD ROOT CAUSE (reproduced against a real
-embedded PostgreSQL before the fix — the user's exact stderr pair):
-the 41-era tables carry the QUOTED CamelCase columns ("TckrSymb")
-while translate_create_index's output references the bare name
-(folds to tckrsymb server-side) — the index could NEVER be built,
-every boot re-walked the whole server and stamped nothing. The
-walk's own resolver maps the ON table and every column to the
-SERVER's spelling (case-insensitive information_schema lookup,
-quoted emit); a column the table genuinely lacks is a NAMED
-inapplicable skip that still stamps (never a forever-failure).
-THE AUTOCOMMIT TRUTH (found while pinning the walk over the real
-rig): the walk's connection is autocommit, and the 47 savepoint
-belt answered NoActiveSqlTransaction there — the silent swallow
-hid that the setval repair NEVER RAN on this walk (the exact
-50-class silent success). openai's P1 rides on it: the identity
-branches count and name their failures now (a failed repair never
-stamps indexes_v2 — no silent success over an unrepaired sequence
-again), the savepoints open only on transaction-mode connections,
-and the master's own existence owns the skip verdicts (a REFUSED
-read is a named failure, never the quiet "no master").
+THE VALUATION TABS (the user's SECOND ask on the same page — the
+51 side-by-side boxes stayed, the page itself stayed one huge
+scroll): the overview payload carries ``tabs`` now — Indicadores
+(the four heatmap boxes) · Radar (the chart + its explanation
+table, the 51 pair intact inside its own pane) · Mercado &
+Resultado (the five 49 boxes) · Balanço & Ações (the 51 pair) —
+rendered through the SAME val-subnav pills the Múltiplos/
+Fundamentos subnavs own (KPI cards stay above the pills, the
+page's summary always visible). The FLAT ``sections`` list stays
+in the payload byte-for-byte (the public API contract is
+unchanged); the contract walk validates the tabs shape; the JS
+gate grew a SECOND MODULE (renderValSubtab runs with both payload
+shapes); the cache namespace bumps v8 → v9. The radar's own
+explanation table wears the styling the user asked: the Nota cell
+rides the heat contract with the band's status colors (Boa green
+· Neutra amber · Fraca red — solid fills, white text, high
+contrast on both themes), the Por quê column reads LEFT (the
+{left: true} contract — and the cell vocabulary finally admits the
+``left`` key the 1.0.0.42 round shipped without whitelisting), and
+the pair's table side owns the CARD surface (bg-card · border ·
+radius — the box the other tables wear).
 
-THE REVIEWS, EXECUTED: deepseek's P1 (the queue-dedupe wait — a
-manual click on a member the chain already registered still waited
-for the chain's turn) → THE PROMOTION: when the member's own FILE
-lock is free the click promotes the queued job to running under
-its own lock and the chain worker skips it (it always skipped
-claimed jobs); deepseek's P3 + openai's P2 (several manual clicks
-on one portal = several concurrent connections) → THE MANUAL HOST
-SLOT: each portal carries a 1-slot semaphore only the manual door
-(and the promotion) take — boot chain + at most ONE manual
-connection per portal, the "Na fila do portal" line honest;
-openai's P2 (the lock fallback's mixed case — b3-api-lending
-falling back to the host key while lending-balance kept the file
-key = two locks, one lending.db) → THE FAIL-CLOSED RESOLUTION: the
-b3-api exec key resolves once (cached) and an unresolvable source
-fails its job with a NAMED error, never a third lock namespace;
-z.ai's P2 (the isin_index.db seam — bridge's ISIN fallback
-bulk-writes the file b3-isin owns) → bridge and b3-isin share ONE
-exec key; openai's P2 (the bridge/CAD cross-chain race — bridge
-linking against a missing cad.db answered ok and stamped the
-source fresh) → THE BARRIER (the bridge leg waits for the cad leg
-of the same pass, dispatch-in-flight aware) + THE MARKER GATE (a
-pass whose cad.db is missing/EMPTY does not stamp, whatever the
-counts say); openai's P2 (the streamed CVM retry responses never
-closed) + the connect/read timeout SPLIT (30s connect — one dead
-listener burned 120s of connect phase per attempt, 374s inside the
-boot chain); openai's P2 (three ladders, three transport policies)
-→ THE ONE POLICY: transient connect/read/timeout errors retry,
-deterministic request-construction errors (InvalidURL & family)
-fail FAST on every door (the CVM ladder stopped paying 4s+10s on a
-malformed URL; the B3 dividends catch narrowed from `except
-Exception` to httpx.HTTPError); the dividends 404+valid-[]
-direction pinned (the 404 is the endpoint's own answer, never the
-errors counter).
+THE PAINEL ROUND: the Simular card's price provenance joins the
+app's live-dot vocabulary (green ● = the live chain answered, red
+○ = the last close, the muted "informado" text stays for a typed
+price — the "ao vivo"/"último fechamento" text suffixes the user
+asked to retire); the macro widget's delta rides its OWN block
+line under the value (the inline suffix bloated the cell past the
+2-column card width — the card fits its painel-w-medium again)
+and the inflation families read mês · ano · 12m (the user's own
+swap; the juros trio keeps its order).
 
-THE JS SMOKE GATE (z.ai's "one thing I would ship differently" —
-its P1 shipped because NO test executes JavaScript): the suite now
-parses every module (node --check), extracts and RUNS the carteira
-live-family renderers against real fixtures (mensal/anual healthy,
-no_data, the intradiário payload, the intradiário-mode delegation),
-and pins each renderer's FREE-VARIABLE LEDGER — the golden set of
-names its closure really provides. The 50 mispaste class (a
-`which` that belongs to a SIBLING function's scope) is owned: the
-regression pin injects the exact 50 paste into a doctored copy and
-asserts the gate names it.
+THE ANUAL LEGEND + THE EMPTY-YEAR SELECTOR: the 51 custom
+generateLabels painted its items BLACK on the dark themes —
+Chart.js 4.4 draws each custom legend item's text with the item's
+OWN fontColor (a custom generator that omits it paints the canvas
+default), and every custom item carries the theme grey now; the
+51 empty-anual read lost the Tudo·10A…1A selector exactly when it
+was the way OUT of the empty year (z.ai's F-2) — both bars render
+in every state.
 
-THE VALUATION LAYOUT (the user's list): the radar's own EXPLANATION
-TABLE rides SIDE BY SIDE with the chart — one row per axis (the
-nota 0-100 + conceito, the métrica-chave, and WHY the grade is
-what it is — the same normalization and thresholds that draw the
-chart, Boa ≥ 70 · Neutra 40-69 · Fraca < 40); the four boxes pair
-by their own groups (Métricas de Mercado | Resultado (TTM) — all
-5 boxes — and Balanço Patrimonial | Valores por Ação) on the
-renderer's own responsive side-by-side rows (phone: tabs); the
-overview cache bumps _v8 (the stacked layout never serves again).
-THE CARTEIRA LIVE ROUND: the mensal granularity pills ride OUT of
-the chart card (the pane's own row, between the widgets and the
-chart — the 49 ask, finally outside the chart's box); the anual
-period selector wears the COMPANY Cotação Histórica's own chips
-(.range-selector pills-row + .range-btn/.active — one selector
-language); the anual legend names BOTH colors (▲ ganho verde · ▼
-perda vermelha + the yellow patrimônio line when it rides — the
-swatch no longer mirrors the first bar's color); the force flag
-rides the intradiário delegation (z.ai's P3).
+THE FIVE REVIEWS, EXECUTED WHOLE:
+· THE PROMOTION'S OWN START-FAILURE UNWIND (all four reviews that
+  read the 51 promotion named it — deepseek's P1, openai's P2,
+  claude's P2, z.ai's F-1, three RAN the shape): the 51 promotion
+  flipped the job to running BEFORE Thread.start() and its except
+  only released the locks and RE-RAISED — on a start failure the
+  job sat "running" with no worker, every later click answered
+  already_running, the chain skipped the member, and the raise
+  escaped into the route as a raw 500. The 1.0.0.33 contract owns
+  the promotion door now: fail the job honestly, tell the SSE
+  stream, release both locks, never re-raise (a belt covers the
+  whole promotion; the pinned class-ownership test injects the
+  exact start failure and asserts the retry works).
+· THE BARRIER IS THE WORKER'S OWN PRECONDITION (claude's "one
+  precondition that both the chain and the promotion go through"):
+  the 51 await lived only in the chain worker, so a manual click or
+  a PROMOTED bridge skipped it and ran against a mid-refresh cad —
+  the barrier moved INSIDE _run_sync (manual · promoted · chain
+  doors all go through the one check), and the timeout FAILS
+  CLOSED (openai's P2 + claude's P3: the 51 wait returned
+  silently after 15 minutes and the availability gate checks that
+  CAD EXISTS, not that the refresh FINISHED): the timed-out leg
+  DEFERS with the named PT-BR line, the engine never runs a byte,
+  the marker is never touched, the stale-only pass retries later.
+  Both hardenings are pinned (the 51 barrier pin grew to drive the
+  REAL _run_sync — its old fake pinned only the call it had placed
+  itself, the dead-pin class).
+· NEGATIVE EQUITY NEVER SCORES ABOVE 100 (claude 2's P1, RAN: a
+  D/E of −4.0 answered 233/100 and the band read "Boa" while the
+  table beside it said more debt means a lower score): ONE
+  clamped, sign-aware inverse normalizer shared by the chart and
+  its ledger — a negative D/E is NEGATIVE EQUITY (debt above the
+  entire book), the worst read on the axis: score 0, band Fraca,
+  and the why names the patrimônio negativo.
+· THE JS GATE'S OWN GAPS (deepseek's P3 + openai's P2 + claude's
+  P2 + z.ai's F-3, every one RAN or read against the 51 harness):
+  the mask now knows REGEX LITERALS (a /}/ flipped it into string
+  mode and mis-bounded the extracted body) and NESTED TEMPLATE
+  LITERALS (interpolations ride a stack); the declared-names walk
+  claims the SECOND+ declarator of a var list and every
+  destructuring pattern identifier; the scope's set trap RECORDS
+  writes (the read-only ledger let an undeclared write pass all
+  three gate tests); and the gate grew its SECOND MODULE — the
+  valuation renderer (renderValSubtab) runs with both the flat and
+  the tabs payloads. Four class-ownership pins inject the exact
+  shapes (the mispaste, the undeclared write, the regex+template
+  body, the multi-declarator) and assert the gate names them.
+· THE WALK'S BLIND SIDES (deepseek's P3 + claude's P3 + openai's
+  remaining limitation): to_regclass answers NULL not only when
+  the relation is ABSENT but also when the role cannot SEE it —
+  a schema that exists without USAGE is a NAMED failure now (the
+  quiet "no master" skip over a refusing schema is gone); the
+  index resolver PRESERVES the ASC/DESC tail it used to strip; the
+  identity walk has its injected-failure pin (a poisoned setval
+  must NAME the table, REFUSE the indexes_v2 stamp, and heal once
+  the poison is gone — over the real embedded PostgreSQL); the CVM
+  downloader honors an explicit smaller read timeout (the 51 floor
+  forced 120s on a caller asking 15s); and openai's shifted-clock
+  CI red is fixed at the fixture (the file's mtime stamps the
+  SHIFTED domain — the two domains the push gate compared never
+  agreed under the harness).
 
-The suite on the dev box: 1781 green on the default tier (-W
-error, 48s), 1897 on the not-slow tier at TZ=UTC (88s), 116 on
-the full leg (61 of them over the REAL embedded PostgreSQL — the
-walk's case-resolver and the autocommit truth both verified
-against a live server, plus the new after_hours pin reproducing
-the user's exact stderr pair), both clock-shift legs (+8 · +400)
-and the 12 tz-sensitive pins green, ruff clean. The external PG
-file joins the canonical testpaths (openai's CI evidence: the
-55-pin pgserver run was never a CI leg).
+THE EXTERNAL-DB EFFICIENCY ROUND (the standing priority, driven
+by a full read-side audit — every webui service walked for N+1
+query shapes, whole-table Python filters, per-call connections
+and repeated identical reads): the audit's top finding closed —
+the Extra subtabs rebuilt the three catalog maps (name · mains ·
+class vocabulary) from the ~169k-row instruments catalog on EVERY
+render, so switching between the seven subtabs re-paid the whole
+pass each time; the maps ride ONE memoized snapshot now, and BOTH
+the maps memo and the counts memo carry the EXTERNAL GENERATION
+twin (in DIRECT-WRITE mode the file's mtime never moves — the 47
+round's own lesson — so the mtime key alone served stale maps
+forever after every sync; the counter bumps on every finished sync
+and busts both). The audit's #4 closed with it: the Alocação
+card's Liquidez/Prazo-de-Saída read ran TWO cotahist aggregates
+per LONG ticker on the render path (a 30-name book paid 60
+sequential round trips against the 19.9M-row server table per
+view) — ONE (symbol, refdate)-grouped query fetches every
+ticker's whole 60-session window in a single round trip and the
+per-window sums + the combined-distinct-date traded counts fold
+in Python over the same rows (the twin-symbol semantics preserved
+exactly). NOT TAKEN, ON THE RECORD: the COPY import door —
+MEASURED at parity with psycopg3's pipelined executemany over the
+real embedded server (300k rows: 3.25s vs 3.16s, 1.0x — the 46
+round's chunked executemany already rides the pipeline; a
+needless door not shipped); the performance/live-history
+per-ticker price_series batch and the Insiders portfolio memo
+(the audit's #2/#3 — the _PX_TTL 120s memo covers the steady
+state, and the batched rewrite crosses the BDI-ladder fallback
+logic — a round of its own, not a tail of this one).
 
+THE TEST DIET (the user's "still almost 1800 tests and over 4
+minutes, still alot"): the book-audit CLI leg moved to the full
+tier (a subprocess spawn costs 2-6s on the user's Windows box —
+the marker's own contract: the release gate pays it, the dev loop
+does not; the subprocess-free twin keeps the dev-loop coverage),
+and the barrier's poll step became a class constant the registry
+pins shrink (the 51 pin paid the real 1s poll twice per wait:
+2.0s of pure sleeping on every run — the sync-registry file
+itself runs 10.3s → 3.9s measured). NO test was deleted.
 
-[1.0.0.50] THE REVIEWS-EXECUTED ROUND + THE TWO-KEY LOCKS + THE
-NO-DATA CONTRACT + THE TEST DIET — the user's own reports (the
-`pytest -W error` failure over an unclosed file; the boot line
-"servidor PostgreSQL: 0 índice(s) + 0 identidade(s) criados; 2
-falha(s) — o próximo boot repete o pass" naming NOTHING; "tests are
-almost 1800 and taking over 5 minutes … some that takes really
-long, some useless tests"; the delivery-page asks — zip = only the
-changed files + .git-commit-message.txt, the git commands as ONE
-copyable block) + the three frontier reviews of the 48+49 commits
-(openai REJECT/REJECT · deepseek APPROVE-WITH-FIXES · z.ai
-APPROVE-WITH-FIXES) executed whole, with the external DB still the
-standing priority.
-
-THE TWO-KEY LOCKS (z.ai's F-1 + openai's P2, both RAN the 49 tree):
-the 49 host chains keyed the EXECUTION lock on the host key too, so
-a manual click on one b3-api table waited behind every unrelated
-member of the arquivos chain while the 49 docstring promised the
-opposite — the promise is the code now: the CHAIN key groups what
-runs back-to-back at boot (one thread per host), the EXEC key a
-dispatch acquires is per db FILE (lending.db × 4 share one lock —
-the 1.0.0.31 "database is locked" discipline, restored); a manual
-click waits only on ITS own file, never on unrelated chain members,
-and the queued line says the honest "segue a cadeia do portal"
-instead of the 49 "compartilha o arquivo db" over eight DIFFERENT
-files. THE b3-api PREFIX RULE rides before the registry lookup
-(z.ai's F-4: an exception in the B3_TABLES lookup de-chained the
-family into fifteen standalone boot threads — the 48 burst
-restored by an accident nobody sees; the lookup stays for the exec
-key, where its failure fails SAFE on the host key). THE CVM CHAIN
-(openai's P2 — the portal whose ipe fetch the user's own report
-named 403 was the one left ungated): dfp · itr · fre · ipe · fca ·
-vlmo · cgvn · cad ride host:dados.cvm.gov.br, ONE chain back-to-back
-(unchanged ZIPs skip in seconds — the chain only runs long when
-CVM ships data, exactly when serialization is wanted). THE BRIDGE
-JOINS THE LISTADOS CHAIN (its ISIN pages fetch the same portal
-b3_dividends/b3-index/b3-isin ride — the 49 chain missed it because
-the source lives under the cvm tree).
-
-THE NO-DATA CONTRACT (openai's P1, the shifted-clock CI legs' own
-failure): the walk's no-data branch returned WITHOUT the period
-metadata, so the UI lost the Tudo·10A…1A selector and the
-granularity bar along with the chart — and a mensal pane already in
-intradiário mode stayed on the daily empty state when the daily
-endpoint answered no_data. The API's no_data shape carries
-years/window_label/year/month_ym now (pinned hermetically, the
-shifted-clock flake made deterministic), the intradiário delegation
-rides BEFORE the no-data return, and the mensal pane owns ONE shared
-generation token (openai's P2 — the 49 shape kept two independent
-counters, so a response from the mode the user just left could
-still render over the pane).
-
-THE LADDERS, ONE PREDICATE (z.ai's F-3 + openai's P2): the 49 round
-shipped three retry ladders with three verdict sets — DDM retried
-{403,429,502,503,504} (no 500!) and failed transport errors FAST.
-data_sources/_retry.py (NEW) owns the ONE family predicate —
-403/429 + every 5xx + transport errors ride the same 4s · 10s
-ladder in all three doors. THE DIVIDENDS MARKER (openai's P2): a
-walk with hard ROOT ERRORS can no longer stamp the source fresh —
-the stale-only startup pass retries exactly the failed roots (the
-incremental skip owns the healthy ones); the 17 degraded-tail
-contract stays intact (answers stamp, failures don't). THE
-FALLBACK CANDIDATES (z.ai's F-2): the y−1 quarter-ends outrank the
-y−2 annual (the 49 order answered a year-old annual over a fresher
-quarter, contradicting its own comment; the trailing duplicate is
-gone). THE SHORT-ROW PAD (z.ai's F-5): a heatmap row carrying the
-label but missing the value emits the honest "—" instead of
-dropping the pair (the 49 guard left the pad unreachable). THE
-PER-TABLE GUARD (openai's 48-review P2): a table the walk counts
-but the stamp never carried answers −1 now — the fail-open
-re-parse, never a KeyError. THE ISIN MARKER (openai's 48-review
-P2): the shared substring parser reads the ticker-EMBEDDED ISIN
-shapes the fixed [9:11] slice missed — a PN ticker's own lane wins
-even when its PN ISIN is ticker-embedded and the ON twin is newer.
-
-THE STARTUP PG WALK (the user's own "2 falha(s)" boot line): every
-failed item now NAMES itself — schema + item + error ride stderr
-and the note (capped), so the next boot's log answers WHICH two
-items fail and WHY (the walk itself verified CLEAN over the full
-current DDL universe on a real embedded server — 60 tables across
-every engine family, twice; the failures are state-specific to the
-user's server, and the detail names them). The walk also skips
-information_schema now (BraFin's own schemas only).
-
-THE TEST DIET (the user's "over 5 minutes"): the two dividends
-ladder pins recorded their sleeps instead of paying them (28s +
-14s of pure time.sleep), the two pg_probe unreachable-host pins
-shrink the connect wait (16s), and test_extra_tab's 122 tests read
-their source files ONCE per class instead of once per test
-(setUp → setUpClass — the biggest hidden cost on a Windows box).
-The incremental-guard file joins the canonical testpaths (13 pins
-that ran in NO tier — the exact dead-pin class this repo documents
-as a bug).
-
-[1.0.0.49] THE STARTUP-SYNC ROUND + THE VALUATION BOXES + THE
-CARTEIRA-LIVE ROUND — the user's own reports ("some dont update at
-startup, i have to manually sync" with the desatualizado page
-naming ipe · b3_dividends ("Último Sync —" forever) ·
-b3-api-lending-renewals · the five ddm sheets; the PGMN3 stderr
-line `sections[0]: unknown type 'heatmap_boxes'` with Margens /
-Solvência · Renda STILL blank for the third report; the boxes list
-("pay attention to actually make display all 3 boxes"); the
-evolucao-live anual/mensal asks) + the 48 commit's own review (the
-dead-code seam found and fixed), with the external DB still the
-standing priority.
-
-THE STARTUP-SYNC ROUND (the boot burst, three portals, one
-discipline): the boot's auto pass fired ~14 CONCURRENT groups and
-each upstream portal rate-limited the wall of connections —
-dados.cvm.gov.br answered the ipe fetch 403 while its seven CVM
-siblings landed fine, dadosdemercado.com.br's WAF cut the ddm burst
-mid-family (the first members landed, the rest stayed desatualizado
-for the day — a manual per-source click works because it is ONE
-fetch), and sistemaswebb3-listados answered b3_dividends'
-6-worker issuer walk with the all-403 wall → the __bulk_run__ poison
-row → "Último Sync —" forever, the user's own page line. THE ONE CVM
-DOWNLOADER (data_sources/cvm/_download.py, NEW): every CVM ZIP
-engine (dfp · itr · fre · ipe · fca · vlmo · cgvn — bridge keeps its
-own doors) rides ONE download_zip — the FULL browser-shape header
-set (a real Chrome navigation; the bare requests UA is its own bot
-tell) + THE RETRY LADDER (a 403/429/5xx or transport error retries
-twice with the growing 4s · 10s sleep, then raises the honest
-attempts-naming error) — a transient rate-limit verdict recovers
-INSIDE the same sync instead of failing the source for the day.
-THE DDM LADDER rides the fetcher base (the same family discipline,
-the same 4s · 10s). THE B3 DIVIDENDS LADDER + BROWSER SHAPE: the
-listedCompanies fetch and the half-open probe wear the full portal
-shape the ISIN door proved passes (Referer/Origin — the bare
-"Mozilla/5.0" UA was its own bot tell) and retry a 403/429/5xx
-twice; the 400/404 no-proventos semantic stays the ENDPOINT's own
-answer, never a WAF's. THE SAME-HOST CHAINS (_shared_db_key, the
-grouping the boot pass reads): the eight ddm-* sources own their own
-db files so the per-FILE rule never chained them — they group by
-HOST now (host:dadosdemercado.com.br, ONE chain back-to-back);
-sistemaswebb3-listados.b3.com.br serves b3_dividends' ~200-root
-walk, b3-index's constituents and b3-isin's ISIN pages as three
-independent file groups — all three ride ONE chain now; and
-arquivos.b3.com.br serves every b3-api table, so the eight per-FILE
-chains (lending.db × 4 · instruments.db × 3 · derivatives_summary.db
-× 2 · extra_catalog.db × 2 · after_hours · derivatives ·
-investor_volume · trades) collapse into the ONE host chain (the
-per-file serialization is subsumed; a manual click still waits only
-on ITS own file, never the whole chain — the per-file locks keep
-their keys). cotahist rides bvmf.bmfbovespa.com.br alone, its own
-group as ever. THE START STAGGER: every dispatch group's WORKER waits ~1.2s ×
-its dispatch order (capped 20s) before its first network byte — the
-dispatch itself stays instant (the button answers with the full
-queue immediately), the job's line reads the honest "Partida
-espaçada (~Ns) — anti-rajada de sync", and trigger_sync_all's
-response carries dispatch_stagger_s so the SSE stream can name the
-pacing; the same total parallelism stands once everyone is up, just
-no zero-second wall of connections against one host family at a
-time.
-
-THE PGMN3 CONTRACT ROUND (the user's stderr line, two releases
-late): 'heatmap_boxes' has rendered client-side since 45 (the
-heatmap's four groups) and the 47 DCF+TIR boxes ride it too, but
-SECTION_TYPES never named it — EVERY valuation:overview dispatch
-logged `unknown type 'heatmap_boxes'` (the exact line the user
-pasted). The contract names 'heatmap_boxes' AND the round's own
-'kpi_boxes' now, with the boxes' cell vocabulary documented (the
-métrica labels carry ``metric``; the DCF+TIR value cells carry
-``chip``) — the real shapes validate CLEAN and a defect still
-reports. THE REAL ROOT CAUSE OF THE THREE-REPORT BLANK BOXES (found
-by the round's own smoke probe, the P1 the whole arc hid behind):
-the 45 `_heatmap_boxes` converter walks the label columns TWO AT A
-TIME (gi = 0, 2, 4, 6 — each group's own label-column index) but
-read the cells at row[2·gi] (0, 4, 8, 12): the "Rentabilidade" box
-carried the MARGENS cells mislabeled, and the "Margens" +
-"Solvência · Renda" boxes read past the row's own end and rendered
-EMPTY — the user's blank boxes, three reports running, while every
-pin passed because the cells were collected into a FLAT dict
-(whichever box carried them). The converter reads row[gi] ·
-row[gi+1] now, and the pins own the box → row-set contract directly
-(Rentabilidade = ROE/ROA/ROIC · Margens = the three margens ·
-Solvência · Renda = D/E · Liquidez · DY, every box non-empty) plus
-the converter pin itself (its own groups, the short-row padding,
-the column-less None). THE 48 DEAD-CODE SEAM (the mask that never
-ran, found by the review of the 48 commit): the 48 latest-available
-fallback (the Margens/Solvência boxes) reads
-``ratios_dict["ticker"]`` to walk the *_at readers, but the ratios
-MODE carries the ticker on the OUTER payload only and _ratios()
-returns the inner dict — ``_tk`` answered "" and ``_latest``
-returned (None, "") BEFORE ITS FIRST CANDIDATE DATE: the fallback
-never ran in production while the 48 pin passed (its fixture
-carried the ticker by hand). The SERVICE now injects the ticker into
-the ratios dict (r.setdefault("ticker", tk) — the production seam),
-and the pin drives it the way production does: a ticker-LESS ratios
-dict through _build_overview. THE HEATMAP'S OWN CACHE NAMESPACE
-rides the bump (valuation_overview_v6 → _v7 — a pre-bump cached row
-would keep serving the shifted boxes).
-
-THE VALUATION BOXES (the user's own list, every box rendered — "pay
-attention to actually make display all 3 boxes"): the Métricas de
-Mercado table split into THREE kpi_boxes — "Valor da Empresa" (Market
-Cap · Dívida Líquida · EV), "Múltiplos" (P/L · P/VPA · EV/EBITDA) and
-"Renda" (Dividend Yield · PSR · DPA (TTM)); the Resultado (TTM) into
-TWO — "Resultado" (Receita Líquida · EBITDA · Lucro Líquido) and
-"Rentabilidade" (ROE · ROA · ROIC); the Balanço Patrimonial and the
-Valores por Ação into boxes too, NO split (each keeps its whole row
-set inside ONE box — the section's own title is the header). THE NEW
-METRIC: Dívida Líquida rides the Métricas de Mercado box with its
-own tooltip ("Dívida Líquida = Dívida Bruta − Caixa e Equivalentes
-(BPE 2.01.04 + 2.02.01 − BPA 1.01.01). A dívida que realmente pesa:
-o que a empresa deve menos o dinheiro imediato que ela tem.") — the
-value was computed in the ratios walk since v2.2 but only its
-ev_ebitda ratio ever shipped; ratios_result["divida_liquida"] rides
-the payload now. The kpi_boxes section carries the SAME two_column
-row shape (label · value · tooltip · chip), so every chip/ladder the
-rows already wear survives the move; the bank fence drops a fenced
-row from its box and keeps the rest (the fence rule the two_column
-branch always owned); the client owns ONE kpi_boxes renderer
-(20-company-charts.js — the val-table row shape, the box grid never
-hiding a box) and app.css grows .val-kpi-boxes (3-across on wide
-panes, 2 medium, 1 narrow).
-
-THE CARTEIRA-LIVE ROUND (the user's five asks): the ANUAL period
-selector rides UNDER the chart's own title ("🗓️ Ganho por pregão —
-2026", inside the chart card — not above the chart); the MENSAL
-widgets answer right under the LIVE tab bar with the granularity
-pills under the chart's title (the same order as the Anual pane);
-the 📅 Diário subtab is renamed 📅 Fechamento (never confused with
-the ⚡ Diário main tab again — "Um ponto por pregão do mês
-(fechamentos)"); the ⚡ Intradiário chart speaks the 📅 Fechamento
-language — ⚡ Acumulado do mês, every series subtracting ITS OWN
-first bar so Carteira · IBOV · S&P 500 all START AT ZERO and diverge
-from there, and all three wear the filled area (the carteira series
-was the only filled one — the other two were bare stepped lines);
-and THE RELOAD BUG — the 48 arm parked a NEW 60s interval on every
-render without clearing the previous one, so a pane that stayed open
-stacked one more timer per cycle (five minutes in, the mensal pane
-reloaded every ~12 seconds) — the arm owns exactly ONE interval at a
-time now, the tick is MODE-AWARE (the intradiário mode refetches ITS
-OWN payload — the 48 tick fed the per-pregão read to the intradiário
-renderer and the chart answered the empty state, the data
-"disappearing" every few seconds), and the intradiário delegation
-fetches its own lazy payload instead of re-rendering the diário
-shape.
-
-The sync-registry file owns the host-chain pins (the ddm family; the
-two B3 portals — b3_dividends + b3-index + b3-isin one chain, all 17
-b3-api tables one chain, cotahist its own) + the CVM downloader
-ladder + the DDM fetcher ladder + the dispatch stagger;
-test_webui_core owns the contract-names-the-box-types pin (the
-user's own stderr line in the docstring); the valuation file owns
-the boxes pins (the three/two/one-one shapes, the Dívida Líquida
-row + tooltip, the ticker-inject seam at the service); the dividends
-bulk file owns the ladder pins (the transient-403 recovery with the
-4s · 10s ladder under the browser shape, the honest ceiling — the
-verdict that survives the ladder answers, the transport error
-raises); the static file owns the family bump. The suite is 1768
-green on the default tier, 1828 on the not-slow tier, 55 on
-the pgserver tier, 12 tz-sensitive, ruff clean. The JS family bumps
-to ?v=224, app.css to ?v=210 (the kpi_boxes renderer + the
-.val-kpi-boxes grid). NOT TAKEN, ON THE RECORD: a global cross-host
-scheduler (the stagger + the host chains + the ladders own the
-reported burst class; a token-bucket scheduler across every portal
-is a machine the WAFs have not asked for yet); the b3-index and
-b3-isin fetchers keep their own minimal retry posture (they ride the
-ONE chain now — the burst exposure is gone, and the ladder class
-lands once in _fetch_listed if their portals ever tighten); the DDM
-eight stay one chain even though focus is a BCB mirror (the portal's
-own WAF discipline owns the rule, not the data's origin).
+The suite: default tier green, the full tier green over the real
+embedded PostgreSQL (57 pins), the JS gate green over TWO modules,
+ruff clean. The JS family bumps to ?v=227, app.css to ?v=211.
 """
-__version__ = "1.0.0.51"
+__version__ = "1.0.0.52"

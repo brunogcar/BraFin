@@ -613,7 +613,12 @@ class ValuationService:
         # Resultado, Balanço | Valores — the user's own pairs), and
         # the radar's side_by_side_next flag. A pre-bump cached row
         # would serve the stacked layout with no explanation table.
-        return self._cached_payload("valuation_overview_v8", ticker,
+        # [1.0.0.52] Bumped again (_v8 → _v9): THE TABS ROUND — the
+        # payload carries ``tabs`` (Indicadores · Radar · Mercado &
+        # Resultado · Balanço & Ações), the radar's Nota column wears
+        # the band heat cells and the Por quê column reads left; a
+        # pre-bump cached row would serve the flat one-big-page layout.
+        return self._cached_payload("valuation_overview_v9", ticker,
                                     lambda: self._build_overview(ticker))
 
     def _build_overview(self, ticker: str) -> dict[str, Any]:
@@ -735,30 +740,124 @@ class ValuationService:
         # blanks its pairs FIRST; the split keeps whatever survived.
         sections = [self._heatmap_boxes(s) if s and s.get("type")
                     == "heatmap" else s for s in sections]
-        return {"ticker": tk, "status": "ok", "kpis": kpis,
-                "sections": sections, "issuer_policy": pol}
+        # [1.0.0.52] THE VALUATION PAGE'S OWN TABS (the user's ask,
+        # second round — "page still confusing without tabs to each
+        # section, to split the content, its harder to check one big
+        # page, i prefer with tabs, with everything in their place"):
+        # the overview payload rides as TABS now — Indicadores (the
+        # four boxes) · Radar (the chart + its explanation table,
+        # side by side as 51 shipped) · Mercado & Resultado (the
+        # five 49 boxes) · Balanço & Ações (the 51 pair), with any
+        # future builder section falling into an honest trailing
+        # "Outros". The sections list STAYS in the payload (the flat
+        # contract every other consumer — the public API, the skills
+        # dashboard — reads unchanged); the webui renderer prefers
+        # ``tabs`` when it is present, and only when there are two or
+        # more groups (a fenced bank page with one group renders flat
+        # as ever).
+        tabs = self._overview_tabs(sections)
+        payload = {"ticker": tk, "status": "ok", "kpis": kpis,
+                   "sections": sections, "issuer_policy": pol}
+        if tabs:
+            payload["tabs"] = tabs
+        return payload
+
+    _OVERVIEW_TAB_OF_TITLE = {
+        "Métricas de Mercado": "Mercado & Resultado",
+        "Resultado (TTM)": "Mercado & Resultado",
+        "Balanço Patrimonial": "Balanço & Ações",
+        "Valores por Ação": "Balanço & Ações",
+    }
+    _OVERVIEW_TAB_ORDER = ("Indicadores", "Radar", "Mercado & Resultado",
+                           "Balanço & Ações", "Outros")
+
+    @classmethod
+    def _overview_tabs(cls, sections: list) -> list[dict]:
+        """[1.0.0.52] the flat overview sections → the tab groups the
+        valuation page renders (one pill per group, the group's own
+        order preserved inside its pane). The radar's explanation
+        table follows the radar chart — both live on the Radar tab so
+        the 51 side-by-side pair stays intact inside its own pane.
+        A lone "Outros" group (the bank fence's policy note, a
+        future builder section) rides the FIRST tab — never a
+        one-section tab of its own."""
+        groups: dict[str, list] = {}
+        for s in sections:
+            if not isinstance(s, dict):
+                continue
+            title = str(s.get("title") or "")
+            if s.get("type") == "heatmap_boxes":
+                g = "Indicadores"
+            elif title.startswith("Radar"):
+                # the chart ("Radar de Valoração — …") AND its
+                # explanation table ("Radar — por que cada nota") — the
+                # 51 side-by-side pair stays on ONE pane
+                g = "Radar"
+            else:
+                g = cls._OVERVIEW_TAB_OF_TITLE.get(title, "Outros")
+            groups.setdefault(g, []).append(s)
+        if "Outros" in groups and len(groups) == 1:
+            return []          # nothing recognized — stay flat
+        outros = groups.pop("Outros", None)
+        out = [{"name": g, "sections": groups[g]}
+               for g in cls._OVERVIEW_TAB_ORDER if g in groups]
+        if outros and out:
+            out[0]["sections"] = outros + out[0]["sections"]
+        return out if len(out) >= 2 else []
 
     @staticmethod
     def _radar_explanation_table(radar: dict | None) -> dict | None:
-        """[1.0.0.51] the radar's own explanation table — one row per
-        axis: the nota (0-100 + conceito), the métrica-chave behind it
-        and WHY the grade is what it is (the same normalization and
-        thresholds that draw the chart — build_valuation_radar's own
-        ledger). None when the radar carries no ledger (the builder
-        predates the key or the axes answered nothing)."""
+        """[1.0.0.51 → 1.0.0.52] the radar's own explanation table — one
+        row per axis: the nota (0-100 + conceito), the métrica-chave
+        behind it and WHY the grade is what it is (the same
+        normalization and thresholds that draw the chart —
+        build_valuation_radar's own ledger). None when the radar
+        carries no ledger (the builder predates the key or the axes
+        answered nothing).
+
+        [1.0.0.52] THE USER'S STYLING ROUND ("make like a box like the
+        other tables with grey background etc"; "column Por quê header
+        and data are aligned right, make it left"; "color code column
+        Nota"): (a) the Nota cell rides the HEAT cell contract — the
+        SAME green/amber/red backgrounds the Heatmap de Valuação owns
+        (Boa ≥ 70 · Neutra 40-69 · Fraca < 40), so the table reads in
+        the page's own color language; (b) the Por quê column rides
+        the ``{left: true}`` contract — the header drops the
+        right-aligned th-num and the text aligns left under it (the
+        long explanation reads as a paragraph, never pushed to the
+        far right)."""
         if not radar or not radar.get("explanation"):
             return None
+        # the band's own status-chip colors — SOLID fills with white
+        # text (the heat-cell contract owns strict #rrggbb; the chip
+        # look matches the DPA/prov badges, high-contrast on both
+        # themes): Boa ≥ 70 green · Neutra 40-69 amber · Fraca < 40 red
+        _BAND_HEAT = {
+            "Boa":   {"bg": "#16a34a", "color": "#ffffff"},
+            "Neutra": {"bg": "#d97706", "color": "#ffffff"},
+            "Fraca": {"bg": "#dc2626", "color": "#ffffff"},
+        }
         rows: list[list] = []
         for e in radar["explanation"]:
             nota = f"{e.get('score', '—')} · {e.get('band', '—')}"
+            band = str(e.get("band") or "")
+            heat = _BAND_HEAT.get(band)
+            nota_cell = ({"text": nota, "heat": heat}
+                         if heat else
+                         {"text": nota,
+                          "tooltip": "A nota do radar (0-100) e a "
+                                     "faixa: Boa ≥ 70 · Neutra 40-69 · "
+                                     "Fraca < 40"})
             rows.append([
                 {"text": str(e.get("axis", "")), "metric": True,
                  "tooltip": "O eixo do radar — a mesma ordem do gráfico"},
-                {"text": nota,
-                 "tooltip": "A nota do radar (0-100) e a faixa: Boa ≥ 70 · "
-                            "Neutra 40-69 · Fraca < 40"},
+                nota_cell,
                 str(e.get("metric", "—")),
-                str(e.get("why", "")),
+                # [1.0.0.52] the Por quê column reads LEFT — the
+                # explanation is a paragraph, never a right-aligned
+                # number (the {left: true} contract the generic table
+                # renderer already owns)
+                {"text": str(e.get("why", "")), "left": True},
             ])
         return {
             "type": "table",

@@ -1,4 +1,5 @@
-// tests/webui/js_smoke_harness.js — [1.0.0.51] THE RENDERER SMOKE GATE.
+// tests/webui/js_smoke_harness.js — [1.0.0.51 → 1.0.0.52] THE RENDERER
+// SMOKE GATE.
 //
 // z.ai's P1 on the 50 reviews shipped because NO test executes a single
 // line of JavaScript: the intradiário delegation block was pasted into
@@ -10,10 +11,11 @@
 // module SKIPS cleanly when node is absent — the §16 pattern):
 //   1. THE SYNTAX GATE — every webui/js module must parse (new
 //      Function compiles it; a broken module never even loads).
-//   2. THE RENDERER RUN — the carteira page's live-family renderers
-//      are EXTRACTED from the module and called with REAL fixtures
-//      (the healthy mensal/anual shapes + the intradiário payload +
-//      the no_data state): every run must complete without throwing.
+//   2. THE RENDERER RUN — the live-family renderers (the carteira
+//      page's live/proventos family + the company page's valuation
+//      renderer, [1.0.0.52]) are EXTRACTED from their modules and
+//      called with REAL fixtures: every run must complete without
+//      throwing.
 //   3. THE FREE-VARIABLE LEDGER — the extracted function runs inside
 //      `with (fixtures) { with (magic) { … } }`: `magic` is a Proxy
 //      that synthesizes a stub for ANY name the function resolves and
@@ -22,6 +24,20 @@
 //      golden set, so a future mispaste (a `which` that belongs to a
 //      SIBLING function's scope) appears in the ledger as a NEW name
 //      and the gate fails naming it — the exact 50 class, owned.
+//      [1.0.0.52] THE WRITE LEDGER (claude's P2 on 51): a WRITE that
+//      resolves through the scope to a synthesized name (an
+//      undeclared `zzX = 1;` pasted into a renderer) is recorded too
+//      — the read-only ledger let the write class pass green.
+//
+// [1.0.0.52] THE MASK AND THE DECLARED-NAMES WALK GREW THE EYES THE
+// 51 REVIEWS NAMED (deepseek's P3 + openai's P2 + z.ai's F-3):
+//   · regex literals no longer flip the mask into string mode (a
+//     `/}/` used to mis-bound the extracted body);
+//   · nested template literals ride an interpolation stack;
+//   · `var a = 1, b = 2;` claims BOTH declarators (the second used to
+//     be stub-shadowed by the with-proxy);
+//   · destructuring heads (`const {labels, cum} = …`) claim their
+//     pattern identifiers.
 //
 // Usage: node tests/webui/js_smoke_harness.js <repo_root> [--print-ledger]
 
@@ -33,11 +49,14 @@ const path = require('path');
 const ROOT = path.resolve(process.argv[2] || '.');
 const PRINT_LEDGER = process.argv.includes('--print-ledger');
 const MODULES_DIR = path.join(ROOT, 'webui', 'static', 'js', 'modules');
-// an optional third argument overrides the carteira module (the
-// mispaste-regression pin drives a doctored COPY through the same
-// gate and asserts the ledger names the free variable)
-const CARTEIRA = process.argv[3]
-  ? path.resolve(process.argv[3])
+// an optional override for the carteira module (the mispaste-regression
+// pin drives a doctored COPY through the same gate and asserts the
+// ledger names the free variable). [1.0.0.52] the flag never rides
+// here — `node harness.js . --print-ledger` used to try opening the
+// FLAG as the module file (ENOENT; the original shape's own bug).
+const _argv3 = process.argv[3];
+const CARTEIRA = (_argv3 && !_argv3.startsWith('--'))
+  ? path.resolve(_argv3)
   : path.join(MODULES_DIR, '70-carteira-page.js');
 
 // ── 1. the syntax gate ─────────────────────────────────────────────────────
@@ -56,49 +75,122 @@ function syntaxGate() {
   return out;
 }
 
-// ── the string/comment mask (brace matching over safe text) ────────────────
+// ── the string/comment/regex mask (brace matching over safe text) ───────────
+// [1.0.0.52] THE MASK GREW TWO EYES (deepseek's P3 + openai's P2 on
+// the 51 reviews, both found reading this harness):
+//   · REGEX LITERALS — a `/}/` or `/"/` used to flip the mask into
+//     string mode and the brace-matched extraction mis-bounded the
+//     function body (cut short or swallowing the next function). A
+//     `/` now opens a regex LITERAL only in VALUE position (after an
+//     operator, an open bracket, or a keyword); after an identifier,
+//     a number, `)`, `]` or a string it is DIVISION. Character
+//     classes `[...]` inside the literal don't close it.
+//   · NESTED TEMPLATE LITERALS — `` `a ${`b ${c}`} d` `` used to
+//     close template mode at the INNER backtick; interpolations now
+//     ride a STACK (`${` pushes a code context with its own brace
+//     depth, the matching `}` pops back to the template).
 function mask(src) {
   const out = src.split('');
-  let i = 0;
-  let mode = null;
   const n = src.length;
+  let i = 0;
+  let mode = 'code';      // code | line | block | sq | dq | tpl | re
+  const tplStack = [];    // interpolation brace depths (${ … })
+  let prev = '';          // the last significant CODE character
+  const blank = (idx) => { if (idx >= 0 && idx < n && src[idx] !== '\n') out[idx] = ' '; };
+  // a `/` after these (or at the very start) opens a regex literal;
+  // anything value-like before it means DIVISION
+  const RE_AFTER = new Set([...'(:=,=!&|?{};+-*/%^~<>[']);
+  const KEYWORDS = new Set(['return', 'typeof', 'instanceof', 'in',
+    'of', 'new', 'delete', 'void', 'do', 'else', 'case', 'yield',
+    'await', 'throw']);
+  const isIdent = (ch) => /[\w$]/.test(ch || '');
+  let lastWord = '';      // the trailing identifier run (keyword check)
   while (i < n) {
     const c = src[i];
     if (mode === 'line') {
-      if (c === '\n') mode = null;
-      else out[i] = ' ';
-    } else if (mode === 'block') {
+      if (c === '\n') { mode = 'code'; prev = '\n'; }
+      else blank(i);
+      i += 1; continue;
+    }
+    if (mode === 'block') {
       if (c === '*' && src[i + 1] === '/') {
-        out[i + 1] = ' ';
-        mode = null;
-        i += 2;
-        continue;
+        blank(i); blank(i + 1); mode = 'code'; prev = '/';
+        i += 2; continue;
       }
-      if (c !== '\n') out[i] = ' ';
-    } else if (mode) {
+      blank(i); i += 1; continue;
+    }
+    if (mode === 'sq' || mode === 'dq' || mode === 'tpl') {
+      const closer = mode === 'sq' ? "'" : (mode === 'dq' ? '"' : '`');
       if (c === '\\') {
-        out[i] = ' ';
-        if (i + 1 < n) out[i + 1] = ' ';
-        i += 2;
+        blank(i); if (i + 1 < n) blank(i + 1); i += 2; continue;
+      }
+      if (c === closer) {
+        blank(i); mode = 'code'; prev = closer;
+        i += 1; continue;
+      }
+      if (mode === 'tpl' && c === '$' && src[i + 1] === '{') {
+        // an interpolation: CODE rides inside (nested templates,
+        // strings and all) — push the template context, track braces
+        blank(i); blank(i + 1);
+        tplStack.push(0);
+        mode = 'code'; prev = '{';
+        i += 2; continue;
+      }
+      blank(i); i += 1; continue;
+    }
+    if (mode === 're') {
+      if (c === '\\') {
+        blank(i); if (i + 1 < n) blank(i + 1); i += 2; continue;
+      }
+      if (c === '[') {            // a character class: `/` inside is literal
+        let j = i + 1;
+        while (j < n && src[j] !== ']') {
+          if (src[j] === '\\') j += 1;
+          j += 1;
+        }
+        for (let k = i; k <= Math.min(j, n - 1); k += 1) blank(k);
+        i = Math.min(j + 1, n);
         continue;
       }
-      if (c === mode) mode = null;
-      else if (c !== '\n') out[i] = ' ';
-    } else if (c === '/' && src[i + 1] === '/') {
-      mode = 'line';
-      out[i] = ' ';
-      out[i + 1] = ' ';
-      i += 2;
-      continue;
-    } else if (c === '/' && src[i + 1] === '*') {
-      mode = 'block';
-      out[i] = ' ';
-      out[i + 1] = ' ';
-      i += 2;
-      continue;
-    } else if (c === "'" || c === '"' || c === '`') {
-      mode = c;
-      out[i] = ' ';
+      if (c === '/') {
+        blank(i); mode = 'code'; prev = '/';
+        i += 1;
+        // the flags (gimsuyd) belong to the literal
+        while (i < n && isIdent(src[i])) { blank(i); i += 1; }
+        continue;
+      }
+      blank(i); i += 1; continue;
+    }
+    // ── code mode ──
+    if (c === '/' && src[i + 1] === '/') {
+      blank(i); blank(i + 1); mode = 'line'; i += 2; continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      blank(i); blank(i + 1); mode = 'block'; i += 2; continue;
+    }
+    if (c === "'" || c === '"') {
+      blank(i); mode = c === "'" ? 'sq' : 'dq'; i += 1; continue;
+    }
+    if (c === '`') {
+      blank(i); mode = 'tpl'; i += 1; continue;
+    }
+    if (c === '/' && (RE_AFTER.has(prev) || i === 0
+        || (prev === ' ' && KEYWORDS.has(lastWord)))) {
+      blank(i); mode = 're'; i += 1; continue;
+    }
+    if (c === '}' && tplStack.length) {
+      const top = tplStack.length - 1;
+      if (tplStack[top] === 0) {
+        // the interpolation closes — back to its template
+        tplStack.pop(); blank(i); mode = 'tpl'; prev = '}';
+        i += 1; continue;
+      }
+      tplStack[top] -= 1; prev = '}'; i += 1; continue;
+    }
+    if (c === '{' && tplStack.length) tplStack[tplStack.length - 1] += 1;
+    if (!/\s/.test(c)) {
+      prev = c;
+      lastWord = isIdent(c) ? (lastWord + c) : '';
     }
     i += 1;
   }
@@ -200,10 +292,39 @@ function declaredNames(body, params) {
   // shadows the function's own locals and every read answers a stub
   // (the harness's first shape: `j` itself was stubbed and the runs
   // exercised the error branches only).
+  //
+  // [1.0.0.52] TWO GAPS THE 51 REVIEWS NAMED (deepseek's P3 +
+  // z.ai's F-3):
+  //   · the SECOND+ declarator of a `var a = 1, b = 2;` list — `b`
+  //     stayed a free name, the proxy stubbed it, the run silently
+  //     answered wrong values and the ledger carried a spurious
+  //     entry. Every declarator of a declaration is claimed now.
+  //   · DESTRUCTURING heads (`const {labels, cum} = …`, `const [a, b]
+  //     = …`) — every identifier inside the pattern is a local of the
+  //     same scope and is claimed.
+  // Both walks stay textual (a nested function's declaration still
+  // claims its name for the whole body — the documented limit); the
+  // claims only ever name identifiers that literally appear as
+  // declarations, so the golden-set diff still catches a change.
   const names = new Set(params);
   const re = /(?:^|[^\w$.])(?:var|let|const|function)\s+([A-Za-z_$][\w$]*)/g;
   let m;
   while ((m = re.exec(body))) names.add(m[1]);
+  const dre = /(?:^|[^\w$.])(?:var|let|const)\s+([^;\n]+)[;\n]/g;
+  while ((m = dre.exec(body))) {
+    let seg = m[1];
+    const dmx = /^\s*([\{\[][\s\S]*?[\]\}])\s*=/.exec(seg);
+    if (dmx) {
+      const idre = /[A-Za-z_$][\w$]*/g;
+      let im;
+      while ((im = idre.exec(dmx[1]))) names.add(im[0]);
+      seg = seg.slice(dmx[0].length);
+    }
+    for (const part of seg.split(',')) {
+      const pm = /^\s*([A-Za-z_$][\w$]*)\s*(?:=|$)/.exec(part);
+      if (pm) names.add(pm[1]);
+    }
+  }
   return names;
 }
 
@@ -211,9 +332,19 @@ function runRenderer(fns, fixtures, fnName, argExprs) {
   const label = argExprs.join(',');
   const fn = fns[fnName];
   if (!fn) {
-    return { fn: fnName, label, error: 'function not found', synthesized: [] };
+    return { fn: fnName, label, error: 'function not found',
+             synthesized: [], writes: [] };
   }
   const synth = [];
+  // [1.0.0.52] claude's P2 on 51 — THE WRITE LEDGER: the 51 scope's
+  // set trap accepted every write without recording, so a
+  // `zzUndeclaredWrite = 1;` pasted into a renderer passed all three
+  // gate tests (the recording proxy only sees EXECUTED reads). An
+  // assignment that resolves through the with-scope to a name that
+  // is neither a local, a fixture nor a global is a WRITE to a
+  // synthesized name — the mispaste class, recorded now (the python
+  // pin owns it: the write ledger must be empty).
+  const writes = [];
   const own = declaredNames(fn.body, fn.params);
   const scope = new Proxy({}, {
     has(t, k) {
@@ -227,7 +358,12 @@ function runRenderer(fns, fixtures, fnName, argExprs) {
       if (!synth.includes(k)) synth.push(k);
       return makeStub(k);
     },
-    set() { return true; },
+    set(t, k) {
+      if (typeof k === 'string' && !own.has(k)
+          && !(k in fixtures) && !(k in globalThis)
+          && !writes.includes(k)) writes.push(k);
+      return true;
+    },
   });
   let error = null;
   try {
@@ -246,7 +382,9 @@ function runRenderer(fns, fixtures, fnName, argExprs) {
   } catch (e) {
     error = String((e && e.stack) || e).split('\n').slice(0, 3).join(' | ');
   }
-  return { fn: fnName, label, error, synthesized: synth.slice().sort() };
+  return { fn: fnName, label, error,
+           synthesized: synth.slice().sort(),
+           writes: writes.slice().sort() };
 }
 
 // ── the fixtures (the live family's real payload shapes) ───────────────────
@@ -305,6 +443,40 @@ function buildFixtures() {
       notes: ['nota'],
     },
     PROV: { status: 'ok', kpis: [{ label: 'K', value: '1' }] },
+    // [1.0.0.52] the valuation overview's own shapes — the FLAT
+    // payload every other subtab rides, and the TABS payload this
+    // round adds (renderValSubtab's tabs branch): the renderer must
+    // walk both without touching a sibling's variable.
+    PANEL: makeElement(),
+    VAL_FLAT: {
+      status: 'ok',
+      kpis: [{ label: 'K', value: '1', tooltip: 't' }],
+      sections: [
+        { type: 'table', title: 'T', columns: ['A', 'B'],
+          rows: [['1', '2']] },
+      ],
+    },
+    VAL_TABS: {
+      status: 'ok',
+      kpis: [{ label: 'K', value: '1', tooltip: 't' }],
+      sections: [
+        { type: 'heatmap_boxes', title: 'H', boxes: [] },
+        { type: 'chart', title: 'Radar de Valoração', side_by_side_next: true,
+          chart_data: { type: 'radar', data: { labels: ['a'],
+            datasets: [{ data: [1] }] } } },
+      ],
+      tabs: [
+        { name: 'Indicadores',
+          sections: [{ type: 'heatmap_boxes', title: 'H', boxes: [] }] },
+        { name: 'Radar',
+          sections: [
+            { type: 'chart', title: 'Radar de Valoração',
+              side_by_side_next: true,
+              chart_data: { type: 'radar', data: { labels: ['a'],
+                datasets: [{ data: [1] }] } } },
+          ] },
+      ],
+    },
   };
 }
 
@@ -312,6 +484,15 @@ function buildFixtures() {
 const syntax = syntaxGate();
 const carteiraSrc = fs.readFileSync(CARTEIRA, 'utf8');
 const fns = extract(carteiraSrc, mask(carteiraSrc));
+// [1.0.0.52] THE SECOND MODULE (claude's P3 on 51 — "the carteira
+// module alone has 206 functions, and the other eight modules have
+// no runtime cases"): 20-company-charts.js joins the run set — this
+// round's headline change (the valuation TABS) lives in
+// renderValSubtab, and the gate now executes it with both payload
+// shapes instead of trusting the string pins.
+const chartsPath = path.join(MODULES_DIR, '20-company-charts.js');
+const chartsSrc = fs.readFileSync(chartsPath, 'utf8');
+const chartFns = extract(chartsSrc, mask(chartsSrc));
 const fixtures = buildFixtures();
 
 // per-run fixture variants: the mensal family renders read st's mode
@@ -332,6 +513,16 @@ const RUNS = [
 ];
 const runs = RUNS.map(([fnName, args, fx]) =>
   runRenderer(fns, fx, fnName, args));
+
+// the company module's runs — the valuation renderer with both the
+// FLAT and the TABS payload shapes
+const CHART_RUNS = [
+  ['renderValSubtab', ["'overview'", 'PANEL', 'VAL_FLAT']],
+  ['renderValSubtab', ["'overview'", 'PANEL', 'VAL_TABS']],
+];
+for (const [fnName, args] of CHART_RUNS) {
+  runs.push(runRenderer(chartFns, fixtures, fnName, args));
+}
 
 if (PRINT_LEDGER) {
   const ledger = {};

@@ -1124,7 +1124,18 @@ a.tab-btn.active:hover, a.tab-btn.active:focus-visible,
   font-family: var(--font-mono); font-size: 12.5px; font-weight: 600;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.home-macro-widget-delta { font-size: 10.5px; font-weight: 600; }
+/* [1.0.0.52] THE DELTA RIDES ITS OWN LINE UNDER THE VALUE (the
+   user's ask — "make first column display the change below the %
+   like TR 0,1705% / +0,0015 p.p."): the inline delta bloated the
+   cell past the 2-column card width; as a block line under the
+   value the cell keeps its narrow shape and the card fits its
+   painel-w-medium (2 columns) again. */
+.home-macro-widget-delta {
+  display: block;
+  font-size: 10.5px; font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
 /* a narrow card folds the three-per-row band to two + one */
 .home-macro-widget { container-type: inline-size; }
 @container (max-width: 380px) {
@@ -3083,6 +3094,22 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   margin-bottom: var(--space-5);
 }
 .val-pair-grid .val-section { margin-bottom: 0; }
+/* [1.0.0.52] THE PAIR'S TABLE SIDE WEARS THE CARD (the user's ask:
+   "Radar — por que cada nota … make like a box like the other
+   tables with grey background etc") — the chart+explanation pair
+   read as a card and a bare table; the table side now owns the SAME
+   surface the chart card beside it owns (bg-card · border · radius ·
+   the soft shadow), so the pair reads as two boxes, and the boxed
+   shape stays for the plain table pairs (Métricas | Resultado and
+   Balanço | Valores ride kpi_boxes — already cards) . */
+.val-pair-grid.val-sbs-chart-pair .val-section {
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  padding: var(--space-4) var(--space-5);
+  overflow-x: auto;
+}
 /* [v2.0.10] side-by-side table ROWS — the macro families' monthly tables
    (Juros: Selic · CDI · Meta Copom · TR · Selic acumulada; Inflação:
    IPCA · IGP-M) share one responsive grid instead of one long stack

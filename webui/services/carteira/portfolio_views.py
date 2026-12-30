@@ -336,8 +336,51 @@ def allocation_report(scope: str) -> dict[str, Any]:
             _n60 = min(60, len(_dates))
             _cut20 = _dates[_n20 - 1] if _n20 else ""
             _cut60 = _dates[_n60 - 1] if _n60 else ""
+            # [1.0.0.52] THE EXTERNAL-DB ROUND — ONE BATCHED READ (the
+            # audit's #4: this loop ran TWO cotahist aggregates per
+            # LONG ticker on the render path — a 30-name book paid 60
+            # sequential round trips against the 19.9M-row server table
+            # per Alocação view). ONE (symbol, refdate)-grouped query
+            # fetches every ticker's whole 60-session window in a
+            # single round trip; the per-window sums and the
+            # DISTINCT-date traded counts fold in Python over the SAME
+            # rows (the twin symbols tk + tkF share their date keys —
+            # the combined-distinct-dates semantics is preserved
+            # exactly: a date where BOTH print counts once, the same
+            # COUNT(DISTINCT …) over symbol IN (tk, tkF) answered).
+            _by_date: dict[str, dict[str, float]] = {}
+            if _cut60 and _n60 > 0 and values:
+                _syms: list[str] = []
+                for _tk in sorted(values):
+                    _syms.append(_tk)
+                    _syms.append(_tk + "F")
+                _ph = ", ".join(["?"] * len(_syms))
+                # [v2.1.6] openai 8 + mistral 7 ride unchanged: the
+                # DIR/REC exclusion (a right's volume inflates the
+                # average and its dates inflate "negociou em N de M")
+                # and market_type 10/20 (the à-vista financial volume:
+                # lote padrão + the fracionário twin).
+                for _r in _lc.execute(
+                    f"SELECT symbol, refdate, SUM(volume) FROM cotahist"
+                    f" WHERE symbol IN ({_ph})"
+                    "   AND market_type IN (10, 20)"
+                    "   AND refdate >= ?"
+                    "   AND (spec_code IS NULL OR"
+                    "        UPPER(TRIM(spec_code))"
+                    "        NOT LIKE 'DIR/REC%')"
+                    " GROUP BY symbol, refdate",
+                        (*_syms, _cut60)).fetchall():
+                    _by_date.setdefault(str(_r[0]), {})[str(_r[1])] = \
+                        float(_r[2] or 0.0)
             for tk in sorted(values):
                 v = values[tk]
+                # the twin symbols' date keys MERGE — one calendar per
+                # underlying, the same combined read the per-ticker
+                # query owned
+                _cal: dict[str, float] = dict(
+                    _by_date.get(tk) or {})
+                for _d, _vol in (_by_date.get(tk + "F") or {}).items():
+                    _cal[_d] = _cal.get(_d, 0.0) + _vol
                 _avgs = {}
                 _traded = {}
                 for _win, _n, _cut in (("20", _n20, _cut20),
@@ -346,35 +389,19 @@ def allocation_report(scope: str) -> dict[str, Any]:
                         _avgs[_win] = None
                         _traded[_win] = None
                         continue
-                    # [v2.1.6] openai 8 + mistral 7 — the honest volume
-                    # and session count: (a) DIR/REC (direitos e
-                    # recibos de subscrição) ride the SAME symbol in
-                    # cotahist but are NOT the underlying share — the
-                    # same _NOT_DIRREC exclusion the quote queries
-                    # apply, or a right's volume inflates the average
-                    # and its dates inflate "negociou em N de M
-                    # pregões"; (b) only VOLUME>0 rows count as traded
-                    # sessions (a zero-volume leilão print is a session
-                    # the paper didn't trade — the average already
-                    # reads it as zero).
-                    _row = _lc.execute(
-                        "SELECT SUM(volume),"
-                        "  COUNT(DISTINCT CASE WHEN volume > 0"
-                        "    THEN refdate END)"
-                        " FROM cotahist"
-                        " WHERE symbol IN (?, ?)"
-                        "   AND market_type IN (10, 20)"
-                        "   AND refdate >= ?"
-                        "   AND (spec_code IS NULL OR"
-                        "        UPPER(TRIM(spec_code))"
-                        "        NOT LIKE 'DIR/REC%')",
-                        (tk, tk + "F", _cut)).fetchone()
-                    # the session-based average: the window's whole
-                    # financial volume ÷ the MARKET's session count
-                    # (zero-volume days read as zero, not skipped).
-                    _avgs[_win] = (float(_row[0]) / _n
-                                   if _row and _row[0] else None)
-                    _traded[_win] = (int(_row[1]) if _row else 0)
+                    _sum = sum(_vol for _d, _vol in _cal.items()
+                               if _d >= _cut)
+                    # only VOLUME>0 rows count as traded sessions (a
+                    # zero-volume leilão print is a session the paper
+                    # didn't trade — the average already reads it as
+                    # zero); the session-based average: the window's
+                    # whole financial volume ÷ the MARKET's session
+                    # count (zero-volume days read as zero, not
+                    # skipped).
+                    _avgs[_win] = (_sum / _n if _sum else None)
+                    _traded[_win] = sum(
+                        1 for _d, _vol in _cal.items()
+                        if _d >= _cut and _vol > 0)
                 vol20 = _avgs.get("20")
                 vol60 = _avgs.get("60")
                 pct20 = (v / vol20) if vol20 else None

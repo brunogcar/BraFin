@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import subprocess
 import sys
+
+import pytest
 from pathlib import Path
 
 from tests.webui.conftest import _seed, _tx
@@ -91,10 +93,19 @@ def test_explain_book_answers_the_painel_kpis_pool(svc):
     assert info["painel_kpis"] is True       # …but the Painel asks anyway
 
 
+@pytest.mark.full
 def test_the_cli_prints_the_audit(tmp_path, monkeypatch):
     """``python -m webui.book_audit GARE12`` — the user's own machine
     command (subprocess, the real store on the default root — here a
     tmp root with one seeded alert).
+
+    [1.0.0.52] THE TEST DIET — the pin moved to the ``full`` tier: a
+    subprocess spawn costs ~1s on linux and 2-6s on the user's
+    Windows machine (the marker's own contract: "the release gate
+    pays it, the dev loop does not"); the subprocess-free twin above
+    (`test_explain_book_names_every_row...`) keeps the dev-loop
+    coverage of the audit's logic, the CLI leg stays a release-gate
+    leg.
 
     [1.0.0.38] THE HERMETICITY KNOB (the Windows red the user's own
     run caught): the child process must set BRAFIN_NO_DOTENV — the

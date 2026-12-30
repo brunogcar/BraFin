@@ -278,6 +278,16 @@ _KPI_KEYS = {"label", "value", "tooltip", "chip", "delta", "provenance"}
 _CELL_KEYS = {"text", "tooltip", "price", "pill", "dpa", "prov",
               "chip", "link", "delta", "lines", "analysis", "rs",
               "payers", "cls", "band", "center", "heat", "metric"}
+# [1.0.0.52] ``left`` joins the base cell vocabulary — the same class
+# the 51 round fixed for ``metric``: the 1.0.0.42 LEFT-column
+# contract ("O que significa / Detalhe e análise / Leitura are
+# aligned right, make it left") shipped the renderer flag without
+# the whitelist entry, so every {left: true} detail cell since —
+# the valuation tables' Detalhe, the Histórico Leitura cells, and
+# the 52 radar table's Por quê column — tripped the guard as
+# "unknown keys ['left']" (dev stderr noise + a spurious
+# _contract_violations on payloads that render perfectly).
+_CELL_KEYS |= {"left"}
 # [1.0.0.51] ``metric`` joins the base cell vocabulary — the renderer's
 # TABLE branch reads it (the 1.0.0.42 metric-flag: a flagged label cell
 # renders left-aligned wherever it sits, the DCF grouped tables + the
@@ -779,4 +789,27 @@ def validate_payload(payload: Any) -> list[str]:
                 issues.extend(validate_section(sec, f"sections[{i}]"))
     elif "kpis" not in payload:
         issues.append("payload: needs kpis and/or sections (or groups)")
+    # [1.0.0.52] THE VALUATION TABS — a FLAT payload may carry a
+    # ``tabs`` key (the valuation overview's own pills: Indicadores ·
+    # Radar · Mercado & Resultado · Balanço & Ações): one {name,
+    # sections} group per pill, validated with the same section walk
+    # (the client prefers tabs when present; the flat ``sections``
+    # list stays the canonical fallback the public API reads).
+    if "tabs" in payload:
+        tabs = payload["tabs"]
+        if not isinstance(tabs, list):
+            issues.append("payload.tabs: not a list")
+        else:
+            for ti, t in enumerate(tabs):
+                tp = f"tabs[{ti}]"
+                if not isinstance(t, dict) or not isinstance(
+                        t.get("name"), str):
+                    issues.append(f"{tp}: needs a name")
+                    continue
+                tsecs = t.get("sections")
+                if not isinstance(tsecs, list):
+                    issues.append(f"{tp}.sections: not a list")
+                    continue
+                for si, sec in enumerate(tsecs):
+                    issues.extend(validate_section(sec, f"{tp}.section"))
     return issues

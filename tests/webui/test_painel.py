@@ -1016,3 +1016,34 @@ def test_the_port_card_builds_over_a_non_empty_book(
     assert "for _ctx_tx in snap[\"txs\"]:" in src
     assert "for _t in snap[\"txs\"]:" not in src, (
         "the tx walker must not shadow the card's 'import time as _t'")
+
+
+def test_the_macro_widget_swaps_12m_and_ano_52(tmp_path, monkeypatch):
+    """[1.0.0.52] the user's ask — "also on IPCA, IGP-m and INPC, swap
+    places of the (12m) and (ano)": the inflation families read mês ·
+    ano · 12m now (the calendar year before the trailing window); the
+    juros trio keeps its own order; and the delta rides its OWN line
+    under the value (the cell's block line — the 51 inline suffix
+    bloated the cell past the 2-column card width)."""
+    _isolated_settings(tmp_path, monkeypatch)
+    from pathlib import Path as _P
+    _repo = _P(__file__).resolve().parents[2]
+    from webui.services.painel.home import _MACRO_WIDGET_ROWS
+    assert _MACRO_WIDGET_ROWS[0] == ("tr", "meta_selic",
+                                     "selic_mercado_12m")
+    for row in _MACRO_WIDGET_ROWS[1:]:
+        assert row[0].endswith("_mes"), row
+        assert row[1].endswith("_ano"), row     # the calendar year first
+        assert row[2].endswith("_12m"), row     # then the trailing year
+    js = (_repo / "webui" / "static" / "js" / "modules"
+          / "30-ticker-tools.js").read_text(encoding="utf-8")
+    css = (_repo / "webui" / "static" / "css" / "app.css"
+           ).read_text(encoding="utf-8")
+    # the delta UNDER the value: its own span OUTSIDE the val span +
+    # the block line in the css (the user's "display the change
+    # below the %")
+    assert ("valEsc(k.value || '—') + '</span>' +\n"
+            "        (k.delta && k.delta.text" in js), (
+        "the delta must ride its own element under the value")
+    assert ".home-macro-widget-delta {\n  display: block;" in css, (
+        "the delta's own line — the block rule")

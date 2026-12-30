@@ -3928,15 +3928,25 @@ class TestTheSimWidgets10019Round(unittest.TestCase):
         # the tick resolves its own auto prices (every surface reads
         # the same cache) + the widget's paint kicks it too
         self.assertEqual(self.JS.count("_simCadence.provFor(j);"), 2)
-        # the badges — muted suffixes on the Preço cell, an existing CSS
-        # class (no new stylesheet rule needed)
+        # the badges — [1.0.0.52] THE DOT VOCABULARY (the user's ask:
+        # "instead of ao vivo, use dots with colors like the other
+        # cards on painel"): the ao vivo / último fechamento text
+        # suffixes retired for the SAME liveDotHtml every painel card
+        # owns (green ● = the live chain answered, red ○ = not on the
+        # live chain — the last close); a user-typed price keeps the
+        # muted "informado" text (it is not a quote at all)
         self.assertIn(
             "return ' <span class=\"muted\">informado</span>';",
             self.JS)
         self.assertIn(
-            "return ' <span class=\"muted\">ao vivo</span>';", self.JS)
+            "return ' ' + liveDotHtml({ live: true, stale: false },",
+            self.JS)
         self.assertIn(
-            "return ' <span class=\"muted\">último fechamento</span>';",
+            "return ' ' + liveDotHtml({ live: false, stale: false },",
+            self.JS)
+        self.assertIn("Preço simulado com a cotação ao vivo", self.JS)
+        self.assertIn(
+            "Sem cotação ao vivo — o último fechamento foi usado",
             self.JS)
         self.assertIn("+ provTxt(t.ticker) + '</td>'", self.JS)
         self.assertIn(".muted {", self.CSS)
@@ -5055,3 +5065,80 @@ class TestThe10029InteractionsRound(unittest.TestCase):
             cfg.database_root = old_root
             for r in roots:
                 shutil.rmtree(r, ignore_errors=True)
+
+
+class TestTheExtraMapsMemo100052Round(unittest.TestCase):
+    """[1.0.0.52] THE EXTERNAL-DB ROUND'S OWN MEMO — the audit's top
+    finding: every Extra subtab render rebuilt the three catalog maps
+    (name · mains · class vocabulary) from the ~169k-row instruments
+    catalog, so switching between the seven subtabs re-paid the whole
+    pass each time (the counts pass was already memoized; the maps
+    were not). The maps ride ONE memoized snapshot now, and BOTH the
+    maps memo and the counts memo carry the EXTERNAL GENERATION twin —
+    in DIRECT-WRITE mode the file's mtime never moves (the 47 round's
+    own lesson), so the mtime key alone served stale maps forever
+    after every sync."""
+
+    def test_the_maps_memo_rides_the_generation_twin(self):
+        """The snapshot is memoized on (mtime, size, generation): a
+        generation bump (every finished sync — the same counter the
+        proventos events cache rides) busts it, the external-mode half
+        the file signature cannot see. A hit hands the caller a COPY
+        (the memo's own rows stay pristine)."""
+        from webui.services.mercado import tickers as tmod
+        calls = {"n": 0}
+
+        class _Conn:
+            def execute(self, sql, params=()):
+                calls["n"] += 1
+                class _R(list):
+                    pass
+                return []
+
+        # the snapshot builder is called ONCE per miss; force the
+        # memo empty, then hit it twice — the second must not rebuild
+        tmod.TickersService._maps_memo.clear()
+        snap1 = tmod.TickersService._extra_maps_snapshot(_Conn())
+        n_after_build = calls["n"]
+        snap2 = tmod.TickersService._extra_maps_snapshot(_Conn())
+        assert calls["n"] == n_after_build, (
+            "the second snapshot read must be a MEMO HIT — no new "
+            "catalog query ran", calls)
+        # a hit hands a COPY — mutating the caller's view never
+        # poisons the memo's own rows
+        snap1["name"]["ZZZZ"] = "mutada"
+        assert "ZZZZ" not in             tmod.TickersService._maps_memo["snap"]["name"]
+        # the generation twin: a bump busts the memo (the external
+        # half — the file's mtime never moves in direct-write mode).
+        # the counter is a process global other files' sig pins read
+        # (the proventos events sig walks the DELTA on it) — save and
+        # RESTORE it, never leave it moved behind us
+        import webui.services.empresa.proventos as prov
+        _g0 = prov._EXTERNAL_EVENTS_GEN
+        try:
+            prov.bump_external_events()
+            tmod.TickersService._extra_maps_snapshot(_Conn())
+            assert calls["n"] > n_after_build, (
+                "a finished sync's generation bump must bust the maps "
+                "memo")
+        finally:
+            prov._EXTERNAL_EVENTS_GEN = _g0
+            tmod.TickersService._maps_memo.clear()
+
+    def test_the_counts_memo_signature_carries_the_generation_too(self):
+        """The counts pass's (mtime, size) key alone served the badge
+        forever-stale in external mode; the signature now carries the
+        generation twin — the same bust the maps memo rides."""
+        from webui.services.mercado import tickers as tmod
+        sig1 = tmod.TickersService._extra_maps_signature()
+        import webui.services.empresa.proventos as prov
+        g0 = prov._EXTERNAL_EVENTS_GEN
+        prov._EXTERNAL_EVENTS_GEN = g0 + 1
+        try:
+            sig2 = tmod.TickersService._extra_maps_signature()
+            assert sig1 != sig2, (
+                "the instruments signature must move when a sync lands "
+                "(the external-mode twin)")
+        finally:
+            prov._EXTERNAL_EVENTS_GEN = g0
+        tmod.TickersService._maps_memo.clear()

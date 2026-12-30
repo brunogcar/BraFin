@@ -84,9 +84,17 @@ def download_zip(url: str, timeout: int = 120,
     while True:
         resp = None
         try:
+            # [1.0.0.52] deepseek's P3 on 51 — the read timeout honors
+            # an EXPLICIT smaller ask: the 51 shape forced every read
+            # to the 120s floor (``max(timeout, _RETRY_READ_S)``), so a
+            # future caller passing timeout=15 silently waited 120s per
+            # attempt ×3. An explicit positive value rides as given
+            # (the default timeout=120 keeps the 51 behavior); the
+            # floor only fills an unset/zero ask.
             resp = requests.get(
-                url, timeout=(_RETRY_CONNECT_S, max(timeout,
-                                                    _RETRY_READ_S)),
+                url, timeout=(_RETRY_CONNECT_S,
+                              timeout if timeout and timeout > 0
+                              else _RETRY_READ_S),
                 stream=True, headers=CVM_BROWSER_HEADERS)
             status = int(getattr(resp, "status_code", 0) or 0)
             if retryable_status(status) and attempts < len(_RETRY_AFTER):

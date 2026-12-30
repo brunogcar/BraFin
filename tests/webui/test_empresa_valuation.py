@@ -1150,7 +1150,7 @@ def test_the_policy_wiring_contracts():
 
     val = _read("webui/services/empresa/valuation.py")
     assert "from webui.services.empresa.issuer_policy import" in val
-    for ns in ("valuation_overview_v8", "valuation_multiples_v5",
+    for ns in ("valuation_overview_v9", "valuation_multiples_v5",
                "valuation_intrinsic_v5", "valuation_fundamentals_v5",
                "valuation_all_v8", "valuation_red_flags_v5"):
         assert ns in val, ns
@@ -1644,3 +1644,132 @@ def test_the_radar_explanation_and_the_side_by_side_pairs_51(
 
     from webui.adapters.contract import validate_payload
     assert validate_payload(ov) == [], validate_payload(ov)
+
+
+def test_the_valuation_overview_rides_tabs_52(database_root, monkeypatch):
+    """[1.0.0.52] THE USER'S SECOND-ROUND ASK ("page still confusing
+    without tabs to each section, to split the content, its harder to
+    check one big page, i prefer with tabs, with everything in their
+    place — i asked you last time and you didnt do"): the overview
+    payload carries ``tabs`` now — Indicadores (the four boxes) ·
+    Radar (the chart + its explanation table, the 51 side-by-side pair
+    intact inside its own pane) · Mercado & Resultado (the five 49
+    boxes) · Balanço & Ações (the 51 pair). The FLAT ``sections`` list
+    stays in the payload byte-for-byte (the public API and every
+    other consumer reads it unchanged), and a payload that matches
+    nothing renders flat as ever."""
+    _ZOO()
+    payload = {k: v for k, v in _FAKE_RATIOS.items() if k != "ticker"}
+    payload.update({
+        "p_l": 5.01, "revenue_growth_1y": 0.12,
+        "divida_liquida": 0.4e9,
+    })
+    from webui.services.empresa.valuation import ValuationService
+    monkeypatch.setattr(ValuationService, "_ratios",
+                        lambda self, tk: dict(payload))
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-52"))
+    svc = ValuationService()
+    ov = svc._build_overview("PGMN3")
+
+    # the tabs carry, in the page's own reading order
+    tabs = ov.get("tabs") or []
+    assert [t["name"] for t in tabs] == [
+        "Indicadores", "Radar", "Mercado & Resultado", "Balanço & Ações"
+    ], tabs
+    by_name = {t["name"]: t for t in tabs}
+    # Indicadores — the heatmap boxes
+    assert all(s["type"] == "heatmap_boxes"
+               for s in by_name["Indicadores"]["sections"])
+    # Radar — the chart AND its explanation table (the pair survives
+    # the split, side by side inside the pane)
+    radar_secs = by_name["Radar"]["sections"]
+    assert [s.get("type") for s in radar_secs] == ["chart", "table"]
+    # Mercado & Resultado — the five boxes; Balanço & Ações — the pair
+    assert {s["title"] for s in
+            by_name["Mercado & Resultado"]["sections"]} == {
+        "Métricas de Mercado", "Resultado (TTM)"}
+    assert {s["title"] for s in
+            by_name["Balanço & Ações"]["sections"]} == {
+        "Balanço Patrimonial", "Valores por Ação"}
+    # the FLAT list stays — every section the tabs carry is in it,
+    # same order, same objects (the public API contract is unchanged)
+    flat = ov["sections"]
+    assert len(flat) == sum(len(t["sections"]) for t in tabs)
+    for t in tabs:
+        for s in t["sections"]:
+            assert s in flat
+    # the renderer side: the tabs branch rides the payload (the JS
+    # gate's renderValSubtab run owns the runtime half)
+    import webui.adapters.contract as _c
+    assert _c.validate_payload({"ticker": "PGMN3", "status": "ok",
+                               "sections": flat, "tabs": tabs}) == [], (
+        "the tabs payload must pass the contract walk")
+
+
+def test_negative_equity_reads_zero_never_above_100_52(database_root):
+    """[1.0.0.52] claude's P1 on 51 (RAN: a D/E of −4.0 answered
+    233/100 and the radar drew the axis past its ceiling with the band
+    reading "Boa" while the table beside it said more debt means a
+    lower score): NEGATIVE EQUITY — debt above the entire book — is
+    the worst read on the leverage axis. Score 0, band Fraca, the why
+    names the patrimônio negativo, and every other axis stays clamped
+    0-100 (one clamped, sign-aware normalizer shared by the chart and
+    its table)."""
+    _ZOO()
+    payload = {k: v for k, v in _FAKE_RATIOS.items() if k != "ticker"}
+    payload.update({"debt_equity": -4.0, "p_l": 5.01,
+                    "revenue_growth_1y": 0.12})
+    from skills.cvm.valuation.report.overview import build_valuation_radar
+    radar = build_valuation_radar(payload)
+    expl = {e["axis"]: e for e in radar["explanation"]}
+    lev = expl["Alavancagem"]
+    assert lev["score"] == "0/100", lev
+    assert lev["band"] == "Fraca", lev
+    assert "NEGATIVO" in lev["why"], lev
+    # the chart's own data array carries the same 0 (one normalizer,
+    # one truth — the chart and the table can never disagree)
+    scores = radar["chart_data"]["data"]["datasets"][0]["data"]
+    assert scores[4] == 0, scores
+    assert all(s is None or (0 <= s <= 100) for s in scores), scores
+
+
+def test_the_radar_table_wears_band_heat_and_left_porque_52(
+        database_root, monkeypatch):
+    """[1.0.0.52] the user's styling round — "Radar — por que cada
+    nota: make like a box like the other tables with grey background
+    etc; column Por quê header and data are aligned right, make it
+    left; color code column Nota": the Nota cell rides the heat
+    contract with the band's own status color (Boa green · Neutra
+    amber · Fraca red — the page's own vocabulary), and the Por quê
+    column carries the ``{left: true}`` flag so the header drops the
+    right-aligned th-num and the paragraph reads left; the pair's
+    table side owns the card look (app.css — the box ask)."""
+    _ZOO()
+    payload = {k: v for k, v in _FAKE_RATIOS.items() if k != "ticker"}
+    payload.update({"p_l": 5.01, "debt_equity": 2.9,
+                    "revenue_growth_1y": 0.12})
+    from webui.services.empresa.valuation import ValuationService
+    monkeypatch.setattr(ValuationService, "_ratios",
+                        lambda self, tk: dict(payload))
+    monkeypatch.setattr(ValuationService, "_fingerprint",
+                        staticmethod(lambda tk: "fp-52b"))
+    ov = ValuationService()._build_overview("PGMN3")
+    tbl = next(s for s in ov["sections"]
+               if s.get("type") == "table"
+               and "por que cada nota" in s.get("title", ""))
+    bands = [row[1].get("heat", {}).get("bg") if isinstance(row[1], dict)
+             else None for row in tbl["rows"]]
+    assert "#16a34a" in bands, bands      # a Boa row wears the green
+    assert "#dc2626" in bands, bands      # a Fraca row wears the red
+    # the Por quê cells carry the left flag (the header follows)
+    for row in tbl["rows"]:
+        why = row[3]
+        assert isinstance(why, dict) and why.get("left") is True, why
+    # the box ask — the pair's table side owns the card surface
+    import pathlib as _pl
+    css = (_pl.Path(__file__).resolve().parents[2]
+           / "webui" / "static" / "css" / "app.css").read_text(
+               encoding="utf-8")
+    assert ".val-pair-grid.val-sbs-chart-pair .val-section {" in css
+    assert "background: var(--color-bg-card);" in css

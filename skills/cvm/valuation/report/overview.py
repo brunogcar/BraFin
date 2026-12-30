@@ -341,11 +341,25 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             return None
         return max(0, min(100, (val / max_val) * 100))
 
+    # [1.0.0.52] ONE CLAMPED, SIGN-AWARE INVERSE NORMALIZER (claude's
+    # P1 on 51, RAN: a D/E of −4.0 — NEGATIVE equity — answered
+    # 100 − min(100, −133) = 233/100 and the radar drew the axis past
+    # its ceiling with the band reading "Boa", while the explanation
+    # table beside it said more debt means a lower score). A negative
+    # D/E means the company's equity is NEGATIVE — debt above the
+    # entire book: the maximum-risk read on THIS axis, never a full
+    # score. The clamp rides both ends for every caller (the chart
+    # and the explanation ledger share this one function — one
+    # normalization, one truth).
     def _norm_inverse(val, max_val=2.0):
-        """Normalize inverse (lower = better): 100 - normalized."""
+        """Normalize inverse (lower = better): 100 - normalized.
+        A NEGATIVE val (negative equity behind the ratio) is the
+        worst read on the axis: score 0, never an above-100 artifact."""
         if val is None:
             return None
-        return max(0, 100 - min(100, (val / max_val) * 100))
+        if val < 0:
+            return 0.0
+        return max(0, min(100, 100 - min(100, (val / max_val) * 100)))
 
     pl_score = _norm_pl(_safe_get(ratios_dict, "p_l"))
     roe_score = _norm_pct(_safe_get(ratios_dict, "roe"), 0.4)
@@ -435,10 +449,15 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "axis": "Alavancagem",
             "score": _score_txt(lev_score), "band": _band(lev_score),
             "metric": ("D/E " + _num(de_v)) if de_v is not None else "—",
-            "why": ("dívida ÷ patrimônio líquido de " + _num(de_v)
-                    + " — nota cheia em 0, caindo até 3,0 (quanto mais "
-                    "endividada, menor a nota).") if de_v is not None
-                   else "sem D/E no período — o eixo fica em branco",
+            "why": (("patrimônio líquido NEGATIVO — a dívida supera o "
+                     "patrimônio todo (D/E de " + _num(de_v)
+                     + "); nota 0 no eixo, o pior cenário de "
+                     "alavancagem.") if (de_v is not None and de_v < 0)
+                    else ("dívida ÷ patrimônio líquido de " + _num(de_v)
+                          + " — nota cheia em 0, caindo até 3,0 (quanto "
+                          "mais endividada, menor a nota).")
+                    if de_v is not None
+                    else "sem D/E no período — o eixo fica em branco"),
         },
         {
             "axis": "Margem",

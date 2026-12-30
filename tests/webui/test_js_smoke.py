@@ -67,6 +67,18 @@ GOLDEN_RUNS = [
      ["$", "Chart", "_mensalPillsBar", "_wireMensalPills",
       "chartTheme", "esc", "fmtMonth", "kpiCardsHtml",
       "liveHistArmRetry", "liveHistRetryKit"]],
+    # [1.0.0.52] THE SECOND MODULE (claude's P3 on 51 — "the carteira
+    # module alone has 206 functions, and the other eight modules
+    # have no runtime cases"): 20-company-charts.js joins the run set
+    # with the valuation renderer — this round's headline change (the
+    # TABS branch) lives in renderValSubtab, and the gate executes it
+    # with BOTH payload shapes (the flat one every other subtab
+    # rides + the tabs payload the valuation overview now ships).
+    ["renderValSubtab", "'overview',PANEL,VAL_FLAT",
+     ["PageGrids", "mountValCharts", "valSectionsHtml"]],
+    ["renderValSubtab", "'overview',PANEL,VAL_TABS",
+     ["PageGrids", "esc", "mountValCharts", "valEsc",
+      "valSectionsHtml"]],
 ]
 
 
@@ -98,6 +110,14 @@ def test_the_renderer_smoke_and_the_free_variable_ledger():
     data = _run_harness()
     errors = [r for r in data["runs"] if r["error"]]
     assert not errors, errors
+    # [1.0.0.52] THE WRITE LEDGER (claude's P2 on 51 — RAN on the 51
+    # tree: `zzUndeclaredWrite = 1;` added inside renderProventos
+    # passed all three gate tests, because the scope's set trap
+    # accepted every write without recording). No renderer may write
+    # to a synthesized name — a write that lands here is the mispaste
+    # class whatever round reintroduces it.
+    writers = [r for r in data["runs"] if r["writes"]]
+    assert not writers, writers
     got = [[r["fn"], r["label"], r["synthesized"]] for r in data["runs"]]
     assert got == GOLDEN_RUNS, (
         "the renderers' free-name contract moved — a NEW name here is "
@@ -137,3 +157,102 @@ def test_the_gate_names_the_mispasted_free_variable(tmp_path):
     assert "which" in prov["synthesized"], (
         "the gate FAILED to name the mispasted free variable — the "
         "class-ownership pin is broken, fix the harness", prov)
+
+
+def test_the_gate_names_the_undeclared_write_52(tmp_path):
+    """[1.0.0.52] claude's P2 on 51 (RAN the shape: the injection
+    passed all three gate tests) — THE WRITE LEDGER: the 51 scope's
+    set trap accepted every write without recording, so a
+    ``zzUndeclaredWrite = 1;`` pasted into a renderer was invisible
+    to the read-only ledger. The write that resolves through the
+    with-scope to a synthesized name is recorded now — this pin owns
+    the class: inject the exact write, the gate must name it."""
+    src = (ROOT / "webui" / "static" / "js" / "modules"
+           / "70-carteira-page.js").read_text(encoding="utf-8")
+    anchor = ("  function renderProventos(j) {\n"
+              "    var box = $('cart-proventos');\n"
+              "    if (!box) return;\n")
+    assert anchor in src, "the renderProventos anchor moved — update the pin"
+    doctored = src.replace(
+        anchor,
+        anchor + "    zzUndeclaredWrite52 = 1;\n", 1)
+    assert doctored != src, "the injection never landed"
+    fake = tmp_path / "70-carteira-page.js"
+    fake.write_text(doctored, encoding="utf-8")
+    data = _run_harness(fake)
+    prov = next(r for r in data["runs"] if r["fn"] == "renderProventos")
+    assert "zzUndeclaredWrite52" in prov["writes"], (
+        "the gate FAILED to name the undeclared write — the write "
+        "ledger is broken, fix the harness", prov)
+
+
+def test_the_mask_survives_regex_literals_and_templates_52(tmp_path):
+    """[1.0.0.52] deepseek's P3 + openai's P2 on 51 — THE MASK'S OWN
+    CLASS: a regex literal carrying a brace or a quote (``/["'}]/``)
+    used to flip the mask into string mode and the brace-matched
+    extraction mis-bounded the function body; a nested template
+    literal closed template mode at the INNER backtick. Inject BOTH
+    shapes into a doctored renderProventos: the gate must still find
+    the function, run it clean, and the ledger must stay exactly the
+    golden contract (a broken mask answers 'function not found' or a
+    throw — this pin turns that loud)."""
+    src = (ROOT / "webui" / "static" / "js" / "modules"
+           / "70-carteira-page.js").read_text(encoding="utf-8")
+    anchor = ("  function renderProventos(j) {\n"
+              "    var box = $('cart-proventos');\n"
+              "    if (!box) return;\n")
+    assert anchor in src, "the renderProventos anchor moved — update the pin"
+    doctored = src.replace(
+        anchor,
+        anchor + (
+            "    var reZ52 = /[\"'}]{2}/g;\n"
+            "    var tplZ52 = `a ${`b ${reZ52.source}`} c`;\n"
+            "    if (tplZ52.length < 0) { box.innerHTML = tplZ52; }\n"),
+        1)
+    assert doctored != src, "the injection never landed"
+    fake = tmp_path / "70-carteira-page.js"
+    fake.write_text(doctored, encoding="utf-8")
+    data = _run_harness(fake)
+    runs = {r["fn"]: r for r in data["runs"]}
+    prov = runs["renderProventos"]
+    assert not prov["error"], prov
+    # the declared names stay declared: neither declarator lands in
+    # the free-name ledger (the multi-declarator + mask walk claimed
+    # them — deepseek's second-declarator gap owned)
+    assert "reZ52" not in prov["synthesized"], prov
+    assert "tplZ52" not in prov["synthesized"], prov
+
+
+def test_the_second_declarator_is_not_a_free_name_52(tmp_path):
+    """[1.0.0.52] deepseek's P3 on 51 — THE MULTI-DECLARATOR GAP:
+    ``var a = 1, b = 2;`` claimed only ``a`` (the first regex), so
+    ``b`` stayed a "free name" — the with-proxy shadowed it with a
+    stub, the run answered wrong values silently, and the ledger
+    carried a spurious entry. Inject the exact shape: BOTH declarators
+    are locals, neither lands in the ledger, and the destructuring
+    head (``const {zzX, zzY} = …`` — z.ai's F-3) claims its pattern
+    identifiers too."""
+    src = (ROOT / "webui" / "static" / "js" / "modules"
+           / "70-carteira-page.js").read_text(encoding="utf-8")
+    anchor = ("  function renderProventos(j) {\n"
+              "    var box = $('cart-proventos');\n"
+              "    if (!box) return;\n")
+    assert anchor in src, "the renderProventos anchor moved — update the pin"
+    doctored = src.replace(
+        anchor,
+        anchor + (
+            "    var zzA52 = 1, zzB52 = 2;\n"
+            "    const {zzX52, zzY52} = { zzX52: 1, zzY52: 2 };\n"
+            "    if (zzA52 + zzB52 + zzX52 + zzY52 < 0) return;\n"),
+        1)
+    assert doctored != src, "the injection never landed"
+    fake = tmp_path / "70-carteira-page.js"
+    fake.write_text(doctored, encoding="utf-8")
+    data = _run_harness(fake)
+    prov = next(r for r in data["runs"] if r["fn"] == "renderProventos")
+    assert not prov["error"], prov
+    for name in ("zzA52", "zzB52", "zzX52", "zzY52"):
+        assert name not in prov["synthesized"], (
+            f"{name} is a DECLARED local — the multi-declarator/"
+            "destructuring walk must claim it (deepseek's P3 + z.ai's "
+            "F-3)", prov)

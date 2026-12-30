@@ -1221,12 +1221,18 @@ def test_the_external_events_sig_reads_the_server_and_the_generation(
                         _file_connect_for("b3/cotahist.db"))
     monkeypatch.setattr(_ddm, "connect",
                         _file_connect_for("ddm/dividends.db"))
+    # [1.0.0.52] the generation is read, not assumed at zero — other
+    # files' pins bump the same process-global counter (the 52 maps
+    # memo rides it), and this test must pin the DELTA, never the
+    # absolute (the 48 assumption "ext0| first" only held while
+    # nothing earlier in the same process had bumped it)
+    _g0 = prov._EXTERNAL_EVENTS_GEN
     sig1 = prov._events_source_sig()
-    assert "ext0|" in sig1, sig1
+    assert f"ext{_g0}|" in sig1, sig1
     # the bump moves the generation leg
     prov.bump_external_events()
     sig2 = prov._events_source_sig()
-    assert "ext1|" in sig2, sig2
+    assert f"ext{_g0 + 1}|" in sig2, sig2
     # a sync from ANOTHER process: the DDM agenda's synced_at moves on
     # the server — the signature must move with it (the memo resets
     # between reads, the way the 3s window expires)

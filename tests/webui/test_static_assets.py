@@ -132,13 +132,20 @@ def test_css_and_asset_versions():
     # force-flag delegation; 20-company-charts — the radar explanation
     # pair + the sbs_group pairs) — app.css stays v=210 (no css change:
     # every layout rides existing grids)
+    # [1.0.0.52] the family bump: JS v=226 → v=227 + app.css
+    # v=210 → v=211 (the valuation TABS branch in
+    # 20-company-charts, the Simular live dots in 40-sim-widgets, the
+    # macro widget's delta line + the (12m)/(ano) swap in
+    # 30-ticker-tools, the anual legend fontColor + the empty-state
+    # pills in 70-carteira-page; app.css grows the pair's card look
+    # + the macro delta block line)
     # [1.0.0.49] the family bump: JS v=223 → v=224 (the kpi_boxes
     # renderer + the carteira live round) + app.css v=209 → v=210
     # (.val-kpi-boxes — the boxes grid). The changed set:
     # 20-company-charts.js (kpi_boxes) and 70-carteira-page.js (the
     # live mensal/anual round).
-    assert "00-bootstrap.js?v=226" in _BASE
-    assert "app.css?v=210" in _BASE
+    assert "00-bootstrap.js?v=227" in _BASE
+    assert "app.css?v=211" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
     # base.html's ?v=216 tag but NO pin asserted it (10-flight has its
@@ -148,13 +155,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=226" in _BASE
+        assert f"{name}.js?v=227" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=210" in base
-    assert "00-bootstrap.js?v=226" in base
+    assert "app.css?v=211" in base
+    assert "00-bootstrap.js?v=227" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -175,6 +182,11 @@ def test_static_version_bumped():
     # mispaste removal + the live-history layout round + the valuation
     # side-by-side renderer — JS only, css stays v=210)
     assert '00-bootstrap.js?v=225"' not in base
+    # [1.0.0.52] the 51 family joins the stale list (the valuation
+    # TABS round + the live dots + the macro delta line + the anual
+    # legend/pills — JS ?v=227 + app.css ?v=211)
+    assert '00-bootstrap.js?v=226"' not in base
+    assert 'app.css?v=210"' not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
@@ -199,11 +211,12 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=226" in _BASE
+    assert "10-flight-charts.js?v=227" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=226" in _BASE
-    assert "30-ticker-tools.js?v=226" in _BASE
-    assert "70-carteira-page.js?v=226" in _BASE
+    assert "20-company-charts.js?v=227" in _BASE
+    assert "30-ticker-tools.js?v=227" in _BASE
+    assert "40-sim-widgets.js?v=227" in _BASE
+    assert "70-carteira-page.js?v=227" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -1031,6 +1044,19 @@ class TestThe48CarteiraRound:
         assert "generateLabels" in js
         assert "'Ganho do dia ▲'" in js
         assert "'Perda do dia ▼'" in js
+        # [1.0.0.52] THE MISSING fontColor (the user's report: "you
+        # split the legend to explain better, now the letters font are
+        # black, and since im in dark theme, normally i think is grey")
+        # — Chart.js 4.4 draws each custom item's text with the item's
+        # OWN fontColor (a custom generateLabels that omits it paints
+        # the canvas default: BLACK). Every custom item carries the
+        # theme grey now.
+        assert js.count("fontColor: th.text,") >= 3, (
+            "every custom legend item must carry the theme text color")
+        # [1.0.0.52] z.ai's F-2 on 51 — the EMPTY anual read keeps its
+        # period selector (the 51 pillsOutside was mensal-only, so an
+        # empty year lost the way OUT of the empty window)
+        assert "html += pillsOutside + pillsInside;" in js
         # [1.0.0.51] the force flag rides the intradiário delegation
         assert "st.liveMensalForce = !!force;" in js
         assert "loadLiveMonthIntraday(_lf);" in js

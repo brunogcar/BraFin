@@ -1702,40 +1702,58 @@ def test_the_manual_burst_is_one_per_portal_51(monkeypatch):
 
 
 def test_the_bridge_leg_waits_for_the_cad_leg_51(monkeypatch):
-    """[1.0.0.51] openai's P2 on the 50 reviews — THE CROSS-CHAIN
-    BARRIER (the service half): bridge consumes cad's data but rides
-    the LISTADOS chain; the two chains dispatched independently, so
-    the listados chain could reach bridge while the CVM chain was
-    still walking — bridge linked against a missing/mid-refresh
-    cad.db. The bridge leg now WAITS for the cad leg of the same
-    pass (a no-op when cad is fresh / not in the pass)."""
+    """[1.0.0.51 → 1.0.0.52] openai's P2 on the 50 reviews — THE
+    CROSS-CHAIN BARRIER (the service half): bridge consumes cad's data
+    but rides the LISTADOS chain; the two chains dispatched
+    independently, so the listados chain could reach bridge while the
+    CVM chain was still walking — bridge linked against a
+    missing/mid-refresh cad.db.
+
+    [1.0.0.52] TWO HARDENINGS, and this pin grew to pin both: (a) the
+    barrier is the WORKER'S OWN PRECONDITION now (inside _run_sync —
+    the 51 await lived only in the chain worker, so a manual click or
+    a PROMOTED bridge skipped it); this drives the REAL _run_sync with
+    only the engines faked (the 51 pin faked _run_sync whole, so it
+    could only pin the call it had placed itself — the dead-pin class
+    this repo documents). (b) the timeout DEFERS the leg instead of
+    running against a mid-refresh cad — the defer has its own pin
+    below."""
     import threading
     import webui.services.sync as syncmod
     from webui.services.sync import SyncService
 
     sources = ["b3_dividends", "bridge", "cad"]
     monkeypatch.setattr(syncmod, "syncable_sources", lambda: list(sources))
+    # [1.0.0.52] the diet — the poll shrinks (the 51 pin paid the real
+    # 1s poll twice per wait: 2.0s of pure sleeping on every run)
+    monkeypatch.setattr(SyncService, "_BARRIER_POLL_S", 0.02)
     svc = SyncService()
     cad_gate = threading.Event()
     state = {"runs": []}
     st_lock = threading.Lock()
 
-    def _fake_run(self, job_id, source):
+    def _fake_bulk(self, job_id, source):
         with st_lock:
-            state["runs"].append(source)
-        if source == "cad":
-            cad_gate.wait(timeout=8.0)   # the CVM chain's cad leg
-        self._finish_job(job_id, source, "completed", "ok")
+            state["runs"].append(source)      # b3_dividends + bridge
+        return {"status": "ok"}
 
-    monkeypatch.setattr(SyncService, "_run_sync", _fake_run)
+    def _fake_trigger(source):
+        with st_lock:
+            state["runs"].append(source)      # cad (the CVM chain's leg)
+        cad_gate.wait(timeout=8.0)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(SyncService, "_run_bulk_sync", _fake_bulk)
+    monkeypatch.setattr(syncmod, "_trigger_sync", _fake_trigger)
     try:
         svc.trigger_sync_all(stale_only=False)
         assert _wait_until(lambda: set(state["runs"]) ==
                            {"b3_dividends", "cad"}), state
-        # bridge has NOT run — the listados chain is at its tail
-        # member, holding it for the cad dependency
+        # bridge has NOT run — the REAL _run_sync's own precondition
+        # holds the leg for the cad dependency (the chain no longer
+        # owns the wait; the worker does)
         import time as _time
-        _time.sleep(0.4)
+        _time.sleep(0.3)
         assert "bridge" not in state["runs"], state
         cad_gate.set()
         assert _wait_until(lambda: "bridge" in state["runs"]), (
@@ -1743,6 +1761,140 @@ def test_the_bridge_leg_waits_for_the_cad_leg_51(monkeypatch):
         assert state["runs"].index("cad") < state["runs"].index("bridge")
     finally:
         cad_gate.set()
+
+
+def test_the_bridge_leg_defers_when_the_cad_never_lands_52(monkeypatch):
+    """[1.0.0.52] openai's P2 on 51 + claude's P3 — THE BARRIER TIMEOUT
+    FAILS CLOSED: the 51 wait returned silently after 15 minutes and
+    the chain ran bridge anyway — the engine-side availability gate
+    checks that CAD EXISTS, not that the refresh FINISHED, so a
+    populated-but-still-refreshing cad let bridge stamp its bulk
+    marker fresh over mid-refresh data. The timeout now answers a
+    verdict, and _run_sync DEFERS the leg: the job fails with the
+    named PT-BR line, the engine never runs a byte (the marker is
+    never touched), the stale-only pass retries later."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    monkeypatch.setattr(syncmod, "syncable_sources",
+                        lambda: ["bridge", "cad"])
+    monkeypatch.setattr(SyncService, "_BARRIER_POLL_S", 0.02)
+    monkeypatch.setattr(SyncService, "_BARRIER_TIMEOUT_S", 0.15)
+    svc = SyncService()
+    ran = {"engine": False}
+    cad_gate = threading.Event()
+
+    def _fake_trigger(source):
+        cad_gate.wait(timeout=8.0)     # cad NEVER lands within the barrier
+        return {"status": "ok"}
+
+    def _fake_bulk(self, job_id, source):
+        ran["engine"] = True          # bridge's engine — must NOT run
+        return {"status": "ok"}
+
+    monkeypatch.setattr(syncmod, "_trigger_sync", _fake_trigger)
+    monkeypatch.setattr(SyncService, "_run_bulk_sync", _fake_bulk)
+    try:
+        # a MANUAL cad job is live (blocked on its gate) — the
+        # registry carries it, so bridge's own precondition sees the
+        # dependency as running
+        svc.trigger_sync("cad")
+        assert _wait_until(lambda: len(
+            [j for j in svc.all_jobs()
+             if j.get("source") == "cad"
+             and j.get("status") == "running"]) >= 1), svc.all_jobs()
+        # the manual bridge click — the 51 shape ran it at once
+        # against the mid-refresh cad; the 52 precondition waits and
+        # DEFERS on the timeout
+        job = svc.trigger_sync("bridge")
+        jid = job["job_id"]
+        assert _wait_until(lambda: (svc.job_status(jid) or {}).get(
+            "status") == "failed"), svc.job_status(jid)
+        st = svc.job_status(jid)
+        assert "deferrido" in st["message"], st
+        assert "CAD" in st["message"], st
+        assert not ran["engine"], (
+            "the deferred leg never ran its engine — the marker stays "
+            "untouched and the stale-only pass retries later")
+        # the registry is free: a later click can start a fresh job
+        # (no 51-class strand — the failed job never blocks)
+        cad_gate.set()
+    finally:
+        cad_gate.set()
+
+
+def test_the_promoted_member_never_strands_on_a_start_failure_52(
+        monkeypatch):
+    """[1.0.0.52] deepseek's P1 + openai's P2 + claude's P2 + z.ai's
+    F-1 on the 51 reviews (three of the four RAN the shape) — THE
+    PROMOTION'S OWN START-FAILURE UNWIND: the 51 promotion flipped the
+    job to running BEFORE Thread.start() and its except only released
+    the locks and RE-RAISED. On a start failure (thread/memory
+    exhaustion — the exact RuntimeError the 1.0.0.33 round fixed for
+    trigger_sync's own door) the job sat "running" with no worker,
+    _running_by_source kept the mapping so every later click answered
+    already_running, the chain skipped the member, and the raise
+    escaped into the route as a raw 500. The 33 contract owns this
+    door now: the job FAILS honestly, the SSE stream hears it, both
+    locks come back, and the next click starts a fresh job."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    pair = ["b3-api-lending", "b3-api-instruments"]
+    monkeypatch.setattr(syncmod, "syncable_sources", lambda: list(pair))
+    svc = SyncService()
+    gate = threading.Event()
+    state = {"runs": []}
+    st_lock = threading.Lock()
+
+    def _fake_run(self, job_id, source):
+        with st_lock:
+            state["runs"].append(source)
+        if source == "b3-api-lending":
+            gate.wait(timeout=8.0)    # the chain's head stays busy
+        self._finish_job(job_id, source, "completed", "ok")
+
+    monkeypatch.setattr(SyncService, "_run_sync", _fake_run)
+
+    real_start = threading.Thread.start
+
+    def _boom_start(self):
+        # the PROMOTED worker's start fails — the 33 class (thread
+        # exhaustion) on the promotion's own door; every other start
+        # (the chain's own workers, the second click below) passes
+        tgt = getattr(self._target, "__qualname__", "")
+        if "_run_promoted_sync" in tgt:
+            raise RuntimeError("can't start new thread")
+        return real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", _boom_start)
+    try:
+        svc.trigger_sync_all(stale_only=False)
+        assert _wait_until(lambda: state["runs"] == ["b3-api-lending"]), (
+            state)
+        # the click on the queued member — the promotion claims it,
+        # the start fails, and the answer is a FAILED job (never a
+        # raise, never a stranded running)
+        job = svc.trigger_sync("b3-api-instruments")
+        assert job.get("status") == "failed", job
+        assert "não foi possível iniciar a thread" in job.get(
+            "message", ""), job
+        # the registry is FREE: the source answers a fresh job to a
+        # second click (the 51 strand — every later click answering
+        # already_running — is gone)
+        job2 = svc.trigger_sync("b3-api-instruments")
+        assert not job2.get("already_running"), job2
+        # and the file lock + the manual slot came back: the second
+        # click's worker actually runs (the fake start still allows
+        # the normal path)
+        assert _wait_until(lambda: "b3-api-instruments" in state["runs"]
+                           and len([s for s in state["runs"]
+                                    if s == "b3-api-instruments"]) >= 1), (
+            state)
+    finally:
+        gate.set()
 
 
 def test_the_cvm_zip_downloader_retries_the_burst_403(monkeypatch):

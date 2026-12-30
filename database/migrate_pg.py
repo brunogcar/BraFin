@@ -569,13 +569,23 @@ def _resolve_index_refs(pg, schema: str, translated: str,
     if not m:
         return translated, None
     tbl_folded, raw_cols = m.group(1), m.group(2)
-    pieces: list[str] = []
+    # [1.0.0.52] claude's P3 on 51 — THE SORT ORDER SURVIVES: the 51
+    # rewrite stripped a trailing ASC/DESC from every column piece and
+    # re-emitted the identifier bare, so an indexed
+    # ``ON t (c DESC)`` landed as the default ASC (no catalog rides
+    # one today — the latent class the review named). The tail is
+    # captured per piece and re-emitted after the server's own
+    # quoted spelling now.
+    pieces: list[tuple[str, str]] = []
     for piece in raw_cols.split(","):
         p = piece.strip()
-        p = _re.sub(r"(?is)\s+(ASC|DESC)\s*$", "", p).strip()
+        _om = _re.search(r"(?is)\s+(ASC|DESC)\s*$", p)
+        _order = (_om.group(1) or "").upper() if _om else ""
+        if _om:
+            p = p[:_om.start()].strip()
         if not _re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", p):
             return translated, None     # expression — not ours
-        pieces.append(p)
+        pieces.append((p, _order))
     if not pieces:
         return translated, None
     key = (schema, tbl_folded)
@@ -606,11 +616,11 @@ def _resolve_index_refs(pg, schema: str, translated: str,
     if actual_tbl is None:
         return translated, None
     resolved: list[str] = []
-    for p in pieces:
+    for p, _order in pieces:
         act = colmap.get(p.lower())
         if act is None:
             return translated, f"inapplicable: {p}"
-        resolved.append(f'"{act}"')
+        resolved.append(f'"{act}"' + (f" {_order}" if _order else ""))
     stmt = translated[:m.start()] + (
         f'ON "{actual_tbl}" (' + ", ".join(resolved) + ")")
     return stmt, f'ON "{actual_tbl}" (' + ", ".join(resolved) + ")"
@@ -692,6 +702,31 @@ def ensure_server_indexes(url: str) -> str:
                     "SELECT to_regclass(%s) IS NOT NULL",
                     (f'"{schema}".sqlite_master',))
                 has_master = bool(c.fetchone()[0])
+                # [1.0.0.52] deepseek's P3 on 51 — THE PRIVILEGE-
+                # INVISIBLE SCHEMA: to_regclass answers NULL not only
+                # when the relation is ABSENT but also when the role
+                # cannot SEE it (no USAGE on the schema) — the same
+                # quiet "no master" skip over a schema that exists and
+                # refuses, the exact blind spot the 51 fix narrowed.
+                # The probe separates the two: a schema the catalog
+                # knows but this role cannot use is a NAMED failure
+                # (the honest diagnose-from-the-log contract), never
+                # a silent skip.
+                if not has_master:
+                    c.execute(
+                        "SELECT 1 FROM information_schema.schemata "
+                        "WHERE schema_name = %s",
+                        (schema,))
+                    if c.fetchone() is not None:
+                        c.execute(
+                            "SELECT has_schema_privilege("
+                            "current_user, %s, 'USAGE')", (schema,))
+                        if not bool(c.fetchone()[0]):
+                            failed += 1
+                            _fail_note(schema, "pass índices", RuntimeError(
+                                "o schema existe mas o papel não tem "
+                                "USAGE — o sqlite_master é invisível a "
+                                "este papel"))
                 # [1.0.0.44] THE HONEST COUNT — ``IF NOT EXISTS`` makes
                 # a re-run of an existing index a silent NO-OP that
                 # still EXECUTES without error, so the walk reported

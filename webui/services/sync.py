@@ -144,7 +144,21 @@ def _shared_db_key(source: str) -> str:
         B3_TABLES lookup de-chained the family into fifteen
         standalone boot threads — the 48 burst restored by an
         accident nobody sees). The lookup stays — for the EXEC
-        key below, where its failure mode fails SAFE.
+        key below, where its failure mode fails CLOSED (the
+        51 rule: an unresolved key raises a named error and
+        the job fails honestly — never a silent third lock
+        namespace, never a mixed lock pair).
+
+    [1.0.0.50 → 1.0.0.52] THE MANUAL HOST SEMAPHORE (the
+        honest contract, stated here because the older paragraph
+        below says "a manual click waits only on ITS own file"):
+        a manual click still waits only on its own FILE for the
+        file lock — but every manual click on a HOST-FAMILY member
+        also takes the portal's 1-slot MANUAL semaphore first
+        (``_manual_host_slot``), so two manual clicks on different
+        files of one portal queue behind each other (anti-rajada).
+        The chain takes neither the slot nor that wait — its members
+        are already serialized inside the chain thread.
 
     THE EXECUTION KEY IS A DIFFERENT CONCEPT NOW (z.ai's F-1 on the
     49 reviews, RAN): chain membership (this key) and the write
@@ -258,6 +272,15 @@ class SyncService:
 
     _MAX_FINISHED_JOBS = 50  # prune finished jobs beyond this many
     _SCHED_TICK = 30.0       # scheduler wake-up cadence (settings re-read)
+    # [1.0.0.52] the barrier's own deadline — a class constant the
+    # registry's pins shrink (the production shape stays the 51 15-min
+    # ceiling; a pin drives the defer path in milliseconds).
+    _BARRIER_TIMEOUT_S = 900.0
+    # [1.0.0.52] the barrier's poll step — a class constant the
+    # registry's own pins can shrink (the 51 pin paid the real 1s
+    # poll twice per wait: 2.0s of pure sleeping on every run; the
+    # production cadence stays 1s — a boot pass answers in a second).
+    _BARRIER_POLL_S = 1.0
 
     def __init__(self) -> None:
         # job_id → status dict (guarded by _lock — written by worker threads,
@@ -595,33 +618,87 @@ class SyncService:
         if slot is not None and not slot.acquire(blocking=False):
             lk.release()    # another manual click owns the portal slot
             return None
+        started = False
         try:
             with self._lock:
                 j = self._jobs.get(job_id)
                 if j is None or j.get("status") != "queued":
                     # the chain reached it first (or it finished) —
-                    # not ours to claim
-                    if slot is not None:
-                        slot.release()
-                    lk.release()
+                    # not ours to claim; the finally below gives both
+                    # locks back (started never flips)
                     return None
                 j["status"] = "running"
                 j["message"] = (
                     f"Sincronizando {source}… (adiantado pelo clique "
                     "manual — a cadeia do portal pulará este membro)")
-            threading.Thread(
-                target=self._run_promoted_sync,
-                args=(job_id, source, lk, slot), daemon=True,
-            ).start()
+            try:
+                threading.Thread(
+                    target=self._run_promoted_sync,
+                    args=(job_id, source, lk, slot), daemon=True,
+                ).start()
+                started = True
+            except Exception as e:
+                # [1.0.0.52] THE PROMOTION'S OWN START-FAILURE UNWIND
+                # (deepseek's P1 + openai's P2 + claude's P2 + z.ai's
+                # F-1 — all four 51 reviews named it, three RAN the
+                # shape): the 51 promotion flipped the job to running
+                # BEFORE Thread.start() and its except only released
+                # the locks and RE-RAISED — on a start failure (thread/
+                # memory exhaustion, the exact RuntimeError the 33
+                # round fixed for trigger_sync's own door) the job sat
+                # "running" with no worker, _running_by_source kept
+                # the mapping so every later click answered
+                # already_running, the chain skipped the member (not
+                # queued), and the raise escaped into the route as a
+                # raw 500. The 33 contract now owns THIS door too:
+                # fail the job honestly, tell the SSE stream, release
+                # both locks, never re-raise (the click can retry).
+                print(f"[webui-sync] promoted thread start FAILED "
+                      f"for {source}: {e}", file=sys.stderr)
+                self._finish_job(
+                    job_id, source, "failed",
+                    f"Sync {source}: não foi possível iniciar a "
+                    "thread — tente novamente")
+                self._publish({"event": "sync.failed",
+                               "job_id": job_id, "source": source,
+                               "status": "failed"})
             return self.job_status(job_id)
-        except Exception:
-            if slot is not None:
+        except Exception as e:
+            # [1.0.0.52] the belt — an unexpected failure inside the
+            # promotion itself (the registry section between the claim
+            # and the start) also NEVER re-raises out of trigger_sync:
+            # the same honest unwind as the start failure above.
+            print(f"[webui-sync] promotion FAILED for {source}: {e}\n"
+                  f"{traceback.format_exc()}", file=sys.stderr)
+            try:
+                self._finish_job(
+                    job_id, source, "failed",
+                    f"Sync {source}: falha ao adiantar a sync — "
+                    "tente novamente")
+                self._publish({"event": "sync.failed",
+                               "job_id": job_id, "source": source,
+                               "status": "failed"})
+            except Exception:
+                pass
+            return self.job_status(job_id) or {
+                "job_id": job_id, "source": source,
+                "status": "failed",
+                "message": f"Sync {source}: falha ao adiantar"}
+        finally:
+            if not started:
+                # the worker never took ownership — give both locks
+                # back (the promoted worker's finally releases them on
+                # the success path; a claimed-but-not-started job must
+                # not strand the file lock or the portal slot)
+                if slot is not None:
+                    try:
+                        slot.release()
+                    except Exception:
+                        pass
                 try:
-                    slot.release()
+                    lk.release()
                 except Exception:
                     pass
-            lk.release()
-            raise
 
     def _run_promoted_sync(self, job_id: str, source: str,
                            lk: threading.Lock,
@@ -641,24 +718,42 @@ class SyncService:
             lk.release()
 
     def _await_source_terminal(self, source: str,
-                               timeout: float = 900.0) -> None:
-        """[1.0.0.51] THE CAD → BRIDGE CROSS-CHAIN BARRIER (openai's
-        P2 on the 50 reviews): bridge consumes cad's data but rides
-        the LISTADOS chain (its ISIN pages fetch sistemaswebb3); the
-        two chains dispatched independently, so the listados chain
-        could reach bridge while the CVM chain was still walking
-        dfp/itr — bridge linked against a missing or mid-refresh
-        cad.db, answered "ok" with no_cad warnings and the marker
-        stamped the source fresh (the stale-only scheduler then
-        skipped the very retry the row-level synced_at="" design
-        implied). The bridge leg now WAITS for the cad leg of the
-        same pass (only when cad is queued/running in THIS
-        registry) before its first byte. A timeout (15 min) lets
-        the leg proceed anyway — the marker gate owns the honesty
-        at the engine side."""
+                               timeout: float = 900.0) -> bool:
+        """[1.0.0.51 → 1.0.0.52] THE CAD → BRIDGE CROSS-CHAIN BARRIER
+        (openai's P2 on the 50 reviews, hardened by all four 51
+        reviews): bridge consumes cad's data but rides the LISTADOS
+        chain (its ISIN pages fetch sistemaswebb3); the two chains
+        dispatch independently, so the listados chain could reach
+        bridge while the CVM chain was still walking dfp/itr — bridge
+        linked against a missing or mid-refresh cad.db, answered
+        "ok" with no_cad warnings and the marker stamped the source
+        fresh (the stale-only scheduler then skipped the very retry
+        the row-level synced_at="" design implied).
+
+        [1.0.0.52] TWO HARDENINGS, the reviews' converged asks:
+        · THE BARRIER IS THE WORKER'S OWN PRECONDITION NOW (claude's
+          "one precondition that both the chain and the promotion go
+          through" — the 51 await lived only in the chain worker, so
+          a manual click or a PROMOTED bridge skipped it and ran
+          against a mid-refresh cad): _run_sync itself waits for the
+          cad leg before bridge's first byte — manual, promoted and
+          chain doors all go through the one check.
+        · THE TIMEOUT FAILS CLOSED (openai's P2 on 51 + claude's P3:
+          after 15 min the 51 wait returned silently and bridge ran
+          anyway — the availability gate checks that CAD EXISTS, not
+          that the refresh finished, so the bridge could stamp fresh
+          over stale data). The wait now answers a verdict: True =
+          the dependency is terminal, False = timed out still live —
+          and _run_sync DEFERS the bridge leg on False (the job
+          fails honestly, the marker is never touched, the
+          stale-only pass retries the whole leg later).
+
+        Only when cad is queued/running in THIS registry does the
+        wait happen (a fresh cad, or cad not in the pass, is already
+        terminal — the common case answers instantly)."""
         waited = False
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        while True:
             with self._lock:
                 jid = self._running_by_source.get(source)
                 live = bool(
@@ -667,14 +762,16 @@ class SyncService:
                     in ("running", "queued"))
                 dispatching = self._dispatch_n > 0
             if not live and not dispatching:
-                return
+                return True
+            if time.monotonic() >= deadline:
+                return False
             if not waited:
                 waited = True
                 print(f"[webui-sync] bridge: aguardando o CAD terminar "
                       f"(dependência de dados — a cadeia listados "
                       f"segura o membro bridge)", file=sys.stderr,
                       flush=True)
-            time.sleep(1.0)
+            time.sleep(self._BARRIER_POLL_S)
 
     def _run_sync_locked(self, job_id: str, source: str,
                          initial_delay: float = 0.0,
@@ -803,12 +900,13 @@ class SyncService:
                     _j = self._jobs.get(job_id)
                     if _j is None or _j.get("status") != "queued":
                         continue
-                # [1.0.0.51] THE CAD → BRIDGE BARRIER — the bridge
-                # leg waits for the cad leg of the same pass (see
-                # _await_source_terminal; a no-op when cad is not
-                # queued/running — fresh cad, or cad not in this pass)
-                if src == "bridge":
-                    self._await_source_terminal("cad")
+                # [1.0.0.51 → 1.0.0.52] THE CAD → BRIDGE BARRIER moved
+                # INTO the worker (_run_sync) — one precondition every
+                # door goes through (manual · promoted · chain; see
+                # _await_source_terminal's own docstring for the why).
+                # The chain no longer awaits here: its member turn
+                # holds the file lock while bridge runs, and the
+                # worker's own check answers the same verdict.
                 try:
                     # [1.0.0.51] fail CLOSED per member — the chain
                     # keeps walking its remaining members
@@ -905,6 +1003,30 @@ class SyncService:
         FALHOU.
         """
         try:
+            # [1.0.0.52] THE BARRIER IS THE WORKER'S OWN PRECONDITION —
+            # every door (manual trigger_sync · the promoted worker
+            # · the chain's member turn) runs through THIS check, so
+            # no dispatch of bridge can start its first byte while
+            # the same pass's cad leg is still queued/running. On a
+            # timeout the leg DEFERS (fails closed): the marker is
+            # never touched, the source stays honestly stale and the
+            # next stale-only pass retries the whole leg.
+            if source == "bridge" and not self._await_source_terminal(
+                    "cad", self._BARRIER_TIMEOUT_S):
+                _msg = ("Sync bridge: deferrido — o CAD ainda está em "
+                        "execução (timeout de 15 min); a próxima "
+                        "passada repete o bridge")
+                self._finish_job(job_id, source, "failed", _msg)
+                syslog.log("warning", "sync",
+                           "bridge: sincronização DEFERIDA — o CAD "
+                           "não terminou no prazo (o marker não foi "
+                           "tocado; a próxima passada repete)")
+                self._publish({"event": "sync.failed",
+                               "job_id": job_id, "source": source,
+                               "status": "failed",
+                               "message": "deferido — o CAD ainda "
+                                           "executa"})
+                return
             push_since = time.time()   # [1.0.0.43] the push's mtime gate
             self._publish({"event": "sync.started", "job_id": job_id, "source": source})
             syslog.log("info", "sync", f"{source}: sincronização iniciada")

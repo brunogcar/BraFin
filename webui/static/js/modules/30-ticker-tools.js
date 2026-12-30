@@ -4354,18 +4354,23 @@ function homeMacroWidgetCard(card, width) {
     (row || []).forEach(function(k) {
       var tip = (k.label || '') + ': ' + (k.value || '—') +
         (k.tooltip ? ' · ' + k.tooltip : '');
+      // [1.0.0.52] THE DELTA UNDER THE VALUE (the user's ask: "make
+      // first column display the change below the % like TR 0,1705% /
+      // +0,0015 p.p.") — the delta rides its OWN line inside the cell
+      // (a block line under the value, never the inline suffix that
+      // bloated the cell past the 2-column card width).
       h += '<div class="home-macro-widget-cell" title="' + valEsc(tip) + '">' +
         '<span class="home-macro-widget-lbl">' + valEsc(k.label || '') +
         '</span>' +
         '<span class="home-macro-widget-val">' +
-        valEsc(k.value || '—') +
+        valEsc(k.value || '—') + '</span>' +
         (k.delta && k.delta.text
-          ? ' <span class="home-macro-widget-delta ' +
+          ? '<span class="home-macro-widget-delta ' +
             (k.delta.dir === 1 ? 'val-pos'
               : (k.delta.dir === -1 ? 'val-neg' : 'val-zero')) + '">' +
             valEsc(String(k.delta.text)) + '</span>'
           : '') +
-        '</span></div>';
+        '</div>';
     });
     h += '</div>';
   });

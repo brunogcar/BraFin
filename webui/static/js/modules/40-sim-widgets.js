@@ -1004,10 +1004,19 @@ function _homeSimResultsHtml(j) {
   var provTxt = function(tk) {
     if (!autoSet[tk]) return ' <span class="muted">informado</span>';
     var p = _simCadence.prov[tk];
+    // [1.0.0.52] THE DOT VOCABULARY (the user's ask: "instead of ao
+    // vivo, use dots with colors like the other cards on painel") —
+    // the same liveDotHtml every painel card owns: green ● = the
+    // live chain answered, red ○ = not on the live chain (the last
+    // close), nothing when the provenance is still unresolved. A
+    // user-typed price stays the muted "informado" text (it is not
+    // a quote at all — the dot vocabulary is about quotes).
     if (p && p.src === 'live')
-      return ' <span class="muted">ao vivo</span>';
+      return ' ' + liveDotHtml({ live: true, stale: false },
+        'Preço simulado com a cotação ao vivo (Yahoo/TradingView)');
     if (p && p.src === 'eod')
-      return ' <span class="muted">último fechamento</span>';
+      return ' ' + liveDotHtml({ live: false, stale: false },
+        'Sem cotação ao vivo — o último fechamento foi usado');
     return '';
   };
   // the fresh answer the provenance fetch's repaint fence reads (a

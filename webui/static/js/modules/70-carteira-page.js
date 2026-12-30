@@ -6029,7 +6029,12 @@ function initCarteiraPage() {
     } else {
       // the empty read keeps the pills — the window/mode choice
       // stays reachable even without a chart to draw
-      html += pillsOutside;
+      // [1.0.0.52] z.ai's F-2 on the 51 reviews — the 50 refactor
+      // set pillsOutside only for MENSAL, so an ANUAL book with no
+      // read pregões in the current window lost the Tudo·10A…1A
+      // selector exactly when it was needed (the way OUT of the
+      // empty year). Both bars render now.
+      html += pillsOutside + pillsInside;
       html += '<div class="cart-empty"><p>' +
         (which === 'anual'
           ? 'Ainda não há pregões lidos neste ano.'
@@ -6151,16 +6156,29 @@ function initCarteiraPage() {
             labels: (which === 'anual')
               ? {
                   color: th.text,
+                  // [1.0.0.52] THE MISSING fontColor (the user's
+                  // report: "you split the legend to explain better,
+                  // now the letters font are black, and since im in
+                  // dark theme, normally i think is grey") — Chart.js
+                  // 4.4 draws each legend item's text with the item's
+                  // OWN fontColor when one is returned by
+                  // generateLabels (the default generator sets it
+                  // from labels.color; a custom one that omits it
+                  // paints the canvas default: BLACK, invisible on
+                  // the dark themes). Every custom item carries the
+                  // theme grey now.
                   generateLabels: function(chart) {
                     var items = [
                       { text: 'Ganho do dia ▲',
                         fillStyle: 'rgba(22,163,74,0.75)',
                         strokeStyle: GREEN, lineWidth: 1,
+                        fontColor: th.text,
                         datasetIndex: 0,
                         hidden: !chart.isDatasetVisible(0) },
                       { text: 'Perda do dia ▼',
                         fillStyle: 'rgba(220,38,38,0.75)',
                         strokeStyle: RED, lineWidth: 1,
+                        fontColor: th.text,
                         datasetIndex: 0,
                         hidden: !chart.isDatasetVisible(0) },
                     ];
@@ -6168,7 +6186,8 @@ function initCarteiraPage() {
                       items.push({
                         text: ds[1].label,
                         fillStyle: '#eab308', strokeStyle: '#eab308',
-                        lineWidth: 2, datasetIndex: 1,
+                        lineWidth: 2, fontColor: th.text,
+                        datasetIndex: 1,
                         hidden: !chart.isDatasetVisible(1) });
                     }
                     return items;
