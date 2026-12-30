@@ -711,6 +711,17 @@ function selfTest() {
 // detector walks the MASKED source (strings/comments/regexes are
 // blanked, so a quoted "if (false)" never fires it) and names every
 // literal-true/literal-false condition it finds.
+// [1.0.0.55] openai's P3 on the 54 reviews — THE CONTRACT IS
+// CONSTRAINED TO THE EXACT SIMPLE LITERAL, and the match is honest
+// again: the 54 pattern accepted `&`/`;` right after the literal,
+// so `if (true && ready)` — a LIVE condition — read as a dead
+// branch (the false-positive class), while `if ((false))` read
+// clean. The detector's contract is the simple-literal shape the
+// pins drive: `if (false)` · `if (true)` · `if (!0)` · `if (!1)` ·
+// `if (0)` · `if (1)` — the literal ALONE inside the parens,
+// closed by `)`. Anything else (a compound condition, a wrapped
+// literal, a comparison) is the parser's job, not a regex's —
+// named on the record instead of half-detected.
 function deadBranchGate() {
   const out = [];
   // the override module (the mispaste pin drives a doctored COPY
@@ -727,7 +738,7 @@ function deadBranchGate() {
   for (const [f, full] of files) {
     const src = fs.readFileSync(full, 'utf8');
     const msk = mask(src);
-    const re = /\b(?:if|while|for)\s*\(\s*(?:false|true|0|1|!0|!1)\s*[)&;]/g;
+    const re = /\b(?:if|while|for)\s*\(\s*(?:!0|!1|false|true|0|1)\s*\)/g;
     let m;
     while ((m = re.exec(msk))) {
       out.push({ file: f, at: m.index, found: m[0] });

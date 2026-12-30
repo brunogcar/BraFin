@@ -801,42 +801,56 @@ class ValuationService:
         name LEFT, the value RIGHT in one justified line, and the
         VALUE wears the metric's own heat ({kv: {label, value,
         heat}} — the thresholds are the heatmap's, from the radar
-        ledger's metric_* keys)."""
+        ledger's metric_* keys).
+
+        [1.0.0.55] THE SECOND ROUND ON THE SAME TABLE ("table colors
+        are too bright in column nota — just display the score like 35
+        or 100 and tooltip with boa, fraca neutra"; "Métrica-chave
+        column, instead of heatmap here, apply individual color
+        schemes for the metrics if applied, like p/l, roe, etc"):
+        (a) the Nota cell drops EVERY fill — plain score text, the
+        faixa (Boa/Neutra/Fraca) rides the tooltip with the régua;
+        (b) the métrica-chave value wears the metric's OWN
+        Google-Sheets ladder (P/L → multiples' hill, ROE → the
+        profitability blues, Liq. corrente → liquidity, D/E →
+        leverage, Marg. líq. → margins; Receita 1A owns no ladder and
+        stays plain — "if applied"), the same chips the Comparação
+        grid wears, with the ladder's range on the tooltip."""
         if not radar or not radar.get("explanation"):
             return None
-        # [1.0.0.54] THE HEATMAP'S OWN PALETTE — the 52 solid chip
-        # fills (#16a34a bg + white text) read "too bright" beside
-        # the page's soft translucent cells; the exact {bg, color}
-        # the heatmap's _heat answers, so the Nota column speaks the
-        # same color language (Boa ≥ 70 · Neutra 40-69 · Fraca < 40)
-        _BAND_HEAT = {
-            "Boa":   {"bg": "rgba(34,197,94,0.2)", "color": "#16a34a"},
-            "Neutra": {"bg": "rgba(245,158,11,0.2)", "color": "#d97706"},
-            "Fraca": {"bg": "rgba(220,38,38,0.2)", "color": "#dc2626"},
-        }
+        # [1.0.0.55] THE USER'S OWN SECOND ROUND ON THE TABLE ("table
+        # colors are too bright in column nota — just display the score
+        # like 35 or 100 and tooltip with boa, fraca neutra"): the Nota
+        # cell is PLAIN text now — no background, no suffix — the score
+        # alone, and the faixa rides the TOOLTIP (Boa/Neutra/Fraca + the
+        # régua the chart reads).
         rows: list[list] = []
         for e in radar["explanation"]:
-            nota = f"{e.get('score', '—')} · {e.get('band', '—')}"
-            band = str(e.get("band") or "")
-            heat = _BAND_HEAT.get(band)
-            nota_cell = ({"text": nota, "heat": heat}
-                         if heat else
-                         {"text": nota,
-                          "tooltip": "A nota do radar (0-100) e a "
-                                     "faixa: Boa ≥ 70 · Neutra 40-69 · "
-                                     "Fraca < 40"})
+            nota = str(e.get("score", "—"))
+            band = str(e.get("band") or "—")
+            nota_cell = {
+                "text": nota,
+                "tooltip": (band + " — a régua do radar: "
+                            "Boa ≥ 70 · Neutra 40-69 · Fraca < 40"),
+            }
             # [1.0.0.54] the métrica-chave cell — NAME LEFT, VALUE
-            # RIGHT, the value in the metric's own heat (the ledger
-            # carries metric_label/metric_value/metric_heat; a ledger
-            # without the 54 keys falls to the old combined string)
+            # RIGHT. [1.0.0.55] the value wears the metric's OWN
+            # ladder (the 54 round painted the radar's own
+            # green/amber/red; the user asked for the individual
+            # schemes "like p/l, roe, etc" — the same chips the
+            # Comparação grid wears), and the ladder's own range rides
+            # the tooltip so the pastel explains itself.
             _lbl = e.get("metric_label")
             _val = e.get("metric_value")
+            _heat = e.get("metric_heat")
             if _lbl is not None and _val is not None:
                 metric_cell = {
                     "text": f"{_lbl} {_val}",
                     "left": True,
                     "kv": {"label": str(_lbl), "value": str(_val),
-                           "heat": e.get("metric_heat")},
+                           "heat": _heat,
+                           "range": (_heat.get("range")
+                                     if isinstance(_heat, dict) else None)},
                 }
             else:
                 metric_cell = str(e.get("metric", "—"))

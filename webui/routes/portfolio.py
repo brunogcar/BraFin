@@ -183,8 +183,64 @@ _POS_EXPORT_COLS: dict[str, tuple[str, str, str]] = {
 _POS_EXPORT_DEFAULT = ["ticker", "name", "sector", "qty", "pm", "cost",
                        "price", "value", "profit", "profit_pct", "div12",
                        "div12_pct", "peso"]
-_POS_EXPORT_TOTALS = {"cost": "cost_raw", "value": "value_raw",
-                      "profit": "profit_raw", "profit_pct": "profit_pct_raw"}
+_POS_EXPORT_TOTALS: dict[str, str] = {
+    # [1.0.0.55] THE USER'S OWN FOOT RULE, EXPORTED — the Total row
+    # carries the SAME columns the table's foot owns (Qtd · PM
+    # composite · Total Original · Total Hoje · Lucro $ · Div. (12m)
+    # · Div. (Total)), each total UNDER ITS OWN column; a per-share
+    # price or a % column never owns a total (the sum would lie).
+    "qty": "qty_raw",
+    "pm": "pm_raw",
+    "cost": "cost_raw",
+    "value": "value_raw",
+    "profit": "profit_raw",
+    "div12": "div12_raw",
+    "div_total": "div_total_raw",
+}
+# [1.0.0.55] THE TABLE'S OWN GREEN/RED MIRROR (the user's ask:
+# "exporting isnt seting font colors like on the table for the
+# columns i set with positive green and negative red"): the SIGNED
+# family (Lucro $ · Lucro % · Div. % · YOC — signedHtml / the %
+# branch of valNumHtml) wears +green/−red; the plain money family
+# (PM · Total Original · Total Hoje · Div.) paints only NEGATIVES
+# red; Nome/Setor/Qtd never carry a color (the table's own rule).
+_POS_EXPORT_SIGNED = {"profit", "profit_pct", "div12_pct",
+                      "div_total_pct", "yoc12"}
+_POS_EXPORT_MONEY = {"pm", "pm_adj", "price", "cost", "value",
+                     "div12", "div_total"}
+_POS_GREEN, _POS_RED = "1A7F37", "CF222E"   # the light theme's own
+
+
+def _pos_export_color(k: str, v) -> str | None:
+    """The 💾 export's font color for one cell — the table's own
+    sign rule (see ``_POS_EXPORT_SIGNED`` above); None = the
+    workbook/table default."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or v == 0:
+        return None
+    if k in _POS_EXPORT_SIGNED:
+        return _POS_GREEN if v > 0 else _POS_RED
+    if k in _POS_EXPORT_MONEY:
+        return _POS_RED if v < 0 else None
+    return None
+
+
+def _pos_export_num_ptbr(v: float, fmt: str) -> str:
+    """[1.0.0.55] The standalone HTML's own pt-BR read — the column's
+    own number format decides (a percent column ×100 + "%"; the
+    per-share 4-decimals; the qty integer-first rule). The 54 HTML
+    branch pushed every float through one generic ``.2f``, so a
+    ``profit_pct_raw`` of 0.125 read "0,1250" where the table reads
+    "12,50%" (openai's P2) — the export mirrors the screen now."""
+    if fmt.endswith("%"):
+        return (f"{v * 100:,.2f}".replace(",", "@")
+                .replace(".", ",").replace("@", ".") + "%")
+    if fmt == "#,##0.####":
+        dec = 0 if abs(v - round(v)) < 0.005 else 4
+        return (f"{v:,.{dec}f}".replace(",", "@")
+                .replace(".", ",").replace("@", "."))
+    dec = 4 if fmt == "#,##0.0000" else 2
+    return (f"{v:,.{dec}f}".replace(",", "@")
+            .replace(".", ",").replace("@", "."))
 
 
 @router.get("/positions/export")
@@ -193,63 +249,94 @@ def get_positions_export(scope: str = "all", cols: str = "",
     """[1.0.0.54] The 💾 export — xlsx (openpyxl, real numbers) or a
     self-contained HTML table, over the SAME payload the table
     renders. ``cols`` is the client's visible list (the 🧱 catalog's
-    keys, comma-separated); unknown keys drop, an empty list falls
-    to the default order. The actions column (🔍✅❌) never rides —
-    it is not a column of the catalog."""
+    keys, comma-separated); unknown keys drop, repeats de-dupe, an
+    empty list falls to the default order. The actions column
+    (🔍✅❌) never rides — it is not a column of the catalog.
+    [1.0.0.55] ``fmt`` is VALIDATED (the 54 shape served XLSX bytes
+    under an .html filename for any other value — openai's P3), the
+    HTML escapes every text cell (its P2), percent columns render as
+    percentages, the Total row owns the user's own foot columns, and
+    both formats paint the sign colors the table wears (green
+    positive / red negative on the signed columns)."""
     if not _SCOPE_RE.match(scope or ""):
         return JSONResponse(
             {"_error": "Escopo inválido — use all, user:<id> ou "
                        "account:<id>."}, status_code=400)
+    if fmt not in ("xlsx", "html"):
+        return JSONResponse(
+            {"_error": "Formato inválido — use xlsx ou html."},
+            status_code=400)
     keys = [k.strip() for k in (cols or "").split(",") if k.strip()]
     keys = [k for k in keys if k in _POS_EXPORT_COLS]
+    # [1.0.0.55] z.ai's F1 — de-dupe (``?cols=ticker,ticker,qty``
+    # exported the Ticker column twice; the client's own store got
+    # the same discipline in 54, the URL surface did not)
+    keys = list(dict.fromkeys(keys))
     if not keys:
         keys = list(_POS_EXPORT_DEFAULT)
     data = _svc.positions(scope)
+    # [1.0.0.55] a service-level error answers as the error, never
+    # as a header + empty Total row (z.ai's F4)
+    if data.get("_error"):
+        return JSONResponse({"_error": data["_error"]}, status_code=503)
     rows = data.get("positions") or []
     totals = data.get("totals") or {}
-    scope_lbl = {
-        "all": "Todas as contas",
-    }
-    label = scope
+    # the header label — the page's own pretty scope label (the 54
+    # shape printed the raw hex id: "Usuário a1b2c3d4e5")
+    label = data.get("scope_label") or scope
     for prefix, pretty in (("user:", "Usuário "), ("account:", "Conta ")):
-        if scope.startswith(prefix):
+        if scope.startswith(prefix) and label == scope:
             label = pretty + scope[len(prefix):]
-    label = scope_lbl.get(scope, label)
 
     from datetime import date
     stamp = date.today().strftime("%Y-%m-%d")
-    fname = f"posicoes-{stamp}." + ("xlsx" if fmt == "xlsx" else "html")
+    fname = f"posicoes-{stamp}." + fmt
 
     if fmt == "html":
-        def _td(v):
+        from html import escape as _he
+
+        def _td(v, k):
             if v is None:
                 return "<td>—</td>"
-            if isinstance(v, float):
-                # a pt-BR light format for the standalone HTML read
-                s = f"{v:,.2f}".replace(",", "@").replace(".", ",") \
-                                .replace("@", ".")
-                if abs(v) < 10:
-                    s = f"{v:,.4f}".replace(",", "@").replace(".", ",") \
-                                    .replace("@", ".")
-                return f'<td class="num">{s}</td>'
-            return f"<td>{v!s}</td>"
-        ths = "".join(f"<th>{_POS_EXPORT_COLS[k][0]}</th>" for k in keys)
+            cellfmt = _POS_EXPORT_COLS[k][2]
+            if cellfmt == "text":
+                # [1.0.0.55] ESCAPED (openai's P2 — a name carrying
+                # markup rode straight into the downloaded document)
+                return f"<td>{_he(str(v))}</td>"
+            color = _pos_export_color(k, v)
+            style = f' style="color:#{color}"' if color else ""
+            return (f'<td class="num"{style}>'
+                    f"{_pos_export_num_ptbr(float(v), cellfmt)}</td>")
+        ths = "".join(f"<th>{_he(_POS_EXPORT_COLS[k][0])}</th>"
+                      for k in keys)
         trs = "".join(
             "<tr>" + "".join(
-                _td(r.get(_POS_EXPORT_COLS[k][1])) for k in keys)
+                _td(r.get(_POS_EXPORT_COLS[k][1]), k) for k in keys)
             + "</tr>" for r in rows)
-        # the Total row — the label rides the first column that owns
-        # NO total (a reordered list can put a total column first)
+        # the Total row — each total UNDER ITS OWN column; the label
+        # rides the first column that owns NO total (a reordered list
+        # can put a total column first). When EVERY visible column is
+        # a total (label_i == −1 — the 🧱 popover can build that),
+        # the label prefixes the FIRST total cell — the 54 client
+        # foot's own rule (openai's P2: the 54 export lost the label
+        # entirely here).
         label_i = next((i for i, k in enumerate(keys)
                         if k not in _POS_EXPORT_TOTALS), -1)
         tot_tds = []
         for i, k in enumerate(keys):
             if k in _POS_EXPORT_TOTALS:
                 v = totals.get(_POS_EXPORT_TOTALS[k])
-                tot_tds.append("<td>—</td>" if v is None
-                               else f'<td class="num">{v:,.2f}</td>'
-                               .replace(",", "@").replace(".", ",")
-                               .replace("@", "."))
+                if v is None:
+                    tot_tds.append("<td>—</td>")
+                    continue
+                color = _pos_export_color(k, v)
+                style = f' style="color:#{color}"' if color else ""
+                prefix = ("Total: " if i == 0 and label_i == -1 else "")
+                tot_tds.append(
+                    f'<td class="num"{style}>{prefix}'
+                    + _pos_export_num_ptbr(float(v),
+                                           _POS_EXPORT_COLS[k][2])
+                    + "</td>")
             else:
                 tot_tds.append("<td>Total</td>" if i == label_i
                                else "<td></td>")
@@ -270,7 +357,7 @@ def get_positions_export(scope: str = "all", cols: str = "",
             "tfoot td{font-weight:700;background:#f2f4f7}"
             "</style></head><body>"
             f"<h1>Posições</h1>"
-            f"<div class=\"sub\">{label} · gerado em {stamp} · "
+            f"<div class=\"sub\">{_he(label)} · gerado em {stamp} · "
             "BraFin</div>"
             f"<table><thead><tr>{ths}</tr></thead>"
             f"<tbody>{trs}</tbody>"
@@ -305,9 +392,17 @@ def get_positions_export(scope: str = "all", cols: str = "",
                        (str(v) if _POS_EXPORT_COLS[k][2] == "text"
                         else float(v)))
         ws.append(out)
+        # [1.0.0.55] THE SIGN COLORS — the same green/red the table
+        # wears (see _pos_export_color), applied per cell so the
+        # workbook matches the screen
+        for i, k in enumerate(keys, start=1):
+            col = _pos_export_color(k, ws.cell(row=ws.max_row,
+                                               column=i).value)
+            if col:
+                ws.cell(row=ws.max_row, column=i).font = Font(color=col)
     # the Total row — only the columns that own one; the label rides
-    # the first column that owns NO total (a reordered list can put a
-    # total column first — the 54 foot's own rule)
+    # the first column that owns NO total (a reordered list can put
+    # a total column first — the foot's own rule)
     label_i = next((i for i, k in enumerate(keys)
                     if k not in _POS_EXPORT_TOTALS), -1)
     tot_row: list = []
@@ -317,9 +412,23 @@ def get_positions_export(scope: str = "all", cols: str = "",
             tot_row.append(None if v is None else float(v))
         else:
             tot_row.append("Total" if i == label_i else None)
+    filter_last = ws.max_row          # the last DATA row
+    if label_i == -1:
+        # [1.0.0.55] every visible column is a total — a separate
+        # bold label ROW names the strip (the numbers keep their own
+        # cells, so Excel's own sums stay alive; the 54 shape shipped
+        # a filled, bolded, anonymous numbers row)
+        ws.append(["Total"] + [None] * (len(keys) - 1))
+        for cell in ws[ws.max_row]:
+            cell.font = head_font
+            cell.fill = PatternFill("solid", fgColor="F2F4F7")
     ws.append(tot_row)
     for cell in ws[ws.max_row]:
-        cell.font = head_font
+        col = None
+        if cell.column <= len(keys):
+            col = _pos_export_color(keys[cell.column - 1], cell.value)
+        cell.font = (Font(bold=True, color=col) if col
+                     else Font(bold=True))
         cell.fill = PatternFill("solid", fgColor="F2F4F7")
     # the per-column formats + widths + freeze
     from openpyxl.utils import get_column_letter
@@ -334,10 +443,14 @@ def get_positions_export(scope: str = "all", cols: str = "",
             continue
         for row_i in range(4, ws.max_row + 1):
             ws[f"{letter}{row_i}"].number_format = fmt
-            ws[f"{letter}{row_i}"].alignment = Alignment(horizontal="right")
+            ws[f"{letter}{row_i}"].alignment = Alignment(
+                horizontal="right")
     ws.freeze_panes = "A4"
+    # [1.0.0.55] the filter range EXCLUDES the Total row — and the
+    # label row the all-totals case appended (filter_last was taken
+    # before either)
     ws.auto_filter.ref = (f"A3:{get_column_letter(len(keys))}"
-                          f"{ws.max_row - 1}")
+                          f"{filter_last}")
     buf = BytesIO()
     wb.save(buf)
     return Response(

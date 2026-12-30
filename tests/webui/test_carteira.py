@@ -111,6 +111,56 @@ def test_short_counts_in_totals(svc):
     assert du["profit"] == "+R$ 380,00"
 
 
+def test_the_positions_foot_totals_55(svc, monkeypatch):
+    """[1.0.0.55] THE FOOT'S OWN COLUMNS (the user's rule — "Totals
+    are not aligned with columns … not all columns should have total
+    at the bottom: qtd - PM (composite average by the quantity of
+    stocks) - total original - total hoje - lucro - div. (12m) -
+    div. (total)"): the totals payload carries the SAME keys the
+    POS_COLS catalog owns — Σ Qtd, the COMPOSITE PM (Σcost ÷ Σqty,
+    never the average of the per-row PMs) and the dividend sums (the
+    receipts need no quotes). The % and per-share-price columns own
+    NO total — a sum there would lie."""
+    from datetime import date, timedelta
+    from tests.webui.conftest import _fake_events
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2024-01-05")
+    _tx(svc, aid, ticker="VALE3", quantity=200, price=5.0,
+        date="2024-01-06")
+    svc._test_quotes.update({"PETR4": 20.0, "VALE3": 10.0})
+    today = date.today().isoformat()
+    old = (date.today() - timedelta(days=400)).isoformat()
+    _fake_events(monkeypatch, {
+        "PETR4": [
+            {"ex_date": today, "pay_date": today, "rate": 1.0,
+             "type": "Dividendo", "type_key": "div", "source": "b3"},
+            {"ex_date": old, "pay_date": old, "rate": 0.5,
+             "type": "Dividendo", "type_key": "div", "source": "b3"},
+        ],
+    })
+    p = svc.positions("all")
+    t = p["totals"]
+    # Σ Qtd — 100 + 200
+    assert t["qty"] == "300" and t["qty_raw"] == 300
+    # the COMPOSITE PM — Σcost ÷ Σqty (2000 ÷ 300), never the mean
+    # of the per-row PMs (10 e 5 → 7,5 would be the wrong read)
+    assert t["pm_raw"] == pytest.approx(2000.0 / 300.0)
+    assert t["pm"] == "6,67"
+    # the money columns keep their own totals
+    assert t["cost"] == "R$ 2.000,00"
+    assert t["value"] == "R$ 4.000,00"
+    assert t["profit"] == "+R$ 2.000,00"
+    # the dividend sums — 12m = the recent event only (100 shares ×
+    # 1,00), total = both (100 + 50)
+    assert t["div12_raw"] == pytest.approx(100.0)
+    assert t["div_total_raw"] == pytest.approx(150.0)
+    # the pct / per-share columns own no NEW total keys beyond the
+    # raw twins the 54 export owns — profit_pct stays, the foot
+    # renders it blank (a sum of percentages would lie)
+    assert "peso_raw" not in t and "yoc_raw" not in t
+
+
 def test_flip_buy_fees_split(svc):
     """short 50@20 + buy 100@10 fees 10 → realizado 495 (cover realizes
     50·(20−10) − 5 fee share), PM 10,10 (the excess fee share enters the
@@ -3581,6 +3631,53 @@ class TestV2202Thesis:
         rep2 = pp.proventos_report("all")
         assert rep2["income_goal"]["goal"] == 0.0
 
+    def test_the_goal_bars_move_with_new_paid_events_55(
+            self, svc, monkeypatch):
+        """[1.0.0.55] THE USER'S REPORT ("i received more proventos and
+        bar to goals, didnt get updated") — the repro the round owes:
+        a SECOND paid event must move received_12m, the mensal pct
+        AND the anual pct (the math is the same walk the events table
+        reads). With the math pinned honest, the page's OWN staleness
+        owned the report — the pane now carries its own 60s tick (the
+        pin's string twin lives in test_static_assets)."""
+        import webui.services.settings as sset
+        from tests.webui.conftest import _fake_events
+        from datetime import date as _d, timedelta as _td
+        from webui.services.carteira import portfolio_provents as pp
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0)
+        ss = sset.settings_service()
+        monkeypatch.setattr(
+            "webui.services.settings.settings_service", lambda: ss)
+        scope = f"account:{aid}"
+        ss.update({"portfolio.income_goal_map": {scope: 500},
+                   "portfolio.income_goal_year_map": {scope: 6000}})
+        # [the shift-safe clock] the mid event rides TODAY − 200 days
+        # (inside the 12m window, always PAID whatever the shifted
+        # clock answers — a hand-built "{year}-06-15" crossed into a
+        # FUTURE year on the +8d CI leg)
+        mid = (_d.today() - _td(days=200)).isoformat()
+        now = _d.today().isoformat()
+        _fake_events(monkeypatch, {"PETR4": [
+            {"ex_date": mid, "pay_date": mid, "rate": 1.0,
+             "type": "Dividendo"},
+        ]})
+        g1 = pp.proventos_report(scope)["income_goal"]
+        assert g1["received_12m"] == 100.0
+        # the user RECEIVES a new provento (paid today) — every bar
+        # read must move
+        _fake_events(monkeypatch, {"PETR4": [
+            {"ex_date": mid, "pay_date": mid, "rate": 1.0,
+             "type": "Dividendo"},
+            {"ex_date": now, "pay_date": now, "rate": 2.0,
+             "type": "Dividendo"},
+        ]})
+        g2 = pp.proventos_report(scope)["income_goal"]
+        assert g2["received_12m"] == 300.0, g2["received_12m"]
+        assert g2["ytd"] > g1["ytd"], (g1["ytd"], g2["ytd"])
+        assert g2["pct"] > g1["pct"], (g1["pct"], g2["pct"])
+        assert g2["ytd_pct"] > g1["ytd_pct"], (g1, g2)
+
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -5869,7 +5966,15 @@ def test_the_positions_export_xlsx_and_html_54(svc, monkeypatch):
     visible column list (the actions column is not a column of the
     catalog and never rides), and the numbers answer as REAL
     numbers — the *_br display strings stay display-only, so
-    Excel's own sums actually work."""
+    Excel's own sums actually work.
+
+    [1.0.0.55] THE ROUND'S OWN UPDATES over the same door: the Total
+    row carries the USER'S OWN foot columns (qty · PM composite ·
+    cost · value · profit · div12 · div_total — each under its own
+    column), the cells wear the sign colors (green/red) the table
+    wears, the HTML renders percent columns as percentages, every
+    text cell is html-escaped, fmt is validated, ?cols= de-dupes,
+    and the header reads the page's pretty scope label."""
     _, aid = _seed(svc)
     _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
         date="2024-01-05")
@@ -5914,23 +6019,135 @@ def test_the_positions_export_xlsx_and_html_54(svc, monkeypatch):
     ws2 = load_workbook(io.BytesIO(r2.body)).active
     assert [c.value for c in ws2[3]] == ["Ticker"]
 
+    # [1.0.0.55] z.ai's F1 — REPEATS DE-DUPE (the 54 shape exported
+    # the Ticker column twice over ?cols=ticker,ticker,qty)
+    r2b = pfroute.get_positions_export(
+        scope="all", cols="ticker,ticker,qty", fmt="xlsx")
+    ws2b = load_workbook(io.BytesIO(r2b.body)).active
+    assert [c.value for c in ws2b[3]] == ["Ticker", "Qtd"]
+
+    # [1.0.0.55] openai's P3 — fmt IS VALIDATED (a ?fmt=csv used to
+    # answer XLSX bytes under an .html filename)
+    for bad_fmt in ("csv", "png", "json", ""):
+        rb = pfroute.get_positions_export(scope="all", fmt=bad_fmt)
+        assert rb.status_code == 400, bad_fmt
+        assert "Formato inválido" in json.loads(rb.body)["_error"]
+
     # ── HTML: the self-contained table — no 🔍✅❌ anywhere
     rh = pfroute.get_positions_export(
         scope="all", cols="ticker,qty,value", fmt="html")
     assert rh.status_code == 200
     assert "text/html" in rh.media_type
     assert 'filename="posicoes-' in rh.headers["content-disposition"]
+    assert rh.headers["content-disposition"].endswith('.html"')
     body = rh.body.decode("utf-8")
     assert "<table>" in body and "PETR4" in body and "VALE3" in body
     for glyph in ("\U0001f50d", "\u2705", "\u274c"):   # 🔍 ✅ ❌
         assert glyph not in body
     assert "<tfoot>" in body   # the Total row rides
-    # the scope + the label ride the header
-    assert "Todas as contas" in body
+    # the scope + the label ride the header ([1.0.0.55] z.ai's F5 —
+    # the payload's OWN pretty scope label, never "Usuário <hex>")
+    assert "todos os usuários" in body
 
     # the scope guard holds on the export door too
     bad = pfroute.get_positions_export(scope="nonsense", fmt="html")
     assert bad.status_code == 400
+
+
+def test_the_positions_export_colors_and_labels_55(svc, monkeypatch):
+    """[1.0.0.55] THE EXPORT'S OWN COLORS + THE REVIEWS' EXPORT FIXES:
+    the user's ask ("exporting isnt seting font colors like on the
+    table for the columns i set with positive green and negative
+    red") rides the table's OWN sign rule — the signed family
+    (Lucro $/% · Div % · YOC) wears +green/−red, the plain money
+    family only −red; openai's P2s (percent columns as percentages,
+    every text cell escaped, the all-totals Total label) ride the
+    same door."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2024-01-05")
+    # a losing twin — the negative profit must read RED in the export
+    _tx(svc, aid, ticker="VALE3", quantity=100, price=20.0,
+        date="2024-01-06")
+    svc._test_quotes.update({"PETR4": 20.0, "VALE3": 10.0})
+    # openai's P2 — the ESCAPING payload: a name carrying markup
+    # rides as text, never as a tag
+    with svc._lock:
+        svc._store.setdefault("tickers", {}).setdefault(
+            "PETR4", {})["name"] = "<img src=x onerror=alert(1)>"
+        svc._save()
+    import io
+    from openpyxl import load_workbook
+    from openpyxl.utils import get_column_letter
+    from webui.routes import portfolio as pfroute
+
+    # ── XLSX: the sign colors (the table's own rule)
+    r = pfroute.get_positions_export(
+        scope="all", cols="ticker,qty,profit,profit_pct", fmt="xlsx")
+    assert r.status_code == 200
+    ws = load_workbook(io.BytesIO(r.body)).active
+    petr_row = next(row for row in ws.iter_rows(
+        min_row=4, max_row=ws.max_row - 1, values_only=False)
+        if row[0].value == "PETR4")
+    vale_row = next(row for row in ws.iter_rows(
+        min_row=4, max_row=ws.max_row - 1, values_only=False)
+        if row[0].value == "VALE3")
+    # Lucro $ +1000 → GREEN · −1000 → RED (the signed family)
+    assert petr_row[2].font.color is not None and \
+        str(petr_row[2].font.color.rgb).endswith("1A7F37"), (
+        petr_row[2].font.color)
+    assert vale_row[2].font.color is not None and \
+        str(vale_row[2].font.color.rgb).endswith("CF222E"), (
+        vale_row[2].font.color)
+    # Lucro % rides the same signed rule (100% green · −50% red)
+    assert str(petr_row[3].font.color.rgb).endswith("1A7F37")
+    assert str(vale_row[3].font.color.rgb).endswith("CF222E")
+    # Qtd (positive, NOT a signed column) carries NO color (the
+    # workbook default — a theme color with no rgb, never a painted
+    # font)
+    _qty_rgb = (petr_row[1].font.color
+                and str(petr_row[1].font.color.rgb or ""))
+    assert not _qty_rgb.endswith(("1A7F37", "CF222E")), _qty_rgb
+
+    # ── HTML: percent columns read as percentages (openai's P2 — a
+    # profit_pct_raw of 0.1 answered "0,1000"), the poisoned name
+    # ESCAPES (openai's P2), the all-totals label prefixes the first
+    # total cell
+    rh = pfroute.get_positions_export(
+        scope="all", cols="ticker,profit,profit_pct", fmt="html")
+    body = rh.body.decode("utf-8")
+    assert "100,00%" in body and "50,00%" in body, (
+        "the percent columns must render as percentages")
+    assert "0,1000" not in body
+    # the poisoned name — its OWN export carries the name column
+    rhn = pfroute.get_positions_export(
+        scope="all", cols="ticker,name", fmt="html")
+    bodyn = rhn.body.decode("utf-8")
+    assert "&lt;img src=x onerror=alert(1)&gt;" in bodyn, (
+        "a name carrying markup must ride ESCAPED (openai's P2)")
+    assert "<img src=x" not in bodyn
+
+    # ── the all-totals pair (openai's P2): the HTML prefixes the
+    # first cell; the XLSX owns a separate bold LABEL row so the
+    # numbers keep their own cells (profit_pct owns NO total under
+    # the user's own rule — a genuinely all-totals list has no
+    # non-total column to host the label)
+    rh2 = pfroute.get_positions_export(
+        scope="all", cols="value,profit", fmt="html")
+    assert "Total: " in rh2.body.decode("utf-8")
+    r3 = pfroute.get_positions_export(
+        scope="all", cols="qty,value,profit", fmt="xlsx")
+    ws3 = load_workbook(io.BytesIO(r3.body)).active
+    last = [c.value for c in ws3[ws3.max_row]]
+    label = [c.value for c in ws3[ws3.max_row - 1]]
+    assert label[0] == "Total", label      # the separate label row
+    # the numbers keep their own cells: Σqty 200 · Σvalue 3000 ·
+    # Σprofit 0 (PETR4 +1000 · VALE3 −1000)
+    assert last == [200, 3000, 0], (label, last)
+    # the auto_filter EXCLUDES both the label row and the totals row
+    assert ws3.auto_filter.ref == (
+        f"A3:{get_column_letter(3)}{ws3.max_row - 2}"), \
+        ws3.auto_filter.ref
 
 
 def test_the_positions_columns_markup_and_guards_54():

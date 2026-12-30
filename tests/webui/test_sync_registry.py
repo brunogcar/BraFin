@@ -2013,6 +2013,155 @@ def test_a_cad_that_failed_before_the_click_defers_too_54(monkeypatch):
     assert _wait_until(lambda: state["bridge_engine"] >= 1), state
 
 
+def test_the_durable_marker_read_its_stale_rule_55(monkeypatch):
+    """[1.0.0.55] openai's P1 on the 54 reviews — THE LEDGER'S OWN
+    DURABLE FALLBACK, the unit half: a SILENT ledger consults the
+    dependency's durable freshness marker (get_freshness + the
+    sync.stale_hours window). Stale/absent → defer; fresh → ready; a
+    marker that cannot be READ never defers (the pre-55 behavior
+    owns the unreadable case)."""
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+    from datetime import datetime, timedelta
+
+    svc = SyncService()
+    _now = datetime.now()
+    monkeypatch.setattr(
+        syncmod, "get_freshness",
+        lambda: {"cad": (_now - timedelta(days=2)).isoformat()})
+    assert svc._dep_durable_stale("cad") is True, (
+        "a two-day-old marker (stale_hours default 24) is STALE")
+    monkeypatch.setattr(
+        syncmod, "get_freshness",
+        lambda: {"cad": _now.isoformat()})
+    assert svc._dep_durable_stale("cad") is False, (
+        "a marker from NOW is fresh — the skipped-but-current cad "
+        "never sees a spurious defer")
+    monkeypatch.setattr(syncmod, "get_freshness", lambda: {})
+    assert svc._dep_durable_stale("cad") is True, (
+        "no marker at all = never synced in the durable record")
+    def _boom():
+        raise RuntimeError("server unreachable")
+    monkeypatch.setattr(syncmod, "get_freshness", _boom)
+    assert svc._dep_durable_stale("cad") is False, (
+        "an unreadable marker never defers (the pre-55 rule)")
+
+
+def test_the_boot_clean_ledger_reads_the_durable_marker_55(monkeypatch):
+    """[1.0.0.55] openai's P1 on the 54 reviews (the round's REJECT) —
+    THE RESTART HOLE: the terminal ledger is in-memory, so a cad that
+    FAILED in a PREVIOUS process left no trace; a boot-clean service
+    answered "ready" to a bridge click and the engine ran over the
+    populated-but-stale cad.db, the bulk marker stamping the source
+    fresh over data the failed refresh never wrote. A SILENT ledger
+    consults the dependency's OWN durable marker now: stale → the
+    honest "dep_stale" defer (never "FALHOU" — nothing failed in
+    THIS process); fresh → ready, so the fresh-skip chain case never
+    sees a 15-minute spurious defer."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    monkeypatch.setattr(syncmod, "syncable_sources",
+                        lambda: ["bridge", "cad"])
+    monkeypatch.setattr(SyncService, "_BARRIER_POLL_S", 0.02)
+    svc = SyncService()
+    st_lock = threading.Lock()
+    state = {"bridge_engine": 0}
+
+    def _fake_bulk(self, job_id, source):
+        if self is not svc:
+            return {"status": "ok"}
+        with st_lock:
+            state["bridge_engine"] += 1
+        return {"status": "ok"}
+
+    monkeypatch.setattr(SyncService, "_run_bulk_sync", _fake_bulk)
+    # [1] the boot-clean ledger over a STALE durable marker — the
+    # honest defer, the engine never runs
+    monkeypatch.setattr(SyncService, "_dep_durable_stale",
+                        lambda self, source: True)
+    job = svc.trigger_sync("bridge")
+    jid = job["job_id"]
+    assert _wait_until(lambda: (svc.job_status(jid) or {}).get(
+        "status") == "deferred"), svc.job_status(jid)
+    st = svc.job_status(jid)
+    assert "desatualizado" in st["message"], st
+    assert "FALHOU" not in st["message"], st
+    assert state["bridge_engine"] == 0, state
+    # [2] the boot-clean ledger over a FRESH marker — ready, the
+    # engine RUNS (the fresh-skip chain case)
+    monkeypatch.setattr(SyncService, "_dep_durable_stale",
+                        lambda self, source: False)
+    svc.trigger_sync("bridge")
+    assert _wait_until(lambda: state["bridge_engine"] >= 1), state
+
+
+def test_the_force_fail_fallback_writes_the_terminal_ledger_55(
+        monkeypatch):
+    """[1.0.0.55] openai's P2 on the 54 reviews — THE FALLBACK'S OWN
+    BLIND SPOT: a persistently-raising _finish_job sent the unwind
+    down _force_fail_job's DIRECT branch, which freed the registry
+    but never wrote the terminal ledger — the barrier then saw no
+    failed verdict (or an older SUCCESS) and let bridge run over the
+    cad data the failed refresh never wrote. The fallback writes the
+    ledger under the same lock now: a cad failure that rides THIS
+    exact path defers the bridge."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    monkeypatch.setattr(syncmod, "syncable_sources",
+                        lambda: ["bridge", "cad"])
+    monkeypatch.setattr(SyncService, "_BARRIER_POLL_S", 0.02)
+    svc = SyncService()
+    st_lock = threading.Lock()
+    state = {"bridge_engine": 0}
+
+    def _fake_trigger(source):
+        if source == "cad":
+            raise RuntimeError("portal 503")   # the except-path unwind
+        return {"status": "ok"}
+
+    def _fake_bulk(self, job_id, source):
+        if self is not svc:
+            return {"status": "ok"}
+        with st_lock:
+            state["bridge_engine"] += 1
+        return {"status": "ok"}
+
+    real_finish = SyncService._finish_job
+
+    def _dead_for_cad(self, job_id, source, status, message):
+        if source == "cad":
+            raise RuntimeError("the registry primitive is dead")
+        return real_finish(self, job_id, source, status, message)
+
+    monkeypatch.setattr(syncmod, "_trigger_sync", _fake_trigger)
+    monkeypatch.setattr(SyncService, "_run_bulk_sync", _fake_bulk)
+    monkeypatch.setattr(SyncService, "_finish_job", _dead_for_cad)
+    # the cad click — the engine raises, the 54 except-path rides
+    # _force_fail_job, _finish_job is dead for cad, the DIRECT branch
+    # lands: registry freed AND the terminal ledger written
+    svc.trigger_sync("cad")
+    assert _wait_until(lambda: len(
+        [j for j in svc.all_jobs()
+         if j.get("source") == "cad"
+         and j.get("status") == "failed"]) >= 1), svc.all_jobs()
+    with svc._lock:
+        term = svc._last_terminal.get("cad")
+    assert term is not None and term[0] == "failed", term
+    # the bridge click defers over that ledger (the engine never
+    # runs over the cad data the failed refresh never wrote)
+    job = svc.trigger_sync("bridge")
+    jid = job["job_id"]
+    assert _wait_until(lambda: (svc.job_status(jid) or {}).get(
+        "status") == "deferred"), svc.job_status(jid)
+    st = svc.job_status(jid)
+    assert "CAD FALHOU" in st["message"], st
+    assert state["bridge_engine"] == 0, state
+
+
 def test_the_waiting_bridge_holds_no_locks_53(monkeypatch):
     """[1.0.0.53] openai's P2 on the 52 reviews — THE BARRIER WAITED
     WHILE HOLDING THE LOCKS: the 52 check lived inside _run_sync, i.e.

@@ -23,8 +23,16 @@ pytestmark = pytest.mark.full
 
 def _git(args: list[str]) -> str | None:
     try:
+        # [1.0.0.55] openai's CI caveat on the 54 reviews — the
+        # text=True twin decoded with the HOST locale (CP1252 on the
+        # Windows full tier), and this repo's subjects carry UTF-8
+        # em-dashes and PT-BR accents: the decode died inside
+        # subprocess's reader thread and the tier logged a
+        # PytestUnhandledThreadExceptionWarning. Git writes UTF-8 —
+        # the pin reads it as UTF-8, with replace as the belt.
         out = subprocess.run(
             ["git", *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
             timeout=30, check=False)
         return out.stdout.strip() if out.returncode == 0 else None
     except Exception:

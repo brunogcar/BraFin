@@ -766,8 +766,12 @@ def test_the_first_run_seed_is_the_minimal_grid(tmp_path, monkeypatch):
     # [1.0.0.53] the user's own resize: "default size for that car i
     # want 2 cols 4 rows" — the 2×4 default (was 3×2,5), over the
     # flat two-column cell grid.
+    # [1.0.0.55] the user's THIRD round: "i want that card to fit the
+    # data in 2 col 2,5 rows, that should be default size for that
+    # card" — the 2×2,5 default over the always-three-column cell
+    # grid (the four families read as four compact rows, no wrap).
     assert last["width"] == "medium"     # 2 columns
-    assert last["height"] == 4           # 4 row units — the 2×4 default
+    assert last["height"] == 2.5         # 2,5 row units — the 2×2,5 default
 
 
 # ── [1.0.0.14] THE PAINEL LIVE READ ──────────────────────────────────────────
@@ -1059,6 +1063,50 @@ def test_the_macro_widget_swaps_12m_and_ano_52(tmp_path, monkeypatch):
         "each family's first cell carries the band marker")
 
 
+def test_the_macro_widget_2x2_5_default_55(tmp_path, monkeypatch):
+    """[1.0.0.55] THE USER'S THIRD ROUND ON THE CARD ("i want that
+    card to fit the data in 2 col 2,5 rows, that should be default
+    size for that card … right now if its smaller than 4 cols it
+    moves the 3rd row and so on downwards" + the two uploaded PNGs):
+    the internal grid rides THREE columns at EVERY card width (the
+    53 two-column grid wrapped each family's third cell under the
+    first below ~4 dashboard columns), the spacing tightened so the
+    four family rows fit the band, and the default is 2 cols × 2,5
+    rows everywhere (the server seed, the client mirror, the ⚙️
+    manager's new-widget inheritance)."""
+    from pathlib import Path as _P
+    _repo = _P(__file__).resolve().parents[2]
+    css = (_repo / "webui" / "static" / "css" / "app.css"
+           ).read_text(encoding="utf-8")
+    # THREE columns at every width — no container query, no 2-col
+    # default, no @container switch
+    assert ("grid-template-columns: repeat(3, minmax(0, 1fr));"
+            in css), "the grid is ALWAYS three columns"
+    assert "@container (min-width: 520px)" not in css, (
+        "the 53 width switch is gone — the 3rd cell never wraps")
+    assert ".home-macro-widget { container-type" not in css, (
+        "the widget's own container query retired with the switch")
+    # the tightened rhythm (gap 2px — "there are lots of spaces from
+    # the columns, but should fit")
+    assert "gap: 2px;" in css
+    # the client mirror: a NEW macro widget inherits medium (2 cols)
+    # + 2,5 rows
+    boot = (_repo / "webui" / "static" / "js" / "modules"
+            / "80-settings-boot.js").read_text(encoding="utf-8")
+    assert "macro: 2.5" in boot, (
+        "the ⚙️/client default height mirror says 2,5")
+    assert "akey === 'macro' ? 'large'" not in boot, (
+        "a NEW macro widget inherits the 2-col medium, never 'large'")
+    # the server twin
+    _isolated_settings(tmp_path, monkeypatch)
+    from webui.services.painel.home import (
+        _ALERT_KEY_HEIGHT, _seed_layout)
+    assert _ALERT_KEY_HEIGHT["macro"] == 2.5
+    last = _seed_layout()[-1]
+    assert last["id"] == "alert:macro"
+    assert last["width"] == "medium" and last["height"] == 2.5
+
+
 def test_the_row_count_probe_is_quiet_over_an_older_schema_54(tmp_path):
     """[1.0.0.54] THE QUIET COLUMN PROBE (the user's own docker log —
     ``ERROR: column "row_count" does not exist … SELECT MAX(row_count)
@@ -1121,3 +1169,66 @@ def test_the_row_count_probe_is_quiet_over_an_older_schema_54(tmp_path):
     out = svc._check_db(spec, root)
     assert out["status"] == "fail", out
     assert "sync_state diz 42 linhas" in out["detail"], out
+
+
+def test_the_external_catalog_read_failure_is_not_missing_tables_55(
+        tmp_path, monkeypatch):
+    """[1.0.0.55] openai's P3 on the 54 reviews — a RAISING external
+    sqlite_master read answered ``names = set()`` and the preflight
+    reported EVERY expected table missing (a permission failure or a
+    broken compat query wearing the empty-catalog costume — exactly
+    the misdiagnosis class the 54 round fixed for sync_state's
+    column). The raising read answers the honest ``leitura do
+    catálogo falhou`` now; an EMPTY schema still reads
+    missing-tables (only a RAISING read detours)."""
+    from webui.services.preflight import PreflightService
+
+    spec = dict(domain="b3", file="probe55.db", source="probe55",
+                label="the external read pin",
+                tables=["probe_rows", "sync_state"],
+                rows_table="probe_rows", state_key="probe_rows")
+
+    class _FakeConn:
+        def __init__(self, raise_on_master):
+            self._raise = raise_on_master
+
+        def execute(self, sql, *args):
+            if "sqlite_master" in sql:
+                if self._raise:
+                    raise RuntimeError("permission denied for probe55")
+                return _EmptyCursor()   # an EMPTY catalog — no tables
+            return _EmptyCursor()
+
+        def close(self):
+            pass
+
+    class _EmptyCursor:
+        def fetchall(self):
+            return []
+
+        def fetchone(self):
+            return None
+
+    import data_sources._base.catalog as _cat
+
+    def _connect(path, source, read_only=True):
+        return _FakeConn(_connect.raise_on_master)
+
+    monkeypatch.setattr(_cat, "connect", _connect)
+    svc = PreflightService()
+    root = tmp_path
+    path = root / spec["domain"] / spec["file"]
+
+    # 1 · the RAISING catalog read — the honest SERVER READ FAILURE,
+    # never the every-table-missing costume
+    _connect.raise_on_master = True
+    out = svc._check_db_external(spec, root, path)
+    assert "leitura do catálogo falhou" in out["detail"], out
+    assert "tabelas ausentes" not in out["detail"], out
+    assert out["status"] in ("fail", "warn"), out
+
+    # 2 · the EMPTY catalog (a genuinely never-synced server schema)
+    # keeps the missing-tables verdict — only a RAISING read detours
+    _connect.raise_on_master = False
+    out2 = svc._check_db_external(spec, root, path)
+    assert "tabelas ausentes" in out2["detail"], out2

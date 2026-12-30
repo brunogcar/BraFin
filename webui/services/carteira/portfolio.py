@@ -5670,6 +5670,27 @@ class PortfolioService:
         lucro = total_value - total_cost if complete else None
         lucro_pct = (lucro / abs(total_cost) * 100.0
                      if lucro is not None and abs(total_cost) > 1e-9 else None)
+        # [1.0.0.55] THE FOOT'S OWN TOTALS (the user's rule — "not all
+        # columns should have total at the bottom"): ONLY the columns a
+        # sum MEANS something on — Qtd (Σ quantities) · PM (the
+        # COMPOSITE AVERAGE BY QUANTITY: Σcost ÷ Σqty, the weighted
+        # average price of the book — never the average of the per-row
+        # PMs) · Total Original · Total Hoje · Lucro $ · Div. (12m) ·
+        # Div. (Total). The per-share price (Valor Hoje) and every
+        # percentage column carry NO total — an average of averages or
+        # a sum of percentages would lie. The dividend sums need no
+        # quotes (receipts, not marks) — they answer even when
+        # ``complete`` is False.
+        total_qty = math.fsum(m["qty"] for m in merged.values())
+        total_div12 = math.fsum(r["div12"] for r in rows if r["div12"])
+        total_div_total = math.fsum(r["div_total"] for r in rows
+                                    if r["div_total"])
+        # the composite PM needs a net-long book with a real cost
+        # (a net-short or near-zero-net qty book would divide a
+        # near-zero denominator — the honest "—" instead)
+        pm_composite = (total_cost / total_qty
+                        if total_qty > 1e-9 and total_cost > 1e-9
+                        else None)
 
         kpis = [
             kpi("Patrimônio", _brl_auto(total_value) if complete else "—",
@@ -5740,6 +5761,19 @@ class PortfolioService:
                 "profit_pct_raw": (lucro_pct / 100.0
                                     if complete and lucro_pct is not None
                                     else None),
+                # [1.0.0.55] THE FOOT'S OWN COLUMNS (the user's list):
+                # qty · PM composite · Div. (12m) · Div. (Total) — the
+                # display twin + the raw one the 💾 export's Total row
+                # rides (same keys the POS_COLS catalog owns).
+                "qty": _qty(total_qty),
+                "qty_raw": total_qty,
+                "pm": _px(pm_composite),
+                "pm_raw": pm_composite,
+                "div12": _brl_auto(total_div12) if total_div12 else None,
+                "div12_raw": total_div12 or None,
+                "div_total": (_brl_auto(total_div_total)
+                              if total_div_total else None),
+                "div_total_raw": total_div_total or None,
             },
             # [v1.22.3] The ledger page-1 (50) + the full count — the
             # Transações view paginates via GET /txs from here on.

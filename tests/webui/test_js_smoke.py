@@ -392,3 +392,30 @@ def test_the_dead_branch_detector_names_a_paste_54(tmp_path):
         "the literal-false paste went unnamed — the dead-branch "
         "detector is broken, fix the harness", data.get("deadBranches"))
     assert "70-carteira-page.js" in data["deadBranches"][0]["file"]
+
+
+def test_the_dead_branch_detector_spares_a_live_condition_55(tmp_path):
+    """[1.0.0.55] openai's P3 on the 54 reviews — the 54 pattern
+    accepted ``&``/``;`` right after the literal, so a LIVE
+    condition (``if (true && ready)``) read as a dead branch: the
+    false-positive class. The detector's contract is the simple
+    literal ALONE inside the parens — a compound condition is a
+    parser's job, never a regex's. The doctored module carries the
+    compound condition and must stay CLEAN."""
+    src = (ROOT / "webui" / "static" / "js" / "modules"
+           / "70-carteira-page.js").read_text(encoding="utf-8")
+    anchor = ("  function renderProventos(j) {\n"
+              "    var box = $('cart-proventos');\n"
+              "    if (!box) return;\n")
+    assert anchor in src, "the renderProventos anchor moved — update the pin"
+    doctored = src.replace(
+        anchor,
+        anchor + "    if (true && _posLastData) { void 0; }\n", 1)
+    assert doctored != src, "the injection never landed"
+    fake = tmp_path / "70-carteira-page.js"
+    fake.write_text(doctored, encoding="utf-8")
+    data = _run_harness(fake)
+    assert data.get("deadBranches") == [], (
+        "a LIVE compound condition read as a dead branch — the "
+        "detector's literal-only contract broke (openai's P3 on the "
+        "54 reviews)", data.get("deadBranches"))

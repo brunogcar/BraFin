@@ -2949,16 +2949,25 @@ function valSectionHtml(sec) {
           // 11,1% — "also apply respective color scheme to the data
           // VALUE if applied, like p/l, roe, etc"): one justified
           // line (label left, value right), the value wearing the
-          // metric's own heat — the SAME thresholds/palette the
-          // Heatmap de Valuação owns. A value with no heat (a "—")
-          // renders the plain right-aligned read.
+          // metric's own heat. A value with no heat (a "—") renders
+          // the plain right-aligned read.
+          // [1.0.0.55] THE METRIC'S OWN LADDER (the user's follow-up:
+          // "instead of heatmap here, apply individual color schemes
+          // for the metrics if applied, like p/l, roe, etc") — the
+          // heat is the metric's OWN Google-Sheets chip now (the same
+          // {bg, color, range} the Comparação grid wears), and the
+          // ladder's range rides the tooltip so the pastel explains
+          // itself ("1 < X ≤ 5 — Barato" on a P/L of 3,5).
           var kvH = cell.kv.heat || {};
+          var kvTip = cell.kv.range || cell.kv.tooltip || '';
+          var kvHas = kvH && typeof kvH.bg === 'string' && kvH.bg;
           h += '<td class="val-kv-cell"><span class="val-kv-label">' +
                valEsc(cell.kv.label || '—') + '</span>' +
-               ((kvH && typeof kvH.bg === 'string')
-                 ? '<span class="val-kv-val" style="background:' +
-                   safeColor(kvH.bg) + ';color:' +
-                   safeColor(kvH.color, 'inherit') + '">' +
+               (kvHas
+                 ? '<span class="val-kv-val"' +
+                   (kvTip ? ' title="' + valEsc(kvTip) + '"' : '') +
+                   ' style="background:' + safeColor(kvH.bg) +
+                   ';color:' + safeColor(kvH.color, 'inherit') + '">' +
                    valEsc(cell.kv.value || '—') + '</span>'
                  : '<span class="val-kv-val">' +
                    valEsc(cell.kv.value || '—') + '</span>') + '</td>';

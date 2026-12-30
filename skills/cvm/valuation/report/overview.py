@@ -406,28 +406,40 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
     def _num(v, nd=2):
         return "—" if v is None else f"{v:.{nd}f}".replace(".", ",")
 
-    # [1.0.0.54] THE METRIC'S OWN NAME/VALUE/HEAT (the user's radar
-    # ask: the Métrica-chave column reads name LEFT, value RIGHT,
-    # and the VALUE wears "respective color scheme ... like p/l,
-    # roe, etc") — the SAME thresholds and palette the Heatmap de
-    # Valuação — Indicadores Coloridos owns, so the radar's table and
-    # the heatmap can never disagree on a color. Crescimento has no
-    # heatmap row — the radar's own scale (nota cheia em +30%) rides
-    # green ≥ 10% · amarelo ≥ 0% · vermelho < 0%.
-    _RH_G = {"bg": "rgba(34,197,94,0.2)", "color": "#16a34a"}
-    _RH_Y = {"bg": "rgba(245,158,11,0.2)", "color": "#d97706"}
-    _RH_R = {"bg": "rgba(220,38,38,0.2)", "color": "#dc2626"}
+    # [1.0.0.55] THE METRIC'S OWN SCHEME REPLACES THE RADAR'S OWN
+    # PAINT (the user's follow-up on the 54 round: "Métrica-chave
+    # column, instead of heatmap here, apply individual color schemes
+    # for the metrics if applied, like p/l, roe, etc") — the 54 round
+    # painted every value with the radar's own green/amber/red; the
+    # value wears the metric's OWN Google-Sheets ladder now, the SAME
+    # chips the Comparação grid and the heatmap boxes wear:
+    #   P/L           → multiples' pl_psr hill (5–10 blue, ≤0 salmon…)
+    #   ROE           → the profitability blues (+ the pure-red alarm)
+    #   Liq. corrente → the liquidity ladder
+    #   D/E           → the leverage ladder (negative equity paints
+    #                   NOTHING — "Baixa dívida" over a NEGATIVE
+    #                   patrimônio would read exactly backwards; the
+    #                   why-text owns that story)
+    #   Marg. líq.    → the margins ladder
+    #   Receita 1A    → NO ladder exists ("if applied", the user's own
+    #                   caveat) — the value stays plain.
+    from skills._colors.multiples import pl_psr_range_color
+    from skills._colors.profitability import (
+        profitability_range_color)
+    from skills._colors.liquidity import liquidity_range_color
+    from skills._colors.leverage import debt_equity_range_color
+    from skills._colors.margins import margins_range_color
 
-    def _radar_heat(v, good, bad, reverse=False):
+    def _scheme_chip(fn, v):
         if v is None:
             return None
-        if reverse:
-            if v <= good:
-                return _RH_G
-            return _RH_Y if v <= bad else _RH_R
-        if v >= good:
-            return _RH_G
-        return _RH_Y if v >= bad else _RH_R
+        try:
+            c = fn(v)
+        except Exception:
+            return None
+        if not isinstance(c, dict) or not c.get("bg"):
+            return None
+        return c
 
     explanation = [
         {
@@ -436,7 +448,7 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "metric": ("P/L " + _num(pl_v, 1)) if pl_v is not None else "—",
             "metric_label": "P/L",
             "metric_value": _num(pl_v, 1) if pl_v is not None else "—",
-            "metric_heat": _radar_heat(pl_v, 10, 25, reverse=True),
+            "metric_heat": _scheme_chip(pl_psr_range_color, pl_v),
             "why": ("P/L " + _num(pl_v, 1) + " — a nota é cheia em P/L ≈ 5 "
                     "(barato) e cai até ≈ 25 (caro); quanto menor o P/L, "
                     "maior a nota.") if pl_v is not None
@@ -448,7 +460,7 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "metric": ("ROE " + _pct(roe_v)) if roe_v is not None else "—",
             "metric_label": "ROE",
             "metric_value": _pct(roe_v) if roe_v is not None else "—",
-            "metric_heat": _radar_heat(roe_v, 0.20, 0.10),
+            "metric_heat": _scheme_chip(profitability_range_color, roe_v),
             "why": ("ROE de " + _pct(roe_v) + " ao ano — a nota escala "
                     "até ROE 40% (lucro sobre o patrimônio dos "
                     "acionistas).") if roe_v is not None
@@ -460,7 +472,7 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "metric": ("Receita 1A " + _pct(g_v)) if g_v is not None else "—",
             "metric_label": "Receita 1A",
             "metric_value": _pct(g_v) if g_v is not None else "—",
-            "metric_heat": _radar_heat(g_v, 0.10, 0.0),
+            "metric_heat": None,   # Crescimento owns no ladder — plain
             "why": ("a receita cresceu " + _pct(g_v)
                     + " no último ano — a nota escala até "
                     "+30%.") if g_v is not None
@@ -473,7 +485,7 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "metric": ("Liq. corrente " + _num(lc_v)) if lc_v is not None else "—",
             "metric_label": "Liq. corrente",
             "metric_value": _num(lc_v) if lc_v is not None else "—",
-            "metric_heat": _radar_heat(lc_v, 1.5, 1.0),
+            "metric_heat": _scheme_chip(liquidity_range_color, lc_v),
             "why": ("liquidez corrente de " + _num(lc_v)
                     + " (ativo circulante ÷ passivo circulante) — a nota "
                     "escala até 3,0.") if lc_v is not None
@@ -486,7 +498,8 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "metric": ("D/E " + _num(de_v)) if de_v is not None else "—",
             "metric_label": "D/E",
             "metric_value": _num(de_v) if de_v is not None else "—",
-            "metric_heat": _radar_heat(de_v, 0.5, 2.0, reverse=True),
+            "metric_heat": (None if (de_v is not None and de_v < 0)
+                else _scheme_chip(debt_equity_range_color, de_v)),
             "why": (("patrimônio líquido NEGATIVO — a dívida supera o "
                      "patrimônio todo (D/E de " + _num(de_v)
                      + "); nota 0 no eixo, o pior cenário de "
@@ -503,7 +516,7 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "metric": ("Marg. líq. " + _pct(nm_v)) if nm_v is not None else "—",
             "metric_label": "Marg. líq.",
             "metric_value": _pct(nm_v) if nm_v is not None else "—",
-            "metric_heat": _radar_heat(nm_v, 0.15, 0.05),
+            "metric_heat": _scheme_chip(margins_range_color, nm_v),
             "why": ("margem líquida de " + _pct(nm_v)
                     + " (lucro líquido ÷ receita) — a nota escala até "
                     "30%.") if nm_v is not None

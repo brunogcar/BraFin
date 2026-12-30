@@ -1097,37 +1097,48 @@ a.tab-btn.active:hover, a.tab-btn.active:focus-visible,
    cards recycled into a box). */
 .home-macro-widget-body {
   display: flex; flex-direction: column;
-  gap: var(--space-1);
+  /* [1.0.0.55] 2px — the compact four-row band (see the grid's own
+     note below: everything tightened so the 2×2,5 default fits whole) */
+  gap: 2px;
   padding: var(--space-2) var(--space-3) var(--space-2);
 }
 /* [1.0.0.53] THE FLAT CELL GRID (the user's report: "when i change
    from 3 cols to 2, spaces dont resize but the 3rd item goes under
    the first, i want to make that card work with just 2 columns") —
-   ONE grid owns the body, TWO columns at the card's own 2-col
-   default (the cells flow — no per-family row template wrapping a
-   dangling third cell); a wide card reads three. */
+   ONE grid owns the body.
+   [1.0.0.55] THREE COLUMNS AT EVERY WIDTH (the user's round-three
+   ask: "i want that card to fit the data in 2 col 2,5 rows, that
+   should be default size for that card … right now if its smaller
+   than 4 cols it moves the 3rd row and so on downwards"): the grid
+   is ALWAYS three columns — TR · Meta Selic · Selic mercado read in
+   ONE row at the card's own 2-column default (the 53
+   two-at-a-time wrap pushed every family's third cell under the
+   first, and the whole body grew past its band). The spacing
+   tightened with it (gap 2px, the family divider's own padding) so
+   the four family rows fit the 2,5-row band whole; every label
+   keeps its ellipsis + the cell title owns the full read. */
 .home-macro-widget-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-1);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
 }
 .home-macro-widget-cell { min-width: 0; }
 /* the family band — each family's first cell carries the dotted
    divider the old row borders painted (works at every wrap) */
 .home-macro-widget-fam {
   border-top: 1px dotted var(--color-border);
-  padding-top: var(--space-1);
+  padding-top: 3px;
 }
 .home-macro-widget-lbl {
   display: block;
   font-size: 9.5px; color: var(--color-text-sec);
-  line-height: 1.2;
+  line-height: 1.15;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .home-macro-widget-val {
   display: block;
   font-family: var(--font-mono); font-size: 11px; font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.2;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* [1.0.0.52] THE DELTA RIDES ITS OWN LINE UNDER THE VALUE (the
@@ -1139,14 +1150,8 @@ a.tab-btn.active:hover, a.tab-btn.active:focus-visible,
 .home-macro-widget-delta {
   display: block;
   font-size: 10px; font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.15;
   white-space: nowrap;
-}
-/* the flat grid's own width switch — a WIDE card (3+ painel cols)
-   reads three per line; the card's own 2-col default stays two */
-.home-macro-widget { container-type: inline-size; }
-@container (min-width: 520px) {
-  .home-macro-widget-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .home-card-sub {
   font-size: 11px;

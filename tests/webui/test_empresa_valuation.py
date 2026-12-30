@@ -1697,11 +1697,17 @@ def test_the_valuation_overview_is_flat_again_53(database_root,
               if "Nota" in str(c)][0]
     # the Nota cell rides the heat contract — the SOFT palette the
     # Heatmap de Valuação owns (rgba(…,0.2) bg + the saturated text)
-    assert any(
+    # [1.0.0.55] the Nota cell is PLAIN text now ("just display the
+    # score … and tooltip with boa, fraca neutra") — no fill, no
+    # suffix, the faixa rides the tooltip
+    assert all(
         isinstance(r[nota_i], dict)
-        and isinstance(r[nota_i].get("heat"), dict)
-        and str(r[nota_i]["heat"].get("bg", "")).startswith("rgba(")
-        for r in radar_tbl["rows"]), radar_tbl["rows"][:1]
+        and r[nota_i].get("heat") is None
+        and r[nota_i].get("text")
+        and "régua" in str(r[nota_i].get("tooltip") or "")
+        and any(b in str(r[nota_i].get("tooltip") or "")
+                for b in ("Boa", "Neutra", "Fraca"))
+        for r in radar_tbl["rows"]), radar_tbl["rows"][:2]
     # [1.0.0.54] the métrica-chave cell is a NAME/VALUE pair — the
     # name LEFT, the value RIGHT, the value in the metric's own heat
     met_i = [i for i, c in enumerate(radar_tbl["columns"])
@@ -1739,6 +1745,11 @@ def test_negative_equity_reads_zero_never_above_100_52(database_root):
     assert lev["score"] == "0/100", lev
     assert lev["band"] == "Fraca", lev
     assert "NEGATIVO" in lev["why"], lev
+    # [1.0.0.55] the métrica-chave chip over a NEGATIVE D/E paints
+    # NOTHING — the leverage ladder's "Baixa" band over a negative
+    # patrimônio would read exactly backwards ("low debt" over the
+    # worst leverage read); the why-text owns that story
+    assert lev.get("metric_heat") is None, lev
     # the chart's own data array carries the same 0 (one normalizer,
     # one truth — the chart and the table can never disagree)
     scores = radar["chart_data"]["data"]["datasets"][0]["data"]
@@ -1770,27 +1781,31 @@ def test_the_radar_table_wears_the_heatmap_palette_and_kv_cells_54(
     monkeypatch.setattr(ValuationService, "_ratios",
                         lambda self, tk: dict(payload))
     monkeypatch.setattr(ValuationService, "_fingerprint",
-                        staticmethod(lambda tk: "fp-54"))
+                        staticmethod(lambda tk: "fp-55"))
     ov = ValuationService()._build_overview("PGMN3")
     tbl = next(s for s in ov["sections"]
                if s.get("type") == "table"
                and "por que cada nota" in s.get("title", ""))
-    bands = [row[1].get("heat", {}).get("bg") if isinstance(row[1], dict)
-             else None for row in tbl["rows"]]
-    # the SOFT palette — rgba translucent fills, never the 52 solids
-    assert "rgba(34,197,94,0.2)" in bands, bands   # a Boa row, green
-    assert "rgba(220,38,38,0.2)" in bands, bands   # a Fraca row, red
-    assert not any(str(b).startswith("#") for b in bands if b), bands
-    # the text stays saturated (never the 52 white-on-solid chip)
+    # [1.0.0.55] THE NOTA CELLS ARE PLAIN ("table colors are too
+    # bright in column nota — just display the score like 35 or 100
+    # and tooltip with boa, fraca neutra"): no heat, the score text
+    # alone, the faixa + the régua on the tooltip
     for row in tbl["rows"]:
-        if isinstance(row[1], dict) and row[1].get("heat"):
-            assert row[1]["heat"]["color"] != "#ffffff", row[1]
+        nota = row[1]
+        assert isinstance(nota, dict), row
+        assert nota.get("heat") is None, nota
+        assert "/" in nota.get("text", ""), nota   # "42/100"
+        tip = str(nota.get("tooltip") or "")
+        assert any(b in tip for b in ("Boa", "Neutra", "Fraca")), nota
+        assert "régua" in tip, nota
     # the Por quê cells carry the left flag (the header follows)
     for row in tbl["rows"]:
         why = row[3]
         assert isinstance(why, dict) and why.get("left") is True, why
-    # THE KV CELLS — name left, value right, the metric's own heat:
-    # p_l 5.01 → the heatmap's reverse 10/25 rule → green
+    # [1.0.0.55] THE KV CELLS — the metric's OWN Google-Sheets ladder
+    # ("Métrica-chave column, instead of heatmap here, apply
+    # individual color schemes for the metrics if applied, like p/l,
+    # roe, etc"), each chip carrying its ladder's own range tooltip
     kv_by_label = {}
     for row in tbl["rows"]:
         cell = row[2]
@@ -1798,12 +1813,25 @@ def test_the_radar_table_wears_the_heatmap_palette_and_kv_cells_54(
             kv_by_label[cell["kv"]["label"]] = cell["kv"]
             assert cell.get("left") is True, cell
     assert kv_by_label.get("P/L", {}).get("value") == "5,0", kv_by_label
-    assert kv_by_label["P/L"]["heat"]["color"] == "#16a34a", kv_by_label
-    # debt_equity 2.9 → reverse 0.5/2.0 → red
-    assert kv_by_label["D/E"]["heat"]["color"] == "#dc2626", kv_by_label
-    # revenue growth 12% → ≥10% → green
-    assert kv_by_label["Receita 1A"]["heat"]["color"] == "#16a34a", (
-        kv_by_label)
+    # p_l 5.01 → the multiples hill's 5-10 blue band ("Faixa de
+    # valor") — the SAME chip the Comparação grid wears
+    assert kv_by_label["P/L"]["heat"]["bg"] == "#B6CFF7", kv_by_label["P/L"]
+    assert "Faixa de valor" in kv_by_label["P/L"].get("range", ""), (
+        kv_by_label["P/L"])
+    # roe 0.21 → the profitability blues' 0,20-0,30 band ("Bom")
+    assert kv_by_label["ROE"]["heat"]["bg"] == "#A4C2F4", kv_by_label["ROE"]
+    # current_ratio 1.1 → the liquidity ladder's "Atenção" band
+    assert kv_by_label["Liq. corrente"]["heat"]["bg"] == "#FCEFC7", (
+        kv_by_label["Liq. corrente"])
+    # debt_equity 2.9 → the leverage ladder's "Excessiva" band
+    assert kv_by_label["D/E"]["heat"]["bg"] == "#F2C7C9", kv_by_label["D/E"]
+    assert "Excessiva" in kv_by_label["D/E"].get("range", ""), (
+        kv_by_label["D/E"])
+    # net_margin 0.25 → the margins ladder's "Forte" band
+    assert kv_by_label["Marg. líq."]["heat"]["bg"] == "#BFD4F2", (
+        kv_by_label["Marg. líq."])
+    # revenue growth owns NO ladder ("if applied") — plain value
+    assert kv_by_label["Receita 1A"].get("heat") is None, kv_by_label
     # the box ask — the pair's table side owns the card surface, and
     # the 54 stretch: the two boxes end together
     import pathlib as _pl
@@ -1921,12 +1949,15 @@ def test_the_headline_dcf_and_the_base_scenario_are_one_number_53(
     _patch("skills.cvm.calculations.engines.dfc.operating_cf",
            "operating_cf_periods", lambda c: _loss_maker_fco)
     blocker = dcfmod.normalized_fcf_blocker_at("PGMN3", D)
-    assert blocker == "menos de 3 períodos com FCF positivo em 5 anos", (
-        blocker)
+    # [1.0.0.55] openai's P2 on the 54 reviews — the blocker names
+    # the REAL unit (TTM observations, never "períodos anuais": the
+    # dates are the TTM reads each ITR/DFP filing date carries)
+    assert blocker == ("menos de 3 leituras TTM com FCF positivo "
+                       "em 5 anos"), (blocker)
     assert dcfmod.normalized_fcf_per_share_at("PGMN3", D) is None
     # the <3-periods window answers its own blocker too
     _patch("skills.cvm.calculations.engines.dfc.operating_cf",
            "operating_cf_periods",
            lambda c: _loss_maker_fco[:2])
     assert dcfmod.normalized_fcf_blocker_at(
-        "PGMN3", D) == "menos de 3 períodos anuais em 5 anos"
+        "PGMN3", D) == "menos de 3 leituras TTM na janela de 5 anos"

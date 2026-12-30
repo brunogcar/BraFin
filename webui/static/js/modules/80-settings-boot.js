@@ -762,8 +762,13 @@ function initHomeManage(fromPanel) {
     // size 2 x 3,5" (medium = 2 cols) and "📊 Indicadores macro make
     // default size 3 x 2,5" (large = 3 cols — the SEED's own width,
     // which a NEW widget from the ⚙️ manager now inherits too).
+    // [1.0.0.55] THE MACRO WIDGET 2×2,5 (the user's ask: "i want
+    // that card to fit the data in 2 col 2,5 rows, that should be
+    // default size for that card") — medium = 2 cols, the server
+    // seed's own width (a NEW widget from the ⚙️ manager inherits
+    // the same).
     var akey = id.indexOf('alert:') === 0 ? id.slice(6) : null;
-    var adflt = akey === 'macro' ? 'large' : 'medium';
+    var adflt = 'medium';
     var dflt = id.indexOf('macro:') === 0 ? 'small' : adflt;
     for (var i = 0; i < st.layout.length; i++) {
       if (st.layout[i] && st.layout[i].id === id) {
@@ -791,7 +796,14 @@ function initHomeManage(fromPanel) {
                     // [1.0.0.53] the macro widget 2×4 (the
                     // user's ask: "default size for that car i
                     // want 2 cols 4 rows") — the server's twin.
-                    sim: 3.5, macro: 4, div_cut: 2, results: 2 };
+                    // [1.0.0.55] the macro widget 2×2,5 (the
+                    // user's follow-up: "i want that card to fit
+                    // the data in 2 col 2,5 rows, that should be
+                    // default size for that card") — the server
+                    // twin; the internal grid rides THREE columns
+                    // at every card width now, so the four
+                    // families read as four compact rows.
+                    sim: 3.5, macro: 2.5, div_cut: 2, results: 2 };
     // [1.0.0.10] THE TICKER DEFAULT 2,5 (the user's ask: "make
     // default size for widgets 2 col 2.5 row" — the width default
     // stays medium = 2 cols): a NEW 📊 KPIs tickers widget rides 2,5

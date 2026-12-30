@@ -61,11 +61,22 @@ def _normalized_fcf_walk(company: str, date: str) -> tuple[float | None, str | N
     statements are missing — a long-history company got a false
     reason. The walk now ANSWERS ITS BLOCKER so every label can
     name the real one:
-      · "menos de 3 períodos anuais em 5 anos" (the history window)
-      · "menos de 3 períodos com FCF positivo em 5 anos" (the
+      · "menos de 3 leituras TTM na janela de 5 anos" (the history
+        window — the dates are the TTM observations each ITR/DFP
+        filing date carries, never calendar-annual samples)
+      · "menos de 3 leituras TTM com FCF positivo em 5 anos" (the
         median's own discipline — cycle troughs never enter it)
       · "ações/FCO/FCI indisponíveis" (the inputs)
     (value, None) when the model answers.
+
+    [1.0.0.55] openai's P2 on the 54 reviews — THE UNIT IS NAMED
+    HONESTLY: the 54 blocker still said "períodos ANUAIS" while the
+    walk counts matching TTM observation dates (operating_cf_periods
+    answers a TTM read per ITR/DFP filing date — quarterly
+    cumulative data, so a 5-year window carries ~20 candidates, not
+    5). The label says TTM now, and the median's contract below
+    names it too (the median over the AVAILABLE TTM observations, a
+    5Y-window smoother — not an annual-sample median).
     """
     try:
         from datetime import datetime, timedelta
@@ -90,7 +101,7 @@ def _normalized_fcf_walk(company: str, date: str) -> tuple[float | None, str | N
         all_dates = [d for d in all_dates if d >= cutoff_str and d <= date]
 
     if len(all_dates) < 3:
-        return None, "menos de 3 períodos anuais em 5 anos"
+        return None, "menos de 3 leituras TTM na janela de 5 anos"
 
     fcf_values: list[float] = []
     for d in all_dates:
@@ -103,24 +114,25 @@ def _normalized_fcf_walk(company: str, date: str) -> tuple[float | None, str | N
             fcf_values.append(fcf / shares)
 
     if len(fcf_values) < 3:
-        return None, "menos de 3 períodos com FCF positivo em 5 anos"
+        return None, "menos de 3 leituras TTM com FCF positivo em 5 anos"
 
     return median(fcf_values), None
 
 
 def normalized_fcf_per_share_at(company: str, date: str) -> float | None:
-    """5Y median of annual FCF per share (owner-earnings smoothing).
+    """5Y median of the AVAILABLE TTM FCF observations per share
+    (owner-earnings smoothing).
 
     TTM FCF captures cyclical peaks — for a Brazilian oil major at an
     oil-price peak, TTM FCF yield can be 28% — not a sustainable
     steady-state for a perpetuity. Buffett's "owner earnings"
     approach: the MEDIAN (never the mean — commodity cycles have fat
-    tails) over the last 5 years of FCO+FCI periods, divided by the
-    CURRENT share count (avoids share-count noise from buybacks and
-    issuances).
+    tails) over the last 5 years of TTM FCO+FCI observations (one per
+    matching ITR/DFP filing date), divided by the CURRENT share count
+    (avoids share-count noise from buybacks and issuances).
 
-    Returns None when the walk refuses (fewer than 3 annual periods,
-    fewer than 3 positive-FCF periods, or missing inputs — see
+    Returns None when the walk refuses (fewer than 3 TTM readings,
+    fewer than 3 positive-FCF readings, or missing inputs — see
     ``normalized_fcf_blocker_at`` for the named reason; the labeled
     TTM fallback owns that history).
     """

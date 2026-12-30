@@ -1,4 +1,123 @@
-"""core/version.py — [1.0.0.54] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.55] THE ONE VERSION STAMP.
+
+[1.0.0.55] THE USER'S-OWN-RULES + THE TWO-FRONTIER-REVIEWS BUG HUNT —
+the user's own reports (the Posições foot "Totals are not aligned
+with columns … not all columns should have total at the bottom" —
+qtd · PM (the composite average by the quantity of stocks) · total
+original · total hoje · lucro · div. (12m) · div. (total); the
+proventos "i received more proventos and bar to goals, didnt get
+updated"; the radar's second styling round — "colors are too bright
+in column nota, just display the score like 35 or 100 and tooltip
+with boa, fraca neutra" + "Métrica-chave column, instead of heatmap
+here, apply individual color schemes for the metrics if applied,
+like p/l, roe, etc"; the export "isnt seting font colors like on
+the table for the columns i set with positive green and negative
+red"; the macro card's third round — "i want that card to fit the
+data in 2 col 2,5 rows, that should be default size for that
+card … right now if its smaller than 4 cols it moves the 3rd row
+and so on downwards"; the two PNGs the user uploaded) + the TWO
+frontier reviews of the 54 commit (openai REJECT over the CAD
+restart path · z.ai read-only with withheld verdict — every
+P1/P2/P3 executed whole, each finding its own pin) + the general
+bug hunt the round asked for.
+
+THE POSIÇÕES FOOT'S OWN RULES: every total renders UNDER ITS OWN
+column (one td per visible column, exactly the head's own shape —
+the 53/54 foot packed the totals as a trailing block after a
+colspan label, so they sat under the LAST columns whatever the
+visible set), and ONLY the columns a sum MEANS something on own a
+total — Qtd · PM (the composite average by quantity: Σcost ÷ Σqty,
+never the average of the per-row PMs) · Total Original · Total Hoje
+· Lucro $ · Div. (12m) · Div. (Total). The per-share price, every
+% column, YOC and Peso stay blank — a sum there would lie. The
+server sends the same keys the POS_COLS catalog owns, and the 💾
+exports carry the SAME columns under their own headers.
+
+THE PROVENTOS GOAL BARS: the math is verified to MOVE with new paid
+events (the round's own repro pin — received_12m/pct/ytd/pct all
+shift with a second paid event), so the page's OWN staleness owned
+the report: the pane loaded ONCE per view switch and a page left
+open never saw a payment date pass or a dividends sync land. The
+pane owns a 60s tick now (ONE interval, the 49 liveHist rule — a
+re-render replaces, never adds; it self-clears when the view moves
+on and skips while the tab is backgrounded).
+
+THE RADAR TABLE'S SECOND ROUND: the Nota cell is PLAIN score text —
+no fill, no suffix — and the faixa (Boa/Neutra/Fraca) rides the
+tooltip with the régua; the métrica-chave value wears the metric's
+OWN Google-Sheets ladder (P/L → the multiples hill · ROE → the
+profitability blues · Liq. corrente → liquidity · D/E → leverage ·
+Marg. líq. → margins — negative equity paints NOTHING, "Baixa
+dívida" over a NEGATIVE patrimônio would read exactly backwards;
+Receita 1A owns no ladder and stays plain, "if applied"), the same
+chips the Comparação grid wears, with the ladder's range on the
+tooltip.
+
+THE EXPORT'S OWN COLORS + THE REVIEWS' EXPORT FIXES: the XLSX and
+the HTML paint the sign colors the table wears (the signed family —
+Lucro $ · Lucro % · Div. % · YOC — +green/−red; the plain money
+family only −red), the HTML renders percent columns as percentages
+(a profit_pct_raw of 0.125 read "0,1250" where the table reads
+"12,50%" — openai's P2), every text cell is html-escaped (openai's
+P2), fmt is VALIDATED (a ?fmt=csv answered XLSX bytes under an
+.html filename — openai's P3), ?cols= de-dupes (z.ai's F1), the
+all-totals export owns its label again (XLSX: a separate bold
+label row so the numbers keep their cells; HTML: the "Total: "
+prefix — openai's P2), a service-level _error answers as the error
+(z.ai's F4) and the header reads the page's own pretty scope label
+(z.ai's F5 — "Usuário a1b2c3d4e5" retired).
+
+THE MACRO CARD'S THIRD ROUND: the default size is 2 cols × 2,5 rows
+(server seed + client mirror + the ⚙️ manager's new-widget
+inheritance), and the internal grid rides THREE columns at EVERY
+card width — the 53 two-column grid wrapped each family's third
+cell under the first whenever the card read under ~4 dashboard
+columns, pushing the rows down past the band; the spacing tightened
+with it (gap 2px, the dividers' own padding) so the four family rows
+fit the 2×2,5 band whole.
+
+THE CAD LEDGER ACROSS RESTARTS (openai's P1, the round's REJECT):
+the terminal ledger is in-memory, so a cad that FAILED in a previous
+process left no trace and a boot-clean service answered "ready" to
+a bridge click — the engine's existence gate then read the
+populated-but-stale cad.db and the bulk marker stamped the source
+fresh over data the failed refresh never wrote. When the ledger is
+SILENT for a dependency, the dependency's OWN durable freshness
+marker answers now (get_freshness + the sync.stale_hours window):
+stale or absent → the honest "dep_stale" defer ("sincronize o CAD
+primeiro", never "FALHOU" — nothing failed in THIS process); fresh
+→ ready (the skipped-but-current cad and the fresh-skip chain case
+never see a spurious 15-minute defer). A process-local verdict
+still wins over the marker. THE FORCE-FAIL LEDGER (openai's P2): a
+persistently-raising _finish_job sent the unwind down the direct
+fallback, which freed the registry but never wrote the terminal
+ledger — a cad failure that rode it read "ready" at the barrier;
+the fallback writes the ledger under the same lock now. THE
+DIAGNOSTIC CLASSIFICATION (openai's P3): a raising external
+sqlite_master read answered "tabelas ausentes" (the empty-catalog
+costume); it answers the honest "leitura do catálogo falhou" now —
+an EMPTY schema still reads missing-tables, only a RAISING read
+detours. THE DCF UNIT (openai's P2): the blocker says "leituras
+TTM" — the dates the walk counts are the TTM observations each
+ITR/DFP filing date carries, never calendar-annual samples, and the
+median's contract names its window. THE DEAD-BRANCH DETECTOR
+(openai's P3): the literal-only contract — `if (false)` · `if
+(true)` · `if (!0)` · `if (!1)` · `if (0)` · `if (1)`, the literal
+ALONE inside the parens — `if (true && ready)` is a LIVE condition
+and reads clean again (the false-positive counterexample carries
+its own pin). THE WINDOWS DECODE (openai's CI caveat): the stamp
+pin's git read decodes UTF-8 with replace — the CP1252 reader
+thread's UnicodeDecodeError warning is gone.
+
+THE FOUR HONEST-UNBUILT ITEMS STAY UNBUILT (the user's "did you add
+those?"): the ETF policy rung and the bank DRE mapping still wait
+on source data the syncs don't carry (CVM's fundos tables · the
+banks' DF Consolidado line codes — building the UI first would
+render question marks dressed as numbers), the OData catalog door
+still waits on the external-DB round that precedes it, and the
+browser-level panel tests still contradict the suite-shrink policy
+(the JS gate + the payload contract walks own the coverage) — all
+four stay on the record, none hidden.
 
 [1.0.0.54] THE DOCKER-QUIET + POSIÇÕES-EXPORT + THREE-REVIEWS ROUND —
 the user's own reports (the docker log's three lines — ``relation
@@ -168,4 +287,4 @@ every P1/P2/P3 executed whole, each finding its own pin) — see the
 1.0.0.53 commit message for the full account.
 """
 
-__version__ = "1.0.0.54"
+__version__ = "1.0.0.55"

@@ -343,6 +343,14 @@ class SyncService:
         # overwrites it. The stamp column stays for the log line;
         # the 53 "_job_reg" registration registry retired with the
         # since-rule that read it.
+        # [1.0.0.55] THE DURABLE FALLBACK (openai's P1 on the 54
+        # reviews): the ledger is in-memory, so a failed dependency
+        # left no trace across a restart and a boot-clean service
+        # answered "ready" over a populated-but-stale cad.db. When
+        # the ledger is SILENT for a dependency, the dependency's
+        # OWN durable freshness marker answers (see
+        # _dep_durable_stale) — stale defers, fresh is ready. A
+        # process-local verdict still wins over the marker.
         self._last_terminal: dict[str, tuple[str, float]] = {}
         # [v1.20] periodic auto-sync scheduler state
         self._sched_stop = threading.Event()
@@ -781,6 +789,15 @@ class SyncService:
                     j["message"] = message
                 if self._running_by_source.get(source) == job_id:
                     del self._running_by_source[source]
+                # [1.0.0.55] openai's P2 on the 54 reviews — the
+                # direct fallback writes the TERMINAL LEDGER under the
+                # same lock (the normal _finish_job lands it at its own
+                # tail, but this branch is the very path a
+                # persistently-raising _finish_job takes: the registry
+                # could truthfully say "failed" while the dependency
+                # barrier still saw no failed verdict — or an older
+                # SUCCESS — and let bridge run over it)
+                self._last_terminal[source] = ("failed", time.monotonic())
         except Exception as e:
             print(f"[webui-sync] AVISO: nem o force-fail pôde limpar o "
                   f"job {job_id} ({source}) — {type(e).__name__}: {e}; "
@@ -817,6 +834,42 @@ class SyncService:
                 print(f"[webui-sync] AVISO: o belt não pôde falhar o "
                       f"job {_jid} ({_src}) — {type(_be).__name__}: "
                       f"{_be}", file=sys.stderr)
+
+    def _dep_durable_stale(self, source: str) -> bool:
+        """[1.0.0.55] openai's P1 on the 54 reviews — THE LEDGER'S OWN
+        DURABLE FALLBACK. The terminal ledger is in-memory, and a
+        FAILED dependency leaves no trace across a process restart:
+        cad synced fine last week, a refresh failed, BraFin restarts,
+        and the boot-clean service answered "ready" to a bridge
+        click — the engine's existence gate then read the
+        populated-but-stale cad.db and the bulk marker stamped the
+        source fresh over data the failed refresh never wrote (the
+        exact stale-run class the ledger exists to close, reopened
+        across restarts). When the ledger is SILENT for the
+        dependency, the dependency's OWN durable marker answers:
+        a FRESH one (a cad that legitimately synced inside the
+        stale-hours window — the skipped-but-current leg, a success
+        that predates the boot) keeps "ready"; a STALE or ABSENT
+        marker defers with the honest "sincronize o CAD primeiro".
+        A marker that cannot be read never defers (the pre-55
+        behavior owns that case — the preflight owns connectivity
+        verdicts)."""
+        try:
+            ts_str = get_freshness().get(source) or ""
+            if not ts_str:
+                return True       # never synced in the durable record
+            ts = _parse_sync_ts(ts_str)
+            if ts is None:
+                return False      # unreadable — never defer
+            hours = settings_service().get(
+                "sync.stale_hours", SYNC_FRESHNESS_HOURS)
+            try:
+                hours = float(hours)
+            except (TypeError, ValueError):
+                hours = SYNC_FRESHNESS_HOURS
+            return (datetime.now() - ts) > timedelta(hours=hours)
+        except Exception:
+            return False
 
     def _await_source_terminal(self, source: str,
                                timeout: float = 900.0) -> str:
@@ -856,10 +909,13 @@ class SyncService:
         the failed refresh never wrote. The ledger is LAST-OUTCOME
         by design: a later successful run overwrites it, so a
         failed/deferred tail simply means "no success has landed
-        since" — defer, whatever the clock says (an in-memory
-        ledger still starts clean at boot, the honest bound of the
-        mechanism). The ``since`` stamp and its ``_job_reg`` registry
-        retired with the rule that needed them.
+        since" — defer, whatever the clock says. [1.0.0.55] the boot
+        clean bound is CLOSED: a silent ledger consults the
+        dependency's OWN durable freshness marker (openai's P1 on the
+        54 — see _dep_durable_stale) — a stale/absent marker defers
+        ("dep_stale"), a fresh one answers ready. The ``since`` stamp
+        and its ``_job_reg`` registry retired with the rule that
+        needed them.
 
         Only when cad is queued/running in THIS registry (or a
         dispatch is still in flight — the registration race) does
@@ -877,9 +933,21 @@ class SyncService:
                 dispatching = self._dispatch_n > 0
                 term = self._last_terminal.get(source)
             if not live and not dispatching:
-                if (term is not None
-                        and term[0] in ("failed", "deferred")):
-                    return "dep_failed"
+                if term is not None:
+                    if term[0] in ("failed", "deferred"):
+                        return "dep_failed"
+                    return "ready"
+                # [1.0.0.55] THE BOOT-CLEAN LEDGER — the dependency's
+                # OWN durable marker answers (openai's P1 on the 54
+                # reviews: a cad that failed in a PREVIOUS process
+                # leaves no in-memory trace, and a populated-but-stale
+                # cad.db must not read "ready" through the engine's
+                # existence-only gate). A fresh marker keeps the
+                # instant "ready" — the skipped-but-current cad and
+                # the fresh-skip chain case never see a spurious
+                # 15-minute defer.
+                if self._dep_durable_stale(source):
+                    return "dep_stale"
                 return "ready"
             if time.monotonic() >= deadline:
                 return "timeout"
@@ -934,6 +1002,18 @@ class SyncService:
             line = ("bridge: sincronização ADIADA — o CAD falhou na "
                     "última tentativa (o marker não foi tocado; a "
                     "próxima passada repete)")
+        elif verdict == "dep_stale":
+            # [1.0.0.55] the boot-clean durable read (openai's P1) —
+            # no in-process verdict exists, but the CAD's own marker
+            # is old or absent: the honest defer names the remedy,
+            # never "FALHOU" (nothing failed in THIS process).
+            msg = ("Sync bridge: adiado — o CAD está desatualizado "
+                   "(sem sync recente registrada; sincronize o CAD "
+                   "primeiro; o marker não foi tocado; a próxima "
+                   "passada repete o bridge quando o CAD terminar)")
+            line = ("bridge: sincronização ADIADA — o CAD está "
+                    "desatualizado no registro durável (o marker não "
+                    "foi tocado; a próxima passada repete)")
         elif timeout > 0:
             msg = ("Sync bridge: adiado — o CAD ainda está em execução "
                    f"(prazo de {int(round(timeout / 60))} min); a "

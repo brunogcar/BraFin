@@ -570,8 +570,23 @@ class PreflightService:
                 names = {r[0] for r in conn.execute(
                     "SELECT name FROM sqlite_master "
                     "WHERE type='table'").fetchall()}
-            except Exception:
-                names = set()
+            except Exception as e:
+                # [1.0.0.55] openai's P3 on the 54 reviews — a FAILED
+                # catalog read is a SERVER READ FAILURE, never "every
+                # table missing": the old `names = set()` answered a
+                # permission error or a broken compat query as the
+                # full missing-tables verdict (a schema that is merely
+                # EMPTY still reads empty here — that case keeps the
+                # missing-tables answer; only a RAISING read detours).
+                return self._check(
+                    cid, label,
+                    _FAIL if spec.get("core") else _WARN,
+                    f"servidor · leitura do catálogo falhou ({e})",
+                    hint=f"{spec['label']} — verifique a conexão "
+                         "(WEBUI_DB_URL) e as permissões de leitura; "
+                         "a sincronização da fonte "
+                         f"'{spec['source']}' recria o schema no "
+                         "primeiro sync")
             missing_main = [t for t in spec["tables"]
                             if t not in names and t != "sync_state"]
             if missing_main:

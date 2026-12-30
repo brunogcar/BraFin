@@ -156,8 +156,15 @@ def test_css_and_asset_versions():
     # + the soft palette in 20-company-charts.js; the pos-drag CSS
     # + the pair's same-size boxes + the name/value cell CSS in
     # app.css).
-    assert "00-bootstrap.js?v=229" in _BASE
-    assert "app.css?v=213" in _BASE
+    # [1.0.0.55] the family bump: JS v=229 → v=230 + app.css v=213 →
+    # v=214 (the user's own rules round — the per-column foot + the
+    # proventos 60s tick in 70-carteira-page.js; the radar's
+    # metric-own ladder + the kv range tooltip in
+    # 20-company-charts.js; the macro 2×2,5 default + the ⚙️
+    # inheritance in 80-settings-boot.js; the always-3-column macro
+    # grid + the tightened family rows in app.css).
+    assert "00-bootstrap.js?v=230" in _BASE
+    assert "app.css?v=214" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
     # base.html's ?v=216 tag but NO pin asserted it (10-flight has its
@@ -167,13 +174,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=229" in _BASE
+        assert f"{name}.js?v=230" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=213" in base
-    assert "00-bootstrap.js?v=229" in base
+    assert "app.css?v=214" in base
+    assert "00-bootstrap.js?v=230" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -203,6 +210,10 @@ def test_static_version_bumped():
     # column settings round — JS ?v=229 + app.css ?v=213)
     assert '00-bootstrap.js?v=228"' not in base
     assert 'app.css?v=212"' not in base
+    # [1.0.0.55] the 54 family joins the stale list (the user's own
+    # rules round — JS ?v=230 + app.css ?v=214)
+    assert '00-bootstrap.js?v=229"' not in base
+    assert 'app.css?v=213"' not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
@@ -227,12 +238,12 @@ def test_the_changed_module_is_explicitly_pinned():
     tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
     poller), 20-company-charts.js (the red_flags budget) and
     30-ticker-tools.js (the comparison column's own poll)."""
-    assert "10-flight-charts.js?v=229" in _BASE
+    assert "10-flight-charts.js?v=230" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=229" in _BASE
-    assert "30-ticker-tools.js?v=229" in _BASE
-    assert "40-sim-widgets.js?v=229" in _BASE
-    assert "70-carteira-page.js?v=229" in _BASE
+    assert "20-company-charts.js?v=230" in _BASE
+    assert "30-ticker-tools.js?v=230" in _BASE
+    assert "40-sim-widgets.js?v=230" in _BASE
+    assert "70-carteira-page.js?v=230" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -468,7 +479,9 @@ class TestTheCaixaAndLucroFrontend:
         # it proved — the ROW cell and the TOTAL foot are pinned as the
         # exact shipped expressions now, each on its own.
         assert "signedHtml(r.profit)" in js
-        assert "signedHtml(t.profit)" in js
+        # [1.0.0.55] the per-column foot maps its own column key — the
+        # Lucro $ foot cell is the profit lane of the map's own ternary
+        assert "k === 'profit' ? signedHtml(v)" in js
         # the vocabulary itself: positive → val-pos, negative → val-neg,
         # unsigned/zero → val-zero (the CSS keeps zero neutral)
         assert "val-neg" in js and "val-pos" in js and "val-zero" in js
@@ -477,6 +490,26 @@ class TestTheCaixaAndLucroFrontend:
         assert ".val-neg {" in css or ".val-neg{" in css
         # zero stays neutral — never a colored zero
         assert "val-zero" in css
+
+    def test_the_proventos_pane_owns_its_60s_tick_55(self):
+        """[1.0.0.55] THE GOAL BARS' OWN TICK (the user's report: "i
+        received more proventos and bar to goals, didnt get updated"
+        — the pane used to load ONCE per view switch, so a page left
+        open never saw a payment date pass or a dividends sync land):
+        ONE owned interval (the 49 liveHist rule — a re-render
+        replaces the previous timer, never adds), self-clearing the
+        moment the pane stops being the visible view, skipping while
+        the browser tab is backgrounded. The math's pin lives in
+        test_carteira (the goal bars move with new paid events)."""
+        js = self._js70()
+        assert "st.provTimer" in js, (
+            "the pane's own interval key")
+        assert "clearInterval(st.provTimer)" in js, (
+            "a re-render replaces the previous timer — never adds")
+        assert "'proventos' || document.hidden" in js, (
+            "the tick skips a backgrounded tab")
+        assert ", 60000);" in js, (
+            "the 60s cadence — the liveHist family's own")
 
 
 # ═════════════════════════════════════════════════════════════════════════════

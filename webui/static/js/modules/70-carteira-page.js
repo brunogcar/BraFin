@@ -61,6 +61,9 @@ function initCarteiraPage() {
     // home.watch_columns (null until the first 🧱 open fetches them).
     assetsTab: 'watch',
     watchColsCfg: null,
+    // [1.0.0.55] the proventos pane's OWN 60s tick (the goal bars
+    // refresh while the view stays open — see loadProventos)
+    provTimer: null,
   };
   // [v2.1.15.1] the deep link's SUBTAB (readView stashed it above —
   // st didn't exist yet at that point); applied now, stash cleared.
@@ -2150,42 +2153,48 @@ function initCarteiraPage() {
     }).join('');
 
     var t = d.totals || {};
-    // [1.0.0.53] THE DYNAMIC FOOT — the Total row spans whatever the
-    // visible set leaves it (the 52 hard-coded colspan=9 over a
-    // 13-column table already drifted); each total cell renders only
-    // when its column is visible.
-    // [1.0.0.54] z.ai's F5 — THE ALL-TOTALS FOOT: when EVERY visible
-    // column is a total column (vis ⊆ value/profit/profit_pct — the
-    // 🧱 popover can build that), the old `max(1, …)` still reserved
-    // a separate label cell and the foot read one column WIDER than
-    // the table (a stray empty cell at the end). The label rides
-    // the FIRST total cell itself when no non-total column can host
-    // it — the foot never exceeds the head.
-    var footCells = [];
-    if (vis.indexOf('value') >= 0) {
-      footCells.push('<td class="val-val">' + valNumHtml(t.value) + '</td>');
-    }
-    if (vis.indexOf('profit') >= 0) {
-      footCells.push('<td class="val-val">' + signedHtml(t.profit) + '</td>');
-    }
-    if (vis.indexOf('profit_pct') >= 0) {
-      footCells.push('<td class="val-val">' + signedHtml(t.profit_pct) + '</td>');
-    }
-    var labelHost = vis.length - footCells.length;   // non-total columns
-    var foot;
-    if (labelHost > 0) {
-      foot = '<tr class="cart-total">' +
-        '<td colspan="' + labelHost + '">Total</td>' +
-        footCells.join('') + '<td></td></tr>';
-    } else {
-      // every visible column is a total — the label prefixes the
-      // first total cell (no colspan at all)
-      var first = footCells.length
-        ? footCells[0].replace('val-val">',
-                               'val-val">Total: ') : '';
-      foot = '<tr class="cart-total">' + first +
-        footCells.slice(1).join('') + '<td></td></tr>';
-    }
+    // [1.0.0.55] THE USER'S OWN FOOT RULE (two reports in one ask):
+    // (1) "Totals are not aligned with columns" — the 53/54 foot packed
+    //     the totals as a trailing block after a colspan label, so they
+    //     sat under the LAST columns whatever the visible set was; now
+    //     every total renders UNDER ITS OWN COLUMN (one td per visible
+    //     column, exactly the head's own shape).
+    // (2) "not all columns should have total at the bottom" — only
+    //     Qtd · PM (the composite average by quantity) · Total
+    //     Original · Total Hoje · Lucro $ · Div. (12m) · Div. (Total)
+    //     own a total; the per-share price, every % column, YOC and
+    //     Peso stay blank (a sum there would lie). The server sends
+    //     the same keys the POS_COLS catalog owns — t[k] answers the
+    //     formatted total.
+    var POS_FOOT_TOTALS = { qty: 1, pm: 1, cost: 1, value: 1,
+                            profit: 1, div12: 1, div_total: 1 };
+    var footCells = vis.map(function(k, i) {
+      var isTotal = Object.prototype.hasOwnProperty
+        .call(POS_FOOT_TOTALS, k);
+      var v = t[k];
+      var has = isTotal && v !== null && v !== undefined && v !== '';
+      var cell;
+      if (has) {
+        cell = k === 'profit' ? signedHtml(v)
+             : (k === 'qty' ? esc(String(v)) : valNumHtml(v));
+        cell = '<td class="val-val">' + cell + '</td>';
+      } else {
+        cell = '<td></td>';
+      }
+      if (i === 0) {
+        // the "Total" label rides the first cell — the cell itself
+        // when it hosts no total, the "Total: " prefix when the first
+        // column is a total column (the 54 all-totals rule, now
+        // generalized: the foot never exceeds the head)
+        cell = has
+          ? cell.replace('val-val">',
+                         'val-val">Total: ')
+          : '<td>Total</td>';
+      }
+      return cell;
+    });
+    var foot = '<tr class="cart-total">' + footCells.join('') +
+      '<td></td></tr>';
 
     // [1.0.0.53] THE TABLE'S OWN TOOLBAR — 🧱 Colunas + 💾 export,
     // top-right of the table (the user's asks). The popovers render
@@ -2960,6 +2969,29 @@ function initCarteiraPage() {
     // [v2.0.19] The events-year selector's flight rides the same token
     // (a slow year-A fetch can't paint year B's pane).
     var wantYear = st.provYear || '';
+    // [1.0.0.55] THE GOAL BARS' OWN 60s TICK (the user's report: "i
+    // received more proventos and bar to goals, didnt get updated" —
+    // the 🎯 Meta bars read the PAID events, and the pane used to load
+    // ONCE per view switch: a page left open never saw a payment date
+    // pass or a dividends sync land). ONE owned interval, the 49
+    // liveHist rule — a re-render replaces the previous timer, never
+    // adds; it self-clears the moment the pane is no longer the
+    // visible view, and it skips the refetch while the browser tab is
+    // backgrounded.
+    if (st.provTimer) {
+      clearInterval(st.provTimer);
+      st.provTimer = null;
+    }
+    st.provTimer = setInterval(function() {
+      var p = $('cart-proventos');
+      if (!p || p.hidden || !document.body.contains(p) ||
+          (st.view || '') !== 'proventos' || document.hidden) {
+        if (st.provTimer) clearInterval(st.provTimer);
+        st.provTimer = null;
+        return;
+      }
+      loadProventos();
+    }, 60000);
     box.innerHTML = '<span class="loading">⏳ Calculando proventos…</span>';
     api('GET', '/proventos?scope=' + encodeURIComponent(wantScope) +
         (wantYear ? '&year=' + encodeURIComponent(wantYear) : ''))

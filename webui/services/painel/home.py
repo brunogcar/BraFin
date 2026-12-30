@@ -742,12 +742,19 @@ _ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3, "div_heat": 3,
                      "sim": 3.5,
                      # [1.0.0.53] THE MACRO WIDGET 2×4 (the user's
                      # ask: "default size for that car i want 2 cols 4
-                     # rows" — was 3×2,5): the widget's own grid is
-                     # TWO internal columns now (the flat cell grid —
-                     # no dangling third cell under the first), the
-                     # number fonts a step smaller so the whole
-                     # twelve-cell read fits the 4-row band.
-                     "macro": 4.0,
+                     # rows" — was 3×2,5).
+                     # [1.0.0.55] THE 2×2,5 DEFAULT (the user's
+                     # follow-up: "i want that card to fit the data
+                     # in 2 col 2,5 rows, that should be default size
+                     # for that card"): the widget's grid keeps THREE
+                     # internal columns at EVERY card width now (the
+                     # 53 two-column grid wrapped the third cell of
+                     # each family under the first whenever the card
+                     # read under ~4 dashboard columns, pushing the
+                     # rows down) — four compact internal rows fit
+                     # the 2-col × 2,5-row band with no wrap and no
+                     # scroll.
+                     "macro": 2.5,
                      # [v2.2.1.16] THE DPA-CUT RULE (the painel item):
                      # a handful of one-line rows (the latest DPA vs
                      # the trailing 4 average) — the compact 2-unit
@@ -1140,10 +1147,12 @@ def _seed_layout() -> list[dict[str, Any]]:
     # fresh machine opened with THIRTEEN alert/carteira widgets on top
     # of the wall of macro/ranking cards). The seed now plants EXACTLY
     # ONE: 📊 Indicadores macro — the user's named survivor, at its
-    # [1.0.0.53] 2×4 default (width medium = 2 columns · height 4
-    # row units, the size the user asked for). Every other card stays
-    # ONE click away in the ⚙️ box (the catalog rides the payload
-    # unchanged); a saved layout keeps its own truth, as ever.
+    # [1.0.0.55] 2×2,5 default (width medium = 2 columns · height 2,5
+    # row units, the size the user asked for — the internal grid rides
+    # three columns at every width, so the four families read as four
+    # compact rows). Every other card stays ONE click away in the ⚙️
+    # box (the catalog rides the payload unchanged); a saved layout
+    # keeps its own truth, as ever.
     entries.append({"id": "alert:macro", "section": "alert",
                     "row": 0, "col": 0, "width": "medium",
                     "height": _ALERT_KEY_HEIGHT["macro"]})
