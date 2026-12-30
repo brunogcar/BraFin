@@ -49,19 +49,23 @@ from skills.cvm.calculations._registry import MetricSpec, register_metric
 # and the headline read the SAME functions, so they can never drift
 # apart again.
 
-def normalized_fcf_per_share_at(company: str, date: str) -> float | None:
-    """5Y median of annual FCF per share (owner-earnings smoothing).
+def _normalized_fcf_walk(company: str, date: str) -> tuple[float | None, str | None]:
+    """The normalized-FCF walk's own answer: (value, blocker).
 
-    TTM FCF captures cyclical peaks — for a Brazilian oil major at an
-    oil-price peak, TTM FCF yield can be 28% — not a sustainable
-    steady-state for a perpetuity. Buffett's "owner earnings"
-    approach: the MEDIAN (never the mean — commodity cycles have fat
-    tails) over the last 5 years of FCO+FCI periods, divided by the
-    CURRENT share count (avoids share-count noise from buybacks and
-    issuances).
-
-    Returns None if fewer than 3 annual periods are available (the
-    labeled TTM fallback owns that history).
+    [1.0.0.54] claude 1's P3 + claude 2's P3 + z.ai's F6 on the 53
+    reviews (three reviewers, one finding) — THE LABEL LIED IN THE
+    <3-POSITIVE-PERIODS CASE: every consumer rendered the fallback
+    tag "histórico < 5 anos", but the model also refuses when 5
+    years of history carry fewer than 3 POSITIVE-FCF periods (a
+    cyclical loss-maker) and when the share count / the cash-flow
+    statements are missing — a long-history company got a false
+    reason. The walk now ANSWERS ITS BLOCKER so every label can
+    name the real one:
+      · "menos de 3 períodos anuais em 5 anos" (the history window)
+      · "menos de 3 períodos com FCF positivo em 5 anos" (the
+        median's own discipline — cycle troughs never enter it)
+      · "ações/FCO/FCI indisponíveis" (the inputs)
+    (value, None) when the model answers.
     """
     try:
         from datetime import datetime, timedelta
@@ -70,11 +74,11 @@ def normalized_fcf_per_share_at(company: str, date: str) -> float | None:
         from skills.cvm.calculations.engines.dfc.investing_cf import investing_cf_periods
         from skills.cvm.calculations.engines.shares import shares_at
     except ImportError:
-        return None
+        return None, "ações/FCO/FCI indisponíveis"
 
     shares = shares_at(company, date)
     if shares is None or shares <= 0:
-        return None
+        return None, "ações/FCO/FCI indisponíveis"
 
     cutoff_str = (datetime.fromisoformat(date) - timedelta(days=365 * 5)).isoformat()[:10] if date else None
 
@@ -86,7 +90,7 @@ def normalized_fcf_per_share_at(company: str, date: str) -> float | None:
         all_dates = [d for d in all_dates if d >= cutoff_str and d <= date]
 
     if len(all_dates) < 3:
-        return None
+        return None, "menos de 3 períodos anuais em 5 anos"
 
     fcf_values: list[float] = []
     for d in all_dates:
@@ -99,9 +103,36 @@ def normalized_fcf_per_share_at(company: str, date: str) -> float | None:
             fcf_values.append(fcf / shares)
 
     if len(fcf_values) < 3:
-        return None
+        return None, "menos de 3 períodos com FCF positivo em 5 anos"
 
-    return median(fcf_values)
+    return median(fcf_values), None
+
+
+def normalized_fcf_per_share_at(company: str, date: str) -> float | None:
+    """5Y median of annual FCF per share (owner-earnings smoothing).
+
+    TTM FCF captures cyclical peaks — for a Brazilian oil major at an
+    oil-price peak, TTM FCF yield can be 28% — not a sustainable
+    steady-state for a perpetuity. Buffett's "owner earnings"
+    approach: the MEDIAN (never the mean — commodity cycles have fat
+    tails) over the last 5 years of FCO+FCI periods, divided by the
+    CURRENT share count (avoids share-count noise from buybacks and
+    issuances).
+
+    Returns None when the walk refuses (fewer than 3 annual periods,
+    fewer than 3 positive-FCF periods, or missing inputs — see
+    ``normalized_fcf_blocker_at`` for the named reason; the labeled
+    TTM fallback owns that history).
+    """
+    return _normalized_fcf_walk(company, date)[0]
+
+
+def normalized_fcf_blocker_at(company: str, date: str) -> str | None:
+    """[1.0.0.54] The honest reason the normalized model refused —
+    None when it answered (see ``_normalized_fcf_walk``). Every
+    fallback label reads this, so the tag names the REAL blocker,
+    never the wrong "histórico < 5 anos" the 53 label carried."""
+    return _normalized_fcf_walk(company, date)[1]
 
 
 def dcf_at_growth_ttm_at(

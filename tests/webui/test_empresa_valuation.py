@@ -1686,20 +1686,33 @@ def test_the_valuation_overview_is_flat_again_53(database_root,
     assert "Resultado (TTM)" in titles
     assert "Balanço Patrimonial" in titles
     assert "Valores por Ação" in titles
-    # the radar's explanation table kept its 52 STYLING: the Nota
-    # heat cells and the Por quê left column (the ask's own words)
+    # the radar's explanation table kept its STYLING (now the 54
+    # read): the Nota heat cells speak the HEATMAP's own translucent
+    # palette (rgba — never the 52 solid chip), and the Por quê left
+    # column (the ask's own words)
     radar_tbl = next(s for s in ov["sections"]
                      if s.get("type") == "table" and
                      "Radar" in str(s.get("title") or ""))
     nota_i = [i for i, c in enumerate(radar_tbl["columns"])
               if "Nota" in str(c)][0]
-    # the Nota cell rides the heat contract — a strict #rrggbb chip
-    # (the 52 styling the revert kept)
+    # the Nota cell rides the heat contract — the SOFT palette the
+    # Heatmap de Valuação owns (rgba(…,0.2) bg + the saturated text)
     assert any(
         isinstance(r[nota_i], dict)
         and isinstance(r[nota_i].get("heat"), dict)
-        and str(r[nota_i]["heat"].get("bg", "")).startswith("#")
+        and str(r[nota_i]["heat"].get("bg", "")).startswith("rgba(")
         for r in radar_tbl["rows"]), radar_tbl["rows"][:1]
+    # [1.0.0.54] the métrica-chave cell is a NAME/VALUE pair — the
+    # name LEFT, the value RIGHT, the value in the metric's own heat
+    met_i = [i for i, c in enumerate(radar_tbl["columns"])
+             if "Métrica" in str(c)][0]
+    kv_rows = [r[met_i] for r in radar_tbl["rows"]
+               if isinstance(r[met_i], dict) and r[met_i].get("kv")]
+    assert kv_rows, "the kv cells never landed — the 54 pair is gone"
+    _kv = kv_rows[0]["kv"]
+    assert _kv["label"] and _kv["value"], _kv
+    assert isinstance(_kv.get("heat"), dict), _kv  # the metric's own
+    assert kv_rows[0].get("left") is True, kv_rows[0]
     # the contract walk accepts the flat payload (the tabs shape is
     # retired — a payload that still carries it must name itself)
     import webui.adapters.contract as _c
@@ -1733,17 +1746,22 @@ def test_negative_equity_reads_zero_never_above_100_52(database_root):
     assert all(s is None or (0 <= s <= 100) for s in scores), scores
 
 
-def test_the_radar_table_wears_band_heat_and_left_porque_52(
+def test_the_radar_table_wears_the_heatmap_palette_and_kv_cells_54(
         database_root, monkeypatch):
-    """[1.0.0.52] the user's styling round — "Radar — por que cada
-    nota: make like a box like the other tables with grey background
-    etc; column Por quê header and data are aligned right, make it
-    left; color code column Nota": the Nota cell rides the heat
-    contract with the band's own status color (Boa green · Neutra
-    amber · Fraca red — the page's own vocabulary), and the Por quê
-    column carries the ``{left: true}`` flag so the header drops the
-    right-aligned th-num and the paragraph reads left; the pair's
-    table side owns the card look (app.css — the box ask)."""
+    """[1.0.0.52 → 1.0.0.54] the user's styling round, the 54 read —
+    "table colors are too bright in column nota — make the color
+    scheme like the heatmap, no need to actually set as heatmap with
+    explanation to explanation, just the color scheme; Métrica-chave
+    column, make the indicator name align left and data align right
+    like P/L 3,5 / ROE 9,9% / Receita 1A 11,1% — also apply
+    respective color scheme to the data VALUE if applied, like p/l,
+    roe, etc": the Nota cells drop the 52 SOLID chip fills and wear
+    the heatmap's own TRANSLUCENT palette (rgba(…,0.2) bg + the
+    saturated text — the exact scheme the Heatmap de Valuação own
+    cells answer), the métrica-chave cell is a NAME/VALUE pair (the
+    kv contract — name left, value right, the value in the metric's
+    own heat with the heatmap's OWN thresholds), and the pair's two
+    boxes stretch to the same height (the box-size ask)."""
     _ZOO()
     payload = {k: v for k, v in _FAKE_RATIOS.items() if k != "ticker"}
     payload.update({"p_l": 5.01, "debt_equity": 2.9,
@@ -1752,26 +1770,49 @@ def test_the_radar_table_wears_band_heat_and_left_porque_52(
     monkeypatch.setattr(ValuationService, "_ratios",
                         lambda self, tk: dict(payload))
     monkeypatch.setattr(ValuationService, "_fingerprint",
-                        staticmethod(lambda tk: "fp-52b"))
+                        staticmethod(lambda tk: "fp-54"))
     ov = ValuationService()._build_overview("PGMN3")
     tbl = next(s for s in ov["sections"]
                if s.get("type") == "table"
                and "por que cada nota" in s.get("title", ""))
     bands = [row[1].get("heat", {}).get("bg") if isinstance(row[1], dict)
              else None for row in tbl["rows"]]
-    assert "#16a34a" in bands, bands      # a Boa row wears the green
-    assert "#dc2626" in bands, bands      # a Fraca row wears the red
+    # the SOFT palette — rgba translucent fills, never the 52 solids
+    assert "rgba(34,197,94,0.2)" in bands, bands   # a Boa row, green
+    assert "rgba(220,38,38,0.2)" in bands, bands   # a Fraca row, red
+    assert not any(str(b).startswith("#") for b in bands if b), bands
+    # the text stays saturated (never the 52 white-on-solid chip)
+    for row in tbl["rows"]:
+        if isinstance(row[1], dict) and row[1].get("heat"):
+            assert row[1]["heat"]["color"] != "#ffffff", row[1]
     # the Por quê cells carry the left flag (the header follows)
     for row in tbl["rows"]:
         why = row[3]
         assert isinstance(why, dict) and why.get("left") is True, why
-    # the box ask — the pair's table side owns the card surface
+    # THE KV CELLS — name left, value right, the metric's own heat:
+    # p_l 5.01 → the heatmap's reverse 10/25 rule → green
+    kv_by_label = {}
+    for row in tbl["rows"]:
+        cell = row[2]
+        if isinstance(cell, dict) and cell.get("kv"):
+            kv_by_label[cell["kv"]["label"]] = cell["kv"]
+            assert cell.get("left") is True, cell
+    assert kv_by_label.get("P/L", {}).get("value") == "5,0", kv_by_label
+    assert kv_by_label["P/L"]["heat"]["color"] == "#16a34a", kv_by_label
+    # debt_equity 2.9 → reverse 0.5/2.0 → red
+    assert kv_by_label["D/E"]["heat"]["color"] == "#dc2626", kv_by_label
+    # revenue growth 12% → ≥10% → green
+    assert kv_by_label["Receita 1A"]["heat"]["color"] == "#16a34a", (
+        kv_by_label)
+    # the box ask — the pair's table side owns the card surface, and
+    # the 54 stretch: the two boxes end together
     import pathlib as _pl
     css = (_pl.Path(__file__).resolve().parents[2]
            / "webui" / "static" / "css" / "app.css").read_text(
                encoding="utf-8")
     assert ".val-pair-grid.val-sbs-chart-pair .val-section {" in css
-    assert "background: var(--color-bg-card);" in css
+    assert "align-items: stretch" in css
+    assert ".val-kv-cell" in css and ".val-kv-val" in css
 
 
 def test_the_headline_dcf_and_the_base_scenario_are_one_number_53(
@@ -1866,3 +1907,26 @@ def test_the_headline_dcf_and_the_base_scenario_are_one_number_53(
                  .replace(",", ".")) == pytest.approx(headline_ttm,
                                                       abs=0.01)
     assert "TTM (fallback" in base_ttm[0]["tooltip"], base_ttm[0]
+
+    # [1.0.0.54] THE BLOCKER, NOT THE FALSE LABEL (claude 1 + claude 2
+    # + z.ai on the 53 reviews — three reviewers, one finding): the 53
+    # tag read "histórico < 5 anos" whatever the real refusal was. A
+    # company with 5 years of history but only TWO positive-FCF
+    # periods (the cyclical loss-maker) must name the POSITIVE-period
+    # blocker, never the history one — the model answers its reason
+    # now (normalized_fcf_blocker_at).
+    _loss_maker_fco = [
+        {"date": f"202{y}-06-30", "ttm_fco": (0.5e9 if y % 2 else -0.4e9)}
+        for y in (2, 3, 4, 5, 6)]
+    _patch("skills.cvm.calculations.engines.dfc.operating_cf",
+           "operating_cf_periods", lambda c: _loss_maker_fco)
+    blocker = dcfmod.normalized_fcf_blocker_at("PGMN3", D)
+    assert blocker == "menos de 3 períodos com FCF positivo em 5 anos", (
+        blocker)
+    assert dcfmod.normalized_fcf_per_share_at("PGMN3", D) is None
+    # the <3-periods window answers its own blocker too
+    _patch("skills.cvm.calculations.engines.dfc.operating_cf",
+           "operating_cf_periods",
+           lambda c: _loss_maker_fco[:2])
+    assert dcfmod.normalized_fcf_blocker_at(
+        "PGMN3", D) == "menos de 3 períodos anuais em 5 anos"

@@ -1975,7 +1975,15 @@ function initCarteiraPage() {
     try {
       var v = JSON.parse(localStorage.getItem(POS_COLS_KEY) || '[]');
       if (Array.isArray(v)) {
-        v = v.filter(function(k) { return POS_COLS[k]; });
+        // [1.0.0.54] claude 1's P3 on the 53 reviews — hasOwnProperty
+        // + DE-DUPLICATE: the 53 filter let an INHERITED key
+        // ("toString", "constructor") through (POS_COLS[k] answers
+        // the prototype's truthy) and kept repeats; a hand-corrupted
+        // store must never bend the table's own catalog.
+        v = v.filter(function(k, i) {
+          return Object.prototype.hasOwnProperty.call(POS_COLS, k)
+            && v.indexOf(k) === i;
+        });
         if (v.length) return v;
       }
     } catch (e) { /* the default owns a corrupt store */ }
@@ -1991,16 +1999,25 @@ function initCarteiraPage() {
   var _posLastData = null;
 
   function renderPositionsTable(d) {
+    // [1.0.0.54] z.ai's F7-b — THE SORT SURVIVES THE REBUILD: a column
+    // toggle/hide/reorder re-rendered the table and wiped
+    // data-sort-col (the user's sort lived on the table); the key
+    // rides the header now (data-poskey) so the rebuild can find the
+    // same column again and re-apply the sort (one simulated click
+    // on the header — the SAME global sort handler owns the order and
+    // the arrow, zero duplicated comparators).
+    posRememberSort();
     _posLastData = d;
     var box = $('cart-positions');
     if (!box) return;
     var vis = posVisibleCols();
     var head = '<tr>' + vis.map(function(k) {
       var c = POS_COLS[k];
-      return '<th' + (c.num ? ' class="th-num val-sortable"'
-        : ' class="val-sortable"') +
+      return '<th data-poskey="' + esc(k) + '"' +
+        (c.num ? ' class="th-num val-sortable"'
+          : ' class="val-sortable"') +
         (c.tip ? ' title="' + valEsc(c.tip) + '"' : '') + '>' +
-        valEsc(c.title) + '</th>';
+        esc(c.title) + '</th>';
     }).join('') + '<th></th></tr>';
 
     var rows = (d.positions || []).map(function(r) {
@@ -2137,6 +2154,13 @@ function initCarteiraPage() {
     // visible set leaves it (the 52 hard-coded colspan=9 over a
     // 13-column table already drifted); each total cell renders only
     // when its column is visible.
+    // [1.0.0.54] z.ai's F5 — THE ALL-TOTALS FOOT: when EVERY visible
+    // column is a total column (vis ⊆ value/profit/profit_pct — the
+    // 🧱 popover can build that), the old `max(1, …)` still reserved
+    // a separate label cell and the foot read one column WIDER than
+    // the table (a stray empty cell at the end). The label rides
+    // the FIRST total cell itself when no non-total column can host
+    // it — the foot never exceeds the head.
     var footCells = [];
     if (vis.indexOf('value') >= 0) {
       footCells.push('<td class="val-val">' + valNumHtml(t.value) + '</td>');
@@ -2147,18 +2171,32 @@ function initCarteiraPage() {
     if (vis.indexOf('profit_pct') >= 0) {
       footCells.push('<td class="val-val">' + signedHtml(t.profit_pct) + '</td>');
     }
-    var foot = '<tr class="cart-total">' +
-      '<td colspan="' + Math.max(1, vis.length - footCells.length) + '">Total</td>' +
-      footCells.join('') + '<td></td></tr>';
+    var labelHost = vis.length - footCells.length;   // non-total columns
+    var foot;
+    if (labelHost > 0) {
+      foot = '<tr class="cart-total">' +
+        '<td colspan="' + labelHost + '">Total</td>' +
+        footCells.join('') + '<td></td></tr>';
+    } else {
+      // every visible column is a total — the label prefixes the
+      // first total cell (no colspan at all)
+      var first = footCells.length
+        ? footCells[0].replace('val-val">',
+                               'val-val">Total: ') : '';
+      foot = '<tr class="cart-total">' + first +
+        footCells.slice(1).join('') + '<td></td></tr>';
+    }
 
     // [1.0.0.53] THE TABLE'S OWN TOOLBAR — 🧱 Colunas + 💾 export,
     // top-right of the table (the user's asks). The popovers render
     // lazily on first open (renderPosColsPop / the export menu).
+    // [1.0.0.54] the 💾 gains its text (the user's ask: "💾 add text
+    // to icon - Exportar after emote").
     var tools = '<div class="pos-tools">' +
       '<button type="button" class="pos-tool-btn" data-pos-cols="1" ' +
-        'title="🧱 Colunas — mostrar/ocultar e ordenar as colunas da tabela">🧱 Colunas</button>' +
+        'title="🧱 Colunas — mostrar/ocultar, ordenar (arraste ou ▲▼) e ocultar com 🗑️">🧱 Colunas</button>' +
       '<button type="button" class="pos-tool-btn" data-pos-export="1" ' +
-        'title="💾 Exportar a tabela como imagem (PNG/JPG)">💾</button>' +
+        'title="💾 Exportar a tabela — PNG, XLSX ou HTML">💾 Exportar</button>' +
       '<div class="pos-pop" id="pos-export-pop" hidden></div>' +
       '<div class="pos-pop" id="pos-cols-pop" hidden></div>' +
       '</div>';
@@ -2168,7 +2206,93 @@ function initCarteiraPage() {
         '</thead><tbody>' + rows + '</tbody><tfoot>' + foot + '</tfoot></table></div>'
       : '<div class="cart-empty"><h3>Posição zerada</h3><p>Todas as posições ' +
         'já foram vendidas — registre uma nova compra para vê-la aqui.</p></div>';
+    posRestoreSort();
+    posWireHeaderDrag(box);
     wirePosTools();
+  }
+
+  // [1.0.0.54] the sort-state remember/restore pair (see the comment
+  // at the render's head) — the key, never the index: a reorder
+  // between two renders moves the index under the sort's feet.
+  var _posSortMem = null;
+  function posRememberSort() {
+    var box = $('cart-positions');
+    var table = box && box.querySelector('table.cart-table');
+    if (!table) { _posSortMem = null; return; }
+    var col = table.getAttribute('data-sort-col');
+    var dir = table.getAttribute('data-sort-dir');
+    if (col == null || dir == null) { _posSortMem = null; return; }
+    var th = table.querySelectorAll('thead th')[parseInt(col, 10)];
+    var key = th ? th.getAttribute('data-poskey') : null;
+    _posSortMem = key ? { key: key, dir: dir } : null;
+  }
+
+  function posRestoreSort() {
+    if (!_posSortMem) return;
+    var box = $('cart-positions');
+    var table = box && box.querySelector('table.cart-table');
+    if (!table) return;
+    var ths = table.querySelectorAll('thead th');
+    for (var i = 0; i < ths.length; i += 1) {
+      if (ths[i].getAttribute('data-poskey') === _posSortMem.key) {
+        ths[i].click();
+        if (_posSortMem.dir === 'desc') ths[i].click();
+        return;
+      }
+    }
+  }
+
+  // [1.0.0.54] THE HEADER'S OWN DRAG — the user's ask ("where from
+  // config and from table you can drag and drop to be able to
+  // rearrange columns, not just ▲▼"): dragging a TH reorders the
+  // column live (the horizontal twin of the 🧱 popover's vertical
+  // drag); the drop commits the DOM order back into the visible
+  // list, saves, and re-renders. The CLICK still sorts — a drag
+  // only fires after the pointer moves with the button held, the
+  // click only after a press-and-release in place.
+  var _posThDrag = null;
+  function posWireHeaderDrag(box) {
+    var table = box.querySelector('table.cart-table');
+    if (!table) return;
+    var ths = table.querySelectorAll('thead th[data-poskey]');
+    Array.prototype.forEach.call(ths, function(th) {
+      th.setAttribute('draggable', 'true');
+      th.addEventListener('dragstart', function(e) {
+        _posThDrag = th;
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          try { e.dataTransfer.setData('text/plain',
+            th.getAttribute('data-poskey') || ''); } catch (er) {}
+        }
+      });
+      th.addEventListener('dragend', function() { _posThDrag = null; });
+      th.addEventListener('dragover', function(e) {
+        if (!_posThDrag || _posThDrag === th) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        var r = th.getBoundingClientRect();
+        var after = (e.clientX - r.left) > r.width / 2;
+        if (after && th.nextElementSibling !== _posThDrag) {
+          th.parentNode.insertBefore(_posThDrag, th.nextElementSibling);
+        } else if (!after && th.previousElementSibling !== _posThDrag) {
+          th.parentNode.insertBefore(_posThDrag, th);
+        }
+      });
+      th.addEventListener('drop', function(e) {
+        if (!_posThDrag) return;
+        e.preventDefault();
+        var order = [];
+        Array.prototype.forEach.call(
+          table.querySelectorAll('thead th[data-poskey]'),
+          function(h) { order.push(h.getAttribute('data-poskey')); });
+        _posThDrag = null;
+        if (order.length) {
+          posRememberSort();
+          posSaveCols(order);
+          posRefresh();
+        }
+      });
+    });
   }
 
   // ── [1.0.0.53] the 🧱 popover + the 💾 export menu ─────────────────────
@@ -2188,12 +2312,22 @@ function initCarteiraPage() {
     var hidden = Object.keys(POS_COLS).filter(function(k) {
       return vis.indexOf(k) < 0;
     });
+    // [1.0.0.54] THE LAST-COLUMN GUARD (z.ai's F7-a): unchecking the
+    // last visible column used to store [] — the next read fell back
+    // to the FULL 13-column default (inverted at the boundary). The
+    // guard: the last visible row's checkbox + 🗑️ render disabled and
+    // the note says why.
+    var lastOnly = vis.length === 1;
     var h = '<div class="pos-pop-title">🧱 Colunas da tabela Posições</div>' +
-      '<p class="cart-muted pos-pop-note">Desmarque para ocultar · ' +
-      'ordene com ▲▼ · o padrão é o seu pedido.</p>' +
+      '<p class="cart-muted pos-pop-note">Desmarque ou 🗑️ para ocultar · ' +
+      'ordene com ▲▼ ou arrastando pelo ⠿ — dentro daqui ou do ' +
+      'cabeçalho da tabela.</p>' +
       vis.map(function(k, i) {
-        return '<div class="pos-pop-row">' +
+        return '<div class="pos-pop-row" data-posrow="' + esc(k) + '">' +
+          '<span class="hm-drag-handle" draggable="true" ' +
+            'title="⠿ Arraste para reordenar" aria-label="Arraste para reordenar">⠿</span>' +
           '<label class="hm-card-label"><input type="checkbox" checked ' +
+          (lastOnly ? 'disabled ' : '') +
           'data-poscol="' + esc(k) + '"><span class="cart-mname">' +
           esc(POS_COLS[k].title) + '</span></label>' +
           '<span class="pos-pop-acts">' +
@@ -2201,8 +2335,14 @@ function initCarteiraPage() {
             '" title="▲ Subir"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
           '<button type="button" class="cart-icon-btn" data-poscol-dn="' + i +
             '" title="▼ Descer"' + (i === vis.length - 1 ? ' disabled' : '') + '>▼</button>' +
+          '<button type="button" class="cart-icon-btn" data-poscol-del="' + i +
+            '" title="🗑️ Ocultar coluna"' + (lastOnly ? ' disabled' : '') + '>🗑️</button>' +
           '</span></div>';
       }).join('');
+    if (lastOnly) {
+      h += '<p class="cart-muted pos-pop-note">⚠️ A última coluna visível ' +
+        'fica — ocultar todas não é uma tabela.</p>';
+    }
     if (hidden.length) {
       h += '<div class="hm-hidden-row pos-pop-hidden"><span class="hm-hidden-title">Ocultas:</span>' +
         hidden.map(function(k) {
@@ -2211,15 +2351,61 @@ function initCarteiraPage() {
         }).join('') + '</div>';
     }
     pop.innerHTML = h;
+    // [1.0.0.54] THE ⠿ DRAG (the user's ask — "make like the ⚙️
+    // Configurações > 🔎 Observados & Cadastro > 🧱 Colunas where
+    // from config and from table you can drag and drop"): the same
+    // live-reorder pattern the ⭐ manager owns — dragstart arms,
+    // dragover reorders live, the drop commits the DOM order.
+    var dragLi = null;
+    Array.prototype.forEach.call(
+      pop.querySelectorAll('.pos-pop-row'), function(row) {
+        var handle = row.querySelector('.hm-drag-handle');
+        if (!handle) return;
+        handle.addEventListener('dragstart', function() { dragLi = row; });
+        handle.addEventListener('dragend', function() { dragLi = null; });
+        row.addEventListener('dragover', function(e) {
+          if (!dragLi || dragLi === row) return;
+          e.preventDefault();
+          var r = row.getBoundingClientRect();
+          var after = (e.clientY - r.top) > r.height / 2;
+          if (after && row.nextElementSibling !== dragLi) {
+            row.parentNode.insertBefore(dragLi, row.nextElementSibling);
+          } else if (!after && row.previousElementSibling !== dragLi) {
+            row.parentNode.insertBefore(dragLi, row);
+          }
+        });
+        row.addEventListener('drop', function(e) {
+          if (!dragLi) return;
+          e.preventDefault();
+          var order = [];
+          Array.prototype.forEach.call(
+            pop.querySelectorAll('.pos-pop-row'), function(n) {
+              order.push(n.getAttribute('data-posrow'));
+            });
+          dragLi = null;
+          order = order.filter(Boolean);
+          if (order.length) {
+            posRememberSort();
+            posSaveCols(order);
+            posRefresh(true);
+          }
+        });
+      });
   }
 
   function renderPosExportPop() {
     var pop = $('pos-export-pop');
     if (!pop) return;
+    // [1.0.0.54] THE EXPORT MENU — the user's asks: "🖼️ PNG
+    // (recomendado) - remove (recomendado); 🖼️ JPG - remove jpg; add
+    // export to xslx; add export as html".
     pop.innerHTML = '<div class="pos-pop-title">💾 Exportar a tabela</div>' +
-      '<div class="pos-pop-row"><button type="button" class="cart-btn" ' +
-      'data-pos-dl="png">🖼️ PNG (recomendado)</button>' +
-      '<button type="button" class="cart-btn" data-pos-dl="jpg">🖼️ JPG</button></div>';
+      '<div class="pos-pop-row">' +
+      '<button type="button" class="cart-btn" data-pos-dl="png">🖼️ PNG</button>' +
+      '<button type="button" class="cart-btn" data-pos-dl="xlsx">📊 XLSX</button>' +
+      '<button type="button" class="cart-btn" data-pos-dl="html">📄 HTML</button></div>' +
+      '<p class="cart-muted pos-pop-note">A exportação segue as colunas ' +
+        'visíveis (🧱) e NÃO inclui as ações 🔍✅❌.</p>';
   }
 
   // a column change re-renders the table (which rebuilds the
@@ -2260,12 +2446,14 @@ function initCarteiraPage() {
         var k = show.getAttribute('data-poscol-show');
         var v = posVisibleCols();
         if (v.indexOf(k) < 0) v.push(k);
+        posRememberSort();
         posSaveCols(v);
         posRefresh(true);
         return;
       }
       var up = e.target.closest ? e.target.closest('[data-poscol-up]') : null;
       var dn = e.target.closest ? e.target.closest('[data-poscol-dn]') : null;
+      var del = e.target.closest ? e.target.closest('[data-poscol-del]') : null;
       if (up || dn) {
         var v2 = posVisibleCols();
         var i = parseInt((up || dn).getAttribute(up ? 'data-poscol-up'
@@ -2273,7 +2461,24 @@ function initCarteiraPage() {
         var j = up ? i - 1 : i + 1;
         if (i >= 0 && i < v2.length && j >= 0 && j < v2.length) {
           var tmp = v2[i]; v2[i] = v2[j]; v2[j] = tmp;
+          posRememberSort();
           posSaveCols(v2);
+          posRefresh(true);
+        }
+        return;
+      }
+      if (del) {
+        // [1.0.0.54] THE 🗑️ (the user's ask: "also add 🗑️ to hide
+        // column") — same lane as unchecking, with the SAME last-
+        // column guard (an empty store is not a preference — it is
+        // the inverted default, z.ai's F7-a)
+        var v3 = posVisibleCols();
+        var di = parseInt(del.getAttribute('data-poscol-del'), 10);
+        if (di >= 0 && di < v3.length) {
+          if (v3.length <= 1) return;   // the last column stays
+          v3.splice(di, 1);
+          posRememberSort();
+          posSaveCols(v3);
           posRefresh(true);
         }
         return;
@@ -2281,8 +2486,21 @@ function initCarteiraPage() {
       var dl = e.target.closest ? e.target.closest('[data-pos-dl]') : null;
       if (dl) {
         posClosePops();
-        exportPositionsImage(dl.getAttribute('data-pos-dl') === 'jpg'
-          ? 'jpeg' : 'png');
+        var fmt = dl.getAttribute('data-pos-dl');
+        if (fmt === 'png') {
+          exportPositionsImage('png');
+        } else {
+          // [1.0.0.54] THE XLSX/HTML EXPORT — the server owns the
+          // numbers (the SAME payload the table renders, the raw
+          // twins answering real numbers); the client passes ITS
+          // visible list (the actions column is not a column of the
+          // catalog and never rides).
+          var cols = posVisibleCols().join(',');
+          window.location.href = '/api/webui/portfolio/positions/export'
+            + '?scope=' + encodeURIComponent(scopeStr())
+            + '&fmt=' + encodeURIComponent(fmt)
+            + '&cols=' + encodeURIComponent(cols);
+        }
         return;
       }
       // a click outside the popovers closes them
@@ -2293,8 +2511,17 @@ function initCarteiraPage() {
       if (!chk) return;
       var k = chk.getAttribute('data-poscol');
       var v = posVisibleCols().filter(function(x) { return x !== k; });
-      posSaveCols(v);
-      posRefresh(true);
+      // [1.0.0.54] z.ai's F7-a — THE EMPTY STORE GUARD: an empty list
+      // is NOT saved (the next read would fall back to the FULL
+      // default — the boundary inverted); the last column stays and
+      // the popover repaints its disabled state.
+      if (v.length) {
+        posRememberSort();
+        posSaveCols(v);
+        posRefresh(true);
+      } else {
+        renderPosColsPop();
+      }
     });
   }
 
@@ -2302,6 +2529,11 @@ function initCarteiraPage() {
   // DISPLAYED (the visible columns, the current order): the theme's
   // own colors, the price pills' bands, the ticker pills' hues. PNG
   // preferred (the user's ask), JPG offered.
+  // [1.0.0.54] the user's asks: JPG is GONE (the menu carries PNG ·
+  // XLSX · HTML now) and the export EXCLUDES the actions column —
+  // "to export exclude the 🔍✅❌": the last th owns no data-poskey
+  // (it is not a column of the 🧱 catalog) and never rides the
+  // canvas.
   function exportPositionsImage(fmt) {
     var box = $('cart-positions');
     var table = box ? box.querySelector('table.cart-table') : null;
@@ -2316,8 +2548,11 @@ function initCarteiraPage() {
     var sans = '500 12px system-ui, sans-serif';
     var headFont = '700 12px system-ui, sans-serif';
 
-    // column x-widths from the DOM (the table's own layout)
-    var ths = table.querySelectorAll('thead th');
+    // column x-widths from the DOM (the table's own layout) — the
+    // actions column (no data-poskey) is skipped entirely
+    var ths = Array.prototype.filter.call(
+      table.querySelectorAll('thead th'),
+      function(th) { return !!th.getAttribute('data-poskey'); });
     var widths = [];
     var totalW = 0;
     for (var i = 0; i < ths.length; i += 1) {
@@ -2368,7 +2603,11 @@ function initCarteiraPage() {
     }
     y += headH;
 
-    // body + total rows
+    // body + total rows — the DATA cells walk the filtered column
+    // indexes (the actions td — the last child — never paints its
+    // 🔍✅❌ glyphs: the painter reads the first widths.length cells,
+    // which exclude it because the catalog columns always precede
+    // the actions cell in every row the table builds)
     for (var r = 1; r < trs.length; r += 1) {
       var isTotal = trs[r].classList.contains('cart-total');
       if (!isTotal && r % 2 === 1) {
@@ -5938,6 +6177,20 @@ function initCarteiraPage() {
   function loadLiveHistory(which, force) {
     var pane = $('cart-live-' + which);
     if (!pane) return;
+    // [1.0.0.54] z.ai's F4-b — THE DOUBLE FETCH, BRANCHED AT THE
+    // CALL SITE: every non-tick loadLiveHistory('mensal') in
+    // ⚡ Intradiário mode fetched the DIÁRIO payload first and its
+    // renderer's delegation then fetched the 15-minute payload —
+    // two walks per load (only the 60s tick branched correctly via
+    // _liveHistReload). The loader itself owns the branch now: in
+    // intradiário mode the mensal load goes STRAIGHT to its own
+    // payload; renderLiveHistory's delegation stays (the popstate
+    // restores and the gate's own runs still walk it).
+    if (which === 'mensal' &&
+        (st.liveMensalMode || 'diario') === 'intradiario') {
+      loadLiveMonthIntraday(force);
+      return;
+    }
     if (st.liveHistTimer) {
       clearInterval(st.liveHistTimer);
       st.liveHistTimer = null;
@@ -5984,15 +6237,18 @@ function initCarteiraPage() {
   // Chart.js canvas over the THEME'S background (Chart.js paints a
   // transparent canvas — a raw toDataURL would answer a black PNG).
   function chartSaveBtn(canvasId) {
+    // [1.0.0.54] the user's asks ("💾 add text to icon - Exportar
+    // after emote"; "🖼️ PNG (recomendado) - remove (recomendado)";
+    // "🖼️ JPG - remove jpg") — at ALL the pages inside the
+    // evolução family, the subtabs included: the button carries its
+    // text and the menu answers PNG only.
     return '<span class="chart-save-wrap">' +
       '<button type="button" class="pos-tool-btn chart-save-btn" data-chart-save="' +
-      esc(canvasId) + '" title="💾 Exportar o gráfico (PNG/JPG)">💾</button>' +
+      esc(canvasId) + '" title="💾 Exportar o gráfico (PNG)">💾 Exportar</button>' +
       '<span class="pos-pop chart-save-pop" hidden data-chart-save-pop="' +
       esc(canvasId) + '">' +
       '<button type="button" class="cart-btn" data-chart-dl="png:' +
-      esc(canvasId) + '">🖼️ PNG (recomendado)</button>' +
-      '<button type="button" class="cart-btn" data-chart-dl="jpg:' +
-      esc(canvasId) + '">🖼️ JPG</button>' +
+      esc(canvasId) + '">🖼️ PNG</button>' +
       '</span></span>';
   }
 
@@ -6135,8 +6391,6 @@ function initCarteiraPage() {
     }
     var th = chartTheme();
     var GOLD = '#d97706', GREEN = '#16a34a', SP_BLUE = '#3b82f6';
-    // [1.0.0.53] the date-dedupe state for the intradiário x axis
-    var _lastIntraDate = null;
     var kpis = [
       { label: 'Início do mês', value: j.start_br || '—',
         tooltip: 'O valor da carteira na primeira barra do mês (Σ qty × preço).' },
@@ -6224,7 +6478,20 @@ function initCarteiraPage() {
     }
     cv._chart = new Chart(cv, {
       type: 'line',
-      data: { labels: j.labels, datasets: ds },
+      // [1.0.0.54] THE DATES ARE BACK (the user's report: "you
+      // removed all the dates but the first 01/12, i want the
+      // dates, i just didnt want the clock 10:00"): the 53 dedupe
+      // ran over EVERY evaluated tick — autoSkip's HIDDEN ticks
+      // consumed the dates before the visible ones could paint
+      // them (only the first date survived), and its running
+      // `_lastIntraDate` never reset between Chart.js redraw
+      // cycles (a single-date month lost its only label on resize —
+      // z.ai's F7-c). The axis reads the DATES the way the Fechamento
+      // chart does now — one date label per bar (the clock stays on
+      // the tooltip's own full stamp), autoSkip spacing them.
+      data: { labels: (j.labels || []).map(function(l) {
+                    return String(l || '').split(' ')[0]; }),
+              datasets: ds },
       options: {
         responsive: true, maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
@@ -6242,22 +6509,7 @@ function initCarteiraPage() {
         },
         scales: {
           x: { ticks: { color: th.text, maxTicksLimit: 12,
-                        maxRotation: 0, autoSkip: true,
-                        // [1.0.0.53] THE CLOCK RETIRES (the user's
-                        // ask: "no need to display the clock, just
-                        // the date") — only the FIRST visible tick
-                        // of a date prints it (a running dedupe over
-                        // the rendered tick sequence); the TOOLTIP
-                        // keeps the full 01/12 10:00 stamp.
-                        callback: function(val) {
-                          var l = String(j.labels[val] || '');
-                          var d = l.split(' ')[0] || l;
-                          if (d !== _lastIntraDate) {
-                            _lastIntraDate = d;
-                            return d;
-                          }
-                          return '';
-                        } },
+                        maxRotation: 0, autoSkip: true },
                grid: { display: false } },
           y: { ticks: { color: th.text,
                         callback: function(v) { return fmtCompact(v); } },
@@ -6276,14 +6528,17 @@ function initCarteiraPage() {
         st.liveMensalMode = v;
         // [1.0.0.53] THE MODE REACHES THE URL (the user's ask:
         // "add urls for 📅 Fechamento and ⚡ Intradiário") — the
-        // live family's own view-pill pattern, one slug per mode,
-        // pushed quietly (a mode click is a tuning, not a page)
+        // live family's own view-pill pattern, one slug per mode.
+        // [1.0.0.54] z.ai's F4-b — the click PUSHES (the 53 shape
+        // replaced, so Back never walked the two modes the URLs
+        // promised; a mode change IS a state worth coming back
+        // from — the same push the level pills own)
         if (st.level && st.level.kind === 'account') {
           var mslug = v === 'intradiario'
             ? 'evolucao-live-mensal-intradiario'
             : 'evolucao-live-mensal-fechamento';
           try {
-            history.replaceState({ webuiNav: 'self' }, '',
+            history.pushState({ webuiNav: 'self' }, '',
               levelUrl(st.level) + '/' + mslug + location.search);
           } catch (err) { /* noop */ }
         }

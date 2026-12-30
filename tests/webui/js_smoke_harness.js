@@ -96,6 +96,11 @@ function mask(src) {
   let mode = 'code';      // code | line | block | sq | dq | tpl | re
   const tplStack = [];    // interpolation brace depths (${ … })
   let prev = '';          // the last significant CODE character
+  let prevChar = '';      // [1.0.0.54] the raw PREVIOUS char (the
+                          // property-run detector needs the char
+                          // BEFORE the run's first identifier — prev
+                          // is only assigned NON-whitespace, so at a
+                          // run start it may hold something older)
   const blank = (idx) => { if (idx >= 0 && idx < n && src[idx] !== '\n') out[idx] = ' '; };
   // a `/` after these (or at the very start) opens a regex literal;
   // anything value-like before it means DIVISION
@@ -114,6 +119,17 @@ function mask(src) {
   // is a regex, `x/2` reads the open run `x`).
   let word = '';          // the CURRENT identifier run
   let lastWord = '';      // the last COMPLETED run (keyword check)
+  // [1.0.0.54] z.ai's F3 on the 53 reviews (RAN both counterexamples
+  // against the real mask) — THE PROPERTY RUN: a run that follows a
+  // '.' is a PROPERTY NAME, never a keyword. The 53 branch cleared
+  // lastWord at the dot, but the run COMPLETING at the whitespace
+  // promoted into lastWord anyway (``x.return / 2`` read "return"
+  // → regex), and the space-free twin (``x.void/2``) failed because
+  // the OPEN run itself read ``void``. Each run now carries its own
+  // property flag, and the `/` verdict suppresses the keyword read
+  // for a property run — property access stays DIVISION.
+  let wordProp = false;       // the CURRENT run follows a '.'
+  let lastWordProp = false;   // the last COMPLETED run did
   while (i < n) {
     const c = src[i];
     if (mode === 'line') {
@@ -183,8 +199,13 @@ function mask(src) {
     if (c === '`') {
       blank(i); mode = 'tpl'; i += 1; continue;
     }
-    if (c === '/' && (RE_AFTER.has(prev) || i === 0
-        || KEYWORDS.has(word || lastWord))) {
+    // [1.0.0.54] the keyword verdict is suppressed for a PROPERTY run
+    // (z.ai's F3: `x.return / 2` and `x.void/2` are division — the
+    // run after a '.' is a property name, never a keyword)
+    const kwAfter = word
+      ? (KEYWORDS.has(word) && !wordProp)
+      : (KEYWORDS.has(lastWord) && !lastWordProp);
+    if (c === '/' && (RE_AFTER.has(prev) || i === 0 || kwAfter)) {
       blank(i); mode = 're'; i += 1; continue;
     }
     if (c === '}' && tplStack.length) {
@@ -199,17 +220,24 @@ function mask(src) {
     if (c === '{' && tplStack.length) tplStack[tplStack.length - 1] += 1;
     if (!/\s/.test(c)) {
       prev = c;
-      if (isIdent(c)) word += c;
-      else {
-        // a '.' makes the previous run a PROPERTY (`a.return / 2` is
-        // division, never a regex) — the keyword check reads nothing
-        if (c === '.') lastWord = '';
+      if (isIdent(c)) {
+        // a run STARTING after a '.' is a property name — the
+        // keyword verdict never applies to it (z.ai's F3)
+        if (!word) wordProp = (prevChar === '.');
+        word += c;
+      } else {
+        // a '.' just passed: nothing to clear — the next run's own
+        // wordProp owns the verdict (the 53 lastWord-clear died at
+        // the whitespace that closed the property's run)
+        wordProp = false;
+        if (c !== '.' && word) { lastWord = word; lastWordProp = wordProp; }
         word = '';
       }
     } else if (word) {
-      lastWord = word;
-      word = '';
+      lastWord = word; lastWordProp = wordProp;
+      word = ''; wordProp = false;
     }
+    prevChar = c;
     i += 1;
   }
   return out.join('');
@@ -377,17 +405,49 @@ function splitTop(seg) {
 }
 function claimTarget(tgt, names) {
   // one binding target: identifier · nested object pattern · nested
-  // array pattern · anything else (computed/unknown) skipped
+  // array pattern · anything else (computed/unknown) skipped.
+  // [1.0.0.54] z.ai's F4-a on the 53 reviews (RAN the repro: `const
+  // {a, b = 2, ...rest} = x` declared NOTHING) — the 53 order ran a
+  // LAZY default-strip regex before the pattern match, and it cut
+  // `{a, b ` off the head of an object pattern that carried a
+  // default INSIDE — the whole pattern claimed nothing. The rule now:
+  // a default is the DEPTH-0 `=` (quote-aware, ==/=>/<=/>=/!==/
+  // ===/+= never split): `b = 2` → `b`, `{b} = {}` → `{b}`, and a
+  // default INSIDE a pattern (`{a, b = 2, ...rest}`) sits at depth 1
+  // — it never fires at this level, the recursion owns it.
   let t = tgt.trim();
   if (t.startsWith('...')) t = t.slice(3).trim();
-  const de = /^(.+?[^=!<>])=(?![=>])/.exec(t);
-  if (de) t = de[1].trim();          // a default: only the LEFT binds
+  const eq = topLevelDefault(t);
+  if (eq > 0) t = t.slice(0, eq).trim();
+  // the COMPLETE target claims (identifier · object · array);
+  // anything unparsed is skipped — under-claiming is the safe
+  // direction (a spurious ledger entry, never a hidden free read)
   let pm = /^([A-Za-z_$][\w$]*)$/.exec(t);
   if (pm) { names.add(pm[1]); return; }
   pm = /^\{([\s\S]*)\}$/.exec(t);
   if (pm) { claimObj(pm[1], names); return; }
   pm = /^\[([\s\S]*)\]$/.exec(t);
   if (pm) { claimPattern(pm[1], names); }
+}
+function topLevelDefault(s) {
+  // the index of a DEPTH-0 `=` that means "default" — -1 when none
+  let depth = 0, q = '';
+  for (let k = 0; k < s.length; k += 1) {
+    const ch = s[k];
+    if (q) { if (ch === q) q = ''; continue; }
+    if (ch === '"' || ch === "'" || ch === '`') { q = ch; continue; }
+    if ('([{'.includes(ch)) depth += 1;
+    else if (')]}'.includes(ch)) depth -= 1;
+    else if (ch === '=' && depth === 0) {
+      const nx = s[k + 1] || '', pv = s[k - 1] || '';
+      if (nx === '=' || nx === '>' || pv === '=' || pv === '!'
+          || pv === '<' || pv === '>' || pv === '+' || pv === '-'
+          || pv === '*' || pv === '/' || pv === '%' || pv === '&'
+          || pv === '|' || pv === '^' || pv === '~') continue;
+      return k;
+    }
+  }
+  return -1;
 }
 function claimPattern(seg, names) {
   for (const raw of splitTop(seg)) claimTarget(raw, names);
@@ -584,6 +644,98 @@ for (const [fnName, args] of CHART_RUNS) {
   runs.push(runRenderer(chartFns, fixtures, fnName, args));
 }
 
+// ── [1.0.0.54] THE HARNESS'S OWN SELF-TEST ────────────────────────────────
+// z.ai's ship-it-differently on the 53 reviews: "ship grammar fixes
+// WITH their own counterexample pins — the two node repros are eight
+// lines each and both fail the harness today". The repros ride the
+// run's own findings (z.ai's F3 — `x.return / 2` and `x.void/2`
+// masked as REGEXES; z.ai's F4-a — `const {a, b = 2, ...rest} = x`
+// declared NOTHING) plus the standing regression shapes (the 51
+// regex-after-return, the 52 multi-declarator + key-vs-target).
+function selfTest() {
+  const out = [];
+  const t = (name, ok, detail) => out.push({ name, ok, detail });
+  // F3: a keyword-named PROPERTY is division — the text after the
+  // `/` must SURVIVE the mask (a wrongly-opened regex blanks it)
+  t('mask: x.return / 2 is division (spaced)',
+    mask('var z = x.return / 2; zzTail').includes('zzTail'));
+  t('mask: x.void/2 is division (space-free)',
+    mask('var z = x.void/2; zzTail').includes('zzTail'));
+  // the true keyword case still opens a regex (the 51 fix's own
+  // counterexample): the literal's contents are blanked, the tail
+  // after the closing `/` survives
+  const kw = mask('return /q/; zzTail');
+  t('mask: return /q/ is a regex (the 51 counterexample)',
+    kw.includes('zzTail') && !kw.includes('q'), kw);
+  t('mask: a / b is division',
+    mask('var y = a / b; zzTail').includes('zzTail'));
+  // F4-a: the destructuring head with an INSIDE default claims every
+  // binding (the 53 lazy default-strip dropped the whole pattern)
+  const names54 = new Set();
+  for (const part of ['const {a, b = 2, ...rest} = x, c = 3, d;']) {
+    // one declarator list, the same walk declaredNames rides
+    const dre = /(?:^|[^\w$.])(?:var|let|const)\s+([^;\n]+)[;\n]/g;
+    const m = dre.exec(part);
+    if (!m) { t('declaredNames: the F4-a head parses', false, part); break; }
+    for (const seg of splitTop(m[1])) {
+      const dmx = /^([\{\[][\s\S]*[\]\}])\s*=(?![=>])/.exec(seg.trim());
+      if (dmx) { claimPattern(dmx[1], names54); continue; }
+      const pm = /^([A-Za-z_$][\w$]*)\s*(?:=|$)/.exec(seg.trim());
+      if (pm) names54.add(pm[1]);
+    }
+  }
+  t('declaredNames: {a, b = 2, ...rest} + c = 3 + d claims a·b·rest·c·d',
+    ['a', 'b', 'rest', 'c', 'd'].every((n) => names54.has(n)),
+    [...names54].sort().join(','));
+  // the key-vs-target rule keeps its 53 shape (a property KEY never
+  // binds): localLabels claims, labels does not
+  const namesKey = new Set();
+  const dmx2 = /^([\{\[][\s\S]*[\]\}])\s*=(?![=>])/.exec(
+    '{labels: localLabels} = x');
+  if (dmx2) claimPattern(dmx2[1], namesKey);
+  t('declaredNames: {labels: localLabels} claims only localLabels',
+    namesKey.has('localLabels') && !namesKey.has('labels'),
+    [...namesKey].sort().join(','));
+  // the 52 multi-declarator keeps its claim (the sibling fix)
+  const namesMulti = declaredNames('var e = 1, f = 2;\n', []);
+  t('declaredNames: var e = 1, f = 2 claims BOTH',
+    namesMulti.has('e') && namesMulti.has('f'),
+    [...namesMulti].sort().join(','));
+  return out;
+}
+
+// ── [1.0.0.54] THE DEAD-BRANCH DETECTOR (claude 2's P3 on the 53
+// reviews: `if (false) { which.boom(); }` inside renderProventos
+// passed all 8 gate tests — a paste hidden where no ledger can see
+// it). A shipped module carries no literal-false branch: the
+// detector walks the MASKED source (strings/comments/regexes are
+// blanked, so a quoted "if (false)" never fires it) and names every
+// literal-true/literal-false condition it finds.
+function deadBranchGate() {
+  const out = [];
+  // the override module (the mispaste pin drives a doctored COPY
+  // through the same gate) replaces its stock sibling — the
+  // detector must scan what the gate actually runs
+  const stock = fs.readdirSync(MODULES_DIR)
+    .filter((n) => n.endsWith('.js'))
+    .map((n) => [n, path.join(MODULES_DIR, n)]);
+  const files = (CARTEIRA === path.join(MODULES_DIR, '70-carteira-page.js'))
+    ? stock
+    : stock.map(([n, p]) =>
+        (p === path.join(MODULES_DIR, '70-carteira-page.js'))
+          ? [n, CARTEIRA] : [n, p]);
+  for (const [f, full] of files) {
+    const src = fs.readFileSync(full, 'utf8');
+    const msk = mask(src);
+    const re = /\b(?:if|while|for)\s*\(\s*(?:false|true|0|1|!0|!1)\s*[)&;]/g;
+    let m;
+    while ((m = re.exec(msk))) {
+      out.push({ file: f, at: m.index, found: m[0] });
+    }
+  }
+  return out;
+}
+
 if (PRINT_LEDGER) {
   const ledger = {};
   for (const r of runs) {
@@ -595,5 +747,9 @@ if (PRINT_LEDGER) {
   }
   console.log(JSON.stringify({ ledger }, null, 2));
 } else {
-  console.log(JSON.stringify({ syntax, runs }));
+  console.log(JSON.stringify({
+    syntax, runs,
+    selfTest: selfTest(),
+    deadBranches: deadBranchGate(),
+  }));
 }

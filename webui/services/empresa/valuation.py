@@ -784,17 +784,35 @@ class ValuationService:
         the ``{left: true}`` contract — the header drops the
         right-aligned th-num and the text aligns left under it (the
         long explanation reads as a paragraph, never pushed to the
-        far right)."""
+        far right).
+
+        [1.0.0.54] THE USER'S OWN STYLING ROUND ON THE ROUND ("table
+        colors are too bright in column nota — make the color scheme
+        like the heatmap, no need to actually set as heatmap with
+        explanation to explanation, just the color scheme"; "Métrica-
+        chave column, make the indicator name align left and data
+        align right like P/L 3,5 / ROE 9,9% / Receita 1A 11,1% — also
+        apply respective color scheme to the data VALUE if applied,
+        like p/l, roe, etc"): (a) the Nota cells drop the 52 SOLID
+        chip fills — the heatmap's own translucent palette rides
+        (rgba(…,0.2) bg + the saturated text), the exact scheme the
+        Heatmap de Valuação — Indicadores Coloridos wears; (b) the
+        métrica-chave cell is a NAME/VALUE pair now — the indicator
+        name LEFT, the value RIGHT in one justified line, and the
+        VALUE wears the metric's own heat ({kv: {label, value,
+        heat}} — the thresholds are the heatmap's, from the radar
+        ledger's metric_* keys)."""
         if not radar or not radar.get("explanation"):
             return None
-        # the band's own status-chip colors — SOLID fills with white
-        # text (the heat-cell contract owns strict #rrggbb; the chip
-        # look matches the DPA/prov badges, high-contrast on both
-        # themes): Boa ≥ 70 green · Neutra 40-69 amber · Fraca < 40 red
+        # [1.0.0.54] THE HEATMAP'S OWN PALETTE — the 52 solid chip
+        # fills (#16a34a bg + white text) read "too bright" beside
+        # the page's soft translucent cells; the exact {bg, color}
+        # the heatmap's _heat answers, so the Nota column speaks the
+        # same color language (Boa ≥ 70 · Neutra 40-69 · Fraca < 40)
         _BAND_HEAT = {
-            "Boa":   {"bg": "#16a34a", "color": "#ffffff"},
-            "Neutra": {"bg": "#d97706", "color": "#ffffff"},
-            "Fraca": {"bg": "#dc2626", "color": "#ffffff"},
+            "Boa":   {"bg": "rgba(34,197,94,0.2)", "color": "#16a34a"},
+            "Neutra": {"bg": "rgba(245,158,11,0.2)", "color": "#d97706"},
+            "Fraca": {"bg": "rgba(220,38,38,0.2)", "color": "#dc2626"},
         }
         rows: list[list] = []
         for e in radar["explanation"]:
@@ -807,11 +825,26 @@ class ValuationService:
                           "tooltip": "A nota do radar (0-100) e a "
                                      "faixa: Boa ≥ 70 · Neutra 40-69 · "
                                      "Fraca < 40"})
+            # [1.0.0.54] the métrica-chave cell — NAME LEFT, VALUE
+            # RIGHT, the value in the metric's own heat (the ledger
+            # carries metric_label/metric_value/metric_heat; a ledger
+            # without the 54 keys falls to the old combined string)
+            _lbl = e.get("metric_label")
+            _val = e.get("metric_value")
+            if _lbl is not None and _val is not None:
+                metric_cell = {
+                    "text": f"{_lbl} {_val}",
+                    "left": True,
+                    "kv": {"label": str(_lbl), "value": str(_val),
+                           "heat": e.get("metric_heat")},
+                }
+            else:
+                metric_cell = str(e.get("metric", "—"))
             rows.append([
                 {"text": str(e.get("axis", "")), "metric": True,
                  "tooltip": "O eixo do radar — a mesma ordem do gráfico"},
                 nota_cell,
-                str(e.get("metric", "—")),
+                metric_cell,
                 # [1.0.0.52] the Por quê column reads LEFT — the
                 # explanation is a paragraph, never a right-aligned
                 # number (the {left: true} contract the generic table
@@ -1181,14 +1214,28 @@ class ValuationService:
                 # row's tooltip — the card names which base it used.
                 from skills.cvm.calculations.metrics. \
                     dcf_intrinsic_value import (
-                        normalized_fcf_per_share_at)
+                        normalized_fcf_per_share_at,
+                        normalized_fcf_blocker_at)
                 try:
                     _norm_ok = (normalized_fcf_per_share_at(tk, today)
                                 is not None)
                 except Exception:
                     _norm_ok = False
+                # [1.0.0.54] the fallback names its BLOCKER (claude 1
+                # + claude 2 + z.ai on the 53 reviews: the old
+                # "histórico < 5 anos" tag was false for the cyclical
+                # loss-maker — 5 years of history, fewer than 3
+                # POSITIVE-FCF periods — and for the missing-inputs
+                # case; the model answers its reason now)
+                _blocker = None
+                if not _norm_ok:
+                    try:
+                        _blocker = normalized_fcf_blocker_at(tk, today)
+                    except Exception:
+                        _blocker = None
                 dcf_base = ("5Y mediana normalizada" if _norm_ok
-                            else "TTM (fallback — histórico < 5 anos)")
+                            else "TTM (fallback — "
+                                 f"{_blocker or 'modelo indisponível'})")
                 summary = self._intrinsic_summary(r, dcf_base)
                 if summary:
                     sections.append(summary)

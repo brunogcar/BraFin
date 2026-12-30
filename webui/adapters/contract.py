@@ -248,6 +248,18 @@ def _is_kpi(v: Any) -> bool:
 import re as _re_mod
 
 _HEX_COLOR_RE = _re_mod.compile(r"#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}")
+# [1.0.0.54] the SOFT palette joins the color grammar — the radar's
+# Nota cells wear the Heatmap de Valuação's own translucent scheme
+# (the user's ask: "make the color scheme like the heatmap"), and the
+# heatmap has spoken rgba(...) since v1: rgb()/rgba() with three
+# 0-255 channels and an optional 0-1 alpha. Malformed strings still
+# report loudly (openai F7's own rule — safeColor() must never
+# receive garbage).
+_RGB_RE = _re_mod.compile(
+    r"rgba?\(\s*(?:\d{1,2}|1\d{2}|2[0-4]\d|25[0-5])\s*,\s*"
+    r"(?:\d{1,2}|1\d{2}|2[0-4]\d|25[0-5])\s*,\s*"
+    r"(?:\d{1,2}|1\d{2}|2[0-4]\d|25[0-5])\s*"
+    r"(?:,\s*(?:0|1|0?\.\d+)\s*)?\)")
 
 # [v2.0.9] The CELL/ROW/COLUMN VOCABULARIES — one map per shape the
 # client renderer actually reads. The v2.0.8 cell guard covered table
@@ -288,6 +300,12 @@ _CELL_KEYS = {"text", "tooltip", "price", "pill", "dpa", "prov",
 # "unknown keys ['left']" (dev stderr noise + a spurious
 # _contract_violations on payloads that render perfectly).
 _CELL_KEYS |= {"left"}
+# [1.0.0.54] ``kv`` joins — the radar's Métrica-chave NAME/VALUE cell
+# (the user's ask: the indicator name LEFT, the value RIGHT, the value
+# wearing the metric's own heat): {text, left, kv: {label, value,
+# heat: {bg, color}}} — the kv branch renders before the heat branch,
+# and a kv payload without a usable heat renders the plain pair.
+_CELL_KEYS |= {"kv"}
 # [1.0.0.51] ``metric`` joins the base cell vocabulary — the renderer's
 # TABLE branch reads it (the 1.0.0.42 metric-flag: a flagged label cell
 # renders left-aligned wherever it sits, the DCF grouped tables + the
@@ -456,13 +474,16 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
     # reported") is now real.
     if "heat" in cell:
         _ht = cell["heat"]
+        # [1.0.0.54] hex OR the soft rgba() palette (see _RGB_RE) —
+        # the radar's Nota cells and the heatmap speak one language
         _hex_ok = (lambda s: isinstance(s, str)
-                   and bool(_HEX_COLOR_RE.fullmatch(s.strip())))
+                   and (bool(_HEX_COLOR_RE.fullmatch(s.strip()))
+                        or bool(_RGB_RE.fullmatch(s.strip()))))
         if (not isinstance(_ht, dict)
                 or not _hex_ok(_ht.get("bg"))
                 or not _hex_ok(_ht.get("color"))):
             out.append(f"{path}: heat must be a {{bg, color}} dict of "
-                       "#rrggbb hex strings")
+                       "#rrggbb hex or rgb()/rgba() strings")
     # [v2.2.0.1] F2-E — `payers` must be a LIST of {tk, …} dicts (the
     # renderer forEach's it and reads p.tk/p.dpa/p.val_br; a non-list
     # threw at .forEach, a null element at p.tk — openai F2's residual).

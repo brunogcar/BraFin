@@ -532,11 +532,22 @@ def get_last_synced_period() -> dict[str, str]:
     freshness was extracted to skills/_freshness.py but the CVM-specific
     get_last_synced_period was not carried over, causing 4 CVM freshness
     tests to fail.
+
+    [1.0.0.54] THE QUIET PROBE (the user's own docker log): only DFP
+    and ITR carry a ``contas`` table — the other six answered the
+    all-eight probe with a server-side ERROR line per company page
+    in external mode (PostgreSQL logs the failed statement; SQLite
+    answered the miss silently). The walk pre-checks existence
+    through the compat sqlite_master and the six contas-less
+    sources answer "" without a query.
     """
     from data_sources.cvm._db import (
         dfp_db_path, itr_db_path, fre_db_path, ipe_db_path,
         cad_db_path, vlmo_db_path, cgvn_db_path, fca_db_path,
     )
+
+    # [1.0.0.54] the DBs whose schema really carries a contas table
+    _HAS_CONTAS = frozenset({"dfp", "itr"})
 
     result: dict[str, str] = {}
     for name, path_fn in [
@@ -545,6 +556,21 @@ def get_last_synced_period() -> dict[str, str]:
         ("cad", cad_db_path), ("vlmo", vlmo_db_path),
         ("cgvn", cgvn_db_path), ("fca", fca_db_path),
     ]:
+        # [1.0.0.54] THE QUIET PROBE (the user's own docker log —
+        # ``ERROR: relation "contas" does not exist … SELECT
+        # MAX(data_fim_exerc) as max_date FROM contas`` on every
+        # company page): only DFP and ITR carry a ``contas`` table —
+        # ipe · cad · fre · fca · vlmo · cgvn NEVER do, so the
+        # all-eight probe raised six server-side ERROR lines per
+        # page load (SQLite answered the miss silently; PostgreSQL
+        # LOGS the failed statement). The six answer "" without a
+        # query now, and dfp/itr pre-check the table through the
+        # compat ``sqlite_master`` BEFORE the MAX — a not-yet-synced
+        # db reads "" quietly, never a server-side ERROR the app
+        # would only catch client-side.
+        if name not in _HAS_CONTAS:
+            result[name] = ""
+            continue
         try:
             p = path_fn()
             if not _probe_openable(p):
@@ -552,10 +578,18 @@ def get_last_synced_period() -> dict[str, str]:
                 continue
             conn = _open_ro(p)
             try:
-                row = conn.execute(
-                    "SELECT MAX(data_fim_exerc) as max_date FROM contas"
+                has = conn.execute(
+                    "SELECT 1 FROM sqlite_master "
+                    "WHERE type='table' AND name='contas'"
                 ).fetchone()
-                result[name] = str(row["max_date"]) if row and row["max_date"] else ""
+                if not has:
+                    result[name] = ""
+                else:
+                    row = conn.execute(
+                        "SELECT MAX(data_fim_exerc) as max_date FROM contas"
+                    ).fetchone()
+                    result[name] = (str(row["max_date"])
+                                    if row and row["max_date"] else "")
             except Exception:
                 # the per-name probe (a missing contas/table raises
                 # the psycopg family in external mode — try next name

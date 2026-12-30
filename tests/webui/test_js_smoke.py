@@ -347,3 +347,48 @@ def test_the_destructuring_claims_only_bindings_53(tmp_path):
         "``labels53`` is a property KEY, never a binding — its body "
         "read must name itself in the ledger (the 52 over-claim hid "
         "exactly this class)", prov)
+
+
+def test_the_harness_selftest_and_the_dead_branch_detector_54():
+    """[1.0.0.54] z.ai's ship-it-differently + claude 2's P3, both on
+    the 53 reviews — THE GRAMMAR FIXES RIDE THEIR OWN COUNTEREXAMPLES
+    (both node repros were eight lines and both failed the shipped
+    harness): ``x.return / 2`` and ``x.void/2`` masked as REGEXES
+    (the property run after a '.' is a name, never a keyword), and
+    ``const {a, b = 2, ...rest} = x`` declared NOTHING (the lazy
+    default-strip cut the head off an object pattern that carried a
+    default INSIDE). The harness now runs its own self-test on every
+    gate pass — and the DEAD-BRANCH DETECTOR (claude 2: an
+    ``if (false) { which.boom(); }`` pasted into renderProventos
+    passed all eight gate tests, hidden where no ledger can see it):
+    a shipped module carries no literal-false condition, and the
+    doctored-module half below proves the detector names one."""
+    data = _run_harness()
+    bad = [t for t in data.get("selfTest", []) if not t["ok"]]
+    assert not bad, bad
+    assert data.get("deadBranches") == [], data["deadBranches"]
+
+
+def test_the_dead_branch_detector_names_a_paste_54(tmp_path):
+    """[1.0.0.54] claude 2's P3 on the 53 reviews, the doctored half:
+    the EXACT paste (``if (false) { which.boom(); }`` inside
+    renderProventos) must turn the gate RED — the 53 shape passed
+    all eight tests because a dead branch never executes, so no
+    ledger can see it; the masked-source detector owns the class."""
+    src = (ROOT / "webui" / "static" / "js" / "modules"
+           / "70-carteira-page.js").read_text(encoding="utf-8")
+    anchor = ("  function renderProventos(j) {\n"
+              "    var box = $('cart-proventos');\n"
+              "    if (!box) return;\n")
+    assert anchor in src, "the renderProventos anchor moved — update the pin"
+    doctored = src.replace(
+        anchor,
+        anchor + "    if (false) { which.boom(); }\n", 1)
+    assert doctored != src, "the injection never landed"
+    fake = tmp_path / "70-carteira-page.js"
+    fake.write_text(doctored, encoding="utf-8")
+    data = _run_harness(fake)
+    assert data.get("deadBranches"), (
+        "the literal-false paste went unnamed — the dead-branch "
+        "detector is broken, fix the harness", data.get("deadBranches"))
+    assert "70-carteira-page.js" in data["deadBranches"][0]["file"]

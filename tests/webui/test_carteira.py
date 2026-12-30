@@ -5611,6 +5611,38 @@ class TestThePersistedTerminalSet:
         # the disk set still answers the pool — no first-ask noise
         assert "GARE12" in livemod.terminal_quote_failures()
 
+    def test_a_same_tick_read_still_answers_the_disk_set_54(
+            self, monkeypatch, tmp_path):
+        """[1.0.0.54] THE WINDOWS CI LEG'S OWN FLAKE (the user's
+        runner: ``assert 'GARE12' in set()`` — the restart read, only
+        the disk branch can answer it). time.time() on Windows ticks
+        at ~15.6ms, and the 47 filter demanded a STRICTLY positive
+        ``0.0 < wall - epoch``: a verdict written and read inside the
+        same tick answered 0.0 and the disk branch dropped the very
+        verdict it had just flushed — the first read survived only
+        because the in-memory ladder still owned the name, and the
+        restart read (empty ladder, the disk alone) answered set().
+        Frozen clock = the same-tick shape, deterministically: the
+        write and BOTH reads ride one constant wall time."""
+        import data_sources.quotes.live as livemod
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                            raising=False)
+        frozen = {"t": 1_900_000_000.0}
+
+        def _frozen_time():
+            return frozen["t"]
+        monkeypatch.setattr(livemod.time, "time", _frozen_time)
+        with livemod._lock:
+            assert livemod._b3_neg_publish_locked(
+                "GARE12", ["nenhuma fonte cota este código"], gen=1)
+        assert "GARE12" in livemod.terminal_quote_failures()
+        # the RESTART under the SAME tick — wall == epoch exactly
+        with livemod._lock:
+            livemod._B3_NEG.clear()
+            livemod._B3_TERM.clear()
+        assert "GARE12" in livemod.terminal_quote_failures()
+
     def test_the_flush_never_drops_a_racers_verdict(
             self, monkeypatch, tmp_path):
         """[1.0.0.48] z.ai's F8 — two concurrent pool builds could
@@ -5826,3 +5858,117 @@ def test_positions_dividend_and_peso_columns_53(svc, monkeypatch):
     # VALE3 received nothing — the honest "—" (None), never a fake 0
     assert vale["div12"] is None and vale["div_total"] is None
     assert vale["peso_br"] == "0,9%"
+
+
+def test_the_positions_export_xlsx_and_html_54(svc, monkeypatch):
+    """[1.0.0.54] THE 💾 EXPORT ROUND — the user's asks ("🖼️ PNG
+    (recomendado) - remove (recomendado); 🖼️ JPG - remove jpg; add
+    export to xslx; add export as html; to export exclude the
+    🔍✅❌"): XLSX and HTML ride the SAME positions() payload the
+    table renders (one source of truth), the client passes ITS
+    visible column list (the actions column is not a column of the
+    catalog and never rides), and the numbers answer as REAL
+    numbers — the *_br display strings stay display-only, so
+    Excel's own sums actually work."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2024-01-05")
+    _tx(svc, aid, ticker="VALE3", quantity=200, price=5.0,
+        date="2024-01-06")
+    svc._test_quotes.update({"PETR4": 20.0, "VALE3": 10.0})
+    from webui.routes import portfolio as pfroute
+
+    # ── XLSX: real numbers, the client's column list, the Total row
+    r = pfroute.get_positions_export(
+        scope="all",
+        cols="ticker,qty,pm,cost,value,profit", fmt="xlsx")
+    assert r.status_code == 200
+    assert "spreadsheetml" in r.media_type
+    assert 'filename="posicoes-' in r.headers["content-disposition"]
+    import io
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(r.body))
+    ws = wb.active
+    assert [c.value for c in ws[3]] == [
+        "Ticker", "Qtd", "PM", "Total Original", "Total Hoje",
+        "Lucro $"]
+    petr = next(row for row in ws.iter_rows(
+        min_row=4, max_row=ws.max_row - 1, values_only=True)
+        if row[0] == "PETR4")
+    # REAL numbers — never the pt-BR formatted strings
+    assert petr[1] == 100
+    assert petr[3] == 1000.0
+    assert petr[4] == 2000.0
+    assert petr[5] == 1000.0
+    assert ws.cell(ws.max_row, 1).value == "Total"
+    assert ws.cell(ws.max_row, 5).value == 4000.0
+    assert ws.cell(ws.max_row, 6).value == 2000.0
+    # the per-column number formats ride (Excel's own display)
+    assert ws["E4"].number_format == "#,##0.00"
+
+    # unknown keys drop (a hand-built URL never bends the catalog);
+    # the actions column is not a column of the catalog — there is no
+    # key that can request it
+    r2 = pfroute.get_positions_export(
+        scope="all", cols="ticker,acoes,toString", fmt="xlsx")
+    ws2 = load_workbook(io.BytesIO(r2.body)).active
+    assert [c.value for c in ws2[3]] == ["Ticker"]
+
+    # ── HTML: the self-contained table — no 🔍✅❌ anywhere
+    rh = pfroute.get_positions_export(
+        scope="all", cols="ticker,qty,value", fmt="html")
+    assert rh.status_code == 200
+    assert "text/html" in rh.media_type
+    assert 'filename="posicoes-' in rh.headers["content-disposition"]
+    body = rh.body.decode("utf-8")
+    assert "<table>" in body and "PETR4" in body and "VALE3" in body
+    for glyph in ("\U0001f50d", "\u2705", "\u274c"):   # 🔍 ✅ ❌
+        assert glyph not in body
+    assert "<tfoot>" in body   # the Total row rides
+    # the scope + the label ride the header
+    assert "Todas as contas" in body
+
+    # the scope guard holds on the export door too
+    bad = pfroute.get_positions_export(scope="nonsense", fmt="html")
+    assert bad.status_code == 400
+
+
+def test_the_positions_columns_markup_and_guards_54():
+    """[1.0.0.54] THE CLIENT SIDE of the posições round — the user's
+    asks: the DRAG ("where from config and from table you can drag and
+    drop to be able to rearrange columns, not just ▲▼"), the 🗑️
+    ("also add 🗑️ to hide column"), the export menu ("PNG … remove
+    (recomendado) … remove jpg … add xslx … add as html") and the
+    label ("💾 add text to icon - Exportar after emote"). The string
+    pins own the contracts; the 🧱 popover's last-column guard and
+    the sort-survive rules live in the source the pins walk."""
+    import pathlib as _pl
+    src = (_pl.Path(__file__).resolve().parents[2]
+           / "webui" / "static" / "js" / "modules"
+           / "70-carteira-page.js").read_text(encoding="utf-8")
+    # the header's own drag — every TH carries its key
+    assert 'data-poskey="' in src
+    assert "posWireHeaderDrag" in src
+    # the popover's ⠿ + the 🗑️ + the last-column guard
+    assert 'data-poscol-del=' in src
+    assert "hm-drag-handle" in src
+    assert "lastOnly" in src and "A última coluna visível" in src
+    # the empty-store guard (z.ai's F7-a)
+    assert "v.length) {" in src and "renderPosColsPop();" in src
+    # the sort survives the rebuild (z.ai's F7-b)
+    assert "posRememberSort" in src and "posRestoreSort" in src
+    # the export menu: PNG · XLSX · HTML — no "(recomendado)", no JPG
+    assert 'data-pos-dl="png">\U0001f5bc\ufe0f PNG' in src
+    assert 'data-pos-dl="xlsx">' in src
+    assert 'data-pos-dl="html">' in src
+    # the rendered menu strings are gone (the user's words may live
+    # in comments — the pins own the markup shapes)
+    assert '">🖼️ PNG (recomendado)</button>' not in src
+    assert 'data-pos-dl="jpg"' not in src
+    assert 'data-chart-dl="jpg:' not in src
+    # the 💾 Exportar label (the text after the emote)
+    assert "💾 Exportar</button>" in src
+    # the inherited-key/duplicate guard (claude 1's P3)
+    assert "hasOwnProperty.call(POS_COLS, k)" in src
+    # the footer's all-totals branch (z.ai's F5)
+    assert "Total: " in src

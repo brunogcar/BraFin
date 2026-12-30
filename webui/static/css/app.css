@@ -3121,6 +3121,37 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   padding: var(--space-4) var(--space-5);
   overflow-x: auto;
 }
+/* [1.0.0.54] THE PAIR'S TWO BOXES, THE SAME SIZE (the user's ask:
+   "also make this table box, same size as Radar de Valoração —
+   Visão Multidimensional") — the chart+table pair stretches to the
+   row's full height: both cells start together and end together, so
+   the explanation table's card reads as the chart card's equal, not
+   a box that quits early above the fold. */
+.val-pair-grid.val-sbs-chart-pair {
+  align-items: stretch;
+}
+.val-pair-grid.val-sbs-chart-pair .val-section {
+  display: flex;
+  flex-direction: column;
+}
+.val-pair-grid.val-sbs-chart-pair .val-section .val-table {
+  flex: 1;
+}
+/* [1.0.0.54] THE NAME/VALUE CELL — the radar's Métrica-chave column:
+   indicator name LEFT, value RIGHT on one justified line, the value
+   wearing the metric's own heat (a padded chip read, both themes). */
+.val-table td.val-kv-cell {
+  text-align: left;
+  white-space: nowrap;
+}
+.val-kv-label { color: var(--color-text); }
+.val-kv-val {
+  float: right;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm, 6px);
+  font-weight: 600;
+}
 /* [v2.0.10] side-by-side table ROWS — the macro families' monthly tables
    (Juros: Selic · CDI · Meta Copom · TR · Selic acumulada; Inflação:
    IPCA · IGP-M) share one responsive grid instead of one long stack
@@ -7215,6 +7246,11 @@ ul.cart-manage-list > li.hm-dragging {
 .pos-pop-note { margin: 0 0 8px; font-size: 11.5px; }
 .pos-pop-row { display: flex; align-items: center; justify-content: space-between;
                gap: 8px; padding: 3px 0; }
+/* [1.0.0.54] the ⠿ drag rows — the handle stays fixed, the label
+   takes the room, the actions keep their seat */
+.pos-pop-row .hm-drag-handle { flex: 0 0 auto; }
+.pos-pop-row .hm-card-label { flex: 1 1 auto; min-width: 0; }
+.pos-pop-row:hover .hm-drag-handle { color: var(--color-text); }
 .pos-pop-acts { display: flex; gap: 4px; }
 .pos-pop-hidden { margin-top: 8px; }
 

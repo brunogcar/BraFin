@@ -406,11 +406,37 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
     def _num(v, nd=2):
         return "—" if v is None else f"{v:.{nd}f}".replace(".", ",")
 
+    # [1.0.0.54] THE METRIC'S OWN NAME/VALUE/HEAT (the user's radar
+    # ask: the Métrica-chave column reads name LEFT, value RIGHT,
+    # and the VALUE wears "respective color scheme ... like p/l,
+    # roe, etc") — the SAME thresholds and palette the Heatmap de
+    # Valuação — Indicadores Coloridos owns, so the radar's table and
+    # the heatmap can never disagree on a color. Crescimento has no
+    # heatmap row — the radar's own scale (nota cheia em +30%) rides
+    # green ≥ 10% · amarelo ≥ 0% · vermelho < 0%.
+    _RH_G = {"bg": "rgba(34,197,94,0.2)", "color": "#16a34a"}
+    _RH_Y = {"bg": "rgba(245,158,11,0.2)", "color": "#d97706"}
+    _RH_R = {"bg": "rgba(220,38,38,0.2)", "color": "#dc2626"}
+
+    def _radar_heat(v, good, bad, reverse=False):
+        if v is None:
+            return None
+        if reverse:
+            if v <= good:
+                return _RH_G
+            return _RH_Y if v <= bad else _RH_R
+        if v >= good:
+            return _RH_G
+        return _RH_Y if v >= bad else _RH_R
+
     explanation = [
         {
             "axis": "Valoração",
             "score": _score_txt(pl_score), "band": _band(pl_score),
             "metric": ("P/L " + _num(pl_v, 1)) if pl_v is not None else "—",
+            "metric_label": "P/L",
+            "metric_value": _num(pl_v, 1) if pl_v is not None else "—",
+            "metric_heat": _radar_heat(pl_v, 10, 25, reverse=True),
             "why": ("P/L " + _num(pl_v, 1) + " — a nota é cheia em P/L ≈ 5 "
                     "(barato) e cai até ≈ 25 (caro); quanto menor o P/L, "
                     "maior a nota.") if pl_v is not None
@@ -420,6 +446,9 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "axis": "Rentabilidade",
             "score": _score_txt(roe_score), "band": _band(roe_score),
             "metric": ("ROE " + _pct(roe_v)) if roe_v is not None else "—",
+            "metric_label": "ROE",
+            "metric_value": _pct(roe_v) if roe_v is not None else "—",
+            "metric_heat": _radar_heat(roe_v, 0.20, 0.10),
             "why": ("ROE de " + _pct(roe_v) + " ao ano — a nota escala "
                     "até ROE 40% (lucro sobre o patrimônio dos "
                     "acionistas).") if roe_v is not None
@@ -429,6 +458,9 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "axis": "Crescimento",
             "score": _score_txt(growth_score), "band": _band(growth_score),
             "metric": ("Receita 1A " + _pct(g_v)) if g_v is not None else "—",
+            "metric_label": "Receita 1A",
+            "metric_value": _pct(g_v) if g_v is not None else "—",
+            "metric_heat": _radar_heat(g_v, 0.10, 0.0),
             "why": ("a receita cresceu " + _pct(g_v)
                     + " no último ano — a nota escala até "
                     "+30%.") if g_v is not None
@@ -439,6 +471,9 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "axis": "Liquidez",
             "score": _score_txt(liq_score), "band": _band(liq_score),
             "metric": ("Liq. corrente " + _num(lc_v)) if lc_v is not None else "—",
+            "metric_label": "Liq. corrente",
+            "metric_value": _num(lc_v) if lc_v is not None else "—",
+            "metric_heat": _radar_heat(lc_v, 1.5, 1.0),
             "why": ("liquidez corrente de " + _num(lc_v)
                     + " (ativo circulante ÷ passivo circulante) — a nota "
                     "escala até 3,0.") if lc_v is not None
@@ -449,6 +484,9 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "axis": "Alavancagem",
             "score": _score_txt(lev_score), "band": _band(lev_score),
             "metric": ("D/E " + _num(de_v)) if de_v is not None else "—",
+            "metric_label": "D/E",
+            "metric_value": _num(de_v) if de_v is not None else "—",
+            "metric_heat": _radar_heat(de_v, 0.5, 2.0, reverse=True),
             "why": (("patrimônio líquido NEGATIVO — a dívida supera o "
                      "patrimônio todo (D/E de " + _num(de_v)
                      + "); nota 0 no eixo, o pior cenário de "
@@ -463,6 +501,9 @@ def build_valuation_radar(ratios_dict: dict | None) -> dict | None:
             "axis": "Margem",
             "score": _score_txt(margin_score), "band": _band(margin_score),
             "metric": ("Marg. líq. " + _pct(nm_v)) if nm_v is not None else "—",
+            "metric_label": "Marg. líq.",
+            "metric_value": _pct(nm_v) if nm_v is not None else "—",
+            "metric_heat": _radar_heat(nm_v, 0.15, 0.05),
             "why": ("margem líquida de " + _pct(nm_v)
                     + " (lucro líquido ÷ receita) — a nota escala até "
                     "30%.") if nm_v is not None

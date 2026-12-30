@@ -1073,7 +1073,23 @@ def terminal_quote_failures(max_age: float = 86400.0) -> set[str]:
         _b3_term_flush_unlocked()
         wall = time.time()
         for tk, epoch in (_b3_term_load() or {}).items():
-            if 0.0 < wall - epoch < _B3_TERM_DISK_TTL:
+            # [1.0.0.54] claude 2's flake-hunt on the CI leg — THE
+            # SAME-TICK READ. The 47 filter demanded a STRICTLY
+            # positive ``0.0 < wall - epoch``, and on Windows
+            # time.time() ticks at ~15.6ms: a verdict written and read
+            # inside the same tick (exactly this function's own
+            # write-then-load sequence) answered 0.0 and the DISK
+            # branch dropped the very verdict it had just flushed —
+            # the first read survived only because the in-memory
+            # ladder still owned it, and the "restart" read (an empty
+            # ladder, the disk alone) answered set(). The window the
+            # disk branch owns is a REAL epoch (the junk guard) with
+            # the TTL's own bound on staleness, both directions — a
+            # clock that stepped backward inside the TTL still
+            # answers (the verdict is genuinely fresh), a junk epoch
+            # (<= 0) never does.
+            if (0.0 < epoch
+                    and abs(wall - epoch) < _B3_TERM_DISK_TTL):
                 out.add(tk)
     except Exception:
         pass

@@ -5563,6 +5563,24 @@ class PortfolioService:
                 if _pace else None,
                 "qty": _qty(m["qty"]),
                 "raw_qty": m["qty"],
+                # [1.0.0.54] THE EXPORT RAW TWINS — the 💾 XLSX export
+                # needs NUMBERS (the formatted cells are display
+                # strings; pasting text into numeric columns would make
+                # Excel's own sums impossible). One small block, the
+                # same keys the client's POS_COLS catalog owns, the
+                # raw values the cells format.
+                "cost_raw": m["cost"],
+                "value_raw": value,
+                "profit_raw": profit,
+                "pm_raw": (None if mixed
+                            else (m["cost"] / m["qty"]
+                                  if m["qty"] else None)),
+                "price_raw": price,
+                "profit_pct_raw": (
+                    None if mixed else (
+                        profit / abs(m["cost"])
+                        if profit is not None and abs(m["cost"]) > 1e-9
+                        else None)),
                 "short": m["qty"] < -1e-9,
                 "mixed": mixed,
                 "cost": _brl_auto(m["cost"]),
@@ -5715,6 +5733,13 @@ class PortfolioService:
                 if complete else "—",
                 "gross_long": _brl_auto(gross_long) if complete else "—",
                 "gross_short": _brl_auto(gross_short) if complete else "—",
+                # [1.0.0.54] the export raw twins (see the row block)
+                "cost_raw": total_cost,
+                "value_raw": total_value if complete else None,
+                "profit_raw": lucro if complete else None,
+                "profit_pct_raw": (lucro_pct / 100.0
+                                    if complete and lucro_pct is not None
+                                    else None),
             },
             # [v1.22.3] The ledger page-1 (50) + the full count — the
             # Transações view paginates via GET /txs from here on.

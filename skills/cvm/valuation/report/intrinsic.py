@@ -182,6 +182,21 @@ def build_dcf_sensitivity_section(company: str, date: str) -> list[dict]:
 
     # Normalized FCF per share (for the description + note)
     norm_fcf = _normalized_fcf_per_share(company, date)
+    # [1.0.0.54] the BLOCKER — the honest reason when the normalized
+    # model refused (claude 1 + claude 2 + z.ai on the 53 reviews:
+    # the old "histórico < 5 anos" tag was false for the cyclical
+    # loss-maker — 5 years of history, fewer than 3 POSITIVE periods)
+    from skills.cvm.calculations.metrics.dcf_intrinsic_value import (
+        normalized_fcf_blocker_at,
+    )
+    norm_blocker = None
+    if norm_fcf is None:
+        try:
+            norm_blocker = normalized_fcf_blocker_at(company, date)
+        except Exception:
+            norm_blocker = None
+    base_label = ("5Y mediana normalizada" if norm_fcf is not None
+                  else f"TTM (fallback — {norm_blocker or 'modelo indisponível'})")
 
     # Market-implied perpetual growth: g_implied = WACC - FCF_yield.
     # This is the honest back-solve (NO clamp) — tells the user what
@@ -254,7 +269,7 @@ def build_dcf_sensitivity_section(company: str, date: str) -> list[dict]:
             {"text": name, "tooltip": (
                 f"Crescimento FCF 5 anos = {g_stage1*100:.1f}%. "
                 f"Terminal = {g_term*100:.1f}%. "
-                f"Base FCF = {'5Y mediana normalizada' if norm_fcf is not None else 'TTM (fallback — histórico < 5 anos)'}."
+                f"Base FCF = {base_label}."
                 + (" Igual ao card 'DCF Valor Intrínseco' — um só modelo."
                    if name == "Base" else "")
             )},
@@ -294,7 +309,11 @@ def build_dcf_sensitivity_section(company: str, date: str) -> list[dict]:
     if norm_fcf is not None:
         desc_parts.append(f" FCF base = R$ {norm_fcf:.2f}/ação (mediana 5Y).")
     elif ttm_fcf_per_share is not None:
-        desc_parts.append(f" FCF base = R$ {ttm_fcf_per_share:.2f}/ação (TTM, fallback).")
+        # [1.0.0.54] the fallback names its BLOCKER — never the false
+        # "< 5 anos" the 53 line carried (claude 1 + claude 2 + z.ai)
+        desc_parts.append(
+            f" FCF base = R$ {ttm_fcf_per_share:.2f}/ação (TTM, fallback"
+            f" — {norm_blocker or 'modelo indisponível'}).")
     desc_parts.append(f" WACC = {wacc*100:.1f}%.")
     desc_parts.append(f" IPCA (terminal base) = {ipca*100:.1f}%.")
     desc = "".join(desc_parts)
@@ -302,7 +321,7 @@ def build_dcf_sensitivity_section(company: str, date: str) -> list[dict]:
     note_parts = [
         f"WACC: {wacc*100:.1f}%",
         f"IPCA (terminal base): {ipca*100:.1f}%",
-        f"Base FCF: {'R$ {:.2f}/ação (5Y mediana)'.format(norm_fcf) if norm_fcf else 'TTM (fallback)'}",
+        f"Base FCF: {'R$ {:.2f}/ação (5Y mediana)'.format(norm_fcf) if norm_fcf else base_label}",
         f"Crescimento base: {base_growth*100:.1f}% (revenue_growth_1y)",
     ]
     if market_implied_g is not None:

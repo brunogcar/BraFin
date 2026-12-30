@@ -326,21 +326,24 @@ class SyncService:
         # — the exact race it exists to close, reproduced by the 51
         # pin). The barrier waits while a dispatch is in flight too.
         self._dispatch_n = 0
-        # [1.0.0.53] THE TERMINAL LEDGER — _finish_job records each
-        # source's LAST terminal verdict with its monotonic stamp, so
-        # the bridge barrier can tell "the cad leg of THIS pass
-        # failed" (a failure newer than the bridge job's own
-        # registration) from "cad is simply not running" (an old
-        # failure, or none at all — the engine-side availability gate
-        # owns that case). openai's P1 on the 52 reviews: _finish_job
+        # [1.0.0.53 → 1.0.0.54] THE TERMINAL LEDGER — _finish_job
+        # records each source's LAST terminal verdict with its
+        # monotonic stamp. openai's P1 on the 52 reviews: _finish_job
         # frees _running_by_source on EVERY terminal outcome, so a
         # FAILED cad satisfied the barrier — bridge ran against the
         # populated-but-stale cad.db and its bulk marker stamped the
         # source fresh over data the failed refresh never wrote.
+        # [1.0.0.54] the 53 rule compared the stamp against the
+        # bridge job's own registration ("did the dependency fail
+        # since THIS pass's leg arrived?") — claude 1's P2 + z.ai's
+        # F2 RAN the hole: a cad that failed BEFORE the click read
+        # "ready" through the manual door. The ledger answers
+        # LAST-OUTCOME now (no clock in the verdict): a failed or
+        # deferred tail defers the dependent, a later success
+        # overwrites it. The stamp column stays for the log line;
+        # the 53 "_job_reg" registration registry retired with the
+        # since-rule that read it.
         self._last_terminal: dict[str, tuple[str, float]] = {}
-        # [1.0.0.53] each job's own registration stamp (the barrier's
-        # "since" — see _last_terminal above).
-        self._job_reg: dict[str, float] = {}
         # [v1.20] periodic auto-sync scheduler state
         self._sched_stop = threading.Event()
         self._sched_thread: threading.Thread | None = None
@@ -504,9 +507,6 @@ class SyncService:
                     if queued else f"Sincronizando {source}…"),
             }
             self._running_by_source[source] = job_id
-            # [1.0.0.53] the registration stamp — the barrier's "since"
-            # (a dependency failure older than this is NOT this pass's).
-            self._job_reg[job_id] = time.monotonic()
         return dict(self._jobs[job_id])
 
     def _manual_host_slot(self, source: str) -> "threading.BoundedSemaphore | None":
@@ -637,10 +637,11 @@ class SyncService:
             # the promotion refuses (None — the click keeps the
             # honest queue answer); the chain's own turn runs the
             # full barrier before its locks.
-            with self._lock:
-                _since = self._job_reg.get(job_id)
-            if self._await_source_terminal(
-                    "cad", 0.0, since=_since) != "ready":
+            # [1.0.0.54] the verdict rides the LEDGER's last outcome
+            # (see _await_source_terminal) — a cad that failed before
+            # the click refuses the promotion too, never a bridge
+            # built over stale cad data through the adiantamento door.
+            if self._await_source_terminal("cad", 0.0) != "ready":
                 return None
         try:
             lk = self._file_lock(_exec_lock_key(source))
@@ -780,51 +781,91 @@ class SyncService:
                     j["message"] = message
                 if self._running_by_source.get(source) == job_id:
                     del self._running_by_source[source]
-                self._job_reg.pop(job_id, None)
         except Exception as e:
             print(f"[webui-sync] AVISO: nem o force-fail pôde limpar o "
                   f"job {job_id} ({source}) — {type(e).__name__}: {e}; "
                   f"o registro pode precisar de restart", file=sys.stderr)
 
+    def _fail_owned_members(self, owned: dict[str, str], why: str) -> None:
+        """[1.0.0.54] z.ai's F1 on the 53 reviews — THE TWO BELTS THE
+        53 ROUND MISSED: the chain loop's except (sync.py's own
+        ``_run_file_chain``) and trigger_sync_all's chain-start
+        failure still called ``_finish_job`` directly inside their
+        handlers, so a ``_finish_job`` that PERSISTENTLY throws
+        killed the belt itself — the chain belt stranded every
+        REMAINING owned member as "queued" (prune never touches
+        queued), and the start-failure belt ran in the ROUTE
+        HANDLER'S OWN THREAD, where the throw escaped
+        trigger_sync_all as a raw 500 (the 1.0.0.33 contract).
+        Every belt entrance rides this helper now: each member's
+        unwind is its OWN try/except (one member's throw never kills
+        the rest), the stamp rides _force_fail_job (the direct
+        under-the-lock write when the primitive cannot land), and a
+        member that already ran or failed elsewhere is left alone
+        (the 53 owned-filter rule)."""
+        for _src, _jid in owned.items():
+            try:
+                with self._lock:
+                    _j = self._jobs.get(_jid)
+                    if _j is None or _j.get("status") != "queued":
+                        continue   # ran or failed elsewhere — not ours
+                self._force_fail_job(
+                    _jid, _src, f"Sync {_src}: {why}")
+                self._publish({"event": "sync.failed", "job_id": _jid,
+                               "source": _src, "status": "failed"})
+            except Exception as _be:
+                print(f"[webui-sync] AVISO: o belt não pôde falhar o "
+                      f"job {_jid} ({_src}) — {type(_be).__name__}: "
+                      f"{_be}", file=sys.stderr)
+
     def _await_source_terminal(self, source: str,
-                               timeout: float = 900.0,
-                               since: float | None = None) -> str:
-        """[1.0.0.51 → 1.0.0.53] THE CAD → BRIDGE CROSS-CHAIN BARRIER
-        (openai's P2 on the 50 reviews, hardened by every review
-        round since): bridge consumes cad's data but rides the
-        LISTADOS chain (its ISIN pages fetch sistemaswebb3); the two
-        chains dispatch independently, so the listados chain could
-        reach bridge while the CVM chain was still walking dfp/itr —
-        bridge linked against a missing or mid-refresh cad.db, the
-        bulk marker stamped the source fresh (the stale-only
-        scheduler then skipped the very retry the row-level
-        synced_at="" design implied).
+                               timeout: float = 900.0) -> str:
+        """[1.0.0.51 → 1.0.0.53 → 1.0.0.54] THE CAD → BRIDGE
+        CROSS-CHAIN BARRIER (openai's P2 on the 50 reviews, hardened
+        by every review round since): bridge consumes cad's data but
+        rides the LISTADOS chain (its ISIN pages fetch sistemaswebb3);
+        the two chains dispatch independently, so the listados chain
+        could reach bridge while the CVM chain was still walking
+        dfp/itr — bridge linked against a missing or mid-refresh
+        cad.db, the bulk marker stamped the source fresh (the
+        stale-only scheduler then skipped the very retry the
+        row-level synced_at="" design implied).
 
         [1.0.0.53] THE VERDICTS — a failed dependency is NOT a
         satisfied one (openai's P1 on the 52 reviews: _finish_job
         frees _running_by_source on EVERY terminal outcome, so a
         FAILED cad used to satisfy the barrier and bridge ran
         against the stale cad.db):
-          "ready"      — the dependency is not live at all, or its
+          "ready"      — the dependency is not live at all, and its
                          last terminal verdict landed rows
-                         (completed/partial — the three-way rule);
+                         (completed/partial — the three-way rule) or
+                         never happened in this process;
           "timeout"   — still live (or a dispatch is in flight) at
                          the deadline;
-          "dep_failed" — the dependency FAILED (or deferred) after
-                         ``since`` — this pass's leg died, the
-                         dependent must defer too.
-        ``since`` is the dependent job's own registration stamp
-        (the caller's bridge job — see _job_reg); None means "the
-        instant of this call", so only a failure observed DURING
-        the wait defers.
+          "dep_failed" — the dependency's LAST terminal outcome was
+                         failed/deferred.
+
+        [1.0.0.54] THE LEDGER OWNS THE ANSWER, NOT THE CLOCK (claude
+        1's P2 + z.ai's F2 on the 53 reviews — RAN both directions:
+        the manual door was the hole): the 53 verdict gated on
+        ``term[1] >= since`` (the bridge job's own registration
+        stamp), so a cad that failed BEFORE the click read "ready"
+        and the manual door built bridge over stale cad data — the
+        engine's availability gate checks EXISTENCE, not freshness,
+        and the bulk marker then stamped the source fresh over data
+        the failed refresh never wrote. The ledger is LAST-OUTCOME
+        by design: a later successful run overwrites it, so a
+        failed/deferred tail simply means "no success has landed
+        since" — defer, whatever the clock says (an in-memory
+        ledger still starts clean at boot, the honest bound of the
+        mechanism). The ``since`` stamp and its ``_job_reg`` registry
+        retired with the rule that needed them.
 
         Only when cad is queued/running in THIS registry (or a
         dispatch is still in flight — the registration race) does
         the wait happen; a fresh cad, or cad not in the pass, is
         already terminal — the common case answers instantly."""
         waited = False
-        if since is None:
-            since = time.monotonic()
         deadline = time.monotonic() + timeout
         while True:
             with self._lock:
@@ -837,8 +878,7 @@ class SyncService:
                 term = self._last_terminal.get(source)
             if not live and not dispatching:
                 if (term is not None
-                        and term[0] in ("failed", "deferred")
-                        and term[1] >= since):
+                        and term[0] in ("failed", "deferred")):
                     return "dep_failed"
                 return "ready"
             if time.monotonic() >= deadline:
@@ -879,18 +919,21 @@ class SyncService:
         never touched, the next stale-only pass repeats the leg."""
         if source != "bridge":
             return True
-        with self._lock:
-            since = self._job_reg.get(job_id)
-        verdict = self._await_source_terminal("cad", timeout, since=since)
+        verdict = self._await_source_terminal("cad", timeout)
         if verdict == "ready":
             return True
         if verdict == "dep_failed":
-            msg = ("Sync bridge: adiado — o CAD FALHOU nesta passada "
-                   "(o marker não foi tocado; a próxima passada repete "
-                   "o bridge quando o CAD terminar)")
-            line = ("bridge: sincronização ADIADA — o CAD falhou nesta "
-                    "passada (o marker não foi tocado; a próxima "
-                    "passada repete)")
+            # [1.0.0.54] the message no longer says "nesta passada" —
+            # the ledger rule answers the LAST outcome (a failure
+            # that predates the click defers too); the honest line
+            # names the remedy: sync the CAD first.
+            msg = ("Sync bridge: adiado — o CAD FALHOU na última "
+                   "tentativa (sincronize o CAD primeiro; o marker não "
+                   "foi tocado; a próxima passada repete o bridge "
+                   "quando o CAD terminar)")
+            line = ("bridge: sincronização ADIADA — o CAD falhou na "
+                    "última tentativa (o marker não foi tocado; a "
+                    "próxima passada repete)")
         elif timeout > 0:
             msg = ("Sync bridge: adiado — o CAD ainda está em execução "
                    f"(prazo de {int(round(timeout / 60))} min); a "
@@ -1082,19 +1125,16 @@ class SyncService:
             # the belt: the not-yet-run owned members must not sit
             # "queued" forever (pruning never touches queued — the
             # chain owns it; a dead chain owns nothing).
+            # [1.0.0.54] z.ai's F1 on the 53 reviews — the belt rides
+            # _fail_owned_members now: a _finish_job that PERSISTENTLY
+            # throws used to kill the belt itself, stranding the
+            # REMAINING queued members (the 53 round migrated three
+            # entrances and missed this one); each member's unwind is
+            # its own try/except inside the helper.
             print(f"[webui-sync] file chain FAILED: {e}\n"
                   f"{traceback.format_exc()}", file=sys.stderr)
-            for _src, _jid in owned.items():
-                with self._lock:
-                    j = self._jobs.get(_jid)
-                    if j is None or j.get("status") != "queued":
-                        continue        # ran or failed elsewhere
-                self._finish_job(
-                    _jid, _src, "failed",
-                    f"Sync {_src}: a fila não pôde ser concluída — "
-                    f"tente novamente")
-                self._publish({"event": "sync.failed", "job_id": _jid,
-                               "source": _src, "status": "failed"})
+            self._fail_owned_members(
+                owned, "a fila não pôde ser concluída — tente novamente")
 
     def _prune_finished_locked(self) -> None:
         """Cap the finished-job history (caller holds the lock). A
@@ -1104,7 +1144,6 @@ class SyncService:
         if len(finished) > self._MAX_FINISHED_JOBS:
             for jid in finished[: len(finished) - self._MAX_FINISHED_JOBS]:
                 self._jobs.pop(jid, None)
-                self._job_reg.pop(jid, None)
 
     def _finish_job(self, job_id: str, source: str, status: str, message: str) -> None:
         with self._lock:
@@ -1114,15 +1153,14 @@ class SyncService:
                 self._jobs[job_id]["message"] = message
             if self._running_by_source.get(source) == job_id:
                 del self._running_by_source[source]
-            # [1.0.0.53] THE TERMINAL LEDGER (see __init__) — the
-            # barrier's "did THIS pass's dependency fail" read. A
+            # [1.0.0.53 → 1.0.0.54] THE TERMINAL LEDGER (see
+            # __init__) — the barrier's LAST-OUTCOME read. A
             # FAILED/DEFERRED cad answers dep_failed for every bridge
-            # job registered before it; a COMPLETED/PARTIAL cad lands
-            # rows (the three-way verdict's own rule — partial is
-            # data that landed, never a failure), so those stay
-            # "ready" verdicts.
+            # that asks, whatever the clock says (the 54 rule); a
+            # COMPLETED/PARTIAL cad lands rows (the three-way
+            # verdict's own rule — partial is data that landed,
+            # never a failure), so those stay "ready" verdicts.
             self._last_terminal[source] = (status, time.monotonic())
-            self._job_reg.pop(job_id, None)
         # [1.0.0.47] A LANDED SYNC INVALIDATES THE EVENTS CACHE — in
         # external mode the proventos events sig reads the server, not
         # the local mtimes (which never move), so the generation
@@ -1281,7 +1319,18 @@ class SyncService:
                   f"{traceback.format_exc()}", file=sys.stderr)
             syslog.log("error", "sync",
                        f"{source}: erro interno ({type(e).__name__})")
-            self._finish_job(job_id, source, "failed", f"Sync {source}: erro interno")
+            # [1.0.0.54] z.ai's F1 tail on the 53 reviews — THE SIXTH
+            # ENTRANCE: this except-path rode _finish_job directly, so
+            # a primitive that throws (a class the belt round's own
+            # rule says migrates EVERYWHERE) escaped _run_sync into
+            # the caller — the chain belt failed the OTHER members
+            # but left THIS one "running" (the stranded class: no
+            # worker, _running_by_source mapped, every later click
+            # already_running until restart). _force_fail_job owns it
+            # now (the direct under-the-lock stamp when the primitive
+            # cannot land) — pinned by the fault-injection twin.
+            self._force_fail_job(
+                job_id, source, f"Sync {source}: erro interno")
             self._publish({
                 "event": "sync.failed",
                 "job_id": job_id,
@@ -1469,28 +1518,33 @@ class SyncService:
                                 name="sync-chain", daemon=True,
                             ).start()
                         except Exception as e:
-                            # [1.0.0.33] THE START-FAILURE HONEST UNWIND
-                            # (z.ai's P2-2 on the 1.0.0.32 reviews, RAN):
-                            # the group was queued + mapped BEFORE the
-                            # thread start; a start failure left every
-                            # member "queued" FOREVER (no worker would
-                            # ever run its finally — _prune never touches
-                            # queued, _register_job dedupes against it, the
-                            # scheduler's stale pass finds every member
-                            # owned and starts nothing) — the whole file
-                            # group was sync-dead until process restart.
-                            # Fail every owned job honestly, free the
-                            # registry, tell the SSE stream — never raise.
+                            # [1.0.0.33 → 1.0.0.54] THE START-FAILURE
+                            # HONEST UNWIND (z.ai's P2-2 on the 1.0.0.32
+                            # reviews, RAN): the group was queued +
+                            # mapped BEFORE the thread start; a start
+                            # failure left every member "queued" FOREVER
+                            # (no worker would ever run its finally —
+                            # _prune never touches queued, _register_job
+                            # dedupes against it, the scheduler's stale
+                            # pass finds every member owned and starts
+                            # nothing) — the whole file group was
+                            # sync-dead until process restart. Fail every
+                            # owned job honestly, free the registry, tell
+                            # the SSE stream — never raise.
+                            # [1.0.0.54] z.ai's F1 on the 53 reviews —
+                            # this belt ran in the ROUTE HANDLER'S own
+                            # thread and still called _finish_job
+                            # directly, so a throwing _finish_job escaped
+                            # trigger_sync_all as a raw 500 (the 1.0.0.33
+                            # contract). The helper owns it now: one
+                            # member's throw never kills the rest, never
+                            # re-raises out of the route.
                             print(f"[webui-sync] chain thread start FAILED "
                                   f"({'+'.join(owned)}): {e}", file=sys.stderr)
-                            for _src, _jid in owned.items():
-                                self._finish_job(
-                                    _jid, _src, "failed",
-                                    f"Sync {_src}: a fila não pôde ser "
-                                    f"iniciada — tente novamente")
-                                self._publish(
-                                    {"event": "sync.failed", "job_id": _jid,
-                                     "source": _src, "status": "failed"})
+                            self._fail_owned_members(
+                                owned,
+                                "a fila não pôde ser iniciada — "
+                                "tente novamente")
                             # [1.0.0.34] openai's P3 — the STARTED list rides
                             # the failure too: the entries handed to the
                             # response were the pre-crash "queued"

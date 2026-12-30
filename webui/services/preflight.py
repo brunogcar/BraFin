@@ -415,14 +415,30 @@ class PreflightService:
                 # rows but the main table is EMPTY: the registry said
                 # ok while the data is gone (the "false ok" the reviews
                 # kept hunting). FAIL with the story.
+                # [1.0.0.54] THE QUIET COLUMN PROBE (the user's own
+                # docker log — ``ERROR: column "row_count" does not
+                # exist … SELECT MAX(row_count) FROM sync_state`` on
+                # every painel load): a server whose sync_state was
+                # written by an OLDER schema (no row_count column — the
+                # table exists, the column does not) answered a
+                # server-side ERROR line per check; SQLite answered
+                # the miss silently, PostgreSQL LOGS the failed
+                # statement. The column is pre-checked through the
+                # compat PRAGMA table_info — quiet in BOTH modes.
                 sk = spec.get("state_key")
                 if sk and "sync_state" in names:
                     try:
-                        srow = conn.execute(
-                            "SELECT MAX(row_count) FROM sync_state "
-                            "WHERE table_name = ?", (sk,)
-                        ).fetchone()
-                        state_rows = srow[0] if srow else None
+                        cols = [r[1] for r in conn.execute(
+                            "PRAGMA table_info(sync_state)")
+                            .fetchall()]
+                        if "row_count" not in cols:
+                            state_rows = None
+                        else:
+                            srow = conn.execute(
+                                "SELECT MAX(row_count) FROM sync_state "
+                                "WHERE table_name = ?", (sk,)
+                            ).fetchone()
+                            state_rows = srow[0] if srow else None
                     except Exception:
                         state_rows = None
                 if spec.get("rekey"):
@@ -600,11 +616,22 @@ class PreflightService:
                     data_age_days = None
             sk = spec.get("state_key")
             if sk and "sync_state" in names:
+                # [1.0.0.54] THE QUIET COLUMN PROBE, the EXTERNAL twin
+                # (the user's docker log: a server whose sync_state
+                # predates the row_count column answered a server-side
+                # ERROR line per painel load — the table exists, the
+                # column does not; the column is pre-checked through
+                # the compat PRAGMA table_info, quiet in both modes)
                 try:
-                    srow = conn.execute(
-                        "SELECT MAX(row_count) FROM sync_state "
-                        "WHERE table_name = ?", (sk,)).fetchone()
-                    state_rows = srow[0] if srow else None
+                    cols = [r[1] for r in conn.execute(
+                        "PRAGMA table_info(sync_state)").fetchall()]
+                    if "row_count" not in cols:
+                        state_rows = None
+                    else:
+                        srow = conn.execute(
+                            "SELECT MAX(row_count) FROM sync_state "
+                            "WHERE table_name = ?", (sk,)).fetchone()
+                        state_rows = srow[0] if srow else None
                 except Exception:
                     state_rows = None
         except Exception as e:

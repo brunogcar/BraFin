@@ -1057,3 +1057,67 @@ def test_the_macro_widget_swaps_12m_and_ano_52(tmp_path, monkeypatch):
         "the per-family row template is gone — the cells flow")
     assert "home-macro-widget-fam" in js, (
         "each family's first cell carries the band marker")
+
+
+def test_the_row_count_probe_is_quiet_over_an_older_schema_54(tmp_path):
+    """[1.0.0.54] THE QUIET COLUMN PROBE (the user's own docker log —
+    ``ERROR: column "row_count" does not exist … SELECT MAX(row_count)
+    FROM sync_state`` on every painel load): a server whose
+    sync_state was written by an OLDER schema (the table exists, the
+    row_count column does not) answered one server-side ERROR line
+    per load — PostgreSQL LOGS the failed statement. The column is
+    pre-checked through the compat PRAGMA table_info now, so the
+    older-schema db answers the check QUIETLY — and in the FILE-mode
+    twin the pre-54 shape was worse than noise: the OperationalError
+    hit the whole-db handler and a HEALTHY db answered the liar
+    verdict "banco ilegível"."""
+    import sqlite3
+    from webui.services.preflight import PreflightService
+
+    spec = dict(domain="b3", file="probe54.db", source="probe54",
+                label="the quiet probe pin",
+                tables=["probe_rows", "sync_state"],
+                rows_table="probe_rows", state_key="probe_rows")
+    root = tmp_path
+    svc = PreflightService()
+
+    def _seed(sync_state_sql: str, rows: int) -> None:
+        p = root / spec["domain"] / spec["file"]
+        p.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(p)
+        con.execute("CREATE TABLE probe_rows (k TEXT)")
+        for _ in range(rows):
+            con.execute("INSERT INTO probe_rows VALUES ('x')")
+        con.execute("CREATE TABLE sync_state (table_name TEXT, "
+                    "synced_at TEXT)")
+        con.execute("INSERT INTO sync_state (table_name, synced_at) "
+                    "VALUES ('probe_rows', '2026-12-30')")
+        if sync_state_sql:
+            con.execute(sync_state_sql)
+        con.commit()
+        con.close()
+
+    # 1 · the OLDER SCHEMA: sync_state exists, row_count does NOT —
+    # the check completes quietly over the healthy rows (the pre-54
+    # shape answered the whole-db "banco ilegível" liar verdict)
+    _seed("", rows=3)
+    out = svc._check_db(spec, root)
+    assert "banco ilegível" not in out["detail"], out
+    assert out["status"] in ("ok", "warn"), out
+    assert "3 linhas" in out["detail"], out
+
+    # 2 · the CURRENT SCHEMA with the column: the MAX runs — the
+    # false-ok probe (sync_state says 42, the table is EMPTY) FAILS
+    # with the story (the pre-check never retired the probe itself)
+    p = root / spec["domain"] / spec["file"]
+    con = sqlite3.connect(p)
+    con.execute("ALTER TABLE sync_state "
+                "ADD COLUMN row_count INTEGER")
+    con.execute("UPDATE sync_state SET row_count = 42 "
+                "WHERE table_name = 'probe_rows'")
+    con.execute("DELETE FROM probe_rows")
+    con.commit()
+    con.close()
+    out = svc._check_db(spec, root)
+    assert out["status"] == "fail", out
+    assert "sync_state diz 42 linhas" in out["detail"], out

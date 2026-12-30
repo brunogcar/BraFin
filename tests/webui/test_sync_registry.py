@@ -261,6 +261,66 @@ def test_the_lending_pair_freshness_is_keyed_by_table():
         assert none_ == ""
 
 
+def test_the_contas_probe_is_quiet_for_the_six_54(monkeypatch, tmp_path):
+    """[1.0.0.54] THE QUIET PROBE (the user's own docker log —
+    ``ERROR: relation "contas" does not exist … SELECT
+    MAX(data_fim_exerc) as max_date FROM contas`` on every company
+    page): only DFP and ITR carry a contas table, but the walk probed
+    ALL EIGHT sources — PostgreSQL LOGS the failed statement, so the
+    six contas-less sources answered six server-side ERROR lines per
+    page load (SQLite answered the miss silently). The six answer ""
+    without even OPENING a connection now, and dfp/itr pre-check the
+    table through the compat sqlite_master BEFORE the MAX — a
+    not-yet-synced db reads "" quietly, never a server-side ERROR
+    the app would only catch client-side."""
+    import sqlite3
+
+    import data_sources.cvm._db as cvmdb
+    import skills._freshness as fresh
+
+    # the counting seam — the six must never even OPEN a connection
+    opens: list[str] = []
+    real_open = fresh._open_ro
+
+    def _counting_open(p):
+        opens.append(str(p))
+        return real_open(p)
+
+    monkeypatch.setattr(fresh, "_open_ro", _counting_open)
+
+    six = ["fre", "ipe", "cad", "vlmo", "cgvn", "fca"]
+    # a dfp WITH the contas table (the MAX answers), an itr WITHOUT
+    # one (the pre-check reads "" — never a raised probe)
+    dfp = tmp_path / "dfp.db"
+    con = sqlite3.connect(str(dfp))
+    con.execute("CREATE TABLE contas (data_fim_exerc TEXT)")
+    con.execute("INSERT INTO contas VALUES ('2024-12-31')")
+    con.commit()
+    con.close()
+    itr = tmp_path / "itr.db"
+    con = sqlite3.connect(str(itr))
+    con.execute("CREATE TABLE other (x INTEGER)")
+    con.commit()
+    con.close()
+    for name in six:
+        (tmp_path / f"{name}.db").write_bytes(b"")
+
+    for name in ["dfp", "itr"] + six:
+        monkeypatch.setattr(
+            cvmdb, f"{name}_db_path",
+            lambda n=name: tmp_path / f"{n}.db", raising=True)
+
+    out = fresh.get_last_synced_period()
+    # the six answer "" and never open a connection (no query at all
+    # — the server log stays clean in BOTH modes)
+    assert all(out.get(n) == "" for n in six), out
+    assert set(opens) == {str(dfp), str(itr)}, opens
+    # the contas-carrying dfp answers its MAX; the table-less itr is
+    # quiet too (the sqlite_master pre-check owns the miss)
+    assert out.get("dfp") == "2024-12-31", out
+    assert out.get("itr") == "", out
+
+
 def test_the_failed_dividends_marker_reads_stale():
     """[1.0.0.11] THE MARKER-STATUS PROBE (the combined review's P1):
     the dividends bulk run's __bulk_run__ marker row decides the
@@ -1879,6 +1939,80 @@ def test_a_failed_cad_defers_the_bridge_leg_53(monkeypatch):
     assert not job2.get("already_running"), job2
 
 
+def test_a_cad_that_failed_before_the_click_defers_too_54(monkeypatch):
+    """[1.0.0.54] claude 1's P2 + z.ai's F2 on the 53 reviews (both
+    RAN the repro) — THE LEDGER, NOT THE CLOCK: the 53 barrier gated
+    ``term[1] >= since`` (the bridge job's own registration stamp),
+    so a cad that failed BEFORE the manual click read "ready" and
+    the click built bridge over the stale cad.db — the engine's
+    availability gate checks EXISTENCE, not freshness, and the bulk
+    marker stamped the source fresh over data the failed refresh
+    never wrote. The ledger's LAST outcome owns the verdict now:
+    cad already failed → the manual bridge click defers, the engine
+    never runs a byte, and a LATER successful cad overwrites the
+    ledger so the next click runs — the two-row table claude named:
+      · cad fails after bridge is queued  → deferred (the 53 pin)
+      · cad already failed, then you click → deferred (THIS pin)
+    """
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    monkeypatch.setattr(syncmod, "syncable_sources",
+                        lambda: ["bridge", "cad"])
+    monkeypatch.setattr(SyncService, "_BARRIER_POLL_S", 0.02)
+    svc = SyncService()
+    st_lock = threading.Lock()
+    state = {"bridge_engine": 0, "cad_runs": 0}
+
+    def _fake_trigger(source):
+        with st_lock:
+            if source == "cad":
+                state["cad_runs"] += 1
+                return {"status": "error", "error": "portal 503"}
+        return {"status": "ok"}
+
+    def _fake_bulk(self, job_id, source):
+        if self is not svc:                 # the flake guard, this pin too
+            return {"status": "ok"}
+        with st_lock:
+            state["bridge_engine"] += 1
+        return {"status": "ok"}
+
+    monkeypatch.setattr(syncmod, "_trigger_sync", _fake_trigger)
+    monkeypatch.setattr(SyncService, "_run_bulk_sync", _fake_bulk)
+    # FIRST: a manual cad click, whose refresh fails honestly — the
+    # ledger's cad tail becomes "failed" BEFORE any bridge exists
+    svc.trigger_sync("cad")
+    assert _wait_until(lambda: len(
+        [j for j in svc.all_jobs()
+         if j.get("source") == "cad"
+         and j.get("status") == "failed"]) >= 1), svc.all_jobs()
+    # the SECOND row: the manual bridge click AFTER the failure — the
+    # 53 rule answered "ready" (the failure predates the click's own
+    # registration stamp) and the engine ran over the stale cad.db
+    job = svc.trigger_sync("bridge")
+    jid = job["job_id"]
+    assert _wait_until(lambda: (svc.job_status(jid) or {}).get(
+        "status") == "deferred"), svc.job_status(jid)
+    st = svc.job_status(jid)
+    assert "CAD FALHOU" in st["message"], st
+    assert state["bridge_engine"] == 0, (
+        "the engine never ran over the stale cad — the marker stays "
+        "untouched (the 54 rule: no success has landed since)")
+    # the OVERWRITE half: a later SUCCESSFUL cad run flips the
+    # ledger tail, and the next manual bridge click RUNS
+    monkeypatch.setattr(syncmod, "_trigger_sync",
+                        lambda source: {"status": "ok"})
+    svc.trigger_sync("cad")
+    assert _wait_until(lambda: len(
+        [j for j in svc.all_jobs()
+         if j.get("source") == "cad"
+         and j.get("status") == "completed"]) >= 1), svc.all_jobs()
+    svc.trigger_sync("bridge")
+    assert _wait_until(lambda: state["bridge_engine"] >= 1), state
+
+
 def test_the_waiting_bridge_holds_no_locks_53(monkeypatch):
     """[1.0.0.53] openai's P2 on the 52 reviews — THE BARRIER WAITED
     WHILE HOLDING THE LOCKS: the 52 check lived inside _run_sync, i.e.
@@ -1910,6 +2044,14 @@ def test_the_waiting_bridge_holds_no_locks_53(monkeypatch):
         return {"status": "ok"}
 
     def _fake_bulk(self, job_id, source):
+        # [1.0.0.54] claude 1 + claude 2's flake hunt (each RAN it,
+        # full-run red, green alone): the class patch catches calls
+        # from a LEFTOVER worker of an EARLIER test's SyncService —
+        # a waiter this test never created, whose engine run landed
+        # in THIS pin's counter and read as a barrier leak. The fake
+        # ignores every call that does not belong to THIS service.
+        if self is not svc:
+            return {"status": "ok"}
         with st_lock:
             state["runs"].append(source)
             state["bridge_engine"] += 1
@@ -2080,7 +2222,190 @@ def _working_finish(self, job_id: str, source: str,
             self._jobs[job_id]["message"] = message
         if self._running_by_source.get(source) == job_id:
             del self._running_by_source[source]
-        self._job_reg.pop(job_id, None)
+
+
+def test_the_chain_belt_fails_every_owned_member_54(monkeypatch):
+    """[1.0.0.54] z.ai's F1 on the 53 reviews — THE LOOP BELT THE 53
+    ROUND MISSED: _run_file_chain's except still called _finish_job
+    directly, so an exception between member turns + a throwing
+    _finish_job killed the BELT itself — every remaining owned member
+    stranded "queued" FOREVER (prune never touches queued; the chain
+    owns it and the chain is dead — recoverable only by a manual
+    click-promotion). The belt rides _fail_owned_members now: each
+    member's unwind is its OWN try/except over _force_fail_job (the
+    direct under-the-lock stamp when the primitive cannot land). RAN
+    shape: the between-turns explosion + the dead primitive TOGETHER
+    — members 2 and 3 land FAILED, the call answers, no 500."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    trio = ["b3-api-lending", "b3-api-lending-balance",
+            "b3-api-lending-trades"]
+    monkeypatch.setattr(syncmod, "syncable_sources", lambda: list(trio))
+    monkeypatch.setattr(SyncService, "_BARRIER_POLL_S", 0.02)
+    svc = SyncService()
+    st_lock = threading.Lock()
+    state = {"runs": [], "lock_calls": 0}
+
+    def _fake_run(self, job_id, source):
+        # member 1 completes; the fake stamps DIRECTLY — the primitive
+        # is dead from the start here (its OWN belt is the pin below)
+        with st_lock:
+            state["runs"].append(source)
+        with self._lock:
+            j = self._jobs.get(job_id)
+            if j is not None:
+                j["status"] = "completed"
+                j["progress"] = 100
+                j["message"] = "ok"
+            self._running_by_source.pop(source, None)
+
+    monkeypatch.setattr(SyncService, "_run_sync", _fake_run)
+
+    def _dead_finish(job_id, source, status, message):
+        raise RuntimeError("the registry primitive is dead")
+
+    monkeypatch.setattr(SyncService, "_finish_job", _dead_finish)
+
+    real_file_lock = SyncService._file_lock
+
+    def _boom_between_members(self, key):
+        state["lock_calls"] += 1
+        if state["lock_calls"] >= 2:
+            # member 2's turn — the between-members explosion z.ai's
+            # own repro drove (a lock-allocation death in the loop
+            # body, outside _run_sync's own except)
+            raise RuntimeError("lock allocation died between members")
+        return real_file_lock(self, key)
+
+    monkeypatch.setattr(SyncService, "_file_lock", _boom_between_members)
+    # the call itself must ANSWER (never a raw raise) — member 1
+    # completes, the explosion kills the walk, the belt owns the rest
+    res = svc.trigger_sync_all(stale_only=False)
+    assert isinstance(res, dict), res
+    assert _wait_until(lambda: state["runs"] == ["b3-api-lending"]), state
+    # the belt failed BOTH remaining members — "failed", never
+    # "queued" (the stranded shape), the dead primitive survived by
+    # the force-fail's direct stamp
+    assert _wait_until(lambda: sorted(
+        j.get("status") for j in svc.all_jobs()
+        if j.get("source") in trio[1:]
+    ) == ["failed", "failed"]), svc.all_jobs()
+    assert not any(j.get("status") == "queued"
+                   for j in svc.all_jobs()), svc.all_jobs()
+    # the registry frees: with the primitive restored (the dead one
+    # was this pin's own injection), a later click starts a FRESH job
+    monkeypatch.setattr(SyncService, "_finish_job", _working_finish)
+    monkeypatch.setattr(SyncService, "_file_lock", real_file_lock)
+    job = svc.trigger_sync("b3-api-lending-balance")
+    assert not job.get("already_running"), job
+    jid2 = job["job_id"]
+    assert _wait_until(lambda: (svc.job_status(jid2) or {}).get(
+        "status") == "completed"), svc.job_status(jid2)
+
+
+def test_the_chain_start_belt_never_answers_a_500_54(monkeypatch):
+    """[1.0.0.54] z.ai's F1's second half — THE BELT THAT RAN IN THE
+    ROUTE HANDLER'S OWN THREAD: trigger_sync_all's chain-start
+    unwind still called _finish_job directly, so a start failure
+    (thread/memory exhaustion) + a throwing primitive escaped the
+    route as a raw 500 (the exact 1.0.0.33 contract violation) while
+    every owned member stayed "queued" — the whole file group
+    sync-dead until restart. The belt rides _fail_owned_members now:
+    the route answers, every member fails honestly (the direct stamp
+    surviving the dead primitive), and the SSE stream hears each."""
+    import threading
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    trio = ["b3-api-lending", "b3-api-lending-balance",
+            "b3-api-lending-trades"]
+    monkeypatch.setattr(syncmod, "syncable_sources", lambda: list(trio))
+    svc = SyncService()
+
+    def _dead_finish(job_id, source, status, message):
+        raise RuntimeError("the registry primitive is dead")
+
+    monkeypatch.setattr(SyncService, "_finish_job", _dead_finish)
+
+    real_start = threading.Thread.start
+
+    def _boom_chain_start(self):
+        tgt = getattr(self._target, "__qualname__", "")
+        if "_run_file_chain" in tgt:
+            raise RuntimeError("can't start new thread")
+        return real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", _boom_chain_start)
+    # the route's own thread — the call must ANSWER, never raise
+    res = svc.trigger_sync_all(stale_only=False)
+    assert isinstance(res, dict), res
+    # every owned member landed FAILED through the belt — none queued
+    assert sorted(
+        j.get("status") for j in svc.all_jobs()
+        if j.get("source") in trio
+    ) == ["failed", "failed", "failed"], svc.all_jobs()
+    # the registry is free: with the primitive restored, a later
+    # click starts a fresh job (never already_running forever)
+    monkeypatch.setattr(SyncService, "_finish_job", _working_finish)
+    monkeypatch.setattr(threading.Thread, "start", real_start)
+
+    def _fake_run(self, job_id, source):
+        self._working_finish_marker = True   # a no-op run
+        with self._lock:
+            j = self._jobs.get(job_id)
+            if j is not None:
+                j["status"] = "completed"
+                j["progress"] = 100
+                j["message"] = "ok"
+            self._running_by_source.pop(source, None)
+
+    monkeypatch.setattr(SyncService, "_run_sync", _fake_run)
+    job = svc.trigger_sync("b3-api-lending")
+    assert not job.get("already_running"), job
+
+
+def test_a_dead_finish_job_in_run_syncs_own_unwind_never_strands_54(
+        monkeypatch):
+    """[1.0.0.54] z.ai's F1's tail — THE SIXTH ENTRANCE: _run_sync's
+    own except rode _finish_job directly, so a dead primitive escaped
+    into the member's caller — the chain belt failed the OTHER
+    members but left THIS one "running" (the stranded class: no
+    worker, _running_by_source mapped, every later click
+    already_running until restart). _force_fail_job owns the unwind
+    now, pinned by fault injection: the engine raises AND the
+    primitive is dead — the member still lands FAILED and the
+    registry frees."""
+    import webui.services.sync as syncmod
+    from webui.services.sync import SyncService
+
+    monkeypatch.setattr(syncmod, "syncable_sources",
+                        lambda: ["b3-api-lending"])
+    monkeypatch.setattr(SyncService, "_BARRIER_POLL_S", 0.02)
+    svc = SyncService()
+
+    def _boom_engine(source):
+        raise RuntimeError("the engine exploded")
+
+    monkeypatch.setattr(syncmod, "_trigger_sync", _boom_engine)
+
+    def _dead_finish(job_id, source, status, message):
+        raise RuntimeError("the registry primitive is dead")
+
+    monkeypatch.setattr(SyncService, "_finish_job", _dead_finish)
+
+    job = svc.trigger_sync("b3-api-lending")
+    jid = job["job_id"]
+    assert _wait_until(lambda: (svc.job_status(jid) or {}).get(
+        "status") == "failed"), svc.job_status(jid)
+    # the registry FREES despite the dead primitive — a second click
+    # starts a fresh job (never already_running until restart)
+    monkeypatch.setattr(SyncService, "_finish_job", _working_finish)
+    job2 = svc.trigger_sync("b3-api-lending")
+    assert not job2.get("already_running"), job2
+    assert _wait_until(lambda: (svc.job_status(job2["job_id"]) or {}).get(
+        "status") == "failed"), svc.job_status(job2["job_id"])
 
 
 def test_the_promoted_member_never_strands_on_a_start_failure_52(

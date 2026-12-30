@@ -948,15 +948,33 @@ def ensure_server_indexes(url: str) -> str:
             if _FAIL_DETAILS:
                 note += " — " + " · ".join(_FAIL_DETAILS)
             return note
-        with pg.cursor() as c:
-            c.execute(
-                "INSERT INTO public.brafin_maintenance (key, note) "
-                "VALUES ('indexes_v2', %s) ON CONFLICT (key) DO "
-                "UPDATE SET done_at = now(), note = EXCLUDED.note",
-                (f"{made_idx} índices · {made_ident} identidades"
-                 + (f" · {unapplicable} inaplicável(is)"
-                    if unapplicable else ""),
-                 ))
+        # [1.0.0.54] z.ai's F-7 tail on the 53 reviews — A FAILED
+        # STAMP WRITE NAMES ITSELF: the 53 shape let the INSERT fall
+        # into the outer "ressalvas" catch, so the note never said the
+        # WORK had landed and only the STAMP had missed (the next
+        # boot re-walks idempotently, but the log must say why —
+        # "nada a fazer" the next boot would be the lie). The stamp
+        # write rides its own belt: named on stderr, the note carries
+        # BOTH halves (what was created + what did not land).
+        try:
+            with pg.cursor() as c:
+                c.execute(
+                    "INSERT INTO public.brafin_maintenance (key, note) "
+                    "VALUES ('indexes_v2', %s) ON CONFLICT (key) DO "
+                    "UPDATE SET done_at = now(), note = EXCLUDED.note",
+                    (f"{made_idx} índices · {made_ident} identidades"
+                     + (f" · {unapplicable} inaplicável(is)"
+                        if unapplicable else ""),
+                     ))
+        except Exception as _stamp_err:
+            _stamp_line = (
+                f"o pass criou {made_idx} índice(s) + {made_ident} "
+                f"identidade(s), mas o STAMP não pôde ser gravado "
+                f"({_stamp_err}) — o próximo boot repete o pass "
+                "(idempotente)")
+            print(f"[migrate-pg] AVISO: {_stamp_line}",
+                  file=sys.stderr, flush=True)
+            return f"índices do servidor: {_stamp_line}"
     except Exception as e:
         return (f"índices do servidor: passou com ressalvas ({e})")
     finally:

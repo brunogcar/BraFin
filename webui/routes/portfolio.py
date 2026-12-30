@@ -144,6 +144,210 @@ def get_positions(scope: str = "all"):
     return JSONResponse(_svc.positions(scope))
 
 
+# ── [1.0.0.54] THE POSIÇÕES EXPORT — 💾 XLSX / HTML ────────────────────────
+# The user's ask ("💾 Exportar a tabela … add export to xslx; add export as
+# html; to export exclude the 🔍✅❌"): the export rides the SAME
+# positions() payload the table renders (one source of truth — the
+# numbers can never drift), the client passes ITS visible column list
+# (the 🧱 catalog's keys — the actions column 🔍✅❌ is not a column of
+# the catalog and never rides), and the RAW twins answer as REAL
+# numbers (the formatted *_br strings stay display-only — an Excel
+# text-paste would kill the user's own sums).
+#   fmt=xlsx → an openpyxl workbook (numbers + per-column formats,
+#              a Total row, the scope + date in the header)
+#   fmt=html → a self-contained styled table (opens anywhere, no
+#              assets, the theme's own colors inline)
+_POS_EXPORT_COLS: dict[str, tuple[str, str, str]] = {
+    # key → (header, raw-key, number-format) — the client catalog's
+    # own titles/order mirror; the formats are Excel's own (the
+    # locale paints the separators).
+    "ticker":        ("Ticker", "ticker", "text"),
+    "name":          ("Nome", "name", "text"),
+    "sector":        ("Setor", "sector", "text"),
+    "qty":           ("Qtd", "raw_qty", "#,##0.####"),
+    "pm":            ("PM", "pm_raw", "#,##0.0000"),
+    "pm_adj":        ("PM Ajustado", "pm_adj_raw", "#,##0.0000"),
+    "covered":       ("Custo Coberto", "covered", "0.0%"),
+    "price":         ("Valor Hoje", "price_raw", "#,##0.0000"),
+    "cost":          ("Total Original", "cost_raw", "#,##0.00"),
+    "value":         ("Total Hoje", "value_raw", "#,##0.00"),
+    "profit":        ("Lucro $", "profit_raw", "#,##0.00"),
+    "profit_pct":    ("Lucro %", "profit_pct_raw", "0.00%"),
+    "div12":         ("Div. (12m)", "div12", "#,##0.00"),
+    "div12_pct":     ("Div. (12m) %", "div12_pct", "0.00%"),
+    "div_total":     ("Div. (Total)", "div_total", "#,##0.00"),
+    "div_total_pct": ("Div. (Total) %", "div_total_pct", "0.00%"),
+    "yoc12":         ("YOC 12m", "yoc_12m", "0.00%"),
+    "peso":          ("Peso", "peso", "0.0%"),
+}
+_POS_EXPORT_DEFAULT = ["ticker", "name", "sector", "qty", "pm", "cost",
+                       "price", "value", "profit", "profit_pct", "div12",
+                       "div12_pct", "peso"]
+_POS_EXPORT_TOTALS = {"cost": "cost_raw", "value": "value_raw",
+                      "profit": "profit_raw", "profit_pct": "profit_pct_raw"}
+
+
+@router.get("/positions/export")
+def get_positions_export(scope: str = "all", cols: str = "",
+                         fmt: str = "xlsx"):
+    """[1.0.0.54] The 💾 export — xlsx (openpyxl, real numbers) or a
+    self-contained HTML table, over the SAME payload the table
+    renders. ``cols`` is the client's visible list (the 🧱 catalog's
+    keys, comma-separated); unknown keys drop, an empty list falls
+    to the default order. The actions column (🔍✅❌) never rides —
+    it is not a column of the catalog."""
+    if not _SCOPE_RE.match(scope or ""):
+        return JSONResponse(
+            {"_error": "Escopo inválido — use all, user:<id> ou "
+                       "account:<id>."}, status_code=400)
+    keys = [k.strip() for k in (cols or "").split(",") if k.strip()]
+    keys = [k for k in keys if k in _POS_EXPORT_COLS]
+    if not keys:
+        keys = list(_POS_EXPORT_DEFAULT)
+    data = _svc.positions(scope)
+    rows = data.get("positions") or []
+    totals = data.get("totals") or {}
+    scope_lbl = {
+        "all": "Todas as contas",
+    }
+    label = scope
+    for prefix, pretty in (("user:", "Usuário "), ("account:", "Conta ")):
+        if scope.startswith(prefix):
+            label = pretty + scope[len(prefix):]
+    label = scope_lbl.get(scope, label)
+
+    from datetime import date
+    stamp = date.today().strftime("%Y-%m-%d")
+    fname = f"posicoes-{stamp}." + ("xlsx" if fmt == "xlsx" else "html")
+
+    if fmt == "html":
+        def _td(v):
+            if v is None:
+                return "<td>—</td>"
+            if isinstance(v, float):
+                # a pt-BR light format for the standalone HTML read
+                s = f"{v:,.2f}".replace(",", "@").replace(".", ",") \
+                                .replace("@", ".")
+                if abs(v) < 10:
+                    s = f"{v:,.4f}".replace(",", "@").replace(".", ",") \
+                                    .replace("@", ".")
+                return f'<td class="num">{s}</td>'
+            return f"<td>{v!s}</td>"
+        ths = "".join(f"<th>{_POS_EXPORT_COLS[k][0]}</th>" for k in keys)
+        trs = "".join(
+            "<tr>" + "".join(
+                _td(r.get(_POS_EXPORT_COLS[k][1])) for k in keys)
+            + "</tr>" for r in rows)
+        # the Total row — the label rides the first column that owns
+        # NO total (a reordered list can put a total column first)
+        label_i = next((i for i, k in enumerate(keys)
+                        if k not in _POS_EXPORT_TOTALS), -1)
+        tot_tds = []
+        for i, k in enumerate(keys):
+            if k in _POS_EXPORT_TOTALS:
+                v = totals.get(_POS_EXPORT_TOTALS[k])
+                tot_tds.append("<td>—</td>" if v is None
+                               else f'<td class="num">{v:,.2f}</td>'
+                               .replace(",", "@").replace(".", ",")
+                               .replace("@", "."))
+            else:
+                tot_tds.append("<td>Total</td>" if i == label_i
+                               else "<td></td>")
+        html = (
+            "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset="
+            "\"utf-8\"><title>Posições — BraFin</title><style>"
+            "body{font:14px system-ui,sans-serif;margin:24px;"
+            "background:#f6f7f9;color:#1c2430}"
+            "h1{font-size:18px;margin:0 0 2px}"
+            ".sub{color:#5b6675;font-size:12px;margin-bottom:14px}"
+            "table{border-collapse:collapse;background:#fff;"
+            "box-shadow:0 1px 3px rgba(0,0,0,.12)}"
+            "th,td{padding:6px 12px;border-bottom:1px solid #e4e8ee;"
+            "text-align:left;white-space:nowrap}"
+            "th{background:#eef1f5;font-size:12px}"
+            "td.num,th.num{text-align:right;font-variant-numeric:"
+            "tabular-nums}"
+            "tfoot td{font-weight:700;background:#f2f4f7}"
+            "</style></head><body>"
+            f"<h1>Posições</h1>"
+            f"<div class=\"sub\">{label} · gerado em {stamp} · "
+            "BraFin</div>"
+            f"<table><thead><tr>{ths}</tr></thead>"
+            f"<tbody>{trs}</tbody>"
+            f"<tfoot><tr>{''.join(tot_tds)}"
+            "</tr></tfoot></table></body></html>")
+        return Response(
+            content=html, media_type="text/html; charset=utf-8",
+            headers={"Content-Disposition":
+                     f'attachment; filename="{fname}"'})
+
+    # fmt == xlsx (the default)
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Posições"
+    head_font = Font(bold=True)
+    head_fill = PatternFill("solid", fgColor="EEF1F5")
+    ws.append([f"Posições — {label} — gerado em {stamp}"])
+    ws["A1"].font = Font(bold=True, size=13)
+    ws.append([])
+    ws.append([_POS_EXPORT_COLS[k][0] for k in keys])
+    for cell in ws[ws.max_row]:
+        cell.font = head_font
+        cell.fill = head_fill
+    for r in rows:
+        out = []
+        for k in keys:
+            v = r.get(_POS_EXPORT_COLS[k][1])
+            out.append(None if v is None else
+                       (str(v) if _POS_EXPORT_COLS[k][2] == "text"
+                        else float(v)))
+        ws.append(out)
+    # the Total row — only the columns that own one; the label rides
+    # the first column that owns NO total (a reordered list can put a
+    # total column first — the 54 foot's own rule)
+    label_i = next((i for i, k in enumerate(keys)
+                    if k not in _POS_EXPORT_TOTALS), -1)
+    tot_row: list = []
+    for i, k in enumerate(keys):
+        if k in _POS_EXPORT_TOTALS:
+            v = totals.get(_POS_EXPORT_TOTALS[k])
+            tot_row.append(None if v is None else float(v))
+        else:
+            tot_row.append("Total" if i == label_i else None)
+    ws.append(tot_row)
+    for cell in ws[ws.max_row]:
+        cell.font = head_font
+        cell.fill = PatternFill("solid", fgColor="F2F4F7")
+    # the per-column formats + widths + freeze
+    from openpyxl.utils import get_column_letter
+    for i, k in enumerate(keys, start=1):
+        fmt = _POS_EXPORT_COLS[k][2]
+        letter = get_column_letter(i)
+        ws.column_dimensions[letter].width = max(
+            9, len(_POS_EXPORT_COLS[k][0]) + 4)
+        if fmt == "text":
+            ws.column_dimensions[letter].width = max(
+                12, len(_POS_EXPORT_COLS[k][0]) + 6)
+            continue
+        for row_i in range(4, ws.max_row + 1):
+            ws[f"{letter}{row_i}"].number_format = fmt
+            ws[f"{letter}{row_i}"].alignment = Alignment(horizontal="right")
+    ws.freeze_panes = "A4"
+    ws.auto_filter.ref = (f"A3:{get_column_letter(len(keys))}"
+                          f"{ws.max_row - 1}")
+    buf = BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type=("application/vnd.openxmlformats-officedocument"
+                    ".spreadsheetml.sheet"),
+        headers={"Content-Disposition":
+                 f'attachment; filename="{fname}"'})
+
+
 @router.get("/txs")
 def get_txs(scope: str = "all", page: int = 1, per_page: int = 50,
             ticker: str = "", type: str = "",

@@ -2942,6 +2942,26 @@ function valSectionHtml(sec) {
                bdList.map(function(bln) {
                  return valEsc(String(bln));
                }).join(' · ') + '</span></td>';
+        } else if (cell && typeof cell === 'object' && cell.kv) {
+          // [1.0.0.54] THE NAME/VALUE CELL — the radar's Métrica-chave
+          // column (the user's ask: the indicator name aligns LEFT,
+          // the data RIGHT, like P/L 3,5 / ROE 9,9% / Receita 1A
+          // 11,1% — "also apply respective color scheme to the data
+          // VALUE if applied, like p/l, roe, etc"): one justified
+          // line (label left, value right), the value wearing the
+          // metric's own heat — the SAME thresholds/palette the
+          // Heatmap de Valuação owns. A value with no heat (a "—")
+          // renders the plain right-aligned read.
+          var kvH = cell.kv.heat || {};
+          h += '<td class="val-kv-cell"><span class="val-kv-label">' +
+               valEsc(cell.kv.label || '—') + '</span>' +
+               ((kvH && typeof kvH.bg === 'string')
+                 ? '<span class="val-kv-val" style="background:' +
+                   safeColor(kvH.bg) + ';color:' +
+                   safeColor(kvH.color, 'inherit') + '">' +
+                   valEsc(cell.kv.value || '—') + '</span>'
+                 : '<span class="val-kv-val">' +
+                   valEsc(cell.kv.value || '—') + '</span>') + '</td>';
         } else if (cell && typeof cell === 'object' && cell.heat &&
                    typeof cell.heat.bg === 'string') {
           // [v2.2.0.1] HEAT CELLS — the user's spreadsheet conditional
