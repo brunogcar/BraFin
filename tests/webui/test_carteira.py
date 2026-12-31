@@ -7069,16 +7069,25 @@ def test_the_yearly_dark_window_hardening_60(svc, monkeypatch):
     # ── 4 · claude P2-1 — the STALENESS GATE: quotes 2024 + 2026,
     # none in 2025 — the dark year answers '—' (the 59 read 0,00)
     # and 2026 owns only its own lit move (the 59 gave it the whole
-    # two-year gap gain)
+    # two-year gap gain).
+    # [1.0.0.63] claude's re-verify RE-PINNED the gap year: the .60
+    # first-close anchor let 2026 read 100,00 (18→19) over a position
+    # held across the whole dark gap — a measured-looking number
+    # whose opening mark was the year's own first close. The already-
+    # held-over-a-stale-gap leg answers '—' now (the in-period
+    # fallback is the cost baseline, and the cost only anchors a run
+    # that began inside the edge's own year) — the gap's move
+    # belongs to no year, and NO year claims a fabricated number.
     rep4 = _one_book("GAPP4", [
         {"quantity": 100, "price": 10.0, "date": "2024-06-10"}], [
         ("2024-12-30", 10.0), ("2026-06-30", 18.0),
         ("2026-12-28", 19.0)])
     y4 = {r["label"]: r for r in rep4["all"]["rows"]}
     assert y4["2025"]["lucro_br"] == "—", y4["2025"]
-    # 2026's opening falls back to ITS OWN first close (18) — the
-    # 10→18 dark move belongs to no year (the 59 answered +900)
-    assert y4["2026"]["lucro_raw"] == 100.0, y4["2026"]
+    # the run predates the year and the last close before the edge
+    # (2024-12-30) is stale — the gap year answers '—' too, never a
+    # first-close-anchored 100,00 over an unknowable opening
+    assert y4["2026"]["lucro_br"] == "—", y4["2026"]
     # the note names the ticker + the telescope disclosure rides it
     assert any("GAPP4" in n and "divergir" in n
                for n in rep4["notes"]), rep4["notes"]

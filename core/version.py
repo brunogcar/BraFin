@@ -1,4 +1,68 @@
-"""core/version.py — [1.0.0.62] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.63] THE ONE VERSION STAMP.
+
+[1.0.0.63] THE SLICE-ANCHOR + THE FOUR-CHART ROUND — the user's own
+log (``[webui] _trades_latest failed: unhashable type: 'slice'`` —
+the .61 comma-CAST crash had MASKED PGRow's missing slice leg; .62
+fixed the SQL and the slice surfaced, killing every Extra tab's
+badge on the shared-db PostgreSQL while the SQLite tier stayed
+green), ITAG ("you said you added that indice, but it doesnt
+display on tabs" — the pane/pill never landed in the template), the
+Resumo reorder ("reorganizing the columns isnt working neither from
+config or from the table"), the four chart asks (options Razão
+Call/Put · lending mediana composta · termo Ações × Cotação × PM ·
+after-hours evolution), and THE EXECUTED FINDINGS of the .62
+frontier reviews (claude · deepseek · openai · z.ai — the slice
+anchor over the embedded PostgreSQL, the malformed-shape guard,
+the deterministic options tie, the derivatives-chapter stamp in
+the counts signature, the walk memos, the busca relevance rank,
+and claude's two Resumo books re-verified wrong at HEAD):
+
+  · THE PGROW SLICE LEG (data_sources/_base/pg.py) — sqlite3.Row
+    answers r[2:] with a tuple; PGRow answered ``unhashable type:
+    'slice'``. One leg, both engines, the external-mode trades read
+    anchored over a real embedded PostgreSQL;
+  · _num_ord v2 — the malformed-shape guard (LTRIM charset +
+    dot-count, one portable expression): "-", "n/d", "abc,1",
+    "11,25,00" answer NULL on BOTH engines (SQLite stopped
+    INVENTING numbers, PostgreSQL stopped raising), DOUBLE
+    PRECISION, and DESC NULLS LAST spelled out (PG's DESC default
+    is NULLS FIRST — the blank row could WIN a tie);
+  · ITAG'S OWN PANE — nav/service/adapter were not enough: the
+    hardcoded mercado.html subtab row gains the pill + the
+    tab-indices-itag pane, and the nav↔template consistency pin
+    closes the class;
+  · THE RESUMO HEADER DRAG — the Posições twin lands on the
+    Resumo table (drag a TH, the drop commits by KEY), and a
+    cancelled drag re-renders from the store (the DOM never shows
+    an order that was never saved — very plausibly the user's own
+    "isnt working" shape);
+  · THE FOUR MARKET CHARTS — the options pane's Razão Call/Put
+    (the company workbook's rule-colored twin), the lending
+    pane's MEDIANA COMPOSTA (the saldo line retired, per the
+    user's spec), the termo pane's Contratos-as-bars + the Ações ×
+    Cotação × PM market twin, and the after-hours pane's own
+    evolution (Qtd Σ bars × preço médio ponderado) — every pane
+    on the multi-chart card, every walk under a stamp-keyed memo
+    (the O(history) walk runs once per sync);
+  · THE DETERMINISTIC OPTIONS TIE — the full rank (TtlPos ·
+    covered+uncovered · covered · uncovered) + the raw row as the
+    final compare: the coverage share never flips with the scan
+    order;
+  · THE DERIVATIVES-CHAPTER STAMP — the futures badge's signature
+    watches the chapter it reads (openai's stale-badge P2 made
+    explicit, not shared-file-accidental);
+  · THE BUSCA RELEVANCE RANK — exact ticker > prefix > name/ISIN >
+    vocabulary, and the capped answer DISCLOSES the true total;
+  · THE RESUMO ANCHOR CHOICE (claude's re-verified books) — a run
+    that began inside the edge's own year opens AT COST (the
+    months telescope into the year: Mar 200 + Dez 100 = 300), a run
+    that predates the year over a never-quoted series keeps the
+    .60 first-close anchor (EDGE4/F6ED4), and a stale-quote gap
+    answers '—' (never a fabricated 0,00 over the dark years);
+  · THE 🕰️ COTAÇÕES ATRASADAS CARD — claude's quote-freshness
+    painel card: the held ticker whose last close lags the book's
+    newest pregão by ~5 sessions flags BEFORE any year answers a
+    fabricated number.
 
 [1.0.0.62] THE SHARED-DB COMMA-REAL + THE WRONG-CHAPTER ROUND — the
 user's own reports that seeded it: the shared-db log's own shape
@@ -543,4 +607,4 @@ the commands split into THREE blocks each with its own copy button
 (install+run · git · tests), plus the review prompt block.
 """
 
-__version__ = "1.0.0.62"
+__version__ = "1.0.0.63"

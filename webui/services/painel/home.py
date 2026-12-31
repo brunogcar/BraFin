@@ -859,6 +859,13 @@ _ALERT_CATALOG: list[tuple[str, str]] = [
     # Δ margem, flagged when the period is NEW (~90 days) or the move
     # is large (±15% receita / ±5pp margem).
     ("results", "📡 Radar de resultados"),
+    # [1.0.0.63] claude's painel-card list (the .59/.63 gap round):
+    # the QUOTE FRESHNESS read — a held ticker whose last close lags
+    # the book's newest pregão by more than ~5 sessions is STALE
+    # (the Resumo's staleness gate darkens exactly these). The card
+    # would have exposed the gap book before any year answered a
+    # fabricated 0,00.
+    ("quote_stale", "🕰️ Cotações atrasadas"),
 ]
 # the 💼 Carteira manager family (the user's own order): the two
 # proventos cards, the 🧪 what-if widget, the 🔥 heatmap and the 💼
@@ -3209,6 +3216,9 @@ class HomeService:
             "market": HomeService._market_alert_card,
             "insider_cluster": HomeService._insider_cluster_card,
             "div_stopped": HomeService._div_stopped_card,
+            # [1.0.0.63] claude's quote-freshness card (the gap
+            # book's own early warning)
+            "quote_stale": HomeService._quote_stale_card,
             # [v2.2.1.16] THE DPA-CUT RULE — the held payer whose latest
             # DPA landed ≥30% below the trailing 4-event average (the
             # split-adjusted basis — see _div_cut_card).
@@ -5039,11 +5049,90 @@ class HomeService:
             raise
         return card
 
-    # [v2.2.1.16] THE DPA-CUT RULE's threshold — the latest payment
-    # must land at least 30% BELOW the trailing 4-event average to
-    # flag (latest < 0.70 × mean); a 20% dip is noise, a 30%+ one is a
-    # cut the payer made on purpose.
-    _DIV_CUT_THRESHOLD = 0.70
+    # [1.0.0.63] the stale-quote clock: a held ticker whose last close
+    # lags the book's newest pregão by more than this many calendar
+    # days (~5 pregões) is stale — the same class the Resumo's
+    # staleness gate darkens.
+    _QUOTE_STALE_DAYS = 7
+
+    @staticmethod
+    def _quote_stale_card() -> dict[str, Any]:
+        """🕰️ Cotações atrasadas (claude's painel-card list, .63) —
+        every held ticker's last close against the book's OWN newest
+        pregão (the max close date across the held set — a clock that
+        never depends on today's sync state): one that lags by more
+        than ~5 sessions is stale, the exact class the Resumo's
+        staleness gate darkens ('—' years over a quote gap). The card
+        names them BEFORE any year answers a fabricated number."""
+        card: dict[str, Any] = {
+            "key": "quote_stale", "title": "🕰️ Cotações atrasadas",
+            "subtitle": "Último fechamento > ~5 pregões atrás",
+            "href": "/webui/carteira",
+            "empty": "Todos os papéis mantidos carregam fechamento "
+                     "recente — nenhum atraso de ~5 pregões ou mais "
+                     "(a leitura compara o último fechamento de cada "
+                     "papel com o pregão mais novo do book).",
+            "tooltip": "Cada papel MANTIDO: o último fechamento à vista "
+                       "no cotahist contra o pregão mais novo entre os "
+                       "papéis mantidos — quem atrasa mais de ~5 "
+                       "sessões acende aqui (as lacunas de cotação são "
+                       "as mesmas que escurecem anos do Resumo com "
+                       "'—').",
+            "items": [],
+        }
+        held = sorted(HomeService._held_tickers())
+        if not held:
+            return card
+        try:
+            from datetime import date as _date, timedelta as _td
+            # one batched read — the last 400 days of closes for every
+            # held ticker (a window that cannot miss a stale lag)
+            try:
+                from data_sources.b3.cotahist.query_engine import \
+                    daily_closes
+                res = daily_closes(
+                    held, (_date.today() - _td(days=400)).isoformat())
+                series = (res.get("symbols") or {})
+            except Exception:
+                series = {}
+            if not series:
+                return card
+            newest = max(
+                (max(d for d in m) for m in series.values()
+                 if m), default="")
+            if not newest:
+                return card
+            items: list[dict[str, Any]] = []
+            for tk in held:
+                m = series.get(tk) or {}
+                if not m:
+                    # no close AT ALL in the window — the darkest read
+                    items.append({
+                        "flag": "🕳️", "code": tk,
+                        "value_br": "sem fechamento",
+                        "due_br": "nenhum pregão recente no cotahist",
+                        "sort": (1, tk),
+                    })
+                    continue
+                last = max(m)
+                lag = (_date.fromisoformat(newest)
+                       - _date.fromisoformat(last)).days
+                if lag <= HomeService._QUOTE_STALE_DAYS:
+                    continue
+                items.append({
+                    "flag": "🕰️", "code": tk,
+                    "value_br": f"{lag} dias atrás",
+                    "due_br": f"último fechamento {last[:10]}",
+                    "sort": (-lag, tk),
+                })
+            items.sort(key=lambda x: x["sort"])
+            del items[10:]
+            card["items"] = items
+        except Exception:
+            # [v2.1.15] openai P2 — no inner swallow: the per-card net
+            # renders the honest failed-card message
+            raise
+        return card
 
     @staticmethod
     def _div_cut_card() -> dict[str, Any]:

@@ -534,10 +534,33 @@ def _br_float(v: Any, thousands: bool = False) -> float | None:
         return None
 
 
+# [1.0.0.63] THE SHARED MARKET-READ ERROR PATH — the .62 trades read
+# taught the lesson (a swallowed engine crash wears the no-data
+# costume), and .62's own reviews generalized it (deepseek P3-5,
+# openai's stderr section): every market read that fails a chunk
+# answers its partial result but MUST say so, with context, bounded
+# to once per (reader, error class) — a persistent shared-db fault
+# fires per REQUEST, and the unbounded version of this print is its
+# own log-spam defect. stderr (not logging) is deliberate: the
+# syslog StdoutTee captures it into the in-app drawer with the
+# source badge, and the server log keeps every byte.
+_MARKET_READ_ERR_SEEN: set[tuple[str, str]] = set()
+
+
+def _market_read_error(where: str, e: BaseException, ctx: str = "") -> None:
+    import sys as _sys
+    key = (where, type(e).__name__)
+    if key in _MARKET_READ_ERR_SEEN:
+        return
+    _MARKET_READ_ERR_SEEN.add(key)
+    tail = f" ({ctx})" if ctx else ""
+    print(f"[webui] {where} failed{tail}: {e!r}", file=_sys.stderr)
+
+
 def _num_ord(col: str, alias: str = "t") -> str:
-    """[1.0.0.62] THE COMMA-SAFE SQL ORDER KEY — the shared ORDER BY
-    expression the trades/derivatives ranking tie-breaks ride (the
-    user's shared-db log: ``invalid input syntax for type real:
+    """[1.0.0.62 → 1.0.0.63] THE COMMA-SAFE SQL ORDER KEY — the shared
+    ORDER BY expression the trades/derivatives ranking tie-breaks ride
+    (the user's shared-db log: ``invalid input syntax for type real:
     "11,25"`` — PostgreSQL's CAST rejects a PT-BR comma decimal, and
     the whole chunk-read died on ONE comma value, taking the "com
     negócio" counts of every Extra tab to a silent zero; SQLite's
@@ -545,14 +568,51 @@ def _num_ord(col: str, alias: str = "t") -> str:
     "11,25" read 11.0, a mis-sorted tie-break). A value WITH a comma
     reads dot-as-thousands first ("1.234,56" → 1234.56 — the B3
     PT-BR shape); a comma-free value keeps the plain cast (integers
-    and dot-decimals parse unchanged). Portable SQL — one expression,
-    both engines, no dialect branch."""
+    and dot-decimals parse unchanged — "1.234" reads 1.234, the
+    documented volumes-can-carry-3-decimals contract, pinned).
+
+    [1.0.0.63] THE MALFORMED-SHAPE GUARD (claude P2 · deepseek P2-2 ·
+    openai P2 — three reviews, one class): the .62 expression still
+    let a NON-NUMERIC shape reach the CAST — ``"-"``, ``"n/d"``,
+    ``"abc,1"``, ``"11,25,00"`` — where SQLite silently invents a
+    number (prefix parse / 0.0: a garbage row could WIN a ranking)
+    and PostgreSQL raises (one dirty cell killed the whole chunk —
+    the same blast radius the comma fix closed, one level deeper).
+    The guard is a portable SHAPE TEST, one expression both engines:
+    strip the dots, require ≥1 char, require only digits (LTRIM with
+    a digit charset answers '' exactly when it is all-digits), and
+    cap the dot count at one (LENGTH of the dotless form ≥ LENGTH
+    of the candidate − 1). A malformed shape answers NULL on BOTH
+    engines — never a raise, never an invented number — and sorts
+    last (the sites ride ``DESC NULLS LAST``; PostgreSQL's own DESC
+    default is NULLS FIRST, SQLite's NULLS LAST — the explicit token
+    makes the two engines agree, and the .60 DESC-rewrite pass's
+    NULLS-lookahead leaves the explicit token untouched).
+    UNSIGNED by contract: the four ranking columns (NtlFinVol ·
+    LastPric · TradQty · OpnIntrst) are unsigned B3 exports — a
+    leading ``-`` fails the digit test and answers NULL."""
     c = f"{alias}.{col}"
+
+    def _guard(cand: str) -> str:
+        # the candidate must be ≥1 digit, all digits, with at most
+        # one dot — LTRIM(charset) = '' is the portable all-chars-
+        # in-set test (SQLite and PostgreSQL both take the 2-arg
+        # form); LENGTH/REPLACE exist on both engines too.
+        digits = f"REPLACE({cand}, '.', '')"
+        return (f"LENGTH({digits}) > 0"
+                f" AND LTRIM({digits}, '0123456789') = ''"
+                f" AND LENGTH({digits}) >= LENGTH({cand}) - 1")
+
+    comma_cand = f"REPLACE(REPLACE({c}, '.', ''), ',', '.')"
     return (
         f"(CASE WHEN {c} IS NULL OR {c} = '' THEN NULL"
         f" WHEN {c} LIKE '%,%' THEN"
-        f" CAST(REPLACE(REPLACE({c}, '.', ''), ',', '.') AS REAL)"
-        f" ELSE CAST({c} AS REAL) END)"
+        f" CASE WHEN {_guard(comma_cand)} THEN"
+        f" CAST({comma_cand} AS DOUBLE PRECISION)"
+        f" ELSE NULL END"
+        f" ELSE CASE WHEN {_guard(c)} THEN"
+        f" CAST({c} AS DOUBLE PRECISION)"
+        f" ELSE NULL END END)"
     )
 
 
@@ -832,18 +892,20 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         # table owns (an absent column never joins the ORDER BY either).
         order = " ORDER BY t.TckrSymb,"
         if "NtlFinVol" in reads:
-            # [1.0.0.62] the comma-safe key (the shared-db real-cast
-            # crash — see _num_ord)
-            order += "  " + _num_ord("NtlFinVol", "t") + " DESC,"
+            # [1.0.0.62→1.0.0.63] the comma-safe key (the shared-db
+            # real-cast crash — see _num_ord); DESC NULLS LAST spelled
+            # out so both engines drop the malformed/NULL shapes at
+            # the same end (deepseek P2-1)
+            order += "  " + _num_ord("NtlFinVol", "t") + " DESC NULLS LAST,"
         # [v2.2.1.5] openai 5.4 — the STABLE SECONDARY ordering: two
         # rows sharing (ticker, date, NtlFinVol) still answered
         # arbitrarily (the source table has no primary key); the
         # biggest price, then the biggest quantity, then the symbol
         # itself make the pick reproducible.
         if "LastPric" in reads:
-            order += "  " + _num_ord("LastPric", "t") + " DESC,"
+            order += "  " + _num_ord("LastPric", "t") + " DESC NULLS LAST,"
         if "TradQty" in reads:
-            order += "  " + _num_ord("TradQty", "t") + " DESC,"
+            order += "  " + _num_ord("TradQty", "t") + " DESC NULLS LAST,"
         order += "  t.TckrSymb ASC"
         rows = conn.execute(
             sel
@@ -926,8 +988,12 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         # read still answers (the never-raise contract stands), but
         # the engine error rides stderr for the server log — the
         # _vlmo_empty_msg philosophy, the trades twin.
-        import sys as _sys
-        print(f"[webui] _trades_latest failed: {e}", file=_sys.stderr)
+        # [1.0.0.63] deepseek P3-5/openai — CONTEXT and the once-per-
+        # error-class rate-limit (a persistent shared-db fault repeats
+        # per request; the log-spam shape is its own defect). The
+        # stderr print feeds the syslog drawer (StdoutTee) exactly
+        # as before — no new logging surface, just a bounded one.
+        _market_read_error("_trades_latest", e, f"{len(tks)} tickers")
         return out
     finally:
         try:
@@ -1024,7 +1090,7 @@ def _fut_oi_for(tickers: list[str]) -> dict[str, float | None]:
                 " WHERE d.SgmtNm = 'FINANCIAL'"
                 f" AND d.TckrSymb IN ({ph})"
                 " ORDER BY d.TckrSymb,"
-                "  " + _num_ord("OpnIntrst", "d") + " DESC,"
+                "  " + _num_ord("OpnIntrst", "d") + " DESC NULLS LAST,"
                 "  d.TckrSymb ASC",
                 chunk + chunk).fetchall()
             for r in rows:
@@ -1035,7 +1101,12 @@ def _fut_oi_for(tickers: list[str]) -> dict[str, float | None]:
                 # '—'), a parsed string rides the float.
                 out[tk] = _br_float(r[1])
         return out
-    except Exception:
+    except Exception as e:
+        # [1.0.0.63] openai P2 — the .62 twin of the trades swallow
+        # (a malformed OpnIntrst erased a futures OI chunk with NO
+        # stderr signal); the same context-bearing, rate-limited
+        # error path the trades read rides.
+        _market_read_error("_fut_oi_for", e, f"{len(tks)} tickers")
         return out
     finally:
         try:

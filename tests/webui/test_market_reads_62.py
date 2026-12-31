@@ -408,22 +408,29 @@ class TestTheMarketCharts:
         ])
 
     def test_the_lending_market_chart(self):
-        """Two pregões: Σ qtd (ações) and Σ saldo (R$) per pregão —
-        every (ticker, pregão) resolved through the BDI TOTAL row
-        (the same rule the table rides) — and the taxa doador (méd.)
-        joins from the registrations table."""
+        """[1.0.0.62→1.0.0.63] Two pregões — the user's .63 spec ("Saldo
+        (R$) is irrelevant, you can remove that line. instead of Σ qtd
+        (ações), i would prefer compounded median"): the saldo series
+        RETIRED, the Σ replaced by the MEDIANA across tickers of each
+        pregão's resolved lent quantity (the same BDI TOTAL-row
+        resolution the table rides), and the taxa doador (méd.) stays
+        (the registrations table's mean)."""
         self._seed_lending()
         from webui.services.mercado.tickers import TickersService
         out = TickersService().extra_section(sub="lending")
         assert out["status"] == "ok"
         ch = out.get("chart")
         assert ch, "the lending market chart"
+        assert ch["type"] == "bar"
         assert ch["data"]["labels"] == ["2026-12-29", "2026-12-30"]
         by_label = {ds["label"]: ds["data"]
                    for ds in ch["data"]["datasets"]}
-        assert by_label["Qtd (ações) Σ"] == [15000.0, 18000.0]
-        assert by_label["Saldo (R$) Σ"] == [580000.0, 696000.0]
+        # 12-29: median(10000, 5000) · 12-30: median(12000, 6000)
+        assert by_label["Mediana qtd (ações)"] == [7500.0, 9000.0]
         assert by_label["Taxa doador (méd.) %"] == [1.5, 1.6]
+        # the saldo series is GONE (the user's retirement)
+        assert "Saldo (R$) Σ" not in by_label, by_label.keys()
+        assert len(ch["data"]["datasets"]) == 2
         # the table keeps the latest session per ticker
         petr = [r for r in out["rows"] if r["ticker"] == "PETR4"][0]
         assert petr["qty"] == 12000.0
@@ -431,13 +438,20 @@ class TestTheMarketCharts:
 
     def test_the_js_chart_card_opens_to_the_new_panes(self):
         """The renderer paints the payload chart for termo, options
-        and lending (the .61 canvas was the termo pane's alone)."""
+        and lending (the .61 canvas was the termo pane's alone), and
+        the .63 multi-chart card (data.charts — one card each, its
+        own canvas id) extends it to every src pane."""
         from pathlib import Path
         js = (Path(__file__).resolve().parents[2]
               / "webui/static/js/modules/30-ticker-tools.js").read_text(
                   encoding="utf-8")
-        assert "var hasChart = !!(data.chart && (isTermo || isOpt" in js
-        assert "tk-extra-src-chart" in js
+        # [1.0.0.63] the .62 sub whitelist is GONE — any payload
+        # chart paints (after_hours joined the family)
+        assert "} else if (data.chart) {" in js
+        # the .63 multi-card: the list, one canvas per card
+        assert "if (data.charts && data.charts.length)" in js
+        assert 'id="tk-extra-src-chart-\' + cj' in js
+        assert "getElementById('tk-extra-src-chart-' + idx)" in js
 
 
 # ══════════════════════════════════════════════════════════════════════

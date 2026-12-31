@@ -7471,6 +7471,9 @@ function loadResumo() {
   // visible+order persisted, validated against the PAYLOAD's own
   // column map (never an inherited key), an empty store never saved.
   var YRLY_COLS_KEY = 'webui_cart_yrly_cols_v1';
+  // [1.0.0.63] the Resumo table's own header-drag state (the
+  // Posições _posThDrag twin)
+  var _yrlyThDrag = null;
   function yrlyVisibleCols(cols) {
     var all = cols.map(function(c) { return c.key; });
     try {
@@ -7615,7 +7618,8 @@ function renderResumo(j) {
       'cart-yrly-table" id="cart-yrly-table"><thead><tr><th>' +
       esc(String(firstCol)) + '</th>' +
       cols.map(function(c) {
-        return '<th class="th-num">' + esc(c.label) + '</th>';
+        return '<th class="th-num" data-yrlykey="' + esc(c.key) +
+          '" title="⠿ Arraste para reordenar">' + esc(c.label) + '</th>';
       }).join('') +
       '</tr></thead><tbody>' +
       rows.map(function(r) { return tr(r, false); }).join('') +
@@ -7623,7 +7627,74 @@ function renderResumo(j) {
       (j.notes || []).map(function(n) {
         return '<p class="cart-muted">' + esc(n) + '</p>';
       }).join('');
+    yrlyWireHeaderDrag(box);
     renderYrlyExportPop();
+  }
+
+  // [1.0.0.63] THE RESUMO TABLE'S OWN HEADER DRAG (the user's
+  // report: "reorganizing the columns isnt working neither from
+  // config or from the table" — the Posições header twin landed in
+  // .54, the Resumo never got its header half). The data THs carry
+  // data-yrlykey (the payload's own column key — never an index),
+  // the label column (Ano/mês) stays fixed, the drop commits the
+  // DOM order through the same yrlySaveCols the 🧱 popover rides,
+  // and a drag that ends WITHOUT a drop (dropped outside the table
+  // — the native cancel) re-renders from the store so the THEAD
+  // never shows an order that was never committed (the .63 harden:
+  // the live dragover reorder used to stay as a LIE until the next
+  // re-render — very plausibly the "isnt working" itself).
+  function yrlyWireHeaderDrag(box) {
+    var table = box.querySelector('table.cart-yrly-table');
+    if (!table) return;
+    var ths = table.querySelectorAll('thead th[data-yrlykey]');
+    Array.prototype.forEach.call(ths, function(th) {
+      th.setAttribute('draggable', 'true');
+      th.addEventListener('dragstart', function(e) {
+        _yrlyThDrag = th;
+        th._yrlyDropped = false;
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          try { e.dataTransfer.setData('text/plain',
+            th.getAttribute('data-yrlykey') || ''); } catch (er) {}
+        }
+      });
+      th.addEventListener('dragend', function() {
+        var dragged = _yrlyThDrag;
+        _yrlyThDrag = null;
+        if (dragged && !dragged._yrlyDropped && st.yrly) {
+          // the cancelled drag: re-render from the store — the DOM
+          // must not keep the never-committed reorder
+          renderResumo(st.yrly);
+        }
+      });
+      th.addEventListener('dragover', function(e) {
+        if (!_yrlyThDrag || _yrlyThDrag === th) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        var r = th.getBoundingClientRect();
+        var after = (e.clientX - r.left) > r.width / 2;
+        if (after && th.nextElementSibling !== _yrlyThDrag) {
+          th.parentNode.insertBefore(_yrlyThDrag, th.nextElementSibling);
+        } else if (!after && th.previousElementSibling !== _yrlyThDrag) {
+          th.parentNode.insertBefore(_yrlyThDrag, th);
+        }
+      });
+      th.addEventListener('drop', function(e) {
+        if (!_yrlyThDrag) return;
+        e.preventDefault();
+        _yrlyThDrag._yrlyDropped = true;
+        var order = [];
+        Array.prototype.forEach.call(
+          table.querySelectorAll('thead th[data-yrlykey]'),
+          function(h) { order.push(h.getAttribute('data-yrlykey')); });
+        _yrlyThDrag = null;
+        order = order.filter(Boolean);
+        if (order.length) {
+          yrlySaveCols(order);
+          if (st.yrly) renderResumo(st.yrly);   // re-wires the fresh THs
+        }
+      });
+    });
   }
 
 function renderYrlyExportPop() {
@@ -7678,7 +7749,8 @@ function renderYrlyExportPop() {
     var lastOnly = vis.length === 1;
     var h = '<div class="pos-pop-title">🧱 Colunas do Resumo</div>' +
       '<p class="cart-muted pos-pop-note">Desmarque ou 🗑️ para ocultar · ' +
-      'ordene com ▲▼ ou arrastando pelo ⠿.</p>' +
+      'ordene com ▲▼ ou arrastando pelo ⠿ — dentro daqui ou do ' +
+      'cabeçalho da tabela.</p>' +
       vis.map(function(k, i) {
         return '<div class="pos-pop-row" data-yrlyrow="' + esc(k) + '">' +
           '<span class="hm-drag-handle" draggable="true" ' +
@@ -7713,14 +7785,26 @@ function renderYrlyExportPop() {
     pop.innerHTML = h;
     // the ⠿ drag — the same live-reorder pattern the Posições
     // manager owns (dragstart arms, dragover reorders live, the
-    // drop commits the DOM order)
+    // drop commits the DOM order). [1.0.0.63] THE CANCELLED-DRAG
+    // GUARD: a drag that ends WITHOUT a drop (outside the popover —
+    // the native cancel) used to leave the rows showing a reorder
+    // that was never saved, and the next open snapped back — the
+    // "reorganizing isnt working from config" shape. dragend now
+    // re-renders from the store unless the drop committed first.
     var dragLi = null;
+    var dragDropped = false;
     Array.prototype.forEach.call(
       pop.querySelectorAll('.pos-pop-row'), function(row) {
         var handle = row.querySelector('.hm-drag-handle');
         if (!handle) return;
-        handle.addEventListener('dragstart', function() { dragLi = row; });
-        handle.addEventListener('dragend', function() { dragLi = null; });
+        handle.addEventListener('dragstart', function() {
+          dragLi = row;
+          dragDropped = false;
+        });
+        handle.addEventListener('dragend', function() {
+          if (dragLi && !dragDropped) renderYrlyColsPop();
+          dragLi = null;
+        });
         row.addEventListener('dragover', function(e) {
           if (!dragLi || dragLi === row) return;
           e.preventDefault();
@@ -7735,6 +7819,7 @@ function renderYrlyExportPop() {
         row.addEventListener('drop', function(e) {
           if (!dragLi) return;
           e.preventDefault();
+          dragDropped = true;
           var order = [];
           Array.prototype.forEach.call(
             pop.querySelectorAll('.pos-pop-row'), function(n) {

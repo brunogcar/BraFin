@@ -599,8 +599,17 @@ function initTickerPage() {
           return;
         }
         var cols = d.columns || [];
+        // [1.0.0.63] THE CAP DISCLOSURE (z.ai's surface note): a
+        // vocabulary-family q matches thousands — the first 200
+        // ranked rows serve, and the pane SAYS how many the
+        // catalog really holds.
+        var _total = (typeof d.total === 'number' && d.total > rows.length)
+          ? d.total : rows.length;
         var h = '<div class="cart-sec-head"><h3>🔎 ' + rows.length +
-          ' resultado' + (rows.length > 1 ? 's' : '') + '</h3></div>' +
+          ' resultado' + (rows.length > 1 ? 's' : '') + (_total > rows.length
+            ? ' <span class="muted">(de ' + _total + ' — os mais ' +
+              'relevantes primeiro: exatos no ticker, depois o prefixo, ' +
+              'o nome e o vocabulário)</span>' : '') + '</h3></div>' +
           '<div class="cart-table-wrap"><table class="val-table cart-table">' +
           '<thead><tr>';
         cols.forEach(function(c) {
@@ -1118,22 +1127,49 @@ function tkExtraSrcRender(data, body, rows) {
   // EMPRÉSTIMOS PANES TOO (the user's ask: "i want charts like from
   // company option page … but adapted same way it was done to termo")
   // — every src sub that ships a payload chart paints it here.
-  var hasChart = !!(data.chart && (isTermo || isOpt || isLend));
-  if (hasChart) {
-    h = '<div class="chart-section fin-chart-card">' +
-      '<div class="chart-header"><div class="reg-title">' +
-      valEsc(data.chart_title || 'Evolução — mercado') +
-      '</div></div>' +
-      (data.chart_note
-        ? '<div class="val-desc">' + valEsc(data.chart_note) + '</div>'
-        : '') +
-      '<div class="chart-container" style="height:340px">' +
-      '<canvas id="tk-extra-src-chart"></canvas></div></div>' + h;
+  // [1.0.0.63] THE MULTI-CHART CARD (the user's asks: the options
+  // pane's Razão Call/Put twin, the termo pane's Ações × Cotação × PM
+  // market twin, the 🌙 after-hours pane's own evolution) — a payload
+  // may carry a LIST of chart cards now (data.charts: [{title, note,
+  // chart}]), each painting its OWN card with its own canvas, newest
+  // first above the table; the .62 single-card contract (data.chart)
+  // stays the first card; and the sub whitelist is GONE — any src
+  // sub that ships a payload chart paints it (the 🌙 after-hours
+  // evolution joins termo/options/lending).
+  var _chList = [];
+  if (data.charts && data.charts.length) {
+    for (var ci = 0; ci < data.charts.length; ci += 1) {
+      if (data.charts[ci] && data.charts[ci].chart) {
+        _chList.push(data.charts[ci]);
+      }
+    }
+  } else if (data.chart) {
+    _chList.push({title: data.chart_title,
+                  note: data.chart_note, chart: data.chart});
+  }
+  if (_chList.length) {
+    var cards = '';
+    for (var cj = 0; cj < _chList.length; cj += 1) {
+      var cc = _chList[cj];
+      cards += '<div class="chart-section fin-chart-card">' +
+        '<div class="chart-header"><div class="reg-title">' +
+        valEsc(cc.title || 'Evolução — mercado') +
+        '</div></div>' +
+        (cc.note
+          ? '<div class="val-desc">' + valEsc(cc.note) + '</div>'
+          : '') +
+        '<div class="chart-container" style="height:340px">' +
+        '<canvas id="tk-extra-src-chart-' + cj + '"></canvas>' +
+        '</div></div>';
+    }
+    h = cards + h;
   }
   body.innerHTML = h;
-  if (hasChart) {
-    var _tChart = document.getElementById('tk-extra-src-chart');
-    if (_tChart) renderValChart(_tChart, data.chart);
+  for (var ck = 0; ck < _chList.length; ck += 1) {
+    (function(idx) {
+      var _cEl = document.getElementById('tk-extra-src-chart-' + idx);
+      if (_cEl) renderValChart(_cEl, _chList[idx].chart);
+    })(ck);
   }
 }
 

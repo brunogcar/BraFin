@@ -222,6 +222,14 @@ class PGRow(dict):
         self._values = list(values)
 
     def __getitem__(self, key):
+        # [1.0.0.63] the slice leg — sqlite3.Row answers r[2:] with a
+        # TUPLE of the sliced values, and the .62 market reads speak
+        # it (``_trades_latest`` zips ``r[2:]``); on a dict-keyed
+        # PGRow the slice reached dict.__getitem__ and raised
+        # ``TypeError: unhashable type: 'slice'`` — the user's own
+        # shared-db log, the crash the .61 comma-CAST had masked.
+        if isinstance(key, slice):
+            return tuple(self._values[key])
         if isinstance(key, int):
             try:
                 return self._values[key]

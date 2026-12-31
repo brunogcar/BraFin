@@ -961,9 +961,19 @@ class TestTheV2212Round(unittest.TestCase):
         # real-cast crash — the bare CAST left for _num_ord's
         # normalized expression: "11,25" answers 11.25 on BOTH
         # engines, never a PostgreSQL error)
-        self.assertIn('_num_ord("NtlFinVol", "t") + " DESC,"', self.EXTRA)
-        self.assertIn('_num_ord("LastPric", "t") + " DESC,"', self.EXTRA)
-        self.assertIn('_num_ord("TradQty", "t") + " DESC,"', self.EXTRA)
+        # [1.0.0.63] DESC NULLS LAST spelled out (deepseek P2-1: PG's
+        # DESC default is NULLS FIRST, SQLite's NULLS LAST — the
+        # explicit token makes the malformed/blank shapes land at the
+        # same end on both engines)
+        self.assertIn(
+            '_num_ord("NtlFinVol", "t") + " DESC NULLS LAST,"',
+            self.EXTRA)
+        self.assertIn(
+            '_num_ord("LastPric", "t") + " DESC NULLS LAST,"',
+            self.EXTRA)
+        self.assertIn(
+            '_num_ord("TradQty", "t") + " DESC NULLS LAST,"',
+            self.EXTRA)
 
     def test_the_subscriptions_isin_family_fallback(self):
         """The user's BBDC report ('this no longer shows at the company
@@ -1782,12 +1792,15 @@ class TestTheV22110Round(unittest.TestCase):
                 # market-wide sum)
                 self.assertIn('out["chart"] = {', self.TK)
                 ch = out.get("chart") or {}
-                self.assertEqual(ch.get("type"), "line")
+                # [1.0.0.63] CONTRATOS AS BARS (the user's ask) —
+                # the yellow area became the company termo page's
+                # own bar columns (order 4, behind the value line)
+                self.assertEqual(ch.get("type"), "bar")
                 lb = [d["label"] for d in ch["data"]["datasets"]]
                 self.assertIn("Contratos (Σ qtd)", lb)
                 self.assertIn("Valor (R$)", lb)
                 dm = {d["label"]: d for d in ch["data"]["datasets"]}
-                self.assertTrue(dm["Contratos (Σ qtd)"]["fill"])
+                self.assertEqual(dm["Contratos (Σ qtd)"]["type"], "bar")
                 # the dedup in the Σ — 2026-11-28's OI is 15 (the max),
                 # never 15+2
                 self.assertEqual(
@@ -1799,12 +1812,13 @@ class TestTheV22110Round(unittest.TestCase):
                 self.assertIn(
                     "if _is_termo_symbol(str(t or \"\")))", self.TK)
                 # the client half — the chart card + the generic mount
-                # [1.0.0.62] the canvas id generalized (tk-extra-src-chart
-                # — the options/lending panes paint the same card)
-                self.assertIn('canvas id="tk-extra-src-chart"',
-                              self.JS)
+                # [1.0.0.62→1.0.0.63] the MULTI-card renderer: one
+                # canvas per payload chart (data.charts), the .62
+                # single-card contract still the first card
                 self.assertIn(
-                    "renderValChart(_tChart, data.chart);", self.JS)
+                    'id="tk-extra-src-chart-\' + cj', self.JS)
+                self.assertIn("renderValChart(_cEl, _chList[idx].chart);",
+                              self.JS)
             finally:
                 os.environ.pop("WEBUI_DATA_ROOT", None)
 
@@ -2829,8 +2843,10 @@ class TestTheV22112Round(unittest.TestCase):
         self.assertIn("from webui.services.extra.extra import _keep_ranked, "
                       "_termo_rank", self.TK)
         self.assertIn("_keep_ranked(best, sym,", self.TK)
-        self.assertIn("_keep_ranked(\n                        ev, "
-                      "(d2, sym2),", self.TK)
+        # [1.0.0.63] the evolution walk moved inside the walk-memo
+        # block (the perf round) — the call shape is pinned without
+        # its indentation (the rule is the CALL, not the nesting)
+        self.assertIn("ev, (d2, sym2),", self.TK)
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -5191,13 +5207,29 @@ class TestTheExtraMapsMemo100053Round(unittest.TestCase):
                 finally:
                     api_cat.db_path = orig_db_path
                     tmod.TickersService._INSTR_STAMP_MEMO = orig_stamp
-            assert sigs[0][1:] == sigs[1][1:], (
+            # [1.0.0.63] THE DERIVATIVES-CHAPTER LEG joined the
+            # signature (openai's P2 on the 62 commit — the futures
+            # badge reads the chapter, the signature must watch it).
+            # The old "everything after the path is identical" pin
+            # narrows to what it always meant: the FILE TWIN legs
+            # (mtime · size) are identical, the chapter leg carries
+            # its OWN path (a second root identity — the same guard,
+            # twice), and the root switch still separates.
+            assert sigs[0][1:3] == sigs[1][1:3], (
                 "the file twin must be IDENTICAL here — the path leg "
                 "is the separator under test", sigs)
+            assert sigs[0][3] is None and sigs[1][3] is None, sigs
+            assert sigs[0][4][1:] == sigs[1][4][1:], (
+                "the derivatives-chapter file twin must be IDENTICAL "
+                "too — its path is a second root-identity leg", sigs)
             assert sigs[0][0] != sigs[1][0], (
                 "two roots with identical file stats must answer "
                 "DIFFERENT signatures — the resolved path is the "
                 "root identity", sigs)
+            assert sigs[0][4][0] != sigs[1][4][0], (
+                "the chapter leg separates the roots on its own — "
+                "the futures badge cannot serve the previous root's "
+                "derivatives after a root switch", sigs)
         finally:
             os.path.getmtime = real_getmtime
             os.path.getsize = real_getsize
@@ -5222,13 +5254,17 @@ class TestTheExtraMapsMemo100053Round(unittest.TestCase):
             tmod.TickersService._INSTR_STAMP_MEMO = (
                 _time.monotonic(), "stamp-one")
             sig1 = tmod.TickersService._extra_maps_signature()
-            assert sig1[-1] == "stamp-one", sig1
+            # [1.0.0.63] the instruments stamp is the SECOND-TO-LAST
+            # leg — the derivatives chapter's own server stamp rides
+            # last (openai's P2: the futures badge's chapter must be
+            # watched by the same signature).
+            assert sig1[-2] == "stamp-one", sig1
             # ANOTHER process's sync lands on the server — the stamp
             # memo window expires and the new MAX(synced_at) rides
             tmod.TickersService._INSTR_STAMP_MEMO = (
                 _time.monotonic(), "stamp-two-landed")
             sig2 = tmod.TickersService._extra_maps_signature()
-            assert sig2[-1] == "stamp-two-landed", sig2
+            assert sig2[-2] == "stamp-two-landed", sig2
             assert sig1 != sig2, (
                 "a server-side instruments write from ANY process "
                 "must bust the signature", sig1, sig2)
@@ -5236,7 +5272,7 @@ class TestTheExtraMapsMemo100053Round(unittest.TestCase):
             tmod.TickersService._INSTR_STAMP_MEMO = (
                 _time.monotonic(), "stamp-two-landed")
             sig3 = tmod.TickersService._extra_maps_signature()
-            assert sig3[-1] == "stamp-two-landed", sig3
+            assert sig3[-2] == "stamp-two-landed", sig3
         finally:
             if orig is None:
                 os.environ.pop("WEBUI_DB_SOURCE", None)

@@ -502,6 +502,14 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
       <a class="subtab-btn{{ ' active' if mercado_sub == 'idiv' else '' }}"
        data-nav-sub="idiv"
        href="/webui/mercado/indices/idiv">IDIV</a>
+      {# [1.0.0.63] ITAG's own pill — the .62 round wired nav/service/
+         adapter but never this template's hardcoded sub row (the
+         user's report: "you said you added that indice, but it
+         doesnt display on tabs" — the pane div below was missing
+         too, so the deep link booted an empty family panel). #}
+      <a class="subtab-btn{{ ' active' if mercado_sub == 'itag' else '' }}"
+       data-nav-sub="itag"
+       href="/webui/mercado/indices/itag">ITAG</a>
     </nav>
 
     {# ── Visão Geral ── #}
@@ -531,6 +539,11 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
 
     {# ── IDIV ── #}
     <div x-show="subtab === 'idiv'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'idiv' else '' }} id="tab-indices-idiv">
+      {% include "partials/_pane_loading.html" %}
+    </div>
+
+    {# ── ITAG [1.0.0.63] ── #}
+    <div x-show="subtab === 'itag'"{{ ' style="display: none;"' if (mercado_sub or 'overview') != 'itag' else '' }} id="tab-indices-itag">
       {% include "partials/_pane_loading.html" %}
     </div>
   </div>

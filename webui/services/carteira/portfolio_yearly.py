@@ -651,6 +651,45 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
                     dark_out.add(tk)
                 poisoned = True
                 continue       # nothing lit inside
+            # [1.0.0.63] THE ANCHOR CHOICE (claude's two .59 books,
+            # still failing at HEAD — the months never summed to the
+            # year, and a fabricated 0,00 rode the gap): a held run
+            # with no fresh close at/before the edge anchors its
+            # opening at COST when the run began INSIDE THE EDGE'S
+            # OWN YEAR (book D: bought Jan, quotes start March — the
+            # year row already measures cost→end via not-held-at-edge,
+            # and the months telescope into it: Mar cost→close + the
+            # lit months = the year, "start from cost instead (Δ = 0),
+            # as the year row does"); the .60 first-close contract
+            # stands for a run that PREDATES the year over a series
+            # that never quoted before the edge (EDGE4/F6ED4: the
+            # on-edge-date close prices the opening and the months
+            # telescope into the first-close-anchored year); and a
+            # run that predates the year over a series whose closes
+            # all went STALE answers '—' (book G: the gap's move
+            # belongs to no year — never a fabricated 0,00).
+            _k = il - 1
+            while (_k > 0
+                   and abs(float(lad[_k - 1]["run_qty"])) > 1e-9):
+                _k -= 1
+            if str(lad_dates[_k])[:10] >= (t[:4] + "-01-01"):
+                # the run began inside the edge's own year — the
+                # opening is marked AT COST (everything in the
+                # period is knowable: the realized legs + the end
+                # close own the rest)
+                tot += 0.0
+                valor += q * float(r["run_pm"])
+                custo += q * float(r["run_pm"])
+                continue
+            if ic >= 0:
+                # the run predates the year and the series carries
+                # (only) STALE closes before the edge — the gap book:
+                # '—' (claude's .63 re-verify; the move belongs to no
+                # year, and the .60 GAPP4 pin re-pinned with it)
+                if dark_out is not None:
+                    dark_out.add(tk)
+                poisoned = True
+                continue
             # openai P2 — a SELL inside the dark window (any
             # qty-decreasing ladder row before the fallback
             # close) poisons the opening mark: '—', never a
