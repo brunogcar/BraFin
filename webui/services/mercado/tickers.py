@@ -717,6 +717,21 @@ class TickersService:
             if row is not None:
                 for _k, _v in zip(counts, row):
                     counts[_k] = int(_v or 0)
+            # [1.0.0.62] THE FUTURES CHAPTER'S OWN COUNT — the equities
+            # scan can never count a stock future (the BDI split the
+            # catalog; the futures live in instruments_derivatives — see
+            # _futures_chapter_rows), so the badge painted 0 over a
+            # chapter full of rows. The derivatives count OVERRIDES the
+            # equities scan's stock_futures bucket when the chapter
+            # answers (a missing chapter keeps the equities number — a
+            # legacy consolidated instruments table still owns its
+            # futures there).
+            try:
+                _fut_n = TickersService._futures_chapter_count()
+                if _fut_n is not None:
+                    counts["stock_futures"] = _fut_n
+            except Exception:
+                pass
             ok = True
         except Exception:
             ok = False
@@ -731,6 +746,114 @@ class TickersService:
                 self._counts_memo = dict(
                     list(self._counts_memo.items())[-64:])
         return counts
+
+    @staticmethod
+    def _futures_chapter_rows() -> list[dict[str, Any]] | None:
+        """[1.0.0.62] THE DERIVATIVES CHAPTER'S OWN MARKET READ — the
+        1.0.0.23 company fix's market twin. The BDI split the
+        instrument catalog in two (InstrumentsEquities → the
+        ``instruments`` table · InstrumentsDerivatives →
+        ``instruments_derivatives``), and the stock futures LIVE in
+        the derivatives chapter — the market-wide 📈 Stock Future tab
+        kept reading the equities half and answered "Nenhum stock
+        futures no catálogo" over a derivatives chapter full of rows
+        (the user's report; the test fixtures kept passing because
+        they seeded the LEGACY consolidated shape).
+
+        Returns the chapter's STOCK FUTURE rows in the market tab's
+        own row vocabulary (dicts keyed by the probed columns, the
+        date fields normalized [:10] — the derivatives chapter
+        carries full timestamps), or ``None`` when the chapter is
+        missing/unreadable (a legacy consolidated instruments table
+        keeps the equities fallback — never a regression on a vintage
+        DB). An existing chapter with zero futures answers ``[]``
+        (the honest empty).
+        """
+        try:
+            conn = _instruments_connect("instruments_derivatives",
+                                        read_only=True)
+        except Exception:
+            return None
+        try:
+            avail = {r[1] for r in conn.execute(
+                "PRAGMA table_info(instruments_derivatives)").fetchall()}
+            if "TckrSymb" not in avail:
+                return None
+            want = ("TckrSymb", "CrpnNm", "UndrlygTckrSymb1", "Asst",
+                    "AsstDesc", "ISIN", "SctyCtgyNm", "SgmtNm", "MktNm",
+                    "ExrcPric", "XprtnDt", "OptnStyle", "OptnTp",
+                    "TradgStartDt", "TradgEndDt", "XprtnCd")
+            cols = [c for c in want if c in avail]
+            raw = conn.execute(
+                "SELECT " + ", ".join(cols) + " FROM instruments_derivatives"
+                " WHERE SctyCtgyNm LIKE ? ORDER BY TckrSymb",
+                ("%STOCK FUTURE%",)).fetchall()
+            # the same composite first-seen dedup the equities read
+            # rides (a ticker listed in two segments keeps BOTH honest
+            # listings; an identical duplicate collapses)
+            gi = [i for i, c in enumerate(cols)
+                  if c in ("TckrSymb", "SgmtNm", "MktNm")]
+            seen: set[tuple] = set()
+            out: list[dict[str, Any]] = []
+            for r in raw:
+                k = tuple(r[i] for i in gi)
+                if k in seen:
+                    continue
+                seen.add(k)
+                d = dict(zip(cols, r))
+                # the derivatives chapter's full timestamps read the
+                # plain date (the same substr([:10]) normalization
+                # every B3 date read rides — the market table's own
+                # dd/mm/yyyy conversion expects the plain date)
+                for c in ("XprtnDt", "TradgStartDt", "TradgEndDt"):
+                    if d.get(c):
+                        d[c] = str(d[c])[:10]
+                out.append(d)
+            return out
+        except Exception:
+            return None
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _futures_chapter_count() -> int | None:
+        """[1.0.0.62] The pill badge's futures count — the derivatives
+        chapter's own DISTINCT composite count (the same (TckrSymb,
+        SgmtNm, MktNm) triple the equities buckets count, applied to
+        the chapter that actually carries the futures). ``None`` keeps
+        the equities scan's number (the missing-chapter legacy path).
+        """
+        try:
+            conn = _instruments_connect("instruments_derivatives",
+                                        read_only=True)
+        except Exception:
+            return None
+        try:
+            avail = {r[1] for r in conn.execute(
+                "PRAGMA table_info(instruments_derivatives)").fetchall()}
+            if "TckrSymb" not in avail or "SctyCtgyNm" not in avail:
+                return None
+            grp_cols = [c for c in ("TckrSymb", "SgmtNm", "MktNm")
+                        if c in avail]
+            ns_key = " || '|' || ".join(
+                f"CASE WHEN {c} IS NULL THEN 'N' "
+                f"ELSE 'S' || REPLACE({c}, '|', '||') END"
+                for c in grp_cols)
+            row = conn.execute(
+                "SELECT COUNT(DISTINCT " + ns_key + ")"
+                " FROM instruments_derivatives"
+                " WHERE SctyCtgyNm LIKE ?", ("%STOCK FUTURE%",)).fetchone()
+            return int(row[0] or 0) if row is not None else None
+        except Exception:
+            return None
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     def extra_section(self, sub: str = "") -> dict[str, Any]:
         """[v2.2.1.0] The 🏷️ Ticker page's Extra family — one subtab per
@@ -758,6 +881,7 @@ class TickersService:
         from webui.services.extra.extra import (
             _FUT_SHAPE, _iso2br, _money_br, _norm_root, _root_color,
             _trading_end, _trading_start, _trades_latest,
+            _underlying_of,
         )
         # [1.0.0.19] THE REGISTRY CONSULT — the instrument-family
         # registry routes FIRST (the one home: a family that lands in
@@ -959,55 +1083,68 @@ class TickersService:
             # after_hours) returned EARLY above (their own readers,
             # market-wide); only the catalog subs reach this point.
 
-            # the CURRENT sub's rows — the same WHERE the classification
-            # owns (block trading OR, the others AND the category),
-            # deduplicated by TckrSymb, the fallback name resolved after
-            ctgy = str(meta["ctgy"] or "").strip().upper()
-            sgmt = str(meta["sgmt"] or "").strip().upper()
-            conds: list[str] = []
-            params: list[Any] = []
-            if ctgy:
-                conds.append("SctyCtgyNm LIKE ?")
-                params.append(f"%{ctgy}%")
-            if sgmt:
-                conds.append("SgmtNm LIKE ?")
-                params.append(f"%{sgmt}%")
-            or_mode = bool(ctgy and sgmt)   # block trading rides OR
-            wsql = (" WHERE " + (" OR ".join(conds) if or_mode
-                                 else " AND ".join(conds))) if conds else ""
-            # [1.0.0.61] THE PG-PORTABLE DEDUP — the .59/.60 rounds'
-            # own class (cotahist's bare-column GROUP BY, the user's
-            # shared-db log): SQLite tolerates a bare column over a
-            # GROUP BY, PostgreSQL refuses ("column
-            # instruments.crpnnm must appear in the GROUP BY clause" —
-            # the user's own log, the four Extra catalog subs dead in
-            # external mode). The composite listing collapse now rides
-            # ORDER BY RptDt DESC + a Python first-seen walk: the
-            # NEWEST snapshot's row owns the listing (the old GROUP BY
-            # picked an arbitrary snapshot — never a contract), every
-            # composite (TckrSymb, SgmtNm, MktNm) survives exactly
-            # once, both engines agree on the same set.
-            _order = (" ORDER BY RptDt DESC" if "RptDt" in avail else "")
-            raw = conn.execute(
-                "SELECT " + ", ".join(cols) + " FROM instruments" + wsql
-                + _order, params).fetchall()
-            _gi = [i for i, c in enumerate(cols) if c in set(grp_cols)]
-            if _gi:
-                _seen: set[tuple] = set()
-                _dedup: list[Any] = []
-                for _r in raw:
-                    _k = tuple(_r[i] for i in _gi)
-                    if _k in _seen:
-                        continue
-                    _seen.add(_k)
-                    _dedup.append(_r)
-                raw = _dedup
-
-            # [v2.2.1.5] the SHARED builders — assigned above (the
-            # local third copy left with openai 3.1's dedup);
-            # [1.0.0.52] both ride the memoized snapshot's own views.
-            name_by_root = (name_by_root or _maps["name"])
-            mains_by_root = (mains_by_root or _maps["mains"])
+            # [1.0.0.62] THE FUTURES CHAPTER FIRST — the market-wide 📈
+            # Stock Future tab read the EQUITIES catalog since birth,
+            # but the BDI split the catalog in two and the futures
+            # LIVE in instruments_derivatives (the 1.0.0.23 company
+            # fix's own lesson: "the equities half answers no future at
+            # all"). The tab answered "Nenhum stock futures no catálogo"
+            # over a derivatives chapter full of rows (the user's
+            # report). The derivatives read owns the sub; a MISSING
+            # chapter (a legacy consolidated instruments table that
+            # still carries futures) keeps the equities read below —
+            # never a regression on a vintage DB.
+            _fut_rows: list[dict[str, Any]] | None = None
+            if sub_id == "stock_futures":
+                _fut_rows = self._futures_chapter_rows()
+            if _fut_rows is not None:
+                rows_d = _fut_rows
+            else:
+                # the CURRENT sub's rows — the same WHERE the
+                # classification owns (block trading OR, the others AND
+                # the category), deduplicated by TckrSymb, the fallback
+                # name resolved after
+                ctgy = str(meta["ctgy"] or "").strip().upper()
+                sgmt = str(meta["sgmt"] or "").strip().upper()
+                conds: list[str] = []
+                params: list[Any] = []
+                if ctgy:
+                    conds.append("SctyCtgyNm LIKE ?")
+                    params.append(f"%{ctgy}%")
+                if sgmt:
+                    conds.append("SgmtNm LIKE ?")
+                    params.append(f"%{sgmt}%")
+                or_mode = bool(ctgy and sgmt)   # block trading rides OR
+                wsql = (" WHERE " + (" OR ".join(conds) if or_mode
+                                     else " AND ".join(conds))) if conds else ""
+                # [1.0.0.61] THE PG-PORTABLE DEDUP — the .59/.60 rounds'
+                # own class (cotahist's bare-column GROUP BY, the user's
+                # shared-db log): SQLite tolerates a bare column over a
+                # GROUP BY, PostgreSQL refuses ("column
+                # instruments.crpnnm must appear in the GROUP BY clause" —
+                # the user's own log, the four Extra catalog subs dead in
+                # external mode). The composite listing collapse now rides
+                # ORDER BY RptDt DESC + a Python first-seen walk: the
+                # NEWEST snapshot's row owns the listing (the old GROUP BY
+                # picked an arbitrary snapshot — never a contract), every
+                # composite (TckrSymb, SgmtNm, MktNm) survives exactly
+                # once, both engines agree on the same set.
+                _order = (" ORDER BY RptDt DESC" if "RptDt" in avail else "")
+                raw = conn.execute(
+                    "SELECT " + ", ".join(cols) + " FROM instruments" + wsql
+                    + _order, params).fetchall()
+                _gi = [i for i, c in enumerate(cols) if c in set(grp_cols)]
+                if _gi:
+                    _seen: set[tuple] = set()
+                    _dedup: list[Any] = []
+                    for _r in raw:
+                        _k = tuple(_r[i] for i in _gi)
+                        if _k in _seen:
+                            continue
+                        _seen.add(_k)
+                        _dedup.append(_r)
+                    raw = _dedup
+                rows_d = [dict(zip(cols, r)) for r in raw]
 
             def _issuer_root(d: dict) -> str:
                 """The row's ISSUER root — a stock-future's own shape
@@ -1033,8 +1170,9 @@ class TickersService:
             # [v2.2.1.1] the daily market read — ONE trades.db pass for
             # the whole table (the user's tip: the futures' trading data
             # lives in trades.db — MinPric/MaxPric/TradAvrgPric/
-            # LastPric/OscnPctg/RefPric/TradQty/FinInstrmQty/NtlFinVol)
-            rows_d = [dict(zip(cols, r)) for r in raw]
+            # LastPric/OscnPctg/RefPric/TradQty/FinInstrmQty/NtlFinVol);
+            # [1.0.0.62] rows_d already rides whichever branch built it
+            # (the derivatives chapter's dicts or the equities walk).
             trades = _trades_latest(
                 [str(d.get("TckrSymb") or "") for d in rows_d])
 
@@ -1068,11 +1206,17 @@ class TickersService:
                     "sgmt": d.get("SgmtNm") or "—",
                     "mkt": d.get("MktNm") or "—",
                     # Ativo-objeto — UndrlygTckrSymb1 with the Asst
-                    # fallback (the futures carry the underlying on Asst)
-                    "underlying": (str(d.get("UndrlygTckrSymb1") or
-                                       "").strip()
-                                   or str(d.get("Asst") or "").strip()
-                                   or "—"),
+                    # fallback (the futures carry the underlying on Asst).
+                    # [1.0.0.62] _underlying_of rides FIRST (the company
+                    # read's own rule): the derivatives chapter's futures
+                    # carry Asst as an ASSET code (PETRP — not a share),
+                    # and the desc's own ticker token ('Contrato Futuro
+                    # de PETR4') names the real share.
+                    "underlying": (
+                        _underlying_of(d, root)
+                        or str(d.get("UndrlygTckrSymb1") or "").strip()
+                        or str(d.get("Asst") or "").strip()
+                        or "—"),
                     "exercise": _money_br(d.get("ExrcPric")),
                     "expiry": xpr or "—",
                     "opt_style": d.get("OptnStyle") or "—",
@@ -1980,31 +2124,68 @@ class TickersService:
             if not latest:
                 return
             out["session_br"] = _fmt_date(latest)
+            # [1.0.0.62] THE ONE DEDUPED WALK — the source table has NO
+            # primary key (the termo pane's own class: a duplicate
+            # (symbol, session) row double-counted the table's series
+            # and the chart's Σ alike). ONE (date, symbol) winner — the
+            # greatest (TtlPos, covered+uncovered) — feeds BOTH the
+            # latest-session table and the market evolution chart.
+            best: dict[tuple[str, str], tuple[tuple[float, float],
+                                             tuple[Any, ...]]] = {}
+            for r in conn.execute(
+                "SELECT substr(RptDt, 1, 10), Asst, TckrSymb, SgmtNm,"
+                " TtlPos, CvrdQty, UcvrdQty FROM derivatives"
+                " WHERE (SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT')"
+                " AND Asst IS NOT NULL AND TRIM(Asst) != ''"
+            ).fetchall():
+                d = str(r[0] or "")[:10]
+                sym = str(r[2] or "").strip().upper()
+                if not (d and sym):
+                    continue
+                rank = (_br_float(r[4]) or 0.0,
+                        (_br_float(r[5]) or 0.0)
+                        + (_br_float(r[6]) or 0.0))
+                cur = best.get((d, sym))
+                if cur is None or rank > cur[0]:
+                    best[(d, sym)] = (rank, r)
             # the per-underlying aggregates — Asst carries the
             # underlying root (PETR serves PETR4D271 + PETR4A271…);
-            # TtlPos is the open interest per series.
+            # TtlPos is the open interest per series. The LATEST
+            # session's winners own the table.
             agg: dict[str, dict[str, Any]] = {}
-            for r in conn.execute(
-                "SELECT Asst, TckrSymb, SgmtNm, TtlPos, CvrdQty,"
-                " UcvrdQty FROM derivatives"
-                " WHERE (SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT')"
-                " AND substr(RptDt, 1, 10) = ?"
-                " AND Asst IS NOT NULL AND TRIM(Asst) != ''",
-                (latest,),
-            ).fetchall():
-                asst = str(r[0] or "").strip().upper()
+            # [1.0.0.62] THE PER-PREGÃO MARKET Σ — the chart's own
+            # aggregates (séries + contratos per side, every pregão
+            # the sync retained; the termo pane's market-evolution
+            # precedent, the company evolucao chart's own idiom).
+            by_date: dict[str, dict[str, float]] = {}
+            for (d, _sym), (_rk, r) in best.items():
+                asst = str(r[1] or "").strip().upper()
                 if not asst:
+                    continue
+                is_call = (str(r[3] or "").strip().upper()
+                           == "EQUITY CALL")
+                ttl = _br_float(r[4]) or 0.0
+                m = by_date.setdefault(
+                    d, {"call_s": 0.0, "put_s": 0.0,
+                        "call_oi": 0.0, "put_oi": 0.0})
+                if is_call:
+                    m["call_s"] += 1
+                    m["call_oi"] += ttl
+                else:
+                    m["put_s"] += 1
+                    m["put_oi"] += ttl
+                if d != latest:
                     continue
                 a = agg.setdefault(asst, {
                     "series": 0, "call_oi": 0.0, "put_oi": 0.0,
                     "covd": 0.0, "uncvd": 0.0, "samples": 0})
                 a["series"] += 1
-                if str(r[2] or "").strip().upper() == "EQUITY CALL":
-                    a["call_oi"] += (_br_float(r[3]) or 0.0)
+                if is_call:
+                    a["call_oi"] += ttl
                 else:
-                    a["put_oi"] += (_br_float(r[3]) or 0.0)
-                a["covd"] += (_br_float(r[4]) or 0.0)
-                a["uncvd"] += (_br_float(r[5]) or 0.0)
+                    a["put_oi"] += ttl
+                a["covd"] += (_br_float(r[5]) or 0.0)
+                a["uncvd"] += (_br_float(r[6]) or 0.0)
             rows: list[dict[str, Any]] = []
             for asst, a in agg.items():
                 root = _norm_root(asst) or asst
@@ -2036,6 +2217,54 @@ class TickersService:
                 })
             rows.sort(key=lambda d: (-(d["total"]), d["ticker"]))
             out["rows"] = rows
+            # [1.0.0.62] THE MARKET EVOLUTION CHART — the user's ask
+            # ("i want charts like from company option page
+            # /webui/company/SAPR4/opcoes/evolucao but adapted same way
+            # it was done to termo"): the company workbook's main
+            # combo, market-wide — SÉRIES calls (blue bars) and SÉRIES
+            # puts (stepped yellow area) on the left axis, CONTRATOS
+            # calls (green) and puts (red) on the right; one point per
+            # pregão the sync retained (the same accrual the company
+            # evolução owns). The deduped winners feed it (a duplicate
+            # row never double-counts the Σ).
+            dts = sorted(by_date)
+            if len(dts) >= 2:
+                out["chart"] = {
+                    "type": "bar",
+                    "data": {"labels": dts, "datasets": [
+                        {"label": "Séries calls", "type": "bar",
+                         "data": [by_date[d2]["call_s"] for d2 in dts],
+                         "backgroundColor": "#6FA8DC",
+                         "yAxisID": "y", "order": 4, "borderWidth": 0},
+                        {"label": "Séries puts", "type": "line",
+                         "data": [by_date[d2]["put_s"] for d2 in dts],
+                         "stepped": True, "fill": True,
+                         "borderColor": "#F1C232",
+                         "backgroundColor":
+                             "rgba(241, 195, 50, 0.22)",
+                         "borderWidth": 1.5, "pointRadius": 0,
+                         "yAxisID": "y", "order": 3, "spanGaps": True},
+                        {"label": "Contratos calls", "type": "line",
+                         "data": [by_date[d2]["call_oi"] for d2 in dts],
+                         "borderColor": "#22c55e", "pointRadius": 0,
+                         "tension": 0.15, "spanGaps": True,
+                         "yAxisID": "y1", "order": 2},
+                        {"label": "Contratos puts", "type": "line",
+                         "data": [by_date[d2]["put_oi"] for d2 in dts],
+                         "borderColor": "#ef4444", "pointRadius": 0,
+                         "tension": 0.15, "spanGaps": True,
+                         "yAxisID": "y1", "order": 1},
+                    ]}}
+                out["chart_title"] = ("Opções — mercado (Σ dos "
+                                     "ativos-objeto)")
+                out["chart_note"] = (
+                    "O mercado de opções de TODO o pregão: séries com "
+                    "posição em aberto (barras azuis = calls · área "
+                    "amarela escalonada = puts, eixo esq.) e contratos "
+                    "em aberto (linhas verde = calls · vermelha = "
+                    "puts, eixo dir.) — um ponto por pregão "
+                    "sincronizado da fonte b3_derivatives; cada "
+                    "(símbolo, pregão) deduplicado pelo maior TtlPos.")
         except Exception:
             out["rows"] = []
         finally:
@@ -2092,41 +2321,62 @@ class TickersService:
             from webui.services.extra.extra import (
                 _lending_pm, _norm_market, _resolve_lending_total,
             )
-            per_tk: dict[str, dict[str, Any]] = {}
+            # [1.0.0.62] THE ALL-DATES WALK — the table reads the
+            # LATEST session (one row per ticker, the same shared
+            # Total-row resolution); the MARKET CHART (the user's ask:
+            # "i want charts like from company option page
+            # /webui/company/SAPR4/emprestimos as well") reads EVERY
+            # pregão retained — one (date, ticker) resolution per
+            # point, the same _resolve_lending_total rule, never a
+            # components+Total double sum.
+            by_dt_tk: dict[tuple[str, str], list[dict]] = {}
+            names: dict[str, str] = {}
             for r in conn.execute(
-                "SELECT TckrSymb, Company, Market, StockBalance,"
-                " AvgPric, Balance FROM lending_open_positions"
-                " WHERE substr(RptDt, 1, 10) = ? ORDER BY TckrSymb",
-                (latest,),
+                "SELECT substr(RptDt, 1, 10), TckrSymb, Company,"
+                " Market, StockBalance, AvgPric, Balance"
+                " FROM lending_open_positions"
+                " ORDER BY TckrSymb",
             ).fetchall():
-                tk = str(r[0] or "").strip().upper()
-                if not tk:
+                d = str(r[0] or "")[:10]
+                tk = str(r[1] or "").strip().upper()
+                if not (d and tk):
                     continue
-                qty = _br_float(r[3]) or 0.0
-                avg = _br_float(r[4])
-                val = _br_float(r[5]) or 0.0
-                row = {"market": str(r[2] or "").strip(), "qty": qty,
-                       "avg": avg, "val": val}
-                d = per_tk.setdefault(tk, {
-                    "name": str(r[1] or "").strip(), "rows": [],
-                    "qty": 0.0, "val": 0.0, "has_total": False,
-                    "comps": []})
-                d["rows"].append(row)
+                qty = _br_float(r[4]) or 0.0
+                avg = _br_float(r[5])
+                val = _br_float(r[6]) or 0.0
+                by_dt_tk.setdefault((d, tk), []).append(
+                    {"market": str(r[3] or "").strip(), "qty": qty,
+                     "avg": avg, "val": val})
+                names.setdefault(tk, str(r[2] or "").strip())
+            # the per-(date, ticker) resolved totals
+            per_tk: dict[str, dict[str, Any]] = {}
+            mkt_day: dict[str, dict[str, float]] = {}
+            for (d, tk), sess in by_dt_tk.items():
+                comps = [r for r in sess
+                         if _norm_market(r["market"]) != "total"]
+                trow, _note = _resolve_lending_total(sess)
+                if trow is not None:
+                    qty = trow["qty"] or 0.0
+                    val = trow["val"] or 0.0
+                else:
+                    qty = sum((r["qty"] or 0.0) for r in comps)
+                    val = sum((r["val"] or 0.0) for r in comps)
+                if d == latest:
+                    dd = per_tk.setdefault(tk, {
+                        "name": names.get(tk, ""), "rows": sess,
+                        "qty": qty, "val": val, "has_total":
+                            trow is not None, "comps": comps})
+                    dd.update({"qty": qty, "val": val,
+                               "has_total": trow is not None})
+                m = mkt_day.setdefault(d, {"qty": 0.0, "val": 0.0})
+                m["qty"] += qty
+                m["val"] += val
             rows: list[dict[str, Any]] = []
             for tk, d in per_tk.items():
                 # [1.0.0.13] the shared normalizer (a padded/NFD
                 # "Total" never leaks into the components here either)
-                comps = [r for r in d["rows"]
-                         if _norm_market(r["market"]) != "total"]
-                d["comps"] = comps
+                comps = d["comps"]
                 trow, _note = _resolve_lending_total(d["rows"])
-                if trow is not None:
-                    d["qty"] = trow["qty"] or 0.0
-                    d["val"] = trow["val"] or 0.0
-                    d["has_total"] = True
-                else:
-                    d["qty"] = sum((r["qty"] or 0.0) for r in comps)
-                    d["val"] = sum((r["val"] or 0.0) for r in comps)
                 root = _norm_root(tk)
                 # the PM is computed (the Total row's own AvgPric ships
                 # EMPTY — the company read's lesson): the components'
@@ -2151,6 +2401,71 @@ class TickersService:
                 })
             rows.sort(key=lambda d: (-(d["val"] or 0.0), d["ticker"]))
             out["rows"] = rows
+            # [1.0.0.62] THE MARKET EVOLUTION CHART — the company
+            # emprestimos chart's own idiom, market-wide: QTD (AÇÕES)
+            # Σ green on the left axis, SALDO (R$) Σ on the right (the
+            # termo family's palette), and the TAXA DOADOR (MÉD.) the
+            # registrations table owns riding the same right axis
+            # (dashed yellow — the user's simplification, the mean of
+            # the day's DnrAvrgRate across tickers) when
+            # loan_balances carries the pregão.
+            try:
+                taxa_day: dict[str, list[float]] = {}
+                try:
+                    for r in conn.execute(
+                        "SELECT substr(RptDt, 1, 10), DnrAvrgRate"
+                        " FROM loan_balances"
+                        " WHERE DnrAvrgRate IS NOT NULL"
+                        " AND TRIM(DnrAvrgRate) != ''"
+                    ).fetchall():
+                        d = str(r[0] or "")[:10]
+                        t = _br_float(r[1])
+                        if d and t is not None:
+                            taxa_day.setdefault(d, []).append(t)
+                except Exception:
+                    taxa_day = {}
+                dts = sorted(mkt_day)
+                if len(dts) >= 2:
+                    taxa_series = [
+                        ((sum(taxa_day[d]) / len(taxa_day[d])) * 100.0)
+                        if taxa_day.get(d) else None for d in dts]
+                    out["chart"] = {
+                        "type": "line",
+                        "data": {"labels": dts, "datasets": [
+                            {"label": "Qtd (ações) Σ",
+                             "data": [round(mkt_day[d]["qty"], 0)
+                                      for d in dts],
+                             "borderColor": "#16a34a", "borderWidth": 2,
+                             "backgroundColor": "#16a34a33",
+                             "pointRadius": 0, "tension": 0.25,
+                             "fill": True, "yAxisID": "y"},
+                            {"label": "Saldo (R$) Σ",
+                             "data": [round(mkt_day[d]["val"], 2)
+                                      for d in dts],
+                             "borderColor": "#15803d", "borderWidth": 2,
+                             "pointRadius": 0, "tension": 0.25,
+                             "fill": False, "yAxisID": "y1"},
+                            {"label": "Taxa doador (méd.) %",
+                             "data": taxa_series,
+                             "borderColor": "#e8c33a", "borderWidth": 1.5,
+                             "borderDash": [5, 4], "pointRadius": 0,
+                             "tension": 0.25, "fill": False,
+                             "spanGaps": True, "yAxisID": "y1"},
+                        ]}}
+                    out["chart_title"] = ("Empréstimos — mercado "
+                                          "(Σ dos tickers)")
+                    out["chart_note"] = (
+                        "O mercado de empréstimos de TODO o pregão: Σ "
+                        "qtd (ações) emprestadas (área verde, eixo "
+                        "esq.) e Σ saldo financeiro em R$ (eixo dir.) "
+                        "— um ponto por pregão, cada (ticker, pregão) "
+                        "resolvido pela linha TOTAL do BDI (a mesma "
+                        "regra da tabela). A taxa doador (méd.) é a "
+                        "média simples das DnrAvrgRate do dia "
+                        "(BTBLoanBalance — a série pede a fonte "
+                        "'b3-api-lending-balance').")
+            except Exception:
+                out.pop("chart", None)
         except Exception:
             out["rows"] = []
         finally:
@@ -2238,6 +2553,11 @@ class TickersService:
         ticker, name and isin as well") — a q also probes ISIN LIKE
         when the synced table carries the column (the PRAGMA gate
         keeps a partial 10-column sync honest).
+        [1.0.0.62] THE VOCABULARY TWIN (the user's report: "you
+        excluded EQUITY-DERIVATE - OPTION ON EQUITIES from the
+        search") — a q also probes MktNm/SctyCtgyNm/SgmtNm now: the
+        family's own phrase answers its instruments (the phrase is
+        not a ticker/name/ISIN, so the free-text q widened).
         [v2.2.0.10] fix a — the NEVER-RAISE contract is complete: an
         sqlite3.OperationalError (corrupt/partially-replaced DB) used
         to escape the FileNotFoundError-only connect guard and 500
@@ -2303,6 +2623,19 @@ class TickersService:
                 if "ISIN" in select_cols:
                     conds.append("ISIN LIKE ? ESCAPE '\\'")
                     params.append(like)
+                # [1.0.0.62] THE VOCABULARY TWIN — a q probes the three
+                # vocabulary columns too (PRAGMA-gated like ISIN): the
+                # family phrase IS a search term ("OPTION ON EQUITIES",
+                # "EQUITY-DERIVATE", "FORWARD"…) — the user's report
+                # ("you excluded EQUITY-DERIVATE - OPTION ON EQUITIES
+                # from the search") read a q that never matched: the
+                # phrase is not a ticker/name/ISIN. The dropdown
+                # filters keep their exact-match contract; only the
+                # free-text q widens.
+                for _vcol in ("MktNm", "SctyCtgyNm", "SgmtNm"):
+                    if _vcol in select_cols:
+                        conds.append(f"{_vcol} LIKE ? ESCAPE '\\'")
+                        params.append(like)
                 where.append("(" + " OR ".join(conds) + ")")
             for col, val in (("MktNm", mkt), ("SctyCtgyNm", ctgy),
                              ("SgmtNm", sgmt)):

@@ -3,7 +3,8 @@
 Syncs index composition from B3 indexProxy into local SQLite (index.db).
 Supports:
   sync_index(code)  -- sync a single index
-  sync_all()        -- sync all active indices (IBOV, SMLL, BDRX, IFIX, IDIV)
+  sync_all()        -- sync all active indices (IBOV, SMLL, BDRX, IFIX, IDIV,
+                       ITAG)
 
 IDEMPOTENT: INSERT OR REPLACE on (index_code, ticker, ref_date) PK.
 HISTORICAL: Each sync stores with the ref_date from B3, so historical

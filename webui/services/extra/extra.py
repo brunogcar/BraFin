@@ -534,6 +534,28 @@ def _br_float(v: Any, thousands: bool = False) -> float | None:
         return None
 
 
+def _num_ord(col: str, alias: str = "t") -> str:
+    """[1.0.0.62] THE COMMA-SAFE SQL ORDER KEY — the shared ORDER BY
+    expression the trades/derivatives ranking tie-breaks ride (the
+    user's shared-db log: ``invalid input syntax for type real:
+    "11,25"`` — PostgreSQL's CAST rejects a PT-BR comma decimal, and
+    the whole chunk-read died on ONE comma value, taking the "com
+    negócio" counts of every Extra tab to a silent zero; SQLite's
+    CAST never raises but parses only the prefix before the comma —
+    "11,25" read 11.0, a mis-sorted tie-break). A value WITH a comma
+    reads dot-as-thousands first ("1.234,56" → 1234.56 — the B3
+    PT-BR shape); a comma-free value keeps the plain cast (integers
+    and dot-decimals parse unchanged). Portable SQL — one expression,
+    both engines, no dialect branch."""
+    c = f"{alias}.{col}"
+    return (
+        f"(CASE WHEN {c} IS NULL OR {c} = '' THEN NULL"
+        f" WHEN {c} LIKE '%,%' THEN"
+        f" CAST(REPLACE(REPLACE({c}, '.', ''), ',', '.') AS REAL)"
+        f" ELSE CAST({c} AS REAL) END)"
+    )
+
+
 # ── [1.0.0.11] THE SHARED LENDING TOTAL-ROW RESOLUTION ─────────────────────
 # The combined review's P2-5/P2-6: the company pane summed EVERY Total
 # row (duplicates double-counted), the market-wide pane kept whichever
@@ -810,19 +832,18 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         # table owns (an absent column never joins the ORDER BY either).
         order = " ORDER BY t.TckrSymb,"
         if "NtlFinVol" in reads:
-            order += ("  (CASE WHEN t.NtlFinVol IS NULL OR t.NtlFinVol = ''"
-                      "   THEN NULL ELSE CAST(t.NtlFinVol AS REAL) END) DESC,")
+            # [1.0.0.62] the comma-safe key (the shared-db real-cast
+            # crash — see _num_ord)
+            order += "  " + _num_ord("NtlFinVol", "t") + " DESC,"
         # [v2.2.1.5] openai 5.4 — the STABLE SECONDARY ordering: two
         # rows sharing (ticker, date, NtlFinVol) still answered
         # arbitrarily (the source table has no primary key); the
         # biggest price, then the biggest quantity, then the symbol
         # itself make the pick reproducible.
         if "LastPric" in reads:
-            order += ("  (CASE WHEN t.LastPric IS NULL OR t.LastPric = ''"
-                      "   THEN NULL ELSE CAST(t.LastPric AS REAL) END) DESC,")
+            order += "  " + _num_ord("LastPric", "t") + " DESC,"
         if "TradQty" in reads:
-            order += ("  (CASE WHEN t.TradQty IS NULL OR t.TradQty = ''"
-                      "   THEN NULL ELSE CAST(t.TradQty AS REAL) END) DESC,")
+            order += "  " + _num_ord("TradQty", "t") + " DESC,"
         order += "  t.TckrSymb ASC"
         rows = conn.execute(
             sel
@@ -897,7 +918,16 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
                     out[t] = {**hit}
                     out[t]["via"] = True
                     out[t]["_mapped"] = True
-    except Exception:
+    except Exception as e:
+        # [1.0.0.62] THE SILENT-ZERO COSTUME IS GONE — the .61-era
+        # swallow read as "0 com negócio" on every Extra tab while the
+        # shared-db log carried the real crash (the comma-real CAST):
+        # a DEFECT must never wear the no-data costume. The partial
+        # read still answers (the never-raise contract stands), but
+        # the engine error rides stderr for the server log — the
+        # _vlmo_empty_msg philosophy, the trades twin.
+        import sys as _sys
+        print(f"[webui] _trades_latest failed: {e}", file=_sys.stderr)
         return out
     finally:
         try:
@@ -994,8 +1024,7 @@ def _fut_oi_for(tickers: list[str]) -> dict[str, float | None]:
                 " WHERE d.SgmtNm = 'FINANCIAL'"
                 f" AND d.TckrSymb IN ({ph})"
                 " ORDER BY d.TckrSymb,"
-                "  (CASE WHEN d.OpnIntrst IS NULL OR d.OpnIntrst = ''"
-                "   THEN NULL ELSE CAST(d.OpnIntrst AS REAL) END) DESC,"
+                "  " + _num_ord("OpnIntrst", "d") + " DESC,"
                 "  d.TckrSymb ASC",
                 chunk + chunk).fetchall()
             for r in rows:

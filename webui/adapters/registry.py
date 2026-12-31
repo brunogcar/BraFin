@@ -583,6 +583,10 @@ def _register_builtins() -> None:
              family="indices", label="Mercado — Índices: IFIX")
     register("indices:idiv", _bind(IndexesService, "idiv"),
              family="indices", label="Mercado — Índices: IDIV")
+    # [1.0.0.62] the ITAG page leg (the .61 round activated the sync
+    # alone — no adapter, no tab; see nav.py's own note)
+    register("indices:itag", _bind(IndexesService, "itag"),
+             family="indices", label="Mercado — Índices: ITAG")
 
     # [v1.15] Mercado — Inflação family (the Brazilian price indices from
     # the DDM source; reference: skills/ddm/inflation static

@@ -957,8 +957,13 @@ class TestTheV2212Round(unittest.TestCase):
         # the deterministic same-day tie-break (openai #9C) + the
         # stable secondary ordering (openai 5.4)
         self.assertIn("ORDER BY t.TckrSymb,", self.EXTRA)
-        self.assertIn("CAST(t.NtlFinVol AS REAL) END) DESC", self.EXTRA)
-        self.assertIn("CAST(t.LastPric AS REAL) END) DESC", self.EXTRA)
+        # [1.0.0.62] the COMMA-SAFE ranking keys (the shared-db
+        # real-cast crash — the bare CAST left for _num_ord's
+        # normalized expression: "11,25" answers 11.25 on BOTH
+        # engines, never a PostgreSQL error)
+        self.assertIn('_num_ord("NtlFinVol", "t") + " DESC,"', self.EXTRA)
+        self.assertIn('_num_ord("LastPric", "t") + " DESC,"', self.EXTRA)
+        self.assertIn('_num_ord("TradQty", "t") + " DESC,"', self.EXTRA)
 
     def test_the_subscriptions_isin_family_fallback(self):
         """The user's BBDC report ('this no longer shows at the company
@@ -1794,7 +1799,9 @@ class TestTheV22110Round(unittest.TestCase):
                 self.assertIn(
                     "if _is_termo_symbol(str(t or \"\")))", self.TK)
                 # the client half — the chart card + the generic mount
-                self.assertIn('canvas id="tk-extra-termo-chart"',
+                # [1.0.0.62] the canvas id generalized (tk-extra-src-chart
+                # — the options/lending panes paint the same card)
+                self.assertIn('canvas id="tk-extra-src-chart"',
                               self.JS)
                 self.assertIn(
                     "renderValChart(_tChart, data.chart);", self.JS)

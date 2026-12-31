@@ -966,3 +966,13 @@ class IndexesService:
     def idiv(self) -> dict[str, Any]:
         """IDIV — os maiores pagadores de dividendos."""
         return self._view("IDIV")
+
+    def itag(self) -> dict[str, Any]:
+        """[1.0.0.62] ITAG — o índice de tag along (as companhias que
+        oferecem tag along integral, 100%, aos minoritarios). The
+        user's ask landed in .61 as a SYNC activation only (the
+        INDEX_CATALOG active flag) — the page leg arrives now: the
+        same _view every sibling rides, the data appearing after the
+        next b3_index sync (the ITAG portfolio rides the same
+        indexProxy source)."""
+        return self._view("ITAG")

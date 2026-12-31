@@ -1,4 +1,90 @@
-"""core/version.py — [1.0.0.61] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.62] THE ONE VERSION STAMP.
+
+[1.0.0.62] THE SHARED-DB COMMA-REAL + THE WRONG-CHAPTER ROUND — the
+user's own reports that seeded it: the shared-db log's own shape
+(``invalid input syntax for type real: "11,25"`` over the trades
+ranking), the four Extra tabs blank ("Nenhum stock futures no
+catálogo" · Receipts/Rights/Warrants/Block Trading "0 com negócio de
+N instrumentos · 0 empresas" — Block Trading "had data before"), the
+[webui-adapters] contract violations on valuation:fundamentals
+(SAPR4 items' unknown keys 'key'/'value_raw'), the Busca report
+("you excluded EQUITY-DERIVATE - OPTION ON EQUITIES from the
+search"), ITAG ("asked you last round and you didnt add" — exact:
+the .61 round activated the SYNC alone), and the two chart asks
+(options like the company opcoes/evolucao · lending like the
+company emprestimos, "adapted same way it was done to termo") + THE
+EXECUTED FINDINGS:
+
+  · THE COMMA-SAFE RANKING KEYS (_num_ord — webui/services/extra/
+    extra.py): the trades tie-break CAST'd raw PT-BR comma decimals
+    and PostgreSQL killed the whole chunk read — every Extra tab's
+    "com negócio" badge read a silent zero while the log carried the
+    crash (SQLite parsed only the prefix: "11,25" read 11.0, a
+    mis-sorted tie-break — both engines wrong, one loudly). A value
+    WITH a comma reads dot-as-thousands first ("1.234,56" → 1234.56);
+    a comma-free value keeps the plain cast; ONE portable expression
+    at all four ranking sites (NtlFinVol · LastPric · TradQty · the
+    futures OpnIntrst), audited across the repo (the ddm focus
+    migration casts are a one-time TEXT→REAL migration over BCB
+    dot-decimal numerics — not the class);
+  · THE SILENT-ZERO COSTUME IS GONE — _trades_latest's swallow now
+    prints the engine error to stderr (the _vlmo_empty_msg
+    philosophy, the trades twin): a DEFECT must never read as
+    "0 com negócio" with no console signal;
+  · THE WRONG CHAPTER, FIXED AT LAST — the market-wide 📈 Stock
+    Future tab read the EQUITIES catalog since birth, but the BDI
+    split the catalog and the futures LIVE in
+    instruments_derivatives (the 1.0.0.23 company fix's own
+    lesson, never extended to the market tab): the tab answered
+    "Nenhum stock futures no catálogo" over a chapter full of rows
+    — the fixtures kept passing because they seeded the LEGACY
+    consolidated shape. _futures_chapter_rows + the pill badge's own
+    derivatives count own the sub now (a missing chapter keeps the
+    equities fallback — never a regression on a vintage DB); the
+    ativo-objeto reads the desc's own ticker token
+    ('Contrato Futuro de PETR4' → PETR4), the timestamps normalize
+    [:10], and the badge == the table by construction;
+  · THE BUSCA VOCABULARY TWIN — the free-text q probes
+    MktNm/SctyCtgyNm/SgmtNm now (PRAGMA-gated like ISIN): searching
+    the family's own phrase ("OPTION ON EQUITIES" ·
+    "EQUITY-DERIVATE" · "FORWARD") answers its instruments — the
+    options were never excluded; the phrase never matched a
+    ticker/name/ISIN. The dropdown filters keep their exact-match
+    contract; only the free-text q widens;
+  · THE ITAG LEG, COMPLETE — nav sub · service method · adapter ·
+    the sync docstring (the .61 round's INDEX_CATALOG active=True
+    alone never surfaced a page: "asked you last round and you
+    didnt add" was exact);
+  · THE KPI WHITELIST — ratio_grid items' key/value_raw join
+    _KPI_KEYS (the chart builders read the same item dicts they
+    land; the issuer-policy question sets ride 'key' too — the
+    v2.0.11 value_num/spec precedent: the guard learns what the
+    SERVER actually emits; the violations surfaced when the .61
+    SAPR4 fix made the fundamentals build actually RUN);
+  · THE MARKET CHARTS (the user's asks, the termo adaptation's own
+    shape): 🎛️ Opções — the company evolucao's main combo,
+    market-wide (Séries calls blue bars · Séries puts stepped
+    yellow area on the left; Contratos calls/puts green/red on the
+    right), ONE deduped walk feeding the table AND the chart (the
+    no-PK duplicate class the termo pane already fixed — the
+    max-TtlPos winner owns each (símbolo, pregão), never a
+    double-counted Σ); 🤝 Empréstimos — Σ qtd (ações) green area ·
+    Σ saldo (R$) on the right + the taxa doador (méd.) dashed
+    yellow (BTBLoanBalance), every (ticker, pregão) resolved
+    through the BDI TOTAL row's own rule; the chart card's JS
+    renderer generalizes from the termo pane to all three
+    (tk-extra-src-chart);
+  · THE COMMIT SELF-REVIEW (the user's ask) — the .61 diff walked
+    in full: the ITAG gap (doc-only activation — fixed above), the
+    whitelist gap (surfaced by the SAPR4 unlock — fixed above) and
+    the pre-existing classes this round's hunt found (the
+    comma-real crash · the wrong chapter) are the round's own
+    findings; the openai 60-review's nine findings all hold their
+    .61 pins (test_tripwire_restore_61 · test_resumo_math_61 ·
+    test_socket_belt_61 · test_filer_pg_61 — re-verified in this
+    round's gates), and z.ai's 61 review never ran (its own
+    sandbox failed to start — its queued checklist folded into
+    this round's verification instead).
 
 [1.0.0.61] THE FIVE-FRONTIER-REVIEWS-EXECUTED + THE SAPR4 ROUND —
 the user's own reports that seeded it: the instruments shared-db
@@ -457,4 +543,4 @@ the commands split into THREE blocks each with its own copy button
 (install+run · git · tests), plus the review prompt block.
 """
 
-__version__ = "1.0.0.61"
+__version__ = "1.0.0.62"

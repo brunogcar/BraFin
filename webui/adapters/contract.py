@@ -268,7 +268,18 @@ _RGB_RE = _re_mod.compile(
 # heatmap / the color-box columns — every shape the generic renderer
 # reads but the guard never walked. Same contract as the table branch:
 # never fatal, dispatch logs + _contract_violations.
-_KPI_KEYS = {"label", "value", "tooltip", "chip", "delta", "provenance"}
+# [1.0.0.62] ``key`` + ``value_raw`` join — the valuation report
+# builders (profitability/liquidity/efficiency) ship their ratio_grid
+# items carrying BOTH the builder-side keys: ``value_raw`` (the chart
+# builders read the SAME item dicts they land — the bar/line series
+# compute from it) and ``key`` (the metric's identity — the issuer-
+# policy question sets ride it too). The renderer ignores both; the
+# guard reported every fundamentals payload since the SAPR4 wall fell
+# (the .61 filer fix made the build actually RUN — the violations
+# surfaced the payload's own vocabulary, the v2.0.11 value_num/spec
+# precedent: the guard learns what the SERVER actually emits).
+_KPI_KEYS = {"label", "value", "tooltip", "chip", "delta", "provenance",
+             "key", "value_raw"}
 # [v2.1.15.8] THE FULL CELL VOCABULARY (the general read the user asked
 # the reviews for): the client's object-cell contracts the guard never
 # knew — "lines"/"analysis" (the v2.0.15 Red-Flags detail cells),

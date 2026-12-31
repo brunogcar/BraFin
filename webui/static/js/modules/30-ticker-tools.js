@@ -561,8 +561,10 @@ function initTickerPage() {
       // the service's own rule: an empty query never dumps the ~169K
       // instrument catalog — ask first, then receive.
       box.innerHTML = '<div class="cart-empty"><h3>🔎 Busque acima</h3>' +
-        '<p>Digite um ticker, nome de empresa ou ISIN, ou escolha um ' +
-        'filtro do catálogo (MktNm · SctyCtgyNm · SgmtNm).</p></div>';
+        '<p>Digite um ticker, nome de empresa, ISIN ou a família do ' +
+        'instrumento (ex.: OPTION ON EQUITIES · EQUITY-DERIVATE · ' +
+        'FORWARD), ou escolha um filtro do catálogo (MktNm · ' +
+        'SctyCtgyNm · SgmtNm).</p></div>';
       return;
     }
     // [v2.2.0.10] the request's own token — only the newest search
@@ -1112,20 +1114,25 @@ function tkExtraSrcRender(data, body, rows) {
   // the termo sub's own chart card rides ABOVE the table: Σ Contratos
   // (área amarela, eixo esq.) × Σ Valor (R$, eixo dir.), mounted
   // through the same generic renderValChart every chart section rides.
-  if (isTermo && data.chart) {
+  // [1.0.0.62] THE CHART CARD OPENS TO THE 🎛️ OPÇÕES AND 🤝
+  // EMPRÉSTIMOS PANES TOO (the user's ask: "i want charts like from
+  // company option page … but adapted same way it was done to termo")
+  // — every src sub that ships a payload chart paints it here.
+  var hasChart = !!(data.chart && (isTermo || isOpt || isLend));
+  if (hasChart) {
     h = '<div class="chart-section fin-chart-card">' +
       '<div class="chart-header"><div class="reg-title">' +
-      valEsc(data.chart_title || 'Evolução do termo — mercado') +
+      valEsc(data.chart_title || 'Evolução — mercado') +
       '</div></div>' +
       (data.chart_note
         ? '<div class="val-desc">' + valEsc(data.chart_note) + '</div>'
         : '') +
       '<div class="chart-container" style="height:340px">' +
-      '<canvas id="tk-extra-termo-chart"></canvas></div></div>' + h;
+      '<canvas id="tk-extra-src-chart"></canvas></div></div>' + h;
   }
   body.innerHTML = h;
-  if (isTermo && data.chart) {
-    var _tChart = document.getElementById('tk-extra-termo-chart');
+  if (hasChart) {
+    var _tChart = document.getElementById('tk-extra-src-chart');
     if (_tChart) renderValChart(_tChart, data.chart);
   }
 }

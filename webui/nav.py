@@ -380,6 +380,12 @@ MERCADO_FAMILIES: list[dict] = [
          {"id": "bdrx", "slug": "bdrx", "label": "BDRX"},
          {"id": "ifix", "slug": "ifix", "label": "IFIX"},
          {"id": "idiv", "slug": "idiv", "label": "IDIV"},
+         # [1.0.0.62] ITAG's OWN SUB — the .61 round activated the
+         # SYNC (INDEX_CATALOG active=True) but no page leg followed:
+         # no nav sub, no service method, no adapter — the user's
+         # "asked you last round and you didnt add" was exact. The
+         # full leg lands now.
+         {"id": "itag", "slug": "itag", "label": "ITAG"},
      ]},
     {"id": "inflacao", "slug": "inflacao", "label": "Inflação",
      "subs": [
