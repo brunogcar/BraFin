@@ -1893,6 +1893,13 @@ function initCarteiraPage() {
     if (st.view === 'events') loadEvents();
     if (st.view === 'perf') loadPerf();
     if (st.view === 'alloc') loadAlloc();
+    // [1.0.0.59] THE RESUMO DEEP LINK'S OWN LOADER — the 57/58 boot
+    // lit the pill and un-hid the pane but never LOADED it: a fresh
+    // /carteira/conta/{id}/resumo answered an empty table until the
+    // user clicked another tab and back (switchView owns the loader;
+    // the boot's first render never went through it). Caught by the
+    // round's own browser pass.
+    if (st.view === 'resumo') loadResumo();
     // [v2.2.2.6] THE MISSING BOOT LOADER: every deep-linked view rides
     // this list EXCEPT insiders — the v2.2.2.2 view never joined it, so
     // a direct /conta/{id}/insiders landing (or any reload on that
@@ -7441,6 +7448,30 @@ function loadResumo() {
       });
   }
 
+  // [1.0.0.59] the 🧱 Colunas manager's own storage — the SAME
+  // grammar the Posições table owns (the user's ask: "so we can
+  // hide, add new columns, reorganize, not just up and down"):
+  // visible+order persisted, validated against the PAYLOAD's own
+  // column map (never an inherited key), an empty store never saved.
+  var YRLY_COLS_KEY = 'webui_cart_yrly_cols_v1';
+  function yrlyVisibleCols(cols) {
+    var all = cols.map(function(c) { return c.key; });
+    try {
+      var v = JSON.parse(localStorage.getItem(YRLY_COLS_KEY) || '[]');
+      if (Array.isArray(v)) {
+        v = v.filter(function(k, i) {
+          return all.indexOf(k) >= 0 && v.indexOf(k) === i;
+        });
+        if (v.length) return v;
+      }
+    } catch (e) { /* the default owns a corrupt store */ }
+    return all.slice();
+  }
+  function yrlySaveCols(v) {
+    try { localStorage.setItem(YRLY_COLS_KEY, JSON.stringify(v)); }
+    catch (e) { /* private mode etc — the view still re-renders */ }
+  }
+
 function renderResumo(j) {
     var box = $('cart-resumo');
     if (!box) return;
@@ -7470,32 +7501,35 @@ function renderResumo(j) {
     var rows = view.rows || [];
     var tot = view.total || {};
     var firstCol = isAll ? 'Ano' : st.yrlyYear;
-    // the sheet's own 14 columns — [header, raw key, palette]:
-    // 'sign' green/red by sign · 'pos' green when positive · 'min'
-    // red when negative · 'num' neutral
-    var cols = [
-      ['Total', 'total', 'sign'], ['% Total', 'pt', 'sign'],
-      ['Lucro', 'lucro', 'sign'], ['% Lucro', 'pl', 'sign'],
-      ['Proventos', 'prov', 'pos'], ['% Prov', 'pp', 'pos'],
-      ['Realizado', 'realizado', 'sign'], ['Taxas', 'taxas', 'num'],
-      ['IR', 'ir', 'sign'], ['Compra', 'compra', 'num'],
-      ['Venda', 'venda', 'num'], ['Aporte', 'aporte', 'sign'],
-      ['MAX', 'max', 'pos'], ['MIN', 'min', 'min']
-    ];
-    // the FONT colors (the user's ask — never the background): the
-    // palette rides the same val-pos/val-neg spans the tables own
+    // [1.0.0.59] ONE map, FROM THE PAYLOAD (openai's P2 on the 58
+    // reviews: the JS re-declared all 14 header/key pairs by hand —
+    // a drift between the service's YRLY_COLUMNS and the tab's copy
+    // was one rename away). The service ships the serialized map
+    // (label · key · shape) and the tab renders FROM it; the 🧱
+    // Colunas manager orders the same list.
+    var allCols = j.columns || [];
+    var visKeys = yrlyVisibleCols(allCols);
+    var cols = allCols.filter(function(c) {
+      return visKeys.indexOf(c.key) >= 0;
+    });
+    // [1.0.0.59] the user's own palette read ("no need to color font
+    // in column % Total · % Lucro · % Prov · MAX · MIN"): those five
+    // stay NEUTRAL; the signed money columns keep their green/red.
+    //   'sign' green/red by sign · 'pos' green when positive
+    var YRLY_PAL = { total: 'sign', lucro: 'sign', prov: 'pos',
+                     realizado: 'sign', ir: 'sign', aporte: 'sign' };
     var clsFor = function(c, raw) {
       if (raw == null) return '';
-      if (c[2] === 'pos') return raw > 0 ? 'val-pos' : '';
-      if (c[2] === 'min') return raw < 0 ? 'val-neg' : '';
-      if (c[2] === 'sign') {
+      var pal = YRLY_PAL[c.key] || 'num';
+      if (pal === 'pos') return raw > 0 ? 'val-pos' : '';
+      if (pal === 'sign') {
         return raw > 0 ? 'val-pos' : (raw < 0 ? 'val-neg' : 'val-zero');
       }
       return '';
     };
     var td = function(c, r, bold) {
-      var raw = r[c[1] + '_raw'];
-      var br = r[c[1] + '_br'];
+      var raw = r[c.key + '_raw'];
+      var br = r[c.key + '_br'];
       var body = (raw == null || br == null || br === '—')
         ? '—' : (clsFor(c, raw)
           ? '<span class="' + clsFor(c, raw) + '">' + br + '</span>'
@@ -7520,21 +7554,31 @@ function renderResumo(j) {
             (String(y) === st.yrlyYear ? ' selected' : '') + '>' +
             valEsc(String(y)) + '</option>';
         }))).join('');
+    // [1.0.0.59] the toolbar reads the user's own layout: the Ano
+    // switch on the LEFT, 🧱 Colunas + 💾 Exportar on the RIGHT
+    // (renamed to just "Exportar"), and the pops close on an
+    // outside click (the Posições table's own contract)
     var tools = '<div class="pos-tools">' +
-      '<label class="cart-year-picker">Ano ' +
+      '<label class="cart-year-picker pos-tools-lead">Ano ' +
       '<select id="yrly-year" class="cart-select" title="O recorte da ' +
         'tabela — Todos os anos (um ano por linha) ou um ano (um mês ' +
         'por linha)">' + opts + '</select></label>' +
+      '<button type="button" class="pos-tool-btn" data-yrly-cols="1" ' +
+        'title="🧱 Colunas — mostrar/ocultar, ordenar (arraste ou ▲▼) ' +
+        'e ocultar com 🗑️">🧱 Colunas</button>' +
       '<button type="button" class="pos-tool-btn" data-yrly-export="1" ' +
-        'title="💾 Exportar a tabela — PNG, XLSX ou HTML">' +
-        '💾 Exportar a tabela</button>' +
+        'title="💾 Exportar — PNG, XLSX ou HTML, as colunas visíveis">' +
+        '💾 Exportar</button>' +
       '<div class="pos-pop" id="yrly-export-pop" hidden></div>' +
+      '<div class="pos-pop" id="yrly-cols-pop" hidden></div>' +
       '</div>';
     box.innerHTML = tools +
-      '<div class="cart-table-wrap"><table class="val-table cart-table" ' +
-      'id="cart-yrly-table"><thead><tr><th>' + esc(String(firstCol)) +
-      '</th>' +
-      cols.map(function(c) { return '<th>' + c[0] + '</th>'; }).join('') +
+      '<div class="cart-table-wrap"><table class="val-table cart-table ' +
+      'cart-yrly-table" id="cart-yrly-table"><thead><tr><th>' +
+      esc(String(firstCol)) + '</th>' +
+      cols.map(function(c) {
+        return '<th class="th-num">' + esc(c.label) + '</th>';
+      }).join('') +
       '</tr></thead><tbody>' +
       rows.map(function(r) { return tr(r, false); }).join('') +
       '</tbody><tfoot>' + tr(tot, true) + '</tfoot></table></div>' +
@@ -7548,21 +7592,137 @@ function renderYrlyExportPop() {
     var pop = $('yrly-export-pop');
     if (!pop) return;
     var isAll = st.yrlyYear === '' || st.yrlyYear === undefined;
-    pop.innerHTML = '<div class="pos-pop-title">💾 Exportar a tabela</div>' +
+    pop.innerHTML = '<div class="pos-pop-title">💾 Exportar</div>' +
       '<div class="pos-pop-row">' +
       '<button type="button" class="cart-btn" data-yrly-dl="png">🖼️ PNG</button>' +
       '<button type="button" class="cart-btn" data-yrly-dl="xlsx">📊 XLSX</button>' +
       '<button type="button" class="cart-btn" data-yrly-dl="html">📄 HTML</button></div>' +
       '<p class="cart-muted pos-pop-note">' + (isAll
-        ? 'Todos os anos — um ano por linha, as mesmas colunas da tabela.'
+        ? 'Todos os anos — um ano por linha.'
         : 'O ano ' + valEsc(String(st.yrlyYear)) + ' — um mês por ' +
-          'linha, as mesmas colunas da tabela.') + '</p>';
+          'linha.') + ' A exportação segue as colunas visíveis (🧱).</p>';
+  }
+
+  // [1.0.0.59] THE 🧱 COLUNAS MANAGER — the user's ask ("add to
+  // …/resumo so we can hide, add new columns, reorganize, not just
+  // up and down, etc"): the SAME grammar the Posições table owns —
+  // checkbox to show/hide, ⠿ drag to reorder, ▲▼, 🗑️ to hide, the
+  // "Ocultas" row's + buttons to add columns back — persisted, and
+  // the last visible column stays (an empty store is not a
+  // preference).
+  function yrlyClosePops(except) {
+    ['yrly-cols-pop', 'yrly-export-pop'].forEach(function(id) {
+      if (id !== except) {
+        var el = document.getElementById(id);
+        if (el) el.hidden = true;
+      }
+    });
+  }
+
+  function yrlyRefresh(withPop) {
+    if (st.yrly) renderResumo(st.yrly);
+    if (withPop) {
+      renderYrlyColsPop();
+      var pop = $('yrly-cols-pop');
+      if (pop) pop.hidden = false;
+    }
+  }
+
+  function renderYrlyColsPop() {
+    var pop = $('yrly-cols-pop');
+    if (!pop) return;
+    var allCols = (st.yrly && st.yrly.columns) || [];
+    var vis = yrlyVisibleCols(allCols);
+    var byKey = {};
+    allCols.forEach(function(c) { byKey[c.key] = c; });
+    var hidden = allCols.map(function(c) { return c.key; })
+      .filter(function(k) { return vis.indexOf(k) < 0; });
+    var lastOnly = vis.length === 1;
+    var h = '<div class="pos-pop-title">🧱 Colunas do Resumo</div>' +
+      '<p class="cart-muted pos-pop-note">Desmarque ou 🗑️ para ocultar · ' +
+      'ordene com ▲▼ ou arrastando pelo ⠿.</p>' +
+      vis.map(function(k, i) {
+        return '<div class="pos-pop-row" data-yrlyrow="' + esc(k) + '">' +
+          '<span class="hm-drag-handle" draggable="true" ' +
+            'title="⠿ Arraste para reordenar" aria-label="Arraste para reordenar">⠿</span>' +
+          '<label class="hm-card-label"><input type="checkbox" checked ' +
+          (lastOnly ? 'disabled ' : '') +
+          'data-yrlycol="' + esc(k) + '"><span class="cart-mname">' +
+          esc(byKey[k] ? byKey[k].label : k) + '</span></label>' +
+          '<span class="pos-pop-acts">' +
+          '<button type="button" class="cart-icon-btn" data-yrlycol-up="' + i +
+            '" title="▲ Subir"' + (i === 0 ? ' disabled' : '') + '>▲</button>' +
+          '<button type="button" class="cart-icon-btn" data-yrlycol-dn="' + i +
+            '" title="▼ Descer"' + (i === vis.length - 1 ? ' disabled' : '') + '>▼</button>' +
+          '<button type="button" class="cart-icon-btn" data-yrlycol-del="' + i +
+            '" title="🗑️ Ocultar coluna"' + (lastOnly ? ' disabled' : '') + '>🗑️</button>' +
+          '</span></div>';
+      }).join('');
+    if (lastOnly) {
+      h += '<p class="cart-muted pos-pop-note">⚠️ A última coluna ' +
+        'visível fica — ocultar todas não é uma tabela.</p>';
+    }
+    if (hidden.length) {
+      h += '<div class="hm-hidden-row pos-pop-hidden">' +
+        '<span class="hm-hidden-title">Ocultas:</span>' +
+        hidden.map(function(k) {
+          return '<button type="button" class="cart-btn hm-enable" ' +
+            'data-yrlycol-show="' + esc(k) + '" title="Mostrar na ' +
+            'tabela">+ ' + esc(byKey[k] ? byKey[k].label : k) +
+            '</button>';
+        }).join('') + '</div>';
+    }
+    pop.innerHTML = h;
+    // the ⠿ drag — the same live-reorder pattern the Posições
+    // manager owns (dragstart arms, dragover reorders live, the
+    // drop commits the DOM order)
+    var dragLi = null;
+    Array.prototype.forEach.call(
+      pop.querySelectorAll('.pos-pop-row'), function(row) {
+        var handle = row.querySelector('.hm-drag-handle');
+        if (!handle) return;
+        handle.addEventListener('dragstart', function() { dragLi = row; });
+        handle.addEventListener('dragend', function() { dragLi = null; });
+        row.addEventListener('dragover', function(e) {
+          if (!dragLi || dragLi === row) return;
+          e.preventDefault();
+          var r = row.getBoundingClientRect();
+          var after = (e.clientY - r.top) > r.height / 2;
+          if (after && row.nextElementSibling !== dragLi) {
+            row.parentNode.insertBefore(dragLi, row.nextElementSibling);
+          } else if (!after && row.previousElementSibling !== dragLi) {
+            row.parentNode.insertBefore(dragLi, row);
+          }
+        });
+        row.addEventListener('drop', function(e) {
+          if (!dragLi) return;
+          e.preventDefault();
+          var order = [];
+          Array.prototype.forEach.call(
+            pop.querySelectorAll('.pos-pop-row'), function(n) {
+              order.push(n.getAttribute('data-yrlyrow'));
+            });
+          dragLi = null;
+          order = order.filter(Boolean);
+          if (order.length) {
+            yrlySaveCols(order);
+            yrlyRefresh(true);
+          }
+        });
+      });
   }
 
   // [1.0.0.58] the Resumo PNG painter — the Posições painter's own
-  // shape over the sheet's 15 columns (the label + the 14); the FONT
-  // colors ride the computed color of each cell's span, the theme's
-  // own palette
+  // shape over the sheet's visible columns (the label + the 🧱-visible
+  // ones); the FONT colors ride the computed color of each cell's
+  // span, the theme's own palette.
+  // [1.0.0.59] THE MEASURED WIDTHS (z.ai's P3-6 + mistral's F5 on
+  // the 58 reviews): the fixed colW=96 overflowed at "R$ 1.000.000,00"
+  // (~99px) and "-R$ …" (~106px) — and the R$ shapes the 59 round
+  // adds to six more columns would only widen the strings. Every
+  // column is measured (header + every cell, its own font) and the
+  // widest read + padding owns the width — no clipping, no overflow,
+  // at any book size.
 function exportYrlyImage(fmt) {
     var table = $('cart-yrly-table');
     if (!table) return;
@@ -7580,16 +7740,46 @@ function exportYrlyImage(fmt) {
       ? '📋 Resumo anual — ' + scopeName
       : '📋 Resumo ' + st.yrlyYear + ' — ' + scopeName;
     var ths = trs[0].querySelectorAll('th');
-    var cols = ths.length;                     // the label + the 14
+    var cols = ths.length;                 // the label + the visible
     var pad = 12, rowH = 30, headH = 34, titleH = 40;
-    var labW = 110, colW = 96;                  // the BRL strings are wide
-    var W = Math.max(980, pad * 2 + labW + (cols - 1) * colW);
-    var H = titleH + headH + (trs.length - 1) * rowH + pad * 2;
+    var cellPad = 16;                      // the right-align's own gap
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     var cv = document.createElement('canvas');
+    var ctx = cv.getContext('2d');
+    // the measurement pass — per column, header + every cell, in the
+    // font each one paints with (the header bold, the rows regular)
+    ctx.font = '700 11px system-ui, sans-serif';
+    var colW = [];
+    var labW = ths[0] ? ctx.measureText(ths[0].textContent || '').width
+                      : 40;
+    for (var m = 1; m < trs.length; m += 1) {
+      var mcells = trs[m].querySelectorAll('td');
+      var mlab = mcells[0] ? (mcells[0].textContent || '') : '';
+      ctx.font = (m === trs.length - 1)
+        ? '700 12px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
+      if (ctx.measureText(mlab).width > labW) {
+        labW = ctx.measureText(mlab).width;
+      }
+    }
+    for (var c0 = 1; c0 < cols; c0 += 1) {
+      ctx.font = '700 11px system-ui, sans-serif';
+      var w0 = ctx.measureText(ths[c0] ? ths[c0].textContent : '').width;
+      for (var r0 = 1; r0 < trs.length; r0 += 1) {
+        var cells0 = trs[r0].querySelectorAll('td');
+        ctx.font = (r0 === trs.length - 1)
+          ? '700 12px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
+        var t0 = cells0[c0] ? (cells0[c0].textContent || '') : '';
+        if (ctx.measureText(t0).width > w0) w0 = ctx.measureText(t0).width;
+      }
+      colW[c0] = Math.max(56, Math.ceil(w0) + cellPad);
+    }
+    labW = Math.max(80, Math.ceil(labW) + cellPad);
+    var sumW = labW;
+    for (var s = 1; s < cols; s += 1) sumW += colW[s];
+    var W = Math.max(980, pad * 2 + sumW);
+    var H = titleH + headH + (trs.length - 1) * rowH + pad * 2;
     cv.width = Math.round(W * dpr);
     cv.height = Math.round(H * dpr);
-    var ctx = cv.getContext('2d');
     ctx.scale(dpr, dpr);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
@@ -7598,26 +7788,38 @@ function exportYrlyImage(fmt) {
     ctx.fillText(title, pad, 26);
     // the header
     ctx.font = '700 11px system-ui, sans-serif';
-    for (var c = 0; c < cols; c += 1) {
+    var xHead = pad + labW;
+    for (var c = 1; c < cols; c += 1) {
       var label = ths[c] ? ths[c].textContent : '';
-      var x = c === 0 ? pad : pad + labW + (c - 1) * colW;
-      ctx.textAlign = (c === 0) ? 'left' : 'right';
-      ctx.fillText(label, c === 0 ? x : x + colW, titleH + 21);
+      ctx.textAlign = 'right';
+      ctx.fillText(label, xHead + colW[c], titleH + 21);
+      xHead += colW[c];
     }
+    ctx.textAlign = 'left';
+    ctx.fillText(ths[0] ? ths[0].textContent : '', pad, titleH + 21);
     // the rows — each cell reads its span's own computed color when
     // it has one (the val-pos/val-neg font palette)
     var y = titleH + headH;
-    ctx.font = '500 12px system-ui, sans-serif';
     for (var r = 1; r < trs.length; r += 1) {
       var cells = trs[r].querySelectorAll('td');
-      for (var c2 = 0; c2 < cols && c2 < cells.length; c2 += 1) {
+      var x = pad + labW;
+      for (var c2 = 1; c2 < cols && c2 < cells.length; c2 += 1) {
         var tdNode = cells[c2];
         var span = tdNode.querySelector('.val-pos, .val-neg, .val-zero');
         ctx.fillStyle = span ? getComputedStyle(span).color : fg;
-        var x2 = c2 === 0 ? pad : pad + labW + (c2 - 1) * colW;
-        ctx.textAlign = (c2 === 0) ? 'left' : 'right';
+        ctx.font = (r === trs.length - 1)
+          ? '700 12px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
+        ctx.textAlign = 'right';
         ctx.fillText((tdNode.textContent || '').trim(),
-                    c2 === 0 ? x2 : x2 + colW, y + 19);
+                     x + colW[c2], y + 19);
+        x += colW[c2];
+      }
+      if (cells.length) {
+        ctx.fillStyle = fg;
+        ctx.font = (r === trs.length - 1)
+          ? '700 12px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText((cells[0].textContent || '').trim(), pad, y + 19);
       }
       y += rowH;
     }
@@ -7635,33 +7837,108 @@ function wireYrlyTools() {
     if (_yrlyToolsWired) return;
     _yrlyToolsWired = true;
     document.body.addEventListener('click', function(e) {
+      var colsBtn = e.target.closest
+        ? e.target.closest('[data-yrly-cols]') : null;
       var expBtn = e.target.closest
         ? e.target.closest('[data-yrly-export]') : null;
+      if (colsBtn) {
+        yrlyClosePops('yrly-cols-pop');
+        var cpop = $('yrly-cols-pop');
+        if (cpop && cpop.hidden) renderYrlyColsPop();
+        if (cpop) cpop.hidden = !cpop.hidden;
+        return;
+      }
       if (expBtn) {
+        yrlyClosePops('yrly-export-pop');
         var pop = $('yrly-export-pop');
         if (pop && pop.hidden) renderYrlyExportPop();
         if (pop) pop.hidden = !pop.hidden;
         return;
       }
+      var show = e.target.closest
+        ? e.target.closest('[data-yrlycol-show]') : null;
+      var up = e.target.closest ? e.target.closest('[data-yrlycol-up]')
+                                : null;
+      var dn = e.target.closest ? e.target.closest('[data-yrlycol-dn]')
+                                : null;
+      var del = e.target.closest ? e.target.closest('[data-yrlycol-del]')
+                                 : null;
+      if (show) {
+        var k = show.getAttribute('data-yrlycol-show');
+        var v = yrlyVisibleCols((st.yrly && st.yrly.columns) || []);
+        if (v.indexOf(k) < 0) v.push(k);
+        yrlySaveCols(v);
+        yrlyRefresh(true);
+        return;
+      }
+      if (up || dn) {
+        var v2 = yrlyVisibleCols((st.yrly && st.yrly.columns) || []);
+        var i = parseInt((up || dn).getAttribute(
+          up ? 'data-yrlycol-up' : 'data-yrlycol-dn'), 10);
+        var j = up ? i - 1 : i + 1;
+        if (i >= 0 && i < v2.length && j >= 0 && j < v2.length) {
+          var tmp = v2[i]; v2[i] = v2[j]; v2[j] = tmp;
+          yrlySaveCols(v2);
+          yrlyRefresh(true);
+        }
+        return;
+      }
+      if (del) {
+        var v3 = yrlyVisibleCols((st.yrly && st.yrly.columns) || []);
+        var di = parseInt(del.getAttribute('data-yrlycol-del'), 10);
+        if (di >= 0 && di < v3.length) {
+          if (v3.length <= 1) return;   // the last column stays
+          v3.splice(di, 1);
+          yrlySaveCols(v3);
+          yrlyRefresh(true);
+        }
+        return;
+      }
       var dl = e.target.closest ? e.target.closest('[data-yrly-dl]')
                                 : null;
       if (dl) {
-        var pop2 = $('yrly-export-pop');
-        if (pop2) pop2.hidden = true;
+        yrlyClosePops();
         var fmt = dl.getAttribute('data-yrly-dl');
         if (fmt === 'png') {
           exportYrlyImage('png');
         } else {
-          // the VISIBLE view rides the year param ('' = the ALL walk)
+          // the VISIBLE view rides the year param ('' = the ALL
+          // walk) and the VISIBLE columns ride the cols param —
+          // the same contract the Posições export owns
+          var visCols = yrlyVisibleCols(
+            (st.yrly && st.yrly.columns) || []).join(',');
           window.location.href = '/api/webui/portfolio/yearly-summary/export'
             + '?scope=' + encodeURIComponent(scopeStr())
             + '&year=' + encodeURIComponent(st.yrlyYear || '')
+            + '&cols=' + encodeURIComponent(visCols)
             + '&fmt=' + encodeURIComponent(fmt);
         }
+        return;
+      }
+      // [1.0.0.59] a click OUTSIDE the popovers closes them (the
+      // user's ask — the same contract the Posições table owns)
+      if (!e.target.closest || !e.target.closest('.pos-pop')) {
+        yrlyClosePops();
       }
     });
-    // the year selector — one re-render from the cache, no refetch
+    // [1.0.0.59] the 🧱 checkbox — uncheck hides the column (the
+    // last visible column stays; an empty store is never saved)
     document.body.addEventListener('change', function(e) {
+      var chk = e.target.closest ? e.target.closest('[data-yrlycol]')
+                                 : null;
+      if (chk) {
+        var kchk = chk.getAttribute('data-yrlycol');
+        var vv = yrlyVisibleCols(
+          (st.yrly && st.yrly.columns) || []).filter(
+            function(x) { return x !== kchk; });
+        if (vv.length) {
+          yrlySaveCols(vv);
+          yrlyRefresh(true);
+        } else {
+          renderYrlyColsPop();   // the disabled state repaints
+        }
+        return;
+      }
       var sel = (e.target && e.target.id === 'yrly-year') ? e.target
                                                           : null;
       if (!sel) return;

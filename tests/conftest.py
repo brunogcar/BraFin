@@ -270,8 +270,14 @@ if _TRIPWIRE_B3_SHADOW_DIR is not None:          # pragma: no cover
 
 
 def _tripwire_b3_snapshot() -> dict:
-    """{(path): (size, mtime_ns, shadow_path|None)} — the shadow copy
-    rides for the restore; a copy failure degrades to report-only."""
+    """{(path): (size, mtime_ns, ino, dev, shadow_path|None)} — the
+    shadow copy rides for the restore; a copy failure degrades to
+    report-only. [1.0.0.59] mistral's F3 + openai's P2 + z.ai's P3-1
+    on the 58 reviews: the 57 claim said "(size, mtime, inode)" but
+    the compare only ever read (size, mtime_ns) — a same-size rewrite
+    that restores the mtime (the copy2 class the sibling freshness
+    memo documents) slipped the wire. The inode AND device join the
+    snapshot now, the exact key the freshness memo owns."""
     out: dict = {}
     for p in _TRIPWIRE_B3_FILES:
         if not p.exists():
@@ -284,8 +290,8 @@ def _tripwire_b3_snapshot() -> dict:
         except OSError:
             shadow = None
         st = p.stat()
-        out[str(p)] = (st.st_size, st.st_mtime_ns,
-                       str(shadow) if shadow else None)
+        out[str(p)] = (st.st_size, st.st_mtime_ns, st.st_ino,
+                       st.st_dev, str(shadow) if shadow else None)
     return out
 
 
@@ -345,9 +351,19 @@ def _user_data_tripwire(request):
             except OSError:
                 pass
             dirty.append("webui_receipts/")
-    # [1.0.0.57] the b3-catalog half — shape compared, bytes restored
-    # from the import-time shadow copy (a leaked synthetic catalog is
-    # deleted back to absence; an appended zoo row is rolled back)
+    # [1.0.0.57] the b3-catalog half — shape compared (size · mtime ·
+    # INODE · device, the 59 widening), bytes restored from the
+    # import-time shadow copy (a leaked synthetic catalog is deleted
+    # back to absence; an appended zoo row is rolled back)
+    # [1.0.0.59] THE QUARANTINE + THE HONEST MESSAGE (mistral's F3 +
+    # openai's P2 + z.ai's P3-2): the restore used to overwrite the
+    # live file silently — if the writer was a CONCURRENT LEGIT SYNC
+    # (the app running beside the suite, a single-user Windows box),
+    # its rows were rolled back with no trace and the message blamed
+    # the test whose teardown happened to fire. The pre-restore bytes
+    # are QUARANTINED beside the shadow now and the message owns the
+    # rollback and the external-writer possibility.
+    quarantine: list[str] = []
     for p in _TRIPWIRE_B3_FILES:
         snap = _TRIPWIRE_B3_SNAPSHOT.get(str(p))
         st_now = p.stat() if p.exists() else None
@@ -359,24 +375,39 @@ def _user_data_tripwire(request):
                     pass
                 dirty.append(f"b3/{p.name}")
             continue
-        if st_now is None or (st_now.st_size, st_now.st_mtime_ns) != (
-                snap[0], snap[1]):
-            if snap[2]:
+        if st_now is None or (st_now.st_size, st_now.st_mtime_ns,
+                              st_now.st_ino, st_now.st_dev) != (
+                snap[0], snap[1], snap[2], snap[3]):
+            if snap[4] and p.exists():
                 try:
-                    _trip_shutil.copy2(snap[2], p)
+                    _q = _TripPath(_TRIPWIRE_B3_SHADOW_DIR) / (
+                        "quarantine-" + p.name)
+                    _trip_shutil.copy2(p, _q)
+                    quarantine.append(str(_q))
+                except OSError:
+                    pass
+                try:
+                    _trip_shutil.copy2(snap[4], p)
                 except OSError:
                     pass
             dirty.append(f"b3/{p.name}")
     if dirty:
+        _q_note = (""
+                   if not quarantine else
+                   " O conteúdo de antes da restauração foi guardado em: "
+                   + "; ".join(quarantine) + ".")
         raise AssertionError(
             f"TRIPWIRE: {request.node.nodeid} modificou o(s) arquivo(s) "
             f"do usuário {', '.join(dirty)} na raiz de dados REAL "
-            f"({_TRIPWIRE_ROOT}). Nenhum teste pode escrever nos "
-            "stores do usuário — isole a raiz (monkeypatch "
-            "cfg.database_root, o padrão _isolated_root) ou use "
-            "tmp_path. O conteúdo original foi restaurado; este "
-            "tripwire existe porque a 1.0.0.40 apagou o book do "
-            "usuário com exatamente esse descuido.")
+            f"({_TRIPWIRE_ROOT}). ⚠️ Se o app estiver aberto, um sync "
+            "DELE pode ser o autor (o teardown atribui à prova que "
+            "estava rodando) — e a restauração abaixo reverteu esses "
+            "bytes. Nenhum teste pode escrever nos stores do usuário "
+            "— isole a raiz (monkeypatch cfg.database_root, o padrão "
+            "_isolated_root) ou use tmp_path. O conteúdo original foi "
+            "restaurado." + _q_note + " Este tripwire existe porque a "
+            "1.0.0.40 apagou o book do usuário com exatamente esse "
+            "descuido.")
 
 
 # [1.0.0.35] THE EXPLICIT PRE-IMPORT (deepseek's P2-3, second half):
@@ -531,3 +562,63 @@ def _reset_b3_quote_state():
 # under a leg whose TZ differs from the build machine's reads a
 # different instant than intended; the shift target carries Brasília
 # explicitly.
+
+
+# ── [1.0.0.59] THE OUTBOUND-SOCKET BELT (claude 2's own ask on the
+# 58 reviews: "a conftest that refuses any socket connection would
+# have caught P1 #1 before the tripwire had to") ─────────────────────
+# The suite must never touch the network. The structural guards own
+# the two known self-heal doors (the proventos one since v1.28.6, the
+# bridge one this round); this belt owns every FUTURE door — any
+# engine that slips a real fetch into a test now answers an instant
+# ConnectionRefusedError instead of a slow, flaky, real-data write.
+# LOOPBACK stays open (the pgserver tier boots a real local
+# PostgreSQL; a local app/fixture is not the internet). Escape hatch:
+# BRAFIN_TESTS_ALLOW_NET=1 restores the raw sockets (a deliberate
+# online debugging run).
+@pytest.fixture(autouse=True, scope="session")
+def _no_outbound_sockets():
+    import os as _os
+    import socket as _socket
+
+    if _os.environ.get("BRAFIN_TESTS_ALLOW_NET") == "1":
+        yield
+        return
+
+    _real_connect = _socket.socket.connect
+    _real_connect_ex = _socket.socket.connect_ex
+
+    def _blocked(self, address):
+        af = getattr(self, "family", _socket.AF_INET)
+        if af == _socket.AF_UNIX:
+            return _real_connect(self, address)
+        host = address[0] if address else ""
+        if (host in ("localhost", "::1")
+                or (isinstance(host, str) and host.startswith("127."))):
+            return _real_connect(self, address)
+        raise ConnectionRefusedError(
+            f"a test tried to reach {address!r} — the suite is "
+            "hermetic (loopback only). If this is a deliberate "
+            "online run: BRAFIN_TESTS_ALLOW_NET=1. The engine that "
+            "fetched here needs a mocked transport or a pytest "
+            "guard (see _auto_sync_bridge / proventos self-heal).")
+
+    def _blocked_ex(self, address):
+        # connect_ex's own contract: an errno, never an exception
+        af = getattr(self, "family", _socket.AF_INET)
+        if af == _socket.AF_UNIX:
+            return _real_connect_ex(self, address)
+        host = address[0] if address else ""
+        if (host in ("localhost", "::1")
+                or (isinstance(host, str) and host.startswith("127."))):
+            return _real_connect_ex(self, address)
+        import errno
+        return errno.ECONNREFUSED
+
+    _socket.socket.connect = _blocked
+    _socket.socket.connect_ex = _blocked_ex
+    try:
+        yield
+    finally:
+        _socket.socket.connect = _real_connect
+        _socket.socket.connect_ex = _real_connect_ex

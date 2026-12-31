@@ -132,21 +132,48 @@ _FRESHNESS_TTL = 1.0          # external mode's no-file window (seconds)
 
 
 def _freshness_memo_sig(db_path):
-    """The probe's own cheap signature: (mtime_ns, size, inode) of the
-    file — or a TTL bucket in external mode (no local file to stat).
-    The inode joins the key for the same reason the [1.0.0.41] read
-    pool's key carries it: a restore that PRESERVES mtime and size
-    (copy2 / rsync -a) is a different file and must not be served a
-    memoized stamp — and a same-inode rewrite always moves the mtime
-    on any real commit."""
+    """The probe's own cheap signature: the file's own (mtime_ns,
+    size, inode) PLUS the WAL sidecars' (mtime_ns, size) — or a TTL
+    bucket in external mode. The inode joins the key for the same
+    reason the [1.0.0.41] read pool's key carries it: a restore
+    that PRESERVES mtime and size (copy2 / rsync -a) is a different
+    file and must not be served a memoized stamp — and a same-inode
+    rewrite always moves the mtime on any real commit.
+    [1.0.0.59] mistral's F2 (EXECUTED on 58) + openai's P1: the 57
+    signature stat'd ONLY the main file, and these DBs run WAL — a
+    commit lands in the ``-wal`` sidecar, the pooled readers hold
+    their connections open (no checkpoint-on-close), and the main
+    file's stat stays frozen while the data moved: the memo served
+    the PRE-WRITE stamp over freshly-written data. The sidecars'
+    (mtime_ns, size) join the signature (wal_aware_mtime_ns's own
+    documented class — the same fix the [1.0.0.24] catalog stamp
+    owns; a missing sidecar contributes a stable (0, 0)).
+    The EXTERNAL half (openai's second variant): in external mode
+    the reads ride the server, and a LEFTOVER local file (a
+    file-mode install's old db) must never lend its frozen stat to
+    a server-backed read — the TTL bucket owns external mode
+    REGARDLESS of any local file's existence."""
     from time import monotonic as _mono
+    try:
+        from data_sources._base.catalog import db_source
+        if db_source()[0] == "external":
+            return ("ttl", round(_mono() / _FRESHNESS_TTL))
+    except Exception:
+        pass
     try:
         st = Path(db_path).stat()
     except OSError:
-        # external mode owns the reads (the probe_openable gate above
-        # already passed) — TTL signature
+        # no local file at all (external mode owns the reads — the
+        # probe_openable gate above already passed) — TTL signature
         return ("ttl", round(_mono() / _FRESHNESS_TTL))
-    return (st.st_mtime_ns, st.st_size, st.st_ino)
+    sig = [st.st_mtime_ns, st.st_size, st.st_ino]
+    for _suffix in ("-wal", "-shm"):
+        try:
+            _wst = Path(str(db_path) + _suffix).stat()
+            sig.extend((_wst.st_mtime_ns, _wst.st_size))
+        except OSError:
+            sig.extend((0, 0))
+    return tuple(sig)
 
 
 def _check_db_freshness_slow(db_path: Path, table: str = "sync_state",

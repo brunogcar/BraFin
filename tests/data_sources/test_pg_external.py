@@ -371,6 +371,25 @@ def test_the_translate_layer():
         "SELECT strftime('%Y-%m', ref_date) AS m FROM t WHERE k = ?")
     assert "to_char((ref_date)::date, 'YYYY-MM')" in out
     assert out.count("%s") == 1 and "%%Y" not in out
+    # [1.0.0.59] SQLite's NULL-SAFE ``IS ?`` — the user's own
+    # shared-db log: "ERROR: syntax error at or near \"$3\" — DELETE
+    # FROM cash_dividends WHERE … approved_on IS $3". The dividends
+    # MERGE identity speaks ``IS ?`` on three nullable columns;
+    # PostgreSQL's IS only takes NULL — the pass rewrites it (and
+    # the NOT twin) outside literals, before the placeholders.
+    out = _translate(
+        "DELETE FROM cash_dividends WHERE ticker=? AND isin_code=? "
+        "AND approved_on IS ? AND last_date_prior IS ? AND label IS ?")
+    assert "approved_on IS NOT DISTINCT FROM %s" in out, out
+    assert "last_date_prior IS NOT DISTINCT FROM %s" in out, out
+    assert out.count("IS NOT DISTINCT FROM %s") == 3, out
+    assert " IS %s" not in out, out
+    out = _translate("SELECT * FROM t WHERE a IS NOT ? AND b IS ?")
+    assert "a IS DISTINCT FROM %s" in out, out
+    assert "b IS NOT DISTINCT FROM %s" in out, out
+    # the literal pass stays honest — a quoted 'IS ?' never rewrites
+    out = _translate("SELECT * FROM t WHERE note = 'is ?'")
+    assert "'is ?'" in out and "DISTINCT" not in out, out
 
 
 def test_the_migration_is_idempotent(rig, monkeypatch):

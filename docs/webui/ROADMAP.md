@@ -56,6 +56,62 @@ Every entry answers the same three questions, always in this order:
   - **Where**: the Painel's 🕰️ "O que mudou" digest (the box at the top that summarizes what changed since your last visit).
   - **What changes**: today the digest remembers the DAY you last visited, so anything that happened that same day shows again on your next visit — by design. Instead, it would remember the ID of each event it already showed you, so each event is announced exactly once.
   - **Result**: "since your last visit" is exactly that — nothing you already saw is re-announced later the same day.
+- [ ] **Benchmark: carteira vs CDI/IBOV** (registered 1.0.0.59 — the user's ask: "ask the other LLMs for suggestions to add more cards to painel … you can come up with suggestions as well") `[painel]`
+  - **Status (1.0.0.59)**: 🔕 OPEN — registered this round; the frontier models' card suggestions join this same list when they come back.
+
+  - **Where**: Painel (a new card beside 💼 Carteira).
+  - **What changes**: the carteira's total-return walk replayed against CDI (ddm/juros) and IBOV (cotahist) over the same window — the line chart + the two deltas (12m · ano).
+  - **Result**: "did I beat CDI this year?" answered on the dashboard, one glance, no manual math.
+
+- [ ] **Taxas: the cumulative cost card** (registered 1.0.0.59) `[painel]`
+  - **Status (1.0.0.59)**: 🔕 OPEN — the data already ships (the 📋 Resumo's Taxas column walks the same fees).
+
+  - **Where**: Painel (a small card beside 💼 Carteira).
+  - **What changes**: fees paid all-time + in the last 12 months + as % of the period's traded volume, straight off the txs' own fees.
+  - **Result**: the invisible cost of trading made visible — a number most brokers never show on their own dashboards.
+
+- [ ] **Risk card: volatilidade 12m + drawdown máximo** (registered 1.0.0.59) `[painel]`
+  - **Status (1.0.0.59)**: 🔕 OPEN — the daily patrimônio walk the Resumo's MAX/MIN owns is the exact input.
+
+  - **Where**: Painel (a card beside 💼 Carteira).
+  - **What changes**: the book's realized 12m volatility and its max peak-to-trough drawdown (value + % + the date), one pass over the daily equity curve.
+  - **Result**: "how bad did it get?" — the risk read the performance tabs never surface on the dashboard.
+
+- [ ] **Fluxo de caixa futuro 12m (proventos confirmados + recorrências)** (registered 1.0.0.59) `[painel]`
+  - **Status (1.0.0.59)**: 🔕 OPEN — the pieces exist (the events' announced future pay-dates + the recurrences engine + the Caixa's own 90-day projection).
+
+  - **Where**: Painel (a card under the 💰 Caixa family).
+  - **What changes**: the projected 12-month receipt line — dividends/JCP with announced pay-dates held by the book + the recurring aportes/retiradas, aggregated by month.
+  - **Result**: the income investor's forward calendar on the dashboard — projected receipts per month for the next year.
+
+- [ ] **Concentração: top-N + HHI** (registered 1.0.0.59) `[painel]`
+  - **Status (1.0.0.59)**: 🔕 OPEN — the Alocação walk owns the weights already.
+
+  - **Where**: Painel (a card beside 💼 Carteira).
+  - **What changes**: the top-5 positions' share of patrimônio + the HHI concentration index (a number the market uses for portfolio diversification), with the top holdings named.
+  - **Result**: "how many eggs, how many baskets" — the concentration read at a glance.
+
+- [ ] **Exposição long/short** (registered 1.0.0.59) `[painel]`
+  - **Status (1.0.0.59)**: 🔕 OPEN — short positions are first-class in the engine and the Posições table flags them.
+
+  - **Where**: Painel (a card beside 💼 Carteira).
+  - **What changes**: gross exposure (|long| + |short|), net exposure (long − short) and the coverage ratio of the shorts, per scope (all · user · conta).
+  - **Result**: the leveraged/neutral read the short trader needs before the dashboard ever shows a P&L.
+
+- [ ] **Agenda de proventos dos próximos 30 dias** (registered 1.0.0.59) `[painel]`
+  - **Status (1.0.0.59)**: 🔕 OPEN — the events map (ex-dates + pay-dates of held tickers) is the Proventos tab's own source.
+
+  - **Where**: Painel (a card under the 🕰️ "O que mudou" digest).
+  - **What changes**: the next 30 days of ex-dates and pay-dates for tickers the book holds, with the projected gross value at the announced rate.
+  - **Result**: never miss an ex-date — the entitlement calendar on the dashboard.
+
+- [ ] **Rentabilidade por corretora** (registered 1.0.0.59) `[painel]`
+  - **Status (1.0.0.59)**: 🔕 OPEN — accounts carry `broker` and the yearly walk is per-account already.
+
+  - **Where**: Painel (a card beside 💼 Carteira).
+  - **What changes**: the 12m result per broker (the accounts grouped by their `broker` field), fees included — the same Resumo math, one grouping up.
+  - **Result**: which house is actually making money — the multi-broker user's comparison at a glance.
+
 ## [renda] — income reads
 ## [performance] — returns, benchmarks, attribution
 

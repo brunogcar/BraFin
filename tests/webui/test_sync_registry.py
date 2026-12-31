@@ -331,6 +331,81 @@ def test_the_freshness_walk_rides_the_per_file_memo_57(tmp_path):
         fr._FRESHNESS_MEMO.clear()
 
 
+def test_the_freshness_memo_sees_wal_only_writes_59(tmp_path):
+    """[1.0.0.59] THE WAL-AWARE SIGNATURE (mistral's F2, EXECUTED on
+    58 + openai's P1): these DBs run WAL — a commit lands in the
+    ``-wal`` sidecar while the pooled readers hold their connections
+    open (no checkpoint-on-close), and the main file's (mtime, size,
+    inode) can stay FROZEN over fresh data. The 57 memo then served
+    the pre-write stamp forever (mistral's repro: a memoized entry
+    answered 2020-01-01 while a fresh read through the -wal answered
+    2027-06-01). The sidecars' (mtime_ns, size) join the signature
+    now: a WAL-only commit moves it and the memo re-probes."""
+    import os as _os
+    import sqlite3
+
+    import skills._freshness as fr
+
+    p = tmp_path / "wal_probe.db"
+    conn = sqlite3.connect(str(p))
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE sync_state (synced_at TEXT)")
+    conn.execute("INSERT INTO sync_state (synced_at)"
+                 " VALUES ('2026-12-17T11:00:00')")
+    conn.commit()
+    # a second connection reads (the pooled reader that blocks the
+    # checkpoint) and STAYS OPEN — the production shape
+    reader = sqlite3.connect(str(p))
+    reader.execute("SELECT * FROM sync_state").fetchall()
+    fr._FRESHNESS_MEMO.clear()
+    assert fr._check_db_freshness(p) == "2026-12-17T11:00:00"
+
+    # a WAL-only write: the writer commits and CLOSES, the reader
+    # stays — the main db may not move (no checkpoint-on-close), the
+    # -wal sidecar does
+    conn.execute("UPDATE sync_state SET synced_at="
+                 " '2026-12-18T09:00:00'")
+    conn.commit()
+    conn.close()
+    _st = p.stat()
+    _os.utime(p, ns=(_st.st_atime_ns, _st.st_mtime_ns))  # freeze main
+    assert fr._check_db_freshness(p) == "2026-12-18T09:00:00", (
+        "a WAL-only write must invalidate the memo — the sidecar's "
+        "(mtime_ns, size) rides the signature (mistral's executed "
+        "F2: the 57 shape served the pre-write stamp forever)")
+    reader.close()
+    fr._FRESHNESS_MEMO.clear()
+
+
+def test_the_freshness_memo_ignores_a_leftover_local_file_in_external_59(
+        tmp_path, monkeypatch):
+    """[1.0.0.59] openai's second variant: in EXTERNAL mode the reads
+    ride the server, and a LEFTOVER local file (a file-mode install's
+    old db) must never lend its frozen stat to a server-backed read —
+    the TTL bucket owns external mode REGARDLESS of any local file's
+    existence (the 57 shape only reached the TTL when the stat
+    FAILED, so a leftover file silently froze the memo while
+    PostgreSQL moved)."""
+    import data_sources._base.catalog as _catalog
+    import skills._freshness as fr
+
+    p = tmp_path / "leftover.db"
+    p.write_bytes(b"")
+    monkeypatch.setattr(_catalog, "db_source",
+                        lambda: ("external", "pg://fake"))
+    sig_a = fr._freshness_memo_sig(p)
+    assert sig_a[0] == "ttl", sig_a
+    p.write_bytes(b"x" * 512)          # the local file MOVES — ttl stays
+    sig_b = fr._freshness_memo_sig(p)
+    assert sig_b[0] == "ttl", sig_b
+    monkeypatch.setattr(_catalog, "db_source",
+                        lambda: ("file", None))
+    sig_c = fr._freshness_memo_sig(p)
+    assert not isinstance(sig_c, tuple) or sig_c[0] != "ttl", sig_c
+    assert sig_c[0] == p.stat().st_mtime_ns, (
+        "file mode keeps the stat signature (the memo's own contract)")
+
+
 def test_the_contas_probe_is_quiet_for_the_six_54(monkeypatch, tmp_path):
     """[1.0.0.54] THE QUIET PROBE (the user's own docker log —
     ``ERROR: relation "contas" does not exist … SELECT
@@ -2031,6 +2106,9 @@ def test_a_cad_that_failed_before_the_click_defers_too_54(monkeypatch):
     ledger so the next click runs — the two-row table claude named:
       · cad fails after bridge is queued  → deferred (the 53 pin)
       · cad already failed, then you click → deferred (THIS pin)
+    [1.0.0.59] the third row (claude 2's P3): a FAILED ledger over a
+    FRESH durable marker answers READY — the marker is the barrier's
+    data verdict, the failure alone no longer walls the bridge.
     """
     import threading
     import webui.services.sync as syncmod
@@ -2059,12 +2137,15 @@ def test_a_cad_that_failed_before_the_click_defers_too_54(monkeypatch):
 
     monkeypatch.setattr(syncmod, "_trigger_sync", _fake_trigger)
     monkeypatch.setattr(SyncService, "_run_bulk_sync", _fake_bulk)
-    # [1.0.0.56] the fake cad engine never writes the real durable
-    # marker; scope it fresh so the OVERWRITE half below (a successful
-    # cad → the next bridge click RUNS) reads the ledger's own verdict
-    # (the marker-vs-ledger precedence owns its own 56 pin)
+    # [1.0.0.59] the marker read is the barrier's own data verdict
+    # now (claude 2's P3 on the 58 reviews — the failed ledger consults
+    # it too): the DEFER half below scopes the marker STALE (a failed
+    # cad over data nothing refreshed); the fresh-marker twin owns
+    # the new ready read; the OVERWRITE half flips the ledger to
+    # success and the stale marker fresh.
+    _marker = {"stale": True}
     monkeypatch.setattr(SyncService, "_dep_durable_stale",
-                        lambda self, source: False)
+                        lambda self, source: _marker["stale"])
     # FIRST: a manual cad click, whose refresh fails honestly — the
     # ledger's cad tail becomes "failed" BEFORE any bridge exists
     svc.trigger_sync("cad")
@@ -2084,6 +2165,19 @@ def test_a_cad_that_failed_before_the_click_defers_too_54(monkeypatch):
     assert state["bridge_engine"] == 0, (
         "the engine never ran over the stale cad — the marker stays "
         "untouched (the 54 rule: no success has landed since)")
+    # [1.0.0.59] THE FRESH-MARKER TWIN (claude 2's P3, the 59 rule):
+    # a cad that failed three days ago while its own durable marker
+    # stayed FRESH (another process's successful sync — the boot pass
+    # is exactly that writer) must NOT defer forever — the marker
+    # answers for the failure, bridge runs over the fresh data.
+    _marker["stale"] = False
+    job3 = svc.trigger_sync("bridge")
+    jid3 = job3["job_id"]
+    # COMPLETED only — "running" is the registration's own first
+    # state, and the engine's increment must land before the read
+    assert _wait_until(lambda: (svc.job_status(jid3) or {}).get(
+        "status") == "completed"), svc.job_status(jid3)
+    assert state["bridge_engine"] >= 1, state
     # the OVERWRITE half: a later SUCCESSFUL cad run flips the
     # ledger tail, and the next manual bridge click RUNS
     monkeypatch.setattr(syncmod, "_trigger_sync",
@@ -2094,7 +2188,7 @@ def test_a_cad_that_failed_before_the_click_defers_too_54(monkeypatch):
          if j.get("source") == "cad"
          and j.get("status") == "completed"]) >= 1), svc.all_jobs()
     svc.trigger_sync("bridge")
-    assert _wait_until(lambda: state["bridge_engine"] >= 1), state
+    assert _wait_until(lambda: state["bridge_engine"] >= 2), state
 
 
 def test_the_durable_marker_read_its_stale_rule_55(monkeypatch):

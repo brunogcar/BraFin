@@ -813,13 +813,17 @@ def carteira_account_view_page(request: Request, account_id: str, view: str):
     The user's ask: reload lands on the RIGHT tab and a link can point at
     a specific subtab (the same URL contract companies/macros/mercados
     already have). Unknown view → the canonical conta URL; the default
-    (positions / posicoes) → the clean conta URL (no redundant segment).
-    The route renders the same shell with data-goto + data-view; boot's
-    readView() consumes the attribute and the pill pushes/pops the
-    segment (see initCarteiraPage's switchView/carteiraPop).
-    """
+    (positions) keeps the CLEAN conta URL when NAVIGATING (the pill
+    pushes the base, the canonical contract) — [1.0.0.59] but the
+    EXPLICIT /posicoes URL renders the Posições view now (the user's
+    ask: "also add url for 📌 Posições" — a shareable deep link that
+    survives a reload, beside the bare conta URL that stays the
+    canonical). The route renders the same shell with data-goto +
+    data-view; boot's readView() consumes the attribute and the pill
+    pushes/pops the segment (see initCarteiraPage's switchView/
+    carteiraPop)."""
     vid = _CARTEIRA_VIEW_SLUGS.get(view)
-    if not vid or vid == "positions":
+    if not vid:
         return RedirectResponse(
             url=f"/webui/carteira/conta/{account_id}", status_code=302)
     # [v2.1.15] a VIEW:SUBTAB slug (evolucao-diario) — the subtab rides

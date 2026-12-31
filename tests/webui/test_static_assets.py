@@ -173,29 +173,32 @@ def test_css_and_asset_versions():
     # FONT-sign colors + the 💾 export quartet, the resumo slug
     # maps in 60-alerts-global.js, and the tick's keep-charts-alive
     # + boot-epoch round in 70-carteira-page.js).
+    # [1.0.0.59] the family bump: JS v=233 → v=234 + css v=216 → v=217
+    # (the Resumo's own round — the 🧱 Colunas manager + the sheet's
+    # own reads changed JS and CSS together).
     # [1.0.0.58] the family bump: JS v=232 → v=233 (css stays v=216 —
     # no css changed): the 📋 Resumo tab's spreadsheet-structure
     # round — the year selector (current year default), the ALL/YEAR
     # views, the sheet's 14 columns, the export quartet riding the
     # visible view (70-carteira-page.js).
-    assert "00-bootstrap.js?v=233" in _BASE
-    assert "app.css?v=216" in _BASE
+    assert "00-bootstrap.js?v=234" in _BASE
+    assert "app.css?v=217" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
-    # base.html's ?v=216 tag but NO pin asserted it (10-flight has its
+    # base.html's ?v=217 tag but NO pin asserted it (10-flight has its
     # own) — a future family bump that forgot it passed green, exactly
     # the stale-mate hazard the family pin exists to catch.
     for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=233" in _BASE
+        assert f"{name}.js?v=234" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=216" in base
-    assert "00-bootstrap.js?v=233" in base
+    assert "app.css?v=217" in base
+    assert "00-bootstrap.js?v=234" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -212,6 +215,10 @@ def test_static_version_bumped():
     # [1.0.0.58] the 57 family joins the stale list (the resumo
     # spreadsheet-structure round — JS only, css stays v=216)
     assert '00-bootstrap.js?v=232"' not in base
+    # [1.0.0.59] the 58 family joins the stale list (the resumo's
+    # own-table round — JS and CSS together)
+    assert '00-bootstrap.js?v=233"' not in base
+    assert 'app.css?v=216"' not in base
     # [1.0.0.45] the two MISSED families join the stale list — a
     # browser holding them kept serving the 1.0.0.42 assets
     assert 'app.css?v=207"' not in base
@@ -274,13 +281,19 @@ def test_the_changed_module_is_explicitly_pinned():
     [1.0.0.58] the changed set is the resumo-structure one —
     70-carteira-page.js alone (the year selector, the ALL/YEAR views,
     the sheet's 14 columns, the export quartet's visible-view read);
-    the css stays v=216."""
-    assert "10-flight-charts.js?v=233" in _BASE
+    the css stays v=216.
+    [1.0.0.59] the changed set is the resumo's-own-table one —
+    70-carteira-page.js (the 🧱 Colunas manager, the payload-driven
+    columns, the right-aligned sheet, the measured painter) and
+    app.css (the zebra rows, the standout TOTAL row, the toolbar's
+    own lead); 60-alerts-global.js's slug map is unchanged.
+    """
+    assert "10-flight-charts.js?v=234" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=233" in _BASE
-    assert "30-ticker-tools.js?v=233" in _BASE
-    assert "40-sim-widgets.js?v=233" in _BASE
-    assert "70-carteira-page.js?v=233" in _BASE
+    assert "20-company-charts.js?v=234" in _BASE
+    assert "30-ticker-tools.js?v=234" in _BASE
+    assert "40-sim-widgets.js?v=234" in _BASE
+    assert "70-carteira-page.js?v=234" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -750,34 +763,61 @@ class TestTheCaixaAndLucroFrontend:
             "— the YEAR.pdf header shape")
         assert "((j.by_year || {})[st.yrlyYear] || {})" in js, (
             "the YEAR walk reads the by_year block")
-        # the sheet's own 14 columns, in the sheet's own order —
-        # Total · % Total · Lucro · % Lucro · Proventos · % Prov ·
-        # Realizado · Taxas · IR · Compra · Venda · Aporte · MAX · MIN
-        assert "['Total', 'total', 'sign'], ['% Total', 'pt', 'sign']" \
-            in js, "the column set opens Total · % Total"
-        for col in ("['Lucro', 'lucro', 'sign']",
-                    "['% Lucro', 'pl', 'sign']",
-                    "['Proventos', 'prov', 'pos']",
-                    "['% Prov', 'pp', 'pos']",
-                    "['Realizado', 'realizado', 'sign']",
-                    "['Taxas', 'taxas', 'num']",
-                    "['IR', 'ir', 'sign']",
-                    "['Compra', 'compra', 'num']",
-                    "['Venda', 'venda', 'num']",
-                    "['Aporte', 'aporte', 'sign']",
-                    "['MAX', 'max', 'pos']",
-                    "['MIN', 'min', 'min']"):
-            assert col in js, col
-        # the export quartet rides the VISIBLE view
+        # [1.0.0.59] ONE map, FROM THE PAYLOAD (openai's P2 + z.ai's
+        # P3-7: the 58 tab re-declared all 14 header/key pairs by
+        # hand — the service ships the serialized YRLY_COLUMNS and
+        # the tab renders FROM it; the hand-declared array is GONE)
+        assert "j.columns || []" in js, (
+            "the column set reads the payload's own map")
+        assert "['Total', 'total', 'sign']" not in js, (
+            "the hand-maintained 14-pair array is retired")
+        # the user's own palette read ("no need to color font in
+        # column % Total · % Lucro · % Prov · MAX · MIN"): those five
+        # stay NEUTRAL — the palette map owns no entry for them
+        assert "var YRLY_PAL = { total: 'sign', lucro: 'sign'," in js
+        _pal = js.split("YRLY_PAL")[1].split("}")[0]
+        for _k in ("pt:", "pl:", "pp:", "max:", "min:"):
+            assert _k not in _pal, (
+                f"{_k} wears no palette entry — the user's 59 ask "
+                "keeps the % columns and MAX/MIN neutral")
+        # the 🧱 Colunas manager — the same grammar the Posições
+        # table owns (the user's ask: "so we can hide, add new
+        # columns, reorganize, not just up and down, etc")
+        assert "YRLY_COLS_KEY = 'webui_cart_yrly_cols_v1'" in js
+        assert 'data-yrly-cols="1"' in js, "the 🧱 Colunas button"
+        assert "renderYrlyColsPop" in js
+        assert "data-yrlycol-show" in js, "the Ocultas + row adds back"
+        assert "data-yrlyrow=" in js, "the ⠿ drag rows"
+        # the toolbar's own layout — Ano LEFT, the buttons RIGHT
+        assert 'class="cart-year-picker pos-tools-lead">Ano' in js
+        assert "💾 Exportar</button>" in js, (
+            "the export button reads just 'Exportar' (the 59 rename)")
+        # a click OUTSIDE the pops closes them (the Posições
+        # contract the user asked for)
+        assert "yrlyClosePops();" in js
+        # [1.0.0.59] THE DEEP LINK'S OWN BOOT LOADER — the 57/58 boot
+        # lit the pill but never LOADED the pane (a fresh /resumo
+        # landing answered an empty table; caught by the round's own
+        # browser pass). renderAccountPage's lazy-loader block owns
+        # the resumo line now, beside the insiders twin.
+        assert "if (st.view === 'resumo') loadResumo();" in js, (
+            "the /resumo deep link must load its pane on the boot")
+        # the export quartet rides the VISIBLE view AND the visible
+        # columns (the 🧱 contract, the same rule Posições owns)
         assert "'&year=' + encodeURIComponent(st.yrlyYear || '')" in js, (
             "the XLSX/HTML legs carry the year param")
+        assert "'&cols=' + encodeURIComponent(visCols)" in js, (
+            "the XLSX/HTML legs carry the visible-columns param")
         assert "st.yrlyYear === '' || st.yrlyYear === undefined" in js, (
             "the painter/popover read the selector's own state")
         # the PNG painter reads the table's own column count (the
-        # label + the 14 — never a hand-maintained constant)
+        # label + the 🧱-visible ones — never a constant) AND
+        # MEASURES every column (the R$ 1M+ overflow, z.ai's P3-6)
         assert "var ths = trs[0].querySelectorAll('th');" in js and \
             "var cols = ths.length;" in js, (
             "the painter measures the table, not a constant")
+        assert "ctx.measureText" in js, (
+            "the painter measures the widest cell per column")
 
     def test_the_png_export_keeps_the_sign_colors_56(self):
         """[1.0.0.56] The user's report: "exporting as png isnt setting

@@ -663,14 +663,21 @@ def get_yearly_summary(scope: str = "all"):
 
 @router.get("/yearly-summary/export")
 def get_yearly_summary_export(scope: str = "all", year: str = "",
-                              fmt: str = "xlsx"):
+                              fmt: str = "xlsx", cols: str = ""):
     """[1.0.0.58] the Resumo table's own 💾 export — the SAME payload
     the tab renders for the CURRENT view (the year selector's read
     rides the year param: '' is the ALL walk, 'YYYY' the mês walk),
     real numbers on the xlsx, escaped cells on the html, the sign
     colors riding the FONT (the user's ask), the sheet's own Total
     row at the bottom. The =-neutralizer belt rides every cell (the
-    56 rule)."""
+    56 rule).
+    [1.0.0.59] the 🧱 Colunas contract rides here too (the user's
+    ask — the export follows the VISIBLE columns, the same rule the
+    📌 Posições export owns): ``cols`` carries the client's own
+    visible key list (comma-joined); every key is validated against
+    the service's YRLY_COLUMNS (an unknown key is dropped, never a
+    500) and an EMPTY list means the full sheet (the last-column
+    guard the client enforces can never empty the export)."""
     bad = _scope_or_400(scope)
     if bad:
         return bad
@@ -681,6 +688,13 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
     from webui.services.carteira.portfolio_yearly import (
         YRLY_COLUMNS, yearly_summary_report,
     )
+    # the 🧱 visible-columns contract — validated, order-preserving
+    _all_keys = [k for _, k, _ in YRLY_COLUMNS]
+    _wanted = [k.strip() for k in (cols or "").split(",") if k.strip()]
+    _wanted = [k for k in _wanted if k in _all_keys]
+    columns = ([c for c in YRLY_COLUMNS if c[1] in _wanted]
+               if _wanted and len(_wanted) < len(_all_keys)
+               else list(YRLY_COLUMNS))
     data = yearly_summary_report(scope)
     if data.get("_error"):
         return JSONResponse({"_error": data["_error"]}, status_code=503)
@@ -708,19 +722,22 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
     from datetime import date
     stamp = date.today().strftime("%Y-%m-%d")
     fname = f"{fname_stem}-{stamp}." + fmt
-    keys = [k for _, k, _ in YRLY_COLUMNS]
+    keys = [k for _, k, _ in columns]
     GREEN, RED = "16A34A", "DC2626"
+    # [1.0.0.59] the user's own palette read: "no need to color font
+    # in column % Total · % Lucro · % Prov · MAX · MIN" — the export
+    # matches the table (the %/MAX/MIN cells stay neutral; the signed
+    # money columns keep their green/red)
+    _NEUTRAL = {"pt", "pl", "pp", "max", "min"}
 
     def _color(k: str, v) -> str | None:
         """The FONT colors (the user's ask — never the background):
-        prov/max/pp green when positive, min red when negative, every
-        signed money/pct column green/red by its own sign."""
-        if v is None:
+        the signed money columns green/red by their own sign; the %
+        columns and MAX/MIN stay neutral (the 59 ask)."""
+        if v is None or k in _NEUTRAL:
             return None
-        if k in ("prov", "pp", "max"):
+        if k == "prov":
             return GREEN if v > 0 else None
-        if k == "min":
-            return RED if v < 0 else None
         return GREEN if v > 0 else (RED if v < 0 else None)
 
     if fmt == "html":
@@ -746,9 +763,10 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
                 return ("<tr style='font-weight:700;"
                         "background:#f2f4f7'>" + cells + "</tr>")
             return "<tr>" + cells + "</tr>"
-        ths = "".join("<th>" + _he(h) + "</th>"
-                      for h in [first_col]
-                      + [h for h, _, _ in YRLY_COLUMNS])
+        # [1.0.0.59] the headers align right, the table's own read
+        ths = ("<th>" + _he(first_col) + "</th>" + "".join(
+            "<th class='num'>" + _he(h) + "</th>"
+            for h, _, _ in columns))
         html = (
             "<!DOCTYPE html><html lang='pt-BR'><head><meta charset="
             "'utf-8'><title>" + _he(head) + " — BraFin</title><style>"
@@ -761,6 +779,7 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
             "th,td{padding:6px 10px;border-bottom:1px solid #e4e8ee;"
             "text-align:left;white-space:nowrap}"
             "th{background:#eef1f5;font-size:12px}"
+            "th.num{text-align:right}"
             "td.num,th.num{text-align:right;font-variant-numeric:"
             "tabular-nums}"
             "tfoot td{font-weight:700;background:#f2f4f7}"
@@ -796,18 +815,18 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
     if ws["A1"].data_type == "f":
         ws["A1"].data_type = "s"
     ws.append([])
-    ws.append([first_col] + [h for h, _, _ in YRLY_COLUMNS])
+    ws.append([first_col] + [h for h, _, _ in columns])
     for cell in ws[ws.max_row]:
         cell.font = head_font
         cell.fill = head_fill
     for r in rows:
         lab = str(r.get("label"))
         out = [int(lab) if lab.isdigit() else lab]
-        for _, k, _shape in YRLY_COLUMNS:
+        for _, k, _shape in columns:
             v = r.get(k + "_raw")
             out.append(None if v is None else float(v))
         ws.append(out)
-        for i, (_, k, shape) in enumerate(YRLY_COLUMNS, start=2):
+        for i, (_, k, shape) in enumerate(columns, start=2):
             cell = ws.cell(row=ws.max_row, column=i)
             if cell.data_type == "f":
                 cell.data_type = "s"
@@ -817,11 +836,11 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
             if col:
                 cell.font = Font(color=col)
     out = [str(tot_row.get("label") or "Total")]
-    for _, k, _shape in YRLY_COLUMNS:
+    for _, k, _shape in columns:
         v = tot_row.get(k + "_raw")
         out.append(None if v is None else float(v))
     ws.append(out)
-    for i, (_, k, shape) in enumerate(YRLY_COLUMNS, start=2):
+    for i, (_, k, shape) in enumerate(columns, start=2):
         cell = ws.cell(row=ws.max_row, column=i)
         if cell.data_type == "f":
             cell.data_type = "s"
@@ -832,7 +851,7 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
     # the width pass — the BRL strings are wide
     from openpyxl.utils import get_column_letter
     ws.column_dimensions["A"].width = 14
-    for i in range(2, len(YRLY_COLUMNS) + 2):
+    for i in range(2, len(columns) + 2):
         ws.column_dimensions[get_column_letter(i)].width = 15
     bio = BytesIO()
     wb.save(bio)

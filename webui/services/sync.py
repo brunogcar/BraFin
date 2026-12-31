@@ -958,6 +958,22 @@ class SyncService:
             if not live and not dispatching:
                 if term is not None:
                     if term[0] in ("failed", "deferred"):
+                        # [1.0.0.59] claude 2's P3 on the 58 reviews —
+                        # A FAILED LEDGER IS NOT FOREVER: the 54/56
+                        # rounds gave the failed tail precedence over
+                        # everything, so a cad that failed three days
+                        # ago still read "dep_failed" while its own
+                        # durable marker was FRESH (another process's
+                        # successful sync had landed newer data — the
+                        # user's boot pass is exactly that writer).
+                        # The marker now answers for the failure too:
+                        # a FRESH marker means data landed within the
+                        # stale-hours window and bridge may run; a
+                        # stale/absent marker keeps the honest
+                        # "dep_failed" (the failure is still the last
+                        # word about the data under it).
+                        if not self._dep_durable_stale(source):
+                            return "ready"
                         return "dep_failed"
                     # [1.0.0.56] AN OLD LEDGER SUCCESS IS NOT A
                     # FRESH ONE (claude's P2-3 on the 55 reviews,

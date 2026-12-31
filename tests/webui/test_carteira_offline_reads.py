@@ -283,8 +283,12 @@ def test_the_live_history_years_window(monkeypatch, tmp_path):
     # the default window is the current year (the 1A shape)
     assert rep.get("years") == 1, rep.get("years")
     assert rep.get("window_label"), rep.get("window_label")
+    # [1.0.0.59] z.ai's P2-1 — the service reads BRASÍLIA
+    # (brazil_now().date()); the host's date.today() disagrees on any
+    # host east of BRT in the evening — ONE clock for both sides.
+    from webui.services.carteira.portfolio_perf import _brazil_today
     import datetime as _dt
-    y = _dt.date.today().year
+    y = _brazil_today().year
     assert rep["window_label"] == str(y), rep["window_label"]
     # the 5A window reads from January 1st four years back
     rep5 = live_history_report("user:u1", years=5)
@@ -333,7 +337,9 @@ def test_the_no_data_shape_keeps_the_period_contract(monkeypatch, tmp_path):
                         lambda *a, **k: (_ for _ in ()).throw(
                             RuntimeError("no live read in this pin")))
 
-    y = _dt.date.today().year
+    # [1.0.0.59] the same one-clock fix (z.ai's P2-1)
+    from webui.services.carteira.portfolio_perf import _brazil_today
+    y = _brazil_today().year
     from webui.services.carteira.portfolio_perf import (
         live_history_report)
     rep = live_history_report("user:u1")
@@ -341,7 +347,7 @@ def test_the_no_data_shape_keeps_the_period_contract(monkeypatch, tmp_path):
     assert rep.get("years") == 1, rep.get("years")
     assert rep.get("window_label") == str(y), rep.get("window_label")
     assert rep.get("year") == y
-    assert rep.get("month_ym") == _dt.date.today().strftime("%Y-%m")
+    assert rep.get("month_ym") == _brazil_today().strftime("%Y-%m")
     assert rep.get("labels") == []
     assert rep.get("today_live") is None
     # the 5A window answers its own label on the no-data shape too
@@ -363,7 +369,8 @@ def test_the_month_intraday_report_shapes(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "database_root", str(tmp_path),
                         raising=False)
     import datetime as _dt
-    ym = _dt.date.today().strftime("%Y-%m")
+    from webui.services.carteira.portfolio_perf import _brazil_today
+    ym = _brazil_today().strftime("%Y-%m")   # [1.0.0.59] one clock
     d1 = f"{ym}-05"
     d2 = f"{ym}-10"
     store = {

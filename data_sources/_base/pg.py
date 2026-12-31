@@ -609,6 +609,25 @@ def _translate(sql: str, has_params: bool = True,
         lambda seg: re.sub(
             r"\bDESC\b(?!\s+NULLS)", "DESC NULLS LAST", seg,
             flags=re.I))
+    # 1c · [1.0.0.59] SQLite's NULL-SAFE ``IS ?`` → PostgreSQL's
+    #     ``IS NOT DISTINCT FROM ?`` (the user's own shared-db log:
+    #     "ERROR: syntax error at or near "$3" — DELETE FROM
+    #     cash_dividends WHERE … approved_on IS $3 AND last_date_prior
+    #     IS $4 AND label IS $5"). SQLite accepts ``col IS ?`` as a
+    #     null-safe equality; PostgreSQL's ``IS`` only takes NULL.
+    #     The dividends MERGE identity (cash · stock · subscriptions —
+    #     three call sites) is the shipped speaker of the shape, and
+    #     every future engine rides the same pass. The NOT-twin
+    #     (``IS NOT ?`` → ``IS DISTINCT FROM ?``) joins for symmetry
+    #     before the positive look (the sub-pattern would otherwise
+    #     eat it). Runs BEFORE the placeholder pass (the ? rides
+    #     through untouched for _rewrite_placeholders to number).
+    out = _map_outside_literals(
+        out,
+        lambda seg: re.sub(r"\bIS\s+NOT\s+\?", "IS DISTINCT FROM ?", seg))
+    out = _map_outside_literals(
+        out,
+        lambda seg: re.sub(r"\bIS\s+\?", "IS NOT DISTINCT FROM ?", seg))
     # 1b · unaccent(X) → translate(X, accents, plain) (the CAD
     #     engine's own custom function — registered as create_function
     #     on a real sqlite3 connection; the no-op registration on

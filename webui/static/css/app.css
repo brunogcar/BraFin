@@ -7271,6 +7271,30 @@ ul.cart-manage-list > li.hm-dragging {
 .pos-pop-acts { display: flex; gap: 4px; }
 .pos-pop-hidden { margin-top: 8px; }
 
+/* ══════════════════════════════════════════════════════════════════════════
+   [1.0.0.59] THE 📋 RESUMO TABLE'S OWN READS (the user's asks): the
+   toolbar reads Ano LEFT + 🧱 Colunas/💾 Exportar RIGHT; headers and
+   data align RIGHT; the rows alternate colors; the TOTAL row stands
+   out — a LIGHTER tint in dark themes, a DARKER one in light themes
+   (color-mix over the theme's own text/bg pair owns both sides),
+   plus a bigger font. Fallback declarations ride first for the
+   older browsers without color-mix.
+   ══════════════════════════════════════════════════════════════════════════ */
+.pos-tools .pos-tools-lead { margin-right: auto; }
+.cart-yrly-table th:not(:first-child),
+.cart-yrly-table td.num {
+  text-align: right; font-variant-numeric: tabular-nums;
+}
+.cart-yrly-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--color-text) 3%, transparent);
+}
+.cart-yrly-table tfoot td {
+  font-size: 13px; font-weight: 700;
+  border-top: 2px solid var(--color-border);
+  background: var(--color-bg-sec);
+  background: color-mix(in srgb, var(--color-text) 7%, var(--color-bg));
+}
+
 /* [1.0.0.53] THE 💾 CHART EXPORT — the button rides the chart card's
    own header (right side); the popover reuses the pos-pop vocabulary.
    The .chart-header flexes so the title keeps its left seat. */

@@ -37,6 +37,18 @@ from datetime import date
 from typing import Any
 
 from webui.ports import fmt_num
+
+
+def _br_today() -> date:
+    """[1.0.0.59] mistral's F4 + z.ai's P3-4 on the 58 reviews — the
+    IR engine was the last carteira-family reader on the HOST clock:
+    on a host east of Brasília at a month boundary, a DARF due-date
+    or monthly key disagreed with the service's own Brasília date
+    (the exact UTC+8 month-edge class the 58 div12 fix caught in a
+    test). ONE clock now, the same helper shape the family owns."""
+    from webui.ports import brazil_now
+    bn = brazil_now()
+    return bn.date() if bn is not None else date.today()
 from webui.services._fmt import fmt_date as _fmt_date
 
 # Aliquotas / limites (Lei 11.033 / regras B3 vigentes)
@@ -487,7 +499,7 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
     # the same code carries in.
     defer_in_s = 0.0
     defer_in_d = 0.0
-    today = date.today()
+    today = _br_today()
     rows: list[dict[str, Any]] = []
     # [v2.0.20] the RAW per-class buckets keyed by month (the year
     # summaries + class_years aggregate from the raw floats — never the
@@ -1150,7 +1162,7 @@ def attach_darf_payments(rep: dict[str, Any],
     ``darf_payments`` records (the 💳 dialog reads them). Shared by
     the GET /ir route and the Painel's ⚠️ DARF card (one derivation,
     two surfaces — they can never disagree)."""
-    today_iso = today_iso or date.today().isoformat()
+    today_iso = today_iso or _br_today().isoformat()
     for u in rep.get("users") or []:
         paid = paid_by_user.get(u.get("user_id")) or set()
         for m in u.get("months") or []:

@@ -858,6 +858,15 @@ VARIANT_FMT_DEFS: dict[tuple[str, str], str] = {
         "None-PRESERVING percent (the chip pipeline's no-value contract)",
     ("webui.services.carteira.portfolio_provents", "_pct_br"):
         "None-PRESERVING percent (the chip pipeline's no-value contract)",
+    # [1.0.0.59] the 58 sheet-shape round forked _pct at module level
+    # in portfolio_yearly and left the ONE-HOME pin red on every
+    # `-m "not slow"` leg (mistral F1 / claude P1-2 / openai P1-2 / z.ai
+    # P1-2 — all four reviews). The variant is genuine (the pin's own
+    # documented path): the sheet's em-dash placeholder family + the
+    # ±0,005 zero-snap, vs _fmt.pct's "-" and no snap.
+    ("webui.services.carteira.portfolio_yearly", "_pct"):
+        "None → '—' (the sheet's em-dash placeholder, matching the "
+        "rs2/rs0/n2/n0 family) + the ±0,005 zero-snap (never '-0,00%')",
 }
 
 

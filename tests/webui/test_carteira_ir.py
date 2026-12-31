@@ -871,14 +871,18 @@ def test_in_progress_month_carries_exempt_margin(svc, monkeypatch):
     running R$ 20k exemption margin ("se vender até R$ X até o fim do
     mês"); closed months read None."""
     import datetime as _dt
+    # [1.0.0.59] the engine reads BRASÍLIA now (mistral's F4 + z.ai's
+    # P3-4 — ir_helper._br_today); the seed and the compare read the
+    # SAME clock, never the host's (the div12 fix's own pattern)
+    from webui.services.carteira.ir_helper import _br_today
     uid, acc = _ir_seed(svc)
     aid = acc()
     # AÇÃO sales of R$ 12.400 in the CURRENT month
     _ir_tx(svc, aid, quantity=1000, price=31.0, date="2026-01-05")
     _ir_tx(svc, aid, type="sell", quantity=400, price=31.0,
-           date=_dt.date.today().isoformat())
+           date=_br_today().isoformat())
     rows = _rows(svc, uid)
-    cur = _dt.date.today().strftime("%Y-%m")
+    cur = _br_today().strftime("%Y-%m")
     m = rows.get(cur)
     assert m is not None and m["in_progress"] is True
     assert m["acao_vol"] == 12400.0

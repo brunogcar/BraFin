@@ -726,6 +726,47 @@ def test_policy_bank_lane_is_the_marked_curated_roots(database_root):
     assert itub_nodb["source"] == "curated:bank-roots:BBAS"
 
 
+def test_the_dominant_bdi_query_groups_both_columns_59(
+        cotahist_db):
+    """[1.0.0.59] the user's own shared-db log: "ERROR: column
+    "cotahist.spec_code" must appear in the GROUP BY clause" — the
+    classifier's dominant-spec query grouped by bdi_code alone with
+    spec_code BARE in the SELECT (SQLite tolerates a bare column in
+    an aggregate; PostgreSQL — the external layer passes the
+    statement through — refuses). GROUP BY bdi_code, spec_code now:
+    the dominant (bdi, spec) PAIR answers, and the query text itself
+    carries both columns (the portability contract, on the record).
+    """
+    import sqlite3
+    from data_sources.b3.cotahist import query_engine as _qe
+    _qe._INSTRUMENT_CACHE.clear()
+    c = sqlite3.connect(str(cotahist_db))
+    # a UNT: 3 rows spec UNT under bdi 2 — the dominant pair
+    c.executemany(
+        "INSERT INTO cotahist (refdate, symbol, bdi_code, spec_code,"
+        " market_type) VALUES (?, ?, ?, ?, ?)",
+        [("2026-12-18", "UNIT4", 2, "UNT", 10)] * 3
+        + [("2026-12-18", "UNIT4", 2, "ON", 10)])  # one stray ON row
+    # a FII: bdi 12, spec CI
+    c.execute("INSERT INTO cotahist (refdate, symbol, bdi_code,"
+              " spec_code, market_type)"
+              " VALUES ('2026-12-18', 'FUND11', 12, 'CI', 10)")
+    c.commit()
+    c.close()
+    assert _qe.instrument_class("UNIT4") == {
+        "bdi": 2, "kind": "Ação", "is_unit": True}
+    assert _qe.instrument_class("FUND11")["kind"] == "FII"
+    _qe._INSTRUMENT_CACHE.clear()
+    # the query text owns the portable GROUP BY (PostgreSQL's own
+    # requirement — the external layer passes it straight through)
+    from pathlib import Path as _P
+    _src = _P(_qe.__file__).read_text(encoding="utf-8")
+    assert "GROUP BY bdi_code, spec_code" in _src, (
+        "the dominant-pair query must group by BOTH columns — "
+        "PostgreSQL refuses a bare spec_code (the user's own "
+        "shared-db error log)")
+
+
 def test_policy_cotahist_and_suffix_rungs(database_root, monkeypatch):
     """The corroborating rungs — with NO instruments row: the cotahist
     BDI code (12 = FII · 34/35/36 = BDR, the same authoritative

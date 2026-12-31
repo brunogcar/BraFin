@@ -92,6 +92,7 @@ import calendar
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import sys
@@ -693,8 +694,20 @@ def _ensure_seq(store: dict) -> None:
             nxt += 1
 
 
+def _br_today() -> date:
+    """[1.0.0.59] claude 2's P3 on the 58 reviews — ONE clock, the
+    same convention the whole carteira family owns since 57: every
+    'today' in the service reads Brasília, never the host (a UTC
+    host late in the Brasília evening used to accept a transaction
+    dated 'tomorrow' — host-today — that the Resumo's settled seam
+    then left out as future money)."""
+    from webui.ports import brazil_now
+    bn = brazil_now()
+    return bn.date() if bn is not None else date.today()
+
+
 def _now_iso() -> str:
-    return date.today().isoformat()
+    return _br_today().isoformat()
 
 
 def _new_id() -> str:
@@ -1891,8 +1904,24 @@ class PortfolioService:
                 return
             self._meta_inflight.add(inflight_key)
 
+        # [1.0.0.59] THE HERMETICITY CAPTURE (z.ai's P1-1 on the 58
+        # reviews, root-caused end to end): the worker OWNS the
+        # pytest verdict read AT SPAWN TIME, never at wake time —
+        # PYTEST_CURRENT_TEST is absent BETWEEN tests, so a leaked
+        # daemon that slept through a retry ladder could wake in the
+        # gap and run its REAL network fetch against the REAL root
+        # (v212's portfolio-meta-PETR4 did exactly that; the 57
+        # tripwire blamed innocent bystanders). Captured at spawn —
+        # synchronous with the test — the verdict is airtight for the
+        # thread's whole life, sequencers included.
+        _hermetic = (
+            os.environ.get("CVM_SKIP_SYNC") == "1"
+            or "PYTEST_CURRENT_TEST" in os.environ)
+
         def _work() -> None:
             try:
+                if _hermetic:
+                    return            # the suite never fetches meta
                 if self._load_error:
                     return                # degraded store — writes refused
                 meta = self._fetch_meta(ticker)
@@ -2320,7 +2349,7 @@ class PortfolioService:
                     "quantity": _num(body.get("quantity")) or 0.0,
                     "fees": _num(body.get("fees")) or 0.0,
                     "created_at": str(body.get("created_at") or "")
-                        or (date.today().isoformat() + "T"
+                        or (_br_today().isoformat() + "T"
                             + time.strftime("%H:%M:%S")),
                     "seq": _seq,
                 }
@@ -2354,7 +2383,7 @@ class PortfolioService:
             errs["date"] = "Data inválida — use o formato AAAA-MM-DD."
         else:
             try:
-                if date.fromisoformat(d) > date.today():
+                if date.fromisoformat(d) > _br_today():
                     errs["date"] = "A data não pode ser no futuro."
                 else:
                     out["date"] = d
@@ -2503,7 +2532,7 @@ class PortfolioService:
             if errs:
                 return {"ok": False, "errors": errs}
             tx = {"id": _new_id(), "seq": self._next_seq(self._store),
-                  "created_at": date.today().isoformat() +
+                  "created_at": _br_today().isoformat() +
                    "T" + time.strftime("%H:%M:%S"), **fields}
             self._store["txs"].append(tx)
             self._ensure_ticker_meta(self._store, tx["ticker"])
@@ -2778,7 +2807,7 @@ class PortfolioService:
             if errs:
                 return {"ok": False, "errors": errs}
             fund = {"id": _new_id(), "seq": self._next_seq(self._store),
-                    "created_at": date.today().isoformat()
+                    "created_at": _br_today().isoformat()
                     + "T" + time.strftime("%H:%M:%S"), **fields}
             self._store["funds"].append(fund)
             self._save()
@@ -3045,7 +3074,7 @@ class PortfolioService:
         occurrence with no close yet): the Agenda renders it as
         "⚠️ aguardando o preço" instead of a silent "▶️ Ativo" forever
         (mistral O3)."""
-        _today = date.today()
+        _today = _br_today()
         try:
             last_done = (date.fromisoformat(r["last_done"])
                          if r.get("last_done") else None)
@@ -3240,7 +3269,7 @@ class PortfolioService:
             day = date.fromisoformat(day_iso)
         except ValueError:
             return None
-        if day >= date.today():
+        if day >= _br_today():
             self._refresh_quotes({ticker})
             q = self._quote(ticker) or {}
             # [v2.0.10] the quote rows carry "close" (the quotes_for
@@ -3320,7 +3349,7 @@ class PortfolioService:
         agrees with it, and the Transações/Movimentações tables read
         deposit → sell → buy → retirada within every day).
         """
-        today = today or date.today()
+        today = today or _br_today()
         made = 0
         with self._lock:
             self._maybe_reload()
@@ -3505,7 +3534,7 @@ class PortfolioService:
         a real failure. Same anchor for the seed and the read now.
         """
         if today is None:
-            today = date.today()
+            today = _br_today()
         try:
             n = max(1, min(24, int(n)))
         except (TypeError, ValueError):
@@ -3903,7 +3932,7 @@ class PortfolioService:
             nota_id = _new_id()
             tx_ids: list[str] = []
             seq = self._next_seq(store)
-            stamp = date.today().isoformat() + "T" + \
+            stamp = _br_today().isoformat() + "T" + \
                 time.strftime("%H:%M:%S")
             note_tag = (f"NC {body.get('nota')} · "
                         f"{str(body.get('broker') or '')[:24]} · "
@@ -4227,7 +4256,7 @@ class PortfolioService:
 
             tx_ids: list[str] = []
             seq = self._next_seq(store)
-            stamp = date.today().isoformat() + "T" + \
+            stamp = _br_today().isoformat() + "T" + \
                 time.strftime("%H:%M:%S")
             note_tag = f"planilha {fname[:52]}"
             for fields in fields_rows:
@@ -4407,7 +4436,7 @@ class PortfolioService:
                         and a.get("op") == fields["op"])]
             alert = {"id": _new_id(),
                      "note": str(body.get("note") or "").strip()[:120],
-                     "created_at": date.today().isoformat(), **fields}
+                     "created_at": _br_today().isoformat(), **fields}
             self._store["alerts"].append(alert)
             self._save()
         self._syslog("info", f"alerta criado: {alert['ticker']} "

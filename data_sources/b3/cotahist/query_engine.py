@@ -119,11 +119,19 @@ def instrument_class(ticker: str) -> dict:
     try:
         conn = connect(read_only=True)
         try:
+            # [1.0.0.59] GROUP BY bdi_code, spec_code — the user's own
+            # shared-db log: "ERROR: column "cotahist.spec_code" must
+            # appear in the GROUP BY clause" (SQLite tolerates a bare
+            # column in an aggregate; PostgreSQL refuses — the external
+            # layer passes the statement through). The dominant
+            # (bdi, spec) pair answers the same bdi the old dominant
+            # bdi did on every real series (a ticker's spec is stable
+            # inside its bdi — UNT rows are all UNT), now portably.
             row = conn.execute(
                 "SELECT bdi_code, spec_code, COUNT(*) AS n FROM cotahist"
                 " WHERE symbol = ? AND market_type IN (10, 20)" + " "
                 + _NOT_DIRREC +
-                " GROUP BY bdi_code ORDER BY n DESC LIMIT 1",
+                " GROUP BY bdi_code, spec_code ORDER BY n DESC LIMIT 1",
                 (tk,)).fetchone()
             if row is not None:
                 bdi = int(row[0]) if row[0] is not None else None

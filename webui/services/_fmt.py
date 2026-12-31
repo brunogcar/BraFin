@@ -28,6 +28,10 @@ CONTRACTS — unifying them is a decision, not a dedup):
     KPI-contract percents;
   - shareholders._pct      — takes an already-percent number via
     fmt_pct(already_percent=True) (CVM stores percent as stored);
+  - portfolio_yearly._pct  — [1.0.0.59] the Resumo sheet's own
+    percent: None → "—" (the sheet's em-dash placeholder, matching
+    the module's rs2/rs0/n2/n0 family) + the ±0,005 zero-snap
+    (never "-0,00%") — the ONE-HOME pin's registered variant;
   - home._ym_label         — the month label but None/"" → "-" (the
     DDM family tables' own value placeholder).
 

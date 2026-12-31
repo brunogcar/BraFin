@@ -1,4 +1,112 @@
-"""core/version.py — [1.0.0.58] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.59] THE ONE VERSION STAMP.
+
+[1.0.0.59] THE SIX-FRONTIER-REVIEWS-EXECUTED + THE RESUMO'S-OWN-TABLE
+ROUND — the user's own asks (the shared-db PostgreSQL errors pasted
+verbatim — the cash/stock dividends DELETE "syntax error at or near
+\"$3\"" and the cotahist "must appear in the GROUP BY clause"; the
+📋 Resumo table's own read — right-aligned headers and data, R$ on
+Realizado · Taxas · IR · Compra · Venda · Aporte, no font color on
+% Total · % Lucro · % Prov · MAX · MIN, alternating row colors, the
+TOTAL row standing out (lighter in dark themes, darker in light
+ones, a bigger font), the Ano switch LEFT with 🧱 Colunas + a
+renamed 💾 Exportar on the RIGHT, the export pop closing on an
+outside click, the 🧱 Colunas manager "so we can hide, add new
+columns, reorganize, not just up and down", and the /posicoes URL
+beside /resumo; "lint / pytest errors"; "check the other LLMs
+reviews, asked more frontier models this time"; "review the commit";
+"check if the formulas to calculate the lucro, etc on 📋 Resumo are
+correct"; the painel-cards roadmap ask; the general bug hunt) + the
+SIX frontier reviews of the 57+58 commits (mistral · claude 1 ·
+deepseek · openai · claude 2 · z.ai — the widest review round yet:
+two of them RAN the tiers, all six converged on the same two release
+blockers) executed whole.
+
+THE TWO RELEASE BLOCKERS, DEAD: (1) the 58 sheet rewrite re-forked
+`_pct` at module level and the ONE-HOME pin failed deterministically
+on every `-m "not slow"` leg (all four RAN-capable reviews caught it)
+— the variant is genuine (None → '—' + the ±0,005 zero-snap) and is
+REGISTERED now (the pin's own documented path), with the matching
+line in _fmt.py's variant list; (2) the suite wrote the REAL data
+root from inside tests and called B3 for real (the meta thread →
+build_company_header → resolve_snapshot → shares_at →
+_auto_sync_bridge → bridge_sync → _ensure_dividends → a real
+httpx.get; z.ai root-caused v212's spawn end to end with a thread
+dump) — the bridge self-heal owns the proventos self-heal's own
+PYTEST hermeticity guard, the meta worker owns the SPAWN-TIME
+capture (PYTEST_CURRENT_TEST is absent BETWEEN tests — a leaked
+daemon waking in the gap used to run anyway), and the conftest
+refuses every non-loopback socket (claude 2's own ask — loopback
+stays open for the pgserver tier; BRAFIN_TESTS_ALLOW_NET=1 is the
+deliberate-online escape hatch).
+
+THE POSTGRESQL PORTABILITY PAIR (the user's own shared-db log): the
+dividends MERGE identity speaks SQLite's NULL-safe `IS ?` (three
+call sites) and PostgreSQL refuses it — the PG layer now translates
+`IS ?` → `IS NOT DISTINCT FROM ?` (and the NOT twin) outside
+literals, the same family the LIKE/DESC/rowid rewrites own; and the
+BDI classifier's dominant-spec query grouped by bdi_code alone with
+spec_code bare in the SELECT (SQLite tolerates; PostgreSQL refuses)
+— GROUP BY bdi_code, spec_code now, the dominant pair answering the
+same bdi on every real series.
+
+THE RESUMO MATH, ADJUDICATED BY THE REVIEWS (the user's own
+question, answered): mistral EXECUTED the boundary math against
+hand-computed books — the 58 Δ (strict start · inclusive end, the
+period's own edges) is exact, the months telescope, the identity
+holds row for row. The four real defects the round fixes: (a) the
+DARK WINDOW (claude 2 seeded it: a 2024 buy over a series that
+starts in 2025 answered Lucro 0,00 for 2024 and booked the whole
+move in 2025) — a held leg with no close at an edge is UNKNOWN,
+never a fabricated zero, the period answers '—' with a note naming
+the ticker (the start edge may fall back to the series' first close
+INSIDE the period, provided the leg survives it — the dark window's
+own gain stays unbooked forever, honestly); (b) the SHORT DEBIT
+(deepseek P2-1: max(0.0, qty) vanished a short payer's debit and
+the sheet answered a gross receipt that never happened) — the join
+is SIGNED, the ledger's own contract; (c) the IR UNAVAILABLE read
+(claude P2-3 + openai P3: a failed engine answered a real-looking
+0,00) — both failure shapes (the raised exception AND ok=False)
+answer '—' and LOG, the month key is normalized, and a numeric IR
+pin owns the engine's own key; (d) the % divisor's caixa leg
+(mistral F6 + openai P2 + deepseek P2-4: a failed ledger quietly
+degraded the divisor to equity-only while the note said "ações +
+caixa") — the % answers '—' with the note owning the fallback, and
+the pregões-only averaging is disclosed. Plus openai's inplit
+destinations (a position that migrated A→B with no later B tx was
+invisible — the ladder/price/event ticker sets carry new_ticker
+now), openai's net-zero MAX/MIN day (a long+short book offsetting
+to exactly 0,00 on its first quoted day skipped a genuine
+valuation — held-ANYTHING owns the window now, never the net
+equity's magnitude), and the JS column map (openai's P2 + z.ai's
+P3-7: the tab re-declared all 14 pairs by hand) — the service ships
+the serialized YRLY_COLUMNS and the tab renders FROM the payload.
+
+THE ONE CLOCK, TRULY COMPLETED: the IR engine (mistral's F4 + z.ai's
+P3-4 — ir_helper's two host reads) and the portfolio service's own
+validation/stamps (claude 2's P3 — a UTC host late in the Brasília
+evening accepted a transaction dated "tomorrow" that the Resumo's
+settled seam then left out) read Brasília now, and the three
+clock-pairing test seams (offline_reads' window labels · the IR
+in-progress month · the v212 twin) read the service's own clock.
+
+THE INFRA FINDINGS: the freshness memo's signature stat'd only the
+main db while these DBs run WAL — a commit lands in the -wal, the
+pooled readers block the checkpoint, and the memo served the
+pre-write stamp over fresh data (mistral F2 EXECUTED the mechanism;
+openai's external twin: a LEFTOVER local file must never lend its
+frozen stat to a server read) — the sidecars' (mtime_ns, size) join
+the signature and external mode rides the TTL regardless; the
+tripwire (mistral F3 + openai P2 + z.ai P3-1/P3-2) — the inode and
+device the 57 claim promised join the compare, the pre-restore
+bytes are QUARANTINED beside the shadow, and the message owns the
+rollback and the concurrent-writer possibility (it used to blame
+the test whose teardown fired while silently rolling back a live
+sync's rows); the CAD barrier (claude 2's P3) — a failed ledger is
+not forever: the durable marker answers for the failure too (a
+fresh marker means data landed within the window, bridge runs; the
+54 pin's table grows the third row); and the Resumo PNG painter's
+fixed colW=96 overflowed at R$ 1M+ (z.ai's P3-6 measured it) — every
+column is MEASURED now (header + every cell, its own font).
 
 [1.0.0.58] THE RESUMO-TAB'S-OWN-SPREADSHEET-STRUCTURE ROUND — the
 user's own ask, verbatim: "check the pdfs i want for all the years and
@@ -166,4 +274,4 @@ the commands split into THREE blocks each with its own copy button
 (install+run · git · tests), plus the review prompt block.
 """
 
-__version__ = "1.0.0.58"
+__version__ = "1.0.0.59"

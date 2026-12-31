@@ -1554,6 +1554,15 @@ def test_v212_darf_registry_survives_the_store_reload(tmp_path, monkeypatch):
                                          "symbols": []})
     monkeypatch.setattr(pfmod.PortfolioService, "_maybe_backfill_meta",
                         lambda self: None)
+    # [1.0.0.59] z.ai's P1-1 belt (the nota_svc pattern — the
+    # structural guard in _work() owns the class; this documents the
+    # intent HERE too): v212's create_tx("PETR4") seeds the tx-path
+    # meta spawn, and the daemon's _fetch_meta walks the bridge
+    # self-heal against the REAL root — the tripwire's red CI legs.
+    # The worker owns the spawn-time hermeticity capture now; this
+    # patch keeps the test's own story honest about it.
+    monkeypatch.setattr(pfmod.PortfolioService, "_spawn_meta_refresh",
+                        lambda self, ticker, origin_path=None: None)
     pf = pfmod.PortfolioService()
     monkeypatch.setattr(pfmod, "_portfolio_service", pf)
     u = pf.create_user({"name": "Ana"})["user"]
@@ -1594,6 +1603,59 @@ def test_v212_darf_registry_survives_the_store_reload(tmp_path, monkeypatch):
             {"user": 7, "month": "2026-02"},          # legacy int
         ]})
     assert reloaded2["ir_darfs_paid"] == [{"user": 7, "month": "2026-02"}]
+
+
+def test_the_meta_spawn_is_hermetic_under_pytest_59(tmp_path,
+                                                     monkeypatch):
+    """[1.0.0.59] THE SPAWN-TIME HERMETICITY CAPTURE (z.ai's P1-1,
+    root-caused end to end on 58): the meta worker owns the pytest
+    verdict read AT SPAWN TIME — PYTEST_CURRENT_TEST is absent
+    BETWEEN tests, so a leaked daemon that slept through a retry
+    ladder could wake in the gap and run its REAL network fetch
+    against the REAL root (v212's portfolio-meta-PETR4 did exactly
+    that; the 57 tripwire blamed innocent bystanders). The capture
+    is synchronous with the spawn — the thread's whole life is
+    covered, sequencers included. (The svc fixture neutralizes the
+    spawn on its instances, so this pin builds its own service —
+    the v212 pattern.)"""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    import webui.services.carteira.portfolio as pfmod
+    monkeypatch.setattr(pfmod, "_quotes_for",
+                        lambda tickers: {"status": "ok", "symbols": []})
+    ran = {"fetch": 0}
+
+    def _counting_meta(self, tk):
+        ran["fetch"] += 1
+        return {"name": "Hermética", "sector": "Testes"}
+
+    monkeypatch.setattr(pfmod.PortfolioService, "_fetch_meta",
+                        _counting_meta)
+
+    class _SyncThread:
+        def __init__(self, target=None, daemon=False, name=None):
+            self._t = target
+
+        def start(self):
+            self._t()      # deterministic: the worker runs inline
+
+    monkeypatch.setattr(pfmod.threading, "Thread", _SyncThread)
+    svc = pfmod.PortfolioService()
+    # under the suite flag the worker refuses BEFORE the fetch
+    svc._spawn_meta_refresh("HERM4")
+    assert ran["fetch"] == 0, (
+        "the meta worker never fetches under PYTEST_CURRENT_TEST")
+    # the guard is the SUITE's own: with the flags gone (production
+    # is the exact case) the worker runs its fetch normally — the
+    # skills conftests set CVM_SKIP_SYNC globally at collection, so
+    # the pin clears BOTH doors the capture reads
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("CVM_SKIP_SYNC", raising=False)
+    svc._spawn_meta_refresh("HERM5")
+    assert ran["fetch"] >= 1, (
+        "production keeps its fetch — the guard is pytest-only")
 
 
 def test_v2116_unsafe_receipt_filename_never_touches_the_disk(client,
@@ -2690,20 +2752,29 @@ class TestCarteiraViewUrls:
         assert r.status_code == 302
         assert r.headers["location"].endswith("/webui/carteira/conta/acc1")
 
-    def test_default_view_redirects_to_the_clean_conta_url(self, client):
-        """positions is the default — the redundant /posicoes segment
-        302s to the canonical URL."""
+    def test_the_posicoes_deep_link_renders_59(self, client):
+        """[1.0.0.59] the user's ask ("also add url for 📌 Posições"):
+        the EXPLICIT /posicoes URL renders the Posições view now
+        (data-view="posicoes" — a shareable deep link that survives
+        a reload), beside the bare conta URL that stays the CANONICAL
+        (the client's pill pushes the clean base when navigating —
+        that contract is unchanged). Unknown slugs still 302."""
         r = client.get("/webui/carteira/conta/acc1/posicoes",
                        follow_redirects=False)
-        assert r.status_code == 302
-        assert r.headers["location"].endswith("/webui/carteira/conta/acc1")
+        assert r.status_code == 200, r.status_code
+        assert 'data-view="posicoes"' in r.text
+        # the canonical URL itself still renders the default view
+        r2 = client.get("/webui/carteira/conta/acc1")
+        assert r2.status_code == 200
 
     def test_view_deep_link_renders_the_shell_with_data_view(self, client):
         """Every non-default slug renders the SAME shell carrying
         data-goto=account:{id} + data-view={slug} — readLevel()/readView()
         consume the pair on boot."""
         for slug in ("transacoes", "caixa", "proventos", "agenda",
-                     "eventos", "evolucao", "alocacao", "insiders"):
+                     "eventos", "evolucao", "alocacao", "insiders",
+                     # [1.0.0.59] the explicit Posições deep link
+                     "resumo", "posicoes"):
             r = client.get(f"/webui/carteira/conta/acc1/{slug}")
             assert r.status_code == 200, slug
             body = r.text
@@ -6506,10 +6577,10 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
     assert y24["total_br"] == "R$ 295,00"          # rs2
     assert y24["lucro_br"] == "200,00"             # n2 (fee-free MTM)
     assert y24["prov_br"] == "100,00"             # n2
-    assert y24["taxas_br"] == "5,00"               # n2
-    assert y24["compra_br"] == "1.000"            # n0
-    assert y24["venda_br"] == "0"
-    assert y24["aporte_br"] == "1.000"            # the net deposit
+    assert y24["taxas_br"] == "R$ 5,00"            # rs2 (the 59 ask)
+    assert y24["compra_br"] == "R$ 1.000"          # rs0 (the 59 ask)
+    assert y24["venda_br"] == "R$ 0"
+    assert y24["aporte_br"] == "R$ 1.000"          # the net deposit
     assert y24["max_br"] == "R$ 1.200"            # rs0 (100 × 12)
     assert y24["min_br"] == "R$ 1.000"            # (100 × 10)
     assert y24["pt_br"] == "25,65%"               # pct over avg wealth
@@ -6518,10 +6589,10 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
         assert round(r["lucro_raw"] + r["prov_raw"] - r["taxas_raw"],
                      2) == r["total_raw"], r
     # 2025 — the sell year: realizado 100, Δ não realizado 0
-    assert y25["realizado_br"] == "100,00"
+    assert y25["realizado_br"] == "R$ 100,00"
     assert y25["lucro_br"] == "100,00"
-    assert y25["venda_br"] == "600"
-    assert y25["aporte_br"] == "-200"             # retirada, signed
+    assert y25["venda_br"] == "R$ 600"
+    assert y25["aporte_br"] == "-R$ 200"          # retirada, signed
     assert y25["max_br"] == "R$ 700" and y25["min_br"] == "R$ 650"
     # the Total row — the sheet's own last line
     tot = rep["all"]["total"]
@@ -6536,11 +6607,11 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
     m = {r["label"]: r for r in y25m["rows"]}
     # Fev — the sell month: the realized leg lands HERE (the pre-58
     # walk double-counted it and stole Jun's honest +50)
-    assert m["Fev"]["realizado_br"] == "100,00"
+    assert m["Fev"]["realizado_br"] == "R$ 100,00"
     assert m["Fev"]["lucro_br"] == "0,00" and \
         m["Fev"]["total_br"] == "R$ 0,00"
     # Mar — the retirada: aporte's own column, never inside Lucro
-    assert m["Mar"]["aporte_br"] == "-200"
+    assert m["Mar"]["aporte_br"] == "-R$ 200"
     assert m["Mar"]["lucro_br"] == "0,00"
     # Jun / Dez — the honest mark-to-market months (12→13, 13→14)
     assert m["Jun"]["lucro_br"] == "50,00"
@@ -6562,9 +6633,230 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
         "Total", "% Total", "Lucro", "% Lucro", "Proventos", "% Prov",
         "Realizado", "Taxas", "IR", "Compra", "Venda", "Aporte",
         "MAX", "MIN"]
+    # [1.0.0.59] the SERIALIZED map the tab renders from (openai's
+    # P2: the JS re-declared the 14 headers by hand — ONE map now) —
+    # the shapes carry the 59 R$ family (realizado/taxas/ir rs2,
+    # compra/venda/aporte rs0; lucro/prov keep the bare n2)
+    assert rep["columns"] == [
+        {"label": h, "key": k, "shape": s}
+        for h, k, s in YRLY_COLUMNS]
+    assert {c["key"]: c["shape"] for c in rep["columns"]} == {
+        "total": "rs2", "pt": "pct", "lucro": "n2", "pl": "pct",
+        "prov": "n2", "pp": "pct", "realizado": "rs2", "taxas": "rs2",
+        "ir": "rs2", "compra": "rs0", "venda": "rs0", "aporte": "rs0",
+        "max": "rs0", "min": "rs0"}
     # every row ships the raw + the pt-BR read for every column
     for _, k, _s in YRLY_COLUMNS:
         assert f"{k}_raw" in y24 and f"{k}_br" in y24
+
+
+def test_the_yearly_summary_review_fixes_59(svc, monkeypatch):
+    """[1.0.0.59] THE SIX REVIEWS' RESUMO MATH, EXECUTED — the round
+    the user asked for ("check if the formulas to calculate the lucro,
+    etc on 📋 Resumo are correct, ask the other LLMs to check this and
+    other potential bugs, edge cases, things we missed"): four real
+    defects the reviews caught, each pinned here.
+
+    · THE DARK WINDOW (claude 2's P1, seeded and measured): a buy in
+      2024 over a price series that starts in 2025 answered Lucro
+      0,00 for 2024 and booked the whole move in 2025 — a held leg
+      with no close at the edge is UNKNOWN now, never a fabricated
+      zero; the dark year answers '—' with a note naming the ticker,
+      and the lit year measures from its own first close (the dark
+      window's own gain stays unbooked forever — honestly).
+    · THE SHORT DEBIT (deepseek's P2-1): the 58 entitlement join
+      clamped qty to max(0, ·) and a short payer's debit vanished —
+      the sheet answered a gross receipt that never happened. The
+      join is SIGNED now, the ledger's own contract.
+    · THE NET-ZERO VALUATION DAY (openai's P2): a long+short book
+      that offsets to exactly 0,00 on its first quoted day skipped a
+      genuine valuation — held-ANYTHING owns the MAX/MIN window now.
+    · THE INPLIT DESTINATION (openai's P2): a position that migrated
+      A→B with no later B tx was invisible to the 58 walk — the
+      ladder/price/event ticker sets carry new_ticker now.
+    """
+    from tests.webui.conftest import _fake_events, _fake_prices, _seed, _tx
+    from webui.services.carteira.portfolio_yearly import (
+        yearly_summary_report,
+    )
+
+    # ── 1 · the dark window (claude 2's own book, his own numbers)
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, ticker="DARK4", quantity=100, price=10.0,
+               date="2024-03-10")["ok"]
+    _fake_prices(monkeypatch, {"DARK4": [
+        ("2025-01-02", 20.0), ("2025-12-28", 20.0)]})
+    rep = yearly_summary_report(f"account:{aid}")
+    ys = {r["label"]: r for r in rep["all"]["rows"]}
+    # 2024 — held all year, no close at ANY edge: '—', never 0,00
+    assert ys["2024"]["lucro_raw"] is None, ys["2024"]
+    assert ys["2024"]["lucro_br"] == "—"
+    assert ys["2024"]["total_raw"] is None
+    assert ys["2024"]["max_br"] == "—"
+    # 2025 — measured from its own first close: the dark window's
+    # 10→20 move is NEVER booked, the lit window reads flat
+    assert ys["2025"]["lucro_raw"] == 0.0, ys["2025"]
+    assert ys["2025"]["max_br"] == "R$ 2.000"
+    # the note owns the story
+    assert any("DARK4" in n for n in rep["notes"]), rep["notes"]
+    # and the months telescope inside the lit year (Jan's start edge
+    # falls back to the series' first close, its own period's)
+    assert round(sum(r["lucro_raw"] for r in
+                     rep["by_year"]["2025"]["rows"]), 2) == \
+        ys["2025"]["lucro_raw"]
+
+    # ── 2 · the short debit (deepseek's P2-1) — a NEW account so
+    # the books stay independent
+    _, aid2 = _seed(svc)
+    assert _tx(svc, aid2, ticker="SHRT4", type="sell", quantity=100,
+               price=20.0, date="2025-01-10")["ok"]     # the short
+    _fake_prices(monkeypatch, {"SHRT4": [
+        ("2025-01-10", 20.0), ("2025-12-28", 20.0)]})
+    _fake_events(monkeypatch, {"SHRT4": [
+        {"ex_date": "2025-03-01", "pay_date": "2025-03-15",
+         "rate": 1.0, "type": "Dividendo"}]})
+    rep2 = yearly_summary_report(f"account:{aid2}")
+    y25s = {r["label"]: r for r in rep2["all"]["rows"]}["2025"]
+    # qty at the ex-date is −100: the provento is a DEBIT, signed
+    assert y25s["prov_raw"] == -100.0, y25s
+    assert y25s["prov_br"] == "-100,00"
+
+    # ── 3 · the net-zero valuation day (openai's P2) — long 100 of
+    # one ticker, short 100 of another, both at R$ 10: the book HOLDS
+    # and nets exactly zero
+    _, aid3 = _seed(svc)
+    assert _tx(svc, aid3, ticker="LONG4", quantity=100, price=10.0,
+               date="2025-01-05")["ok"]
+    assert _tx(svc, aid3, ticker="AIRS4", type="sell", quantity=100,
+               price=10.0, date="2025-01-05")["ok"]
+    _fake_prices(monkeypatch, {"LONG4": [("2025-06-30", 10.0)],
+                               "AIRS4": [("2025-06-30", 10.0)]})
+    rep3 = yearly_summary_report(f"account:{aid3}")
+    y25z = {r["label"]: r for r in rep3["all"]["rows"]}["2025"]
+    # the 58 window (abs(v) > 1e-9) skipped the day entirely — MIN
+    # answered '—' over a book that held positions; the honest 0,00
+    # valuation owns MAX and MIN now
+    assert y25z["max_br"] == "R$ 0", y25z
+    assert y25z["min_br"] == "R$ 0", y25z
+
+    # ── 4 · the inplit destination (openai's P2) — RAIZ4 migrates
+    # to RAZ4 1:1 and never trades under the new code again
+    _, aid4 = _seed(svc)
+    assert _tx(svc, aid4, ticker="RAIZ4", quantity=100, price=10.0,
+               date="2024-06-10")["ok"]
+    assert svc.create_tx({"account_id": aid4, "type": "corp",
+                          "ticker": "RAIZ4", "action": "inplit",
+                          "factor": 1.0, "new_ticker": "RZA34",
+                          "date": "2025-01-20"})["ok"]
+    _fake_prices(monkeypatch, {"RAIZ4": [("2024-12-30", 10.0)],
+                               "RZA34": [("2025-06-30", 20.0)]})
+    rep4 = yearly_summary_report(f"account:{aid4}")
+    y25i = {r["label"]: r for r in rep4["all"]["rows"]}["2025"]
+    # the migrated position answers under its NEW code — patrimônio
+    # 100 × 20, never the 58 walk's silent zero
+    assert y25i["max_br"] == "R$ 2.000", y25i
+
+
+def test_the_yearly_ir_reads_the_engine_and_her_fails_59(svc,
+                                                          monkeypatch):
+    """[1.0.0.59] THE IR COLUMN'S OWN TWO CONTRACTS (claude 1's
+    P2-3 + openai's P3 + deepseek's P2-2):
+
+    · THE NUMERIC PIN (deepseek): the 58 identity pin asserted the IR
+      column existed but never its VALUE — if ir_report's month key
+      ever drifted from YYYY-MM, every slice compare failed
+      silently and the column read 0,00 forever with the suite
+      green. A book whose swing gain crosses the month's R$ 20k
+      exemption owns the numeric read now (the engine's own key,
+      normalized).
+    · THE UNAVAILABLE READ (claude 1 + openai): both failure shapes
+      — the raised exception AND the {"ok": False} answer — leave
+      the 58 code with an empty month map and fsum answered a
+      REAL-LOOKING 0,00. The IR answers '—' now, with the honest
+      note, and the failure logs (a real defect can't hide behind
+      the note).
+    """
+    from tests.webui.conftest import _fake_prices, _seed, _tx
+    from webui.services.carteira.portfolio_yearly import (
+        yearly_summary_report,
+    )
+    _, aid = _seed(svc)
+    # a swing book over the R$ 20k monthly exemption: 1.000 × 31 in,
+    # 1.000 × 36 out (gain 5.000, volume 36.000)
+    assert _tx(svc, aid, ticker="PETR4", quantity=1000, price=31.0,
+               date="2025-01-10")["ok"]
+    assert _tx(svc, aid, ticker="PETR4", type="sell", quantity=1000,
+               price=36.0, date="2025-02-10")["ok"]
+    _fake_prices(monkeypatch, {"PETR4": [
+        ("2025-01-10", 31.0), ("2025-12-28", 36.0)]})
+    rep = yearly_summary_report(f"account:{aid}")
+    ys = {r["label"]: r for r in rep["all"]["rows"]}
+    # the engine's own Feb key reaches the column (a shape drift
+    # answers 0,00 here and the pin goes red loudly)
+    assert ys["2025"]["ir_raw"] is not None, ys["2025"]
+    assert ys["2025"]["ir_raw"] > 0, ys["2025"]
+    # the numeric shape — 15% over the 5.000 swing gain
+    assert ys["2025"]["ir_raw"] == 750.0, ys["2025"]["ir_raw"]
+
+    # the unavailable reads — both failure shapes answer '—', never
+    # a real-looking 0,00
+    import webui.services.carteira.ir_helper as _irmod
+
+    def _boom(*a, **k):
+        raise RuntimeError("motor morto")
+
+    monkeypatch.setattr(_irmod, "ir_report", _boom)
+    rep2 = yearly_summary_report(f"account:{aid}")
+    ys2 = {r["label"]: r for r in rep2["all"]["rows"]}["2025"]
+    assert ys2["ir_raw"] is None, ys2
+    assert ys2["ir_br"] == "—"
+    assert any("indisponível" in n for n in rep2["notes"]), rep2
+
+    monkeypatch.setattr(_irmod, "ir_report",
+                        lambda *a, **k: {"ok": False})
+    rep3 = yearly_summary_report(f"account:{aid}")
+    ys3 = {r["label"]: r for r in rep3["all"]["rows"]}["2025"]
+    assert ys3["ir_raw"] is None and ys3["ir_br"] == "—", ys3
+
+
+def test_the_yearly_percent_reads_the_full_wealth_or_nothing_59(
+        svc, monkeypatch):
+    """[1.0.0.59] mistral's F6 + openai's P2 + deepseek's P2-4 — a
+    caixa ledger that FAILS must degrade the % columns to '—'
+    honestly (the 58 fallback quietly divided by equity alone while
+    the note still said "ações + caixa" — a plausible-looking wrong
+    %, the worst class). The note owns the fallback; a working
+    caixa keeps the full-wealth divisor."""
+    from tests.webui.conftest import _fake_events, _fake_prices, _seed, _tx
+    from webui.services.carteira import portfolio_perf as _perf
+    from webui.services.carteira.portfolio_yearly import (
+        yearly_summary_report,
+    )
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+               fees=5.0, date="2024-03-10")["ok"]
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "amount": 2000.0,
+                            "date": "2024-01-15"})["ok"]
+    _fake_prices(monkeypatch, {"PETR4": [
+        ("2024-06-28", 10.0), ("2024-12-30", 12.0)]})
+    _fake_events(monkeypatch, {})
+
+    def _boom(*a, **k):
+        raise RuntimeError("caixa morto")
+
+    monkeypatch.setattr(_perf, "cash_ledger", _boom)
+    rep = yearly_summary_report(f"account:{aid}")
+    ys = {r["label"]: r for r in rep["all"]["rows"]}["2024"]
+    # the % columns answer '—' — never a quiet equity-only divisor
+    assert ys["pt_raw"] is None and ys["pt_br"] == "—", ys
+    assert ys["pl_raw"] is None and ys["pp_raw"] is None
+    # the note owns the degradation
+    assert any("caixa está indisponível" in n for n in rep["notes"]), \
+        rep["notes"]
+    # the money columns survive the caixa failure untouched
+    assert ys["lucro_br"] == "200,00"
+    assert ys["max_br"] == "R$ 1.200"
 
 
 def test_the_yearly_summary_empty_and_route_shapes_58(svc, client):
@@ -6608,7 +6900,10 @@ def test_the_yearly_summary_empty_and_route_shapes_58(svc, client):
     assert r3.status_code == 200
     assert "attachment" in r3.headers.get("content-disposition", "")
     assert "Resumo anual" in r3.text and "<th>Ano</th>" in r3.text
-    assert "<th>Total</th>" in r3.text and "<th>MIN</th>" in r3.text
+    # [1.0.0.59] the data headers align right (class='num')
+    assert "<th>Total</th>" not in r3.text
+    assert "<th class='num'>Total</th>" in r3.text
+    assert "<th class='num'>MIN</th>" in r3.text
     # the html export — the YEAR view answers the year itself as the
     # first column header (the YEAR.pdf shape)
     r4 = client.get("/api/webui/portfolio/yearly-summary/export",
@@ -6617,6 +6912,7 @@ def test_the_yearly_summary_empty_and_route_shapes_58(svc, client):
     assert r4.status_code == 200
     assert "<th>2024</th>" in r4.text
     assert "<th>Ano</th>" not in r4.text
+    assert "<th class='num'>Total</th>" in r4.text
     assert "Jan" in r4.text and "Dez" in r4.text
     assert "resumo-2024-mensal" in r4.headers.get(
         "content-disposition", "")

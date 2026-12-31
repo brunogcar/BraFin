@@ -808,3 +808,28 @@ def test_the_sibling_pass_is_root_anchored_not_a_raw_prefix(
     assert names[0] == "RAPPA4", names
     # and RAPTOR3 (digit mismatch) is never a candidate at all
     assert "RAPTOR3" not in names, names
+
+
+def test_the_auto_sync_never_fires_under_pytest_59(monkeypatch):
+    """[1.0.0.59] THE SUITE HERMETICITY GUARD (z.ai's P1-1 + claude
+    1's P1 on the 57/58 reviews — the tripwire's 7-8 red CI errors
+    all died at this door): under pytest the bridge self-heal NEVER
+    fires — a missing-bridge read answers the honest miss instead of
+    fetching from the network and writing the REAL data root (the
+    meta thread → build_company_header → resolve_snapshot →
+    shares_at → _auto_sync_bridge → bridge_sync → _ensure_dividends
+    → a real httpx.get against the B3 portal). The empresa proventos
+    self-heal owns the same convention since v1.28.6 fix 1."""
+    import data_sources.cvm._bridge as bridge_mod
+    called = {"sync": 0}
+
+    def _no_sync(*a, **k):
+        called["sync"] += 1
+        return {"status": "ok"}
+
+    monkeypatch.setattr("data_sources.cvm.bridge.sync_engine.sync",
+                        _no_sync)
+    assert bridge_mod._auto_sync_bridge("ZZZZ9") is False
+    assert called["sync"] == 0, (
+        "the suite is hermetic — the self-heal never reaches the "
+        "sync engine under PYTEST_CURRENT_TEST")

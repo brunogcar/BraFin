@@ -591,6 +591,16 @@ _auto_sync_lock = threading.Lock()
 def _auto_sync_bridge(ticker: str) -> bool:
     """[v1.2] Auto-sync a ticker into bridge.db. Returns True on success.
 
+    [1.0.0.59] THE SUITE HERMETICITY GUARD (z.ai's P1-1 + claude 1's
+    P1 on the 57/58 reviews, the 57 tripwire's 7-8 red CI errors all
+    died here): under pytest the self-heal NEVER fires — the missing
+    bridge reads the honest miss instead of fetching from the network
+    and writing the REAL data root. The empresa proventos self-heal
+    owns the same convention (v1.28.6 fix 1); the bridge is the other
+    in-test entry (the meta thread → build_company_header →
+    resolve_snapshot → shares_at → HERE → bridge_sync →
+    _ensure_dividends → a real httpx.get against the B3 portal).
+
     Called by resolve_company when a ticker isn't in bridge.db. Delegates to
     bridge.sync_engine.sync, which: fetches dividends (if needed) → CAD join →
     upserts bridge.db. If the sync fails (network error, etc.), returns False
@@ -605,6 +615,9 @@ def _auto_sync_bridge(ticker: str) -> bool:
     tk = (ticker or "").strip().upper()
     if not tk:
         return False
+    import os as _os
+    if "PYTEST_CURRENT_TEST" in _os.environ:
+        return False              # the suite stays hermetic — no heal
     with _auto_sync_lock:
         if tk in _auto_sync_tried:
             return False
