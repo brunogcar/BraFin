@@ -140,9 +140,13 @@ def nota_svc(tmp_path, monkeypatch):
                                          "2026-11-21", "symbols": []})
     s = PortfolioService()
     # [v2.2.0.9] G14 — the sequencer passes its pinned origin_path into
-    # the spawn; the no-op stub tolerates it.
+    # the spawn; the no-op stub tolerates it. [1.0.0.61] z.ai P3-7 +
+    # openai P3 — ``hermetic`` joined the spawn's kwargs in .60; this
+    # stub predated it, so every sequencer run raised TypeError
+    # inside the meta-backfill thread (34 swallowed warnings across
+    # the suite — real thread exceptions hid behind the noise).
     monkeypatch.setattr(s, "_spawn_meta_refresh",
-                        lambda ticker, _origin_path=None: None)
+                        lambda ticker, _origin_path=None, hermetic=None: None)
     return s
 
 

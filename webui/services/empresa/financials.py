@@ -3134,6 +3134,11 @@ class FinancialsService:
                     data = _fetch_all_statements_quarterly(tk, 1, n)
                 else:
                     data = _fetch_all_statements_annual(tk, 1, n)
+            # [1.0.0.61] the filer's own shape (the individual-only
+            # fallback's own disclosure — pops BEFORE the grupo walk;
+            # a non-dict/error answer owns no basis)
+            _basis = (data.pop("_basis", "")
+                      if isinstance(data, dict) else "")
         except Exception as e:
             print(f"[webui] statements({tk}) failed: {e}\n{traceback.format_exc()}",
                   file=sys.stderr)
@@ -3253,4 +3258,16 @@ class FinancialsService:
                 + ", ".join(sorted(currencies))
                 + ") — sem conversão disponível; os valores lidos "
                   "aparecem como “—”.")
+        # [1.0.0.61] THE INDIVIDUAL-FILER DISCLOSURE — an individual-only
+        # filer (the user's SAPR4 report: SANEPAR never publishes
+        # consolidated statements) now reads ITS OWN statements instead
+        # of the empty wall; the page SAYS which version it is showing
+        # (the payload's own basis label, the same disclosure grammar
+        # the currency note owns).
+        if _basis == "individuais":
+            out["statement_basis"] = "individuais"
+            out["basis_note"] = (
+                "Companhia sem demonstrações consolidadas na CVM — os "
+                "valores lidos são a versão INDIVIDUAL (DFP/ITR), a que "
+                "a própria companhia publica.")
         return out

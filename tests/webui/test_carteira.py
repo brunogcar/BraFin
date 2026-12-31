@@ -5267,7 +5267,13 @@ class TestV2222InsidersView:
         from tests.webui.js_bundle import WEBUI_JS
         # the pill (the viewbar) + the pane + the lazy loader
         assert 'data-view="insiders"' in WEBUI_JS
-        assert '🕵️ Insiders</button>' in WEBUI_JS
+        # [1.0.0.61] z.ai P3-1 — the pill closes its own tag (the .60
+        # stray </button> + </a> pair was invalid markup the parser
+        # silently recovered from)
+        assert '🕵️ Insiders</a></div>' in WEBUI_JS
+        assert '🕵️ Insiders</button>' not in WEBUI_JS
+        assert '🧪 Simular</button>' in WEBUI_JS
+        assert '🧪 Simular</a>' not in WEBUI_JS
         assert 'id="cart-insiders"' in WEBUI_JS
         assert "if (v === 'insiders') loadInsiders();" in WEBUI_JS
         assert "function loadInsiders()" in WEBUI_JS
@@ -6653,9 +6659,11 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
     # P2: the JS re-declared the 14 headers by hand — ONE map now) —
     # the shapes carry the 59 R$ family (realizado/taxas/ir rs2,
     # compra/venda/aporte rs0; lucro/prov keep the bare n2)
+    from webui.services.carteira.portfolio_yearly import YRLY_SIGNED
     assert rep["columns"] == [
         {"label": h, "key": k, "shape": s,
-         "default_on": k not in YRLY_DEFAULT_HIDDEN}
+         "default_on": k not in YRLY_DEFAULT_HIDDEN,
+         "signed": k in YRLY_SIGNED}
         for h, k, s in YRLY_COLUMNS]
     assert {c["key"]: c["shape"] for c in rep["columns"]} == {
         "total": "rs2", "pt": "pct", "lucro": "n2", "pl": "pct",
@@ -6822,6 +6830,16 @@ def test_the_yearly_ir_reads_the_engine_and_her_fails_59(svc,
     assert ys["2025"]["ir_raw"] > 0, ys["2025"]
     # the numeric shape — 15% over the 5.000 swing gain
     assert ys["2025"]["ir_raw"] == 750.0, ys["2025"]["ir_raw"]
+    # [1.0.0.61] openai's P3 on the 60 reviews — THE COLUMN MAPPING'S
+    # OWN NUMERIC PINS (the wiring was correct but unasserted: the
+    # Resumo join reads irrf_s + irrf_d and due_s + due_d; a mapping
+    # drift would read 0,00 with the suite green):
+    # · IRRF — 0,005% over the R$ 36.000 sale volume
+    assert ys["2025"]["irrf_raw"] == pytest.approx(1.80), \
+        ys["2025"]["irrf_raw"]
+    # · DARF — the 15% tax minus the withheld IRRF
+    assert ys["2025"]["darf_raw"] == pytest.approx(748.20), \
+        ys["2025"]["darf_raw"]
 
     # the unavailable reads — both failure shapes answer '—', never
     # a real-looking 0,00

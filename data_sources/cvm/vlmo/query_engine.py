@@ -649,7 +649,17 @@ def _query_by_role(conn, cnpj: str, company: str, limit: int) -> dict:
            WHERE {cnpj_norm_sql("m")} = ?
              {_SUPERSEDE_MAX}
            GROUP BY Tipo_Cargo
-           ORDER BY volume_bought + volume_sold DESC
+           /* [1.0.0.61] PG-PORTABLE ORDER — the old ``volume_bought +
+              volume_sold`` ordered by ARITHMETIC over output ALIASES:
+              SQLite allows it, PostgreSQL refuses ("column
+              "volume_bought" does not exist") and the swallowed
+              exception read as "Sem movimentações de insiders" on
+              every Por Cargo page in external mode (the user's
+              SAPR4 report — Movimentações/Mensal worked, only this
+              tab died). The aggregate expressions themselves order
+              now: identical semantics on both engines. */
+           ORDER BY SUM(CASE WHEN Tipo_Movimentacao LIKE 'Venda%' THEN Volume ELSE 0 END)
+                  + SUM(CASE WHEN Tipo_Movimentacao LIKE 'Compra%' THEN Volume ELSE 0 END) DESC
            LIMIT ?""",
         (cnpj, limit),
     ).fetchall()

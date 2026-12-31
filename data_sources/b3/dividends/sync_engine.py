@@ -1807,7 +1807,33 @@ def sync_all(
     # waits the TTL window — the fair trade. A run dominated by
     # errors, an aborted walk, or a walk with no healthy answer
     # keeps the poison row as ever.
-    _err_tol = min(25, max(0, len(issuers) // 50))
+    # [1.0.0.61] THE TOLERANCE'S OWN TWO LEGS (z.ai Q3 + openai P2 on
+    # the 60 reviews — both RAN counterexamples):
+    # · THE ATTEMPTED SET — the .60 denominator counted SKIPPED roots,
+    #   so a walk that skipped 1390 fresh roots, attempted 8 and
+    #   hard-failed 7 of them (87.5% of the ATTEMPTS) still stamped,
+    #   and the same ≤25 roots could fail forever behind the fresh
+    #   marker. The tolerance now scales with the ATTEMPTED set
+    #   (len(issuers) − skipped): the user's real full walk (1398
+    #   attempted → 25) still stamps; a retry-tail walk (8 attempted
+    #   → 0) poisons and heals itself at the cost of a few cheap
+    #   fetches.
+    # · THE MINORITY CANARY STAYS (openai's P2 on the 60 reviews,
+    #   DELIBERATELY NOT EXECUTED as a majority gate): openai's
+    #   counterexample — 7 ok / 91 degraded / 2 errors, no breaker —
+    #   stamps fresh under the [1.0.0.17] minority-canary contract.
+    #   That contract is the USER'S OWN machine's shape (the 14:51
+    #   walk: 2 ok / 73 degraded — the permanent-'""' tail; a
+    #   majority gate was "the unreachable demand" and every boot
+    #   re-walked the whole universe — the exact 1.0.0.60 bug the
+    #   tolerance round retired). A REAL outage trips the 15-
+    #   consecutive breaker before this branch ever runs; openai's
+    #   spaced-healthy contrivance stamps with the SPLIT disclosed by
+    #   name ("7 saudáveis, 91 degradadas" — never a silent fresh),
+    #   and the degraded roots keep no row so every manual sync
+    #   retries exactly them. The disclosed trade, not a hidden one.
+    _attempted = max(1, len(issuers) - skipped)
+    _err_tol = min(25, max(0, _attempted // 50))
     stamp_fresh = (not breaker_fired and healthy_ok > 0
                    and errors <= _err_tol)
     try:
@@ -1839,13 +1865,13 @@ def sync_all(
         split = (f"{healthy_ok} saudáveis, {degraded} degradadas"
                  + (f", {http_empty_count} vazios-HTTP"
                     if http_empty_count else "")
-                 + (f", {errors} erros (re-tentam no próximo sync)"
-                    if errors else ""))
+                 + (f", {errors} erros" if errors else ""))
         result["detail"] = (
             (result.get("detail") or "")
             + (" — " if result.get("detail") else "")
             + f"o passeio terminou e a fonte leu atualizada ({split}"
-              " — as raízes não-saudáveis re-tentam no próximo sync)"
+              " — as raízes não-saudáveis re-tentam no próximo sync "
+              "manual ou quando o TTL expirar)"
         ).strip(" —")
     return result
 

@@ -2049,6 +2049,52 @@ def test_the_errors_tolerance_stamps_the_real_machine_walk_60(
     finally:
         conn.close()
 
+    # [1.0.0.61] z.ai Q3 — THE ATTEMPTED-SET DENOMINATOR: a walk that
+    # SKIPS 98 fresh roots, attempts 2 and hard-fails BOTH (100% of
+    # the attempts) used to stamp fresh behind the skipped roots'
+    # count — the same failing roots could ride forever behind the
+    # fresh marker. The tolerance scales with the ATTEMPTED set now:
+    # 2 attempted → tolerance 0 → the poisoned retry-tail walk keeps
+    # the poison row (and heals itself at the cost of two fetches).
+    _hermetic(monkeypatch, [f"RT{i:02d}4" for i in range(100)])
+    # seed 98 fresh ROOTS (a completed walk's own rows — the healthy
+    # evidence shape: real counts + a fresh ts)
+    import datetime as _dt
+    conn = se2.connect(read_only=False)
+    try:
+        se2.ensure_schema(conn)
+        now = _dt.datetime.now().isoformat()
+        conn.executemany(
+            "INSERT OR REPLACE INTO sync_state (ticker, synced_at,"
+            " cash_count, stock_count, sub_count)"
+            " VALUES (?, ?, 26, 6, 0)",
+            [(f"RT{i:02d}", now) for i in range(98)])
+        conn.commit()
+    finally:
+        conn.close()
+    n3 = {"i": 0}
+
+    def _the_retry_tail_all_fails(**k):
+        n3["i"] += 1
+        return {"status": "error", "ticker": k.get("ticker"),
+                "error": "ReadTimeout"}
+
+    monkeypatch.setattr(se2, "sync", _the_retry_tail_all_fails)
+    res3 = se2.sync_all(force=False)   # the incremental default
+    assert res3["skipped"] == 98 and res3["errors"] == 2
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None
+        assert (row["synced_at"] or "") == "", (
+            "a walk whose every ATTEMPT hard-failed must not stamp "
+            "fresh behind its skipped roots")
+    finally:
+        conn.close()
+
     # …but a run DOMINATED by errors keeps the poison row (the .50
     # contract owns the shape it was written for)
     n2 = {"i": 0}

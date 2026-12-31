@@ -193,6 +193,18 @@ YRLY_DEFAULT_HIDDEN: frozenset[str] = frozenset({
     "custo", "valor", "patmed", "irrf", "darf", "preg",
 })
 
+# [1.0.0.61] z.ai P2-3 + the-one-thing — THE SIGNED PALETTE, ONE
+# DECLARATIVE LIST: the money columns that can gain or lose (green/
+# red by their own sign). The table's font colors (YRLY_PAL in the
+# JS), the export's _color and the PNG painter ALL read the
+# payload's own ``signed`` flag now — the .60 round hand-maintained
+# the palette in TWO places and the exports signed six columns the
+# table left neutral (a positive DARF read green — tax due is not a
+# gain; Pregões — a count — read green too).
+YRLY_SIGNED: frozenset[str] = frozenset({
+    "total", "lucro", "prov", "realizado", "ir", "aporte",
+})
+
 
 # ── the sheet's own number shapes ───────────────────────────────────────
 
@@ -573,10 +585,13 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
           qty-decreasing ladder row before the fallback close)
           mixes a known realized gain with an unknowable opening
           mark: the honest answer is None, never a number;
-        · claude P2-1 — THE STALENESS GATE (240 dias): a close older
-          than 240 days can't anchor an edge (the 2-year-gap book
-          answered 0,00 for the dark year and dumped the whole gap
-          gain into the next one). On the START edge a too-stale
+        · claude P2-1 — THE STALENESS GATE (365 dias — [1.0.0.61]
+          z.ai P3-3: the docstring said 240 while the constant read
+          _MAX_STALE_DAYS = 365; a maintainer tuning the knob from
+          the changelog mis-tuned it): a close older than 365 days
+          can't anchor an edge (the 2-year-gap book answered 0,00 for
+          the dark year and dumped the whole gap gain into the next
+          one). On the START edge a too-stale
           close falls into the SAME dark-window fallback (the first
           close INSIDE the period prices the opening — the same
           contract a never-quoted series owns); on the END edge the
@@ -586,6 +601,13 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         tot = 0.0
         valor = 0.0
         custo = 0.0
+        # [1.0.0.61] z.ai P3-2 — the dark branches ADD and CONTINUE
+        # now (a poisoned flag answers None at the walk's end): the
+        # .60 early-returns stopped the whole ladder walk at the
+        # FIRST darkening ticker, so the row badge and the report's
+        # own note named only it — a two-ticker book with both legs
+        # dark read a one-ticker badge.
+        poisoned = False
         for key, (lad_dates, lad) in ladders.items():
             tk = key.split("\u0001", 1)[1]
             il = (_bs.bisect_right if incl else _bs.bisect_left)(
@@ -600,7 +622,8 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             if not dts:
                 if dark_out is not None:
                     dark_out.add(tk)
-                return None               # held, no series at all
+                poisoned = True
+                continue          # held, no series at all
             ic = ((_bs.bisect_right if incl else _bs.bisect_left)
                   (dts, t)) - 1
             tt = t[:10]
@@ -618,25 +641,50 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             if fb_end is None:
                 if dark_out is not None:
                     dark_out.add(tk)
-                return None
+                poisoned = True
+                continue
             # z.ai P2-2 — bisect_left: a close ON the edge date is
             # inside its own period
             j = _bs.bisect_left(dts, t)
             if j >= len(dts) or str(dts[j])[:10] > fb_end[:10]:
                 if dark_out is not None:
                     dark_out.add(tk)
-                return None           # nothing lit inside
+                poisoned = True
+                continue       # nothing lit inside
             # openai P2 — a SELL inside the dark window (any
             # qty-decreasing ladder row before the fallback
             # close) poisons the opening mark: '—', never a
             # number mixing known realized with unknown opening
+            # [1.0.0.61] z.ai P2-1 + openai's split repro — the
+            # veto is SYMMETRIC now: |run_qty| falling catches a
+            # long sell AND a short COVER (the .60 signed compare
+            # let a cover ship a confident number while a short ADD
+            # — which realizes nothing — false-vetoed), and a
+            # factor-carrying corp action (split/group/bonus) inside
+            # the window poisons the fallback too: the edge state
+            # (pre-action qty/PM) cannot be marked at a post-action
+            # close — openai's 2-for-1 repro answered a phantom
+            # +R$ 500 on a value-neutral event. Rights and inplit
+            # arrivals carry their own cost (a buy at a known price
+            # — the same class mistral F6 whitelisted), no veto.
             kf = _bs.bisect_right(lad_dates, dts[j]) - 1
             for ri in range(il, kf + 1):
-                if (float(lad[ri]["run_qty"])
-                        < float(lad[ri - 1]["run_qty"]) - 1e-9):
+                row = lad[ri]
+                if (row.get("type") == "corp" and str(
+                        row.get("action") or "")
+                        in ("split", "group", "bonus")):
                     if dark_out is not None:
                         dark_out.add(tk)
-                    return None
+                    poisoned = True
+                    break
+                if (abs(float(row["run_qty"]))
+                        < abs(float(lad[ri - 1]["run_qty"])) - 1e-9):
+                    if dark_out is not None:
+                        dark_out.add(tk)
+                    poisoned = True
+                    break
+            if poisoned:
+                continue
             # mistral F6 + claude — the START-EDGE state (q/PM at
             # il−1, the row this loop already read), marked at
             # the fallback close (never the state AT the close —
@@ -646,7 +694,27 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             valor += q * close_j
             custo += q * float(r["run_pm"])
             continue
+        if poisoned:
+            return None
         return (tot, valor, custo)
+
+    def _custo_at(t: str, incl: bool) -> float:
+        """[1.0.0.61] z.ai P3-8 — Σ q×PM at the edge, the CLOSE-FREE
+        walk: the cost basis needs no cotação, so a dark END edge no
+        longer blanks the Custo column (only the market reads —
+        Valor/Lucro — answer '—' on a dark edge)."""
+        tot = 0.0
+        for key, (lad_dates, lad) in ladders.items():
+            il = (_bs.bisect_right if incl else _bs.bisect_left)(
+                lad_dates, t)
+            if il == 0:
+                continue
+            r = lad[il - 1]
+            q = float(r["run_qty"])
+            if abs(q) <= 1e-9:
+                continue
+            tot += q * float(r["run_pm"])
+        return tot
 
     def _period_row(label: str, start: str, end: str,
                     current: bool) -> dict[str, Any]:
@@ -719,10 +787,13 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         lucro = (None if (un_start is None or un_end is None)
                  else realized + (un_end[0] - un_start[0]))
         total = (None if lucro is None else lucro + prov - taxas)
-        # [1.0.0.60] the new columns' own reads — Custo/Valor ride
-        # the END edge's walk (a dark end edge answers '—' too, the
-        # same honesty the Lucro owns)
-        custo_v = (None if un_end is None else round(un_end[2], 0))
+        # [1.0.0.60] the new columns' own reads — Valor rides the END
+        # edge's walk (a dark end edge answers '—', the same honesty
+        # the Lucro owns). [1.0.0.61] z.ai P3-8 — Custo reads the
+        # CLOSE-FREE walk now: Σ q×PM needs no cotação, and a dark
+        # END edge no longer blanks the cost basis (only the
+        # market-read columns stay '—').
+        custo_v = round(_custo_at(d_end, True), 0)
         valor_v = (None if un_end is None else round(un_end[1], 0))
         # the % divisor — the period's average TOTAL wealth over its
         # pregões ([1.0.0.59] a failed caixa leg answers no % at all,
@@ -826,6 +897,17 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         "posição do recorte (após a saída total o pregão deixa de "
         "contar — o caixa não anda no walk); a linha Total carrega o "
         "maior MAX e o menor MIN do recorte.")
+    # [1.0.0.61] z.ai P3-9a — the window disclosure: Pregões (e o
+    # patrimônio médio do %) contam TODOS os pregões do recorte —
+    # inclusive os posteriores à saída total (o caixa da venda segue
+    # no patrimônio); MAX/MIN fecham na última posição, cada janela a
+    # sua própria, documentada.
+    notes.append(
+        "Pregões — o número de pregões do recorte (todos, inclusive "
+        "após a saída total da posição: o patrimônio médio do % segue "
+        "contando o caixa); MAX/MIN fecham na última posição "
+        "mantida — cada coluna a sua própria janela, ambas "
+        "documentadas.")
     notes.append(
         "% — sobre o patrimônio total médio do período (ações + "
         "caixa, média sobre os pregões do recorte)."
@@ -851,10 +933,14 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         # copy in the JS) and the 🧱 Colunas manager orders it.
         # [1.0.0.60] ``default_on`` rides each column (the user's ask:
         # the six new .60 columns stay HIDDEN on a fresh store — the
-        # sheet's own 14 answer first, 🧱 “Ocultas” owns the choice)
+        # sheet's own 14 answer first, 🧱 “Ocultas” owns the choice).
+        # [1.0.0.61] ``signed`` joins it (the ONE declarative palette —
+        # the table, the exports and the PNG painter read the same
+        # flag, never a second hand-maintained copy)
         "columns": [
             {"label": h, "key": k, "shape": s,
-             "default_on": k not in YRLY_DEFAULT_HIDDEN}
+             "default_on": k not in YRLY_DEFAULT_HIDDEN,
+             "signed": k in YRLY_SIGNED}
             for h, k, s in YRLY_COLUMNS],
         "all": {"rows": all_rows, "total": all_total},
         "by_year": by_year,

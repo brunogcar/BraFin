@@ -105,8 +105,14 @@ def test_ci_runs_both_gates():
     # tests — a NEW zone-sensitive test landed unmarked had no net.
     # The pytest-zone-utc job runs the FULL suite at TZ=UTC: the
     # host-vs-BRT mix class goes red THERE, whatever the run hour.
-    assert set(jobs) == {"ruff", "pytest", "pytest-tz-utc",
+    # [1.0.0.61] openai's CI note on the 60 reviews — the JS smoke
+    # gate rides CI as its OWN job now (it used to ride only a
+    # pytest module that SKIPS without node: a node-less runner
+    # served green while the JS gate never executed once)
+    assert set(jobs) == {"ruff", "js-smoke", "pytest", "pytest-tz-utc",
                          "pytest-zone-utc", "pytest-clock-shift"}
+    assert jobs["js-smoke"]["steps"][-1]["run"] == \
+        "node tests/webui/js_smoke_harness.js ."
     assert jobs["pytest"]["runs-on"] == "windows-latest"
     assert jobs["pytest-tz-utc"]["runs-on"] == "ubuntu-latest"
     assert jobs["pytest-tz-utc"]["env"]["TZ"] == "UTC"

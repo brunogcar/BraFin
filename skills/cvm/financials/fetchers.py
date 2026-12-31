@@ -38,6 +38,7 @@ from data_sources.cvm._db import (
     parse_moeda, moeda_is_brl, _normalize_amount,
 )
 from data_sources.cvm._bridge import resolve_company
+from data_sources.cvm._db import consolidado_wanted  # [1.0.0.61]
 from skills.cvm.financials.metrics import (
     SUMMARY_CODES,
     compute_ebitda,
@@ -66,6 +67,11 @@ def _build_annual_summary(company: str, periods: int, consolidado: int) -> dict:
         empresa_ids, company_name = resolve_company(conn, company)
         if not empresa_ids:
             return {"status": "not_found", "error": f"Company '{company}' not found in DFP"}
+        # [1.0.0.61] THE FILER'S OWN SHAPE — an individual-only filer
+        # (the user's SAPR4 report: SANEPAR) falls to its individual
+        # statements instead of the empty wall; a mixed filer keeps
+        # the consolidated read (data_sources/cvm/_db).
+        consolidado = consolidado_wanted(conn, empresa_ids, consolidado)
 
         codes = list(SUMMARY_CODES.keys())
         emp_ph = ",".join("?" * len(empresa_ids))
@@ -355,6 +361,10 @@ def _fetch_quarterly_cumulative(
         conn = connect_dfp(read_only=True)
         meses_filter = "AND meses = 12"
 
+    # [1.0.0.61] the filer's own shape — each source normalizes against
+    # its OWN conn/ids (SAPR4 — see _build_annual_summary)
+    consolidado = consolidado_wanted(conn, empresa_ids, consolidado)
+
     # Safety-net LIMIT: per (year, meses, empresa_id, codigo) row.
     # `* 5` instead of `* 4` gives a buffer for non-calendar filers.
     # `* n_emp` ensures we don't cut off older quarters when the company
@@ -431,6 +441,9 @@ def _fetch_cumulative_full(
 
     if source == "ITR":
         conn = connect_itr(read_only=True)
+        # [1.0.0.61] the filer's own shape (SAPR4 — see
+        # _build_annual_summary) — normalized inside this conn's scope
+        consolidado = consolidado_wanted(conn, empresa_ids, consolidado)
         # [v1.25 v7] ITR stores BPA/BPP (snapshot) with meses=12 (annual),
         # NOT meses=3/6/9. Flow statements (DRE/DFC/DVA) have meses=3/6/9.
         # Query ALL meses so BPA/BPP annual data is available for snapshot
@@ -640,6 +653,8 @@ def _fetch_complete_annual(company, codes, grupo_filter, consolidado, periods) -
         empresa_ids, company_name = resolve_company(conn, company)
         if not empresa_ids:
             return {"status": "not_found", "error": f"Company '{company}' not found in DFP"}
+        # [1.0.0.61] the filer's own shape (SAPR4 — see _build_annual_summary)
+        consolidado = consolidado_wanted(conn, empresa_ids, consolidado)
 
         emp_ph = ",".join("?" * len(empresa_ids))
         code_ph = ",".join("?" * len(codes))
@@ -806,6 +821,9 @@ def _fetch_all_statements_annual(company, consolidado, periods,
         empresa_ids, company_name = resolve_company(conn, company)
         if not empresa_ids:
             return {"status": "not_found", "error": f"Company '{company}' not found in DFP"}
+        # [1.0.0.61] the filer's own shape (SAPR4 — see _build_annual_summary)
+        consolidado = consolidado_wanted(conn, empresa_ids, consolidado)
+        _basis = "individuais" if not consolidado else "consolidado"
 
         emp_ph = ",".join("?" * len(empresa_ids))
         code_ph = ",".join("?" * len(all_codes))
@@ -882,6 +900,9 @@ def _fetch_all_statements_annual(company, consolidado, periods,
             if grupo not in result:
                 result[grupo] = {"status": "not_found", "error": f"No {grupo} data for '{company}'"}
 
+        # [1.0.0.61] the filer's own shape rides the payload (the WebUI
+        # discloses WHICH version of the statements it is showing)
+        result["_basis"] = _basis
         return result
     except FileNotFoundError as e:
         return {"status": "not_synced", "error": str(e)}
@@ -953,6 +974,12 @@ def _fetch_all_statements_quarterly(
             if not dfp_empresa_ids:
                 return {"status": "not_found",
                         "error": f"Company '{company}' not found in DFP"}
+            # [1.0.0.61] the filer's own shape (SAPR4 — see
+            # _build_annual_summary); the _fetch_cumulative_full passes
+            # normalize against their OWN conns too — this read only
+            # owns the payload's disclosure label
+            consolidado = consolidado_wanted(dfp_conn, dfp_empresa_ids,
+                                             consolidado)
         finally:
             dfp_conn.close()
     except FileNotFoundError as e:
@@ -1129,4 +1156,7 @@ def _fetch_all_statements_quarterly(
             result[grupo] = {"status": "not_found",
                              "error": f"No {grupo} data for '{company}'"}
 
+    # [1.0.0.61] the filer's own shape rides the payload (the annual
+    # twin's own disclosure contract)
+    result["_basis"] = "individuais" if not consolidado else "consolidado"
     return result

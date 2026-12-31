@@ -975,9 +975,33 @@ class TickersService:
             or_mode = bool(ctgy and sgmt)   # block trading rides OR
             wsql = (" WHERE " + (" OR ".join(conds) if or_mode
                                  else " AND ".join(conds))) if conds else ""
+            # [1.0.0.61] THE PG-PORTABLE DEDUP — the .59/.60 rounds'
+            # own class (cotahist's bare-column GROUP BY, the user's
+            # shared-db log): SQLite tolerates a bare column over a
+            # GROUP BY, PostgreSQL refuses ("column
+            # instruments.crpnnm must appear in the GROUP BY clause" —
+            # the user's own log, the four Extra catalog subs dead in
+            # external mode). The composite listing collapse now rides
+            # ORDER BY RptDt DESC + a Python first-seen walk: the
+            # NEWEST snapshot's row owns the listing (the old GROUP BY
+            # picked an arbitrary snapshot — never a contract), every
+            # composite (TckrSymb, SgmtNm, MktNm) survives exactly
+            # once, both engines agree on the same set.
+            _order = (" ORDER BY RptDt DESC" if "RptDt" in avail else "")
             raw = conn.execute(
-                "SELECT " + ", ".join(cols) + " FROM instruments" + wsql +
-                " GROUP BY " + grp, params).fetchall()
+                "SELECT " + ", ".join(cols) + " FROM instruments" + wsql
+                + _order, params).fetchall()
+            _gi = [i for i, c in enumerate(cols) if c in set(grp_cols)]
+            if _gi:
+                _seen: set[tuple] = set()
+                _dedup: list[Any] = []
+                for _r in raw:
+                    _k = tuple(_r[i] for i in _gi)
+                    if _k in _seen:
+                        continue
+                    _seen.add(_k)
+                    _dedup.append(_r)
+                raw = _dedup
 
             # [v2.2.1.5] the SHARED builders — assigned above (the
             # local third copy left with openai 3.1's dedup);
@@ -1279,9 +1303,15 @@ class TickersService:
         m: dict[str, str] = {}
         try:
             for r in conn.execute(
+                # [1.0.0.61] PG-portable: every SELECTed column rides
+                # the GROUP BY (SQLite's bare-column tolerance — the
+                # user's shared-db log, the same class the .59
+                # cotahist fix owned). CrpnNm joins the key: the
+                # map's first-root-wins walk never cared which
+                # snapshot lent the name.
                 "SELECT TckrSymb, CrpnNm FROM instruments"
                 " WHERE CrpnNm IS NOT NULL AND TRIM(CrpnNm) != ''"
-                " GROUP BY TckrSymb, SgmtNm, MktNm"
+                " GROUP BY TckrSymb, SgmtNm, MktNm, CrpnNm"
             ).fetchall():
                 root = _norm_root(str(r[0] or ""))
                 if root and len(root) >= 4 and root not in m:

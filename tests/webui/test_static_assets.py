@@ -771,15 +771,16 @@ class TestTheCaixaAndLucroFrontend:
             "the column set reads the payload's own map")
         assert "['Total', 'total', 'sign']" not in js, (
             "the hand-maintained 14-pair array is retired")
-        # the user's own palette read ("no need to color font in
-        # column % Total · % Lucro · % Prov · MAX · MIN"): those five
-        # stay NEUTRAL — the palette map owns no entry for them
-        assert "var YRLY_PAL = { total: 'sign', lucro: 'sign'," in js
-        _pal = js.split("YRLY_PAL")[1].split("}")[0]
-        for _k in ("pt:", "pl:", "pp:", "max:", "min:"):
-            assert _k not in _pal, (
-                f"{_k} wears no palette entry — the user's 59 ask "
-                "keeps the % columns and MAX/MIN neutral")
+        # [1.0.0.61] THE ONE DECLARATIVE PALETTE (z.ai P2-3 +
+        # the-one-thing): the hand-maintained YRLY_PAL copy is RETIRED
+        # — the column's own ``signed`` flag from the payload owns
+        # the table (the same flag the exports and the PNG painter
+        # read; a drifted second copy can never come back)
+        assert "YRLY_PAL" not in js.replace(
+            "the hand-maintained YRLY_PAL copy is GONE", ""), (
+            "a second hand-maintained palette copy is back")
+        assert "if (c.signed)" in js, (
+            "clsFor reads the column's own signed flag")
         # the 🧱 Colunas manager — the same grammar the Posições
         # table owns (the user's ask: "so we can hide, add new
         # columns, reorganize, not just up and down, etc")
@@ -900,10 +901,15 @@ class TestTheResumoRound60Frontend:
 
     def test_proventos_joins_the_signed_palette(self):
         """mistral's polish + the user's R$ ask: a short payer's
-        debit reads RED (the 'pos' palette never colored a debit)."""
+        debit reads RED. [1.0.0.61] the palette is declarative now —
+        prov rides the SAME signed flag every signed column reads
+        (YRLY_SIGNED server-side; pinned in the columns payload)."""
+        from webui.services.carteira.portfolio_yearly import YRLY_SIGNED
+        assert "prov" in YRLY_SIGNED
         js = self._js70()
-        assert "prov: 'sign'" in js, (
-            "prov rides the signed palette")
+        assert "if (c.signed)" in js, (
+            "the table reads the payload's signed flag — prov signs "
+            "with it")
 
     def test_the_row_badges_its_own_dark_tickers(self):
         """z.ai's one-thing: a '—' Lucro row names ITS OWN tickers —
@@ -925,8 +931,12 @@ class TestTheResumoRound60Frontend:
         assert "return s ? base + '/' + s : base;" in js, (
             "viewUrl owns every slug's segment — the 59 shape "
             "special-cased posicoes back to the bare conta URL")
-        # a plain left click stays the in-app switch
-        assert "e.preventDefault();" in js and "e.button === 0" in js
+        # a plain left click stays the in-app switch;
+        # [1.0.0.61] z.ai P3-6 + openai P2 — a modified click
+        # RETURNS before switchView (Ctrl-click used to open the tab
+        # AND switch the current one)
+        assert "e.preventDefault();" in js and "e.button !== 0" in js
+        assert "return;   // the browser owns the click" in js
 
     def test_the_png_carries_zebra_and_the_total_highlight(self):
         """The user's ask: the exports "display alternate color lines

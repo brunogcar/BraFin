@@ -2010,6 +2010,12 @@ def _diag_env(tmp_path, monkeypatch, *, mode):
         con.close()
     elif mode == "individuais":
         _filer_env(tmp_path, monkeypatch, consolidado=0)
+    elif mode == "individuais_alien":
+        # [1.0.0.61] the branch's own shape: an individual-only filer
+        # whose accounts match no engine (the reworded note)
+        alien = [("9.9.9", "Whatever Total", 1.0)]
+        _filer_env(tmp_path, monkeypatch, rows=alien, consolidado=0,
+                   with_shares=False)
     else:  # sem_match — consolidated contas with nothing the stems know
         alien = [("9.9.9", "Whatever Total", 1.0)]
         _filer_env(tmp_path, monkeypatch, rows=alien, with_shares=False)
@@ -2035,9 +2041,27 @@ def test_diagnosis_sem_contas(tmp_path, monkeypatch):
 
 
 def test_diagnosis_apenas_individuais(tmp_path, monkeypatch):
+    """[1.0.0.61] THE INDIVIDUAL-ONLY WALL IS GONE — SANEPAR-class
+    filers get their ratios read from the individual statements now
+    (the user's SAPR4 report: every valuation page answered the
+    empty-wall note). The diagnostic branch survives for the filer
+    whose individual rows match no engine (the alien template)."""
     rmod = _diag_env(tmp_path, monkeypatch, mode="individuais")
+    res = rmod.ratios("B3SA3")["ratios"]
+    assert "note" not in res and "error" not in res, (
+        "an individual-only filer with matchable accounts must not "
+        "hit the empty wall anymore: " + str(res.get("note")))
+
+
+def test_diagnosis_individuais_alien_template(tmp_path, monkeypatch):
+    """[1.0.0.61] the branch's own shape — an individual-only filer
+    whose accounts match NO engine still owns the diagnostic, now with
+    the honest message (the engines already read the individual
+    version; the gap is the template, not the sync)."""
+    rmod = _diag_env(tmp_path, monkeypatch, mode="individuais_alien")
     note = rmod.ratios("B3SA3")["ratios"]["note"]
     assert "apenas demonstrações individuais" in note
+    assert "os motores já leem a versão individual" in note
 
 
 def test_diagnosis_sem_match_lists_the_sample(tmp_path, monkeypatch):
@@ -2190,7 +2214,9 @@ def test_ratios_diagnosis_note():
     assert "resolvida no DFP — porém SEM contas armazenadas" in flat
     assert "sincronização incompleta/interrompida; sincronize DFP/ITR" in flat
     assert "apenas demonstrações individuais no DFP" in flat
-    assert "os motores leem a versão consolidada" in flat
+    # [1.0.0.61] the engines read the filer's OWN shape now — the
+    # individual branch's message teaches the new contract
+    assert "os motores já leem a versão individual deste emissor" in flat
     assert "contas no DFP mas nenhuma casou nos motores" in flat
     assert "relate estas contas para mapearmos o template" in flat
     # the probe counts contas + consolidado and samples the DRE lines

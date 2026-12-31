@@ -39,11 +39,14 @@ import io
 import re
 import unicodedata
 from datetime import date as _date, datetime as _datetime
-
-from webui.services.carteira.portfolio import _br_today
 from typing import Any
 
 from webui.services._fmt import brl2 as _brl2, fmt_date as _fmt_date
+from webui.services.carteira.portfolio import _br_today
+
+# [1.0.0.61] z.ai's Q2 note on the 60 reviews — the import block is
+# isort-shaped now (stdlib → typing → the project's own; a project
+# import sat between stdlib lines, one isort-config change from red)
 
 _MAX_ROWS = 5000          # a real sheet is ~100 rows; 5000 is the guard
 _MAX_FILE_BYTES = 5 * 1024 * 1024   # the nota PDF's own limit

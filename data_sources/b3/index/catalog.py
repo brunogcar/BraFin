@@ -5,8 +5,8 @@ URL: https://sistemaswebb3-listados.b3.com.br/indexProxy/indexCall/GetPortfolioD
 Payload: {"language":"en-us","pageNumber":1,"pageSize":200,"index":"IBOV","segment":"1"}
 
 Indices update quarterly (4 times/year) but the API always returns the
-CURRENT composition. This catalog stores ALL available indices (25) but
-only 5 are marked active for sync. More can be activated by setting
+CURRENT composition. This catalog stores ALL available indices (27) but
+only 6 are marked active for sync (IBOV, SMLL, BDRX, IFIX, IDIV, ITAG). More can be activated by setting
 active=1 in INDEX_CATALOG.
 
 Storage: database/b3/index.db
@@ -26,6 +26,10 @@ INDEX_CATALOG: dict[str, tuple[str, str, bool]] = {
     "BDRX":   ("Indice BDRX", "BDRs nao patrocinados negociados na B3", True),
     "IFIX":   ("Indice de Fundos Imobiliarios", "Principal indice de FIIs da B3", True),
     "IDIV":   ("Indice Dividendos", "Acoes com maior distribuicao de dividendos", True),
+    # [1.0.0.61] the user's ask: ITAG joins the ACTIVE set — the
+    # tag-along index (companhias que oferecem tag along de 100% aos
+    # minoritarios)
+    "ITAG":   ("Indice Tag Along", "Companhias que oferecem tag along integral (100%) aos acionistas minoritarios", True),
     "AGFS":   ("Indice Agronegocio Free Float", "Empresas do agronegocio com free float relevante", False),
     "GPTW":   ("Indice GPTW B3", "Empresas certificadas pelo Great Place to Work", False),
     "IBEE":   ("Indice de Eficiencia Energetica", "Empresas com destaque em eficiencia energetica", False),

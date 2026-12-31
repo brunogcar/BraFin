@@ -1,6 +1,98 @@
-"""core/version.py — [1.0.0.60] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.61] THE ONE VERSION STAMP.
 
-[1.0.0.60] THE SIX-REVIEWS-EXECUTED + THE USER'S-OWN-SYNC-ROUND —
+[1.0.0.61] THE FIVE-FRONTIER-REVIEWS-EXECUTED + THE SAPR4 ROUND —
+the user's own reports that seeded it: the instruments shared-db
+GROUP BY error ("column instruments.crpnnm must appear in the GROUP
+BY clause" — the four Extra catalog subs dead in external mode),
+the SAPR4/SAPR3/SAPR11 wall (SANEPAR files only demonstrações
+INDIVIDUAIS: financeiro all "—", demonstrações "No data found",
+valuation "no data from calculations engines", rentabilidade "sem
+séries", and the Por Cargo insiders page "Sem movimentações" while
+its sibling tabs worked), the Busca options rainbow ("EQUITY-DERIVATE
+- OPTION ON EQUITIES … all have different random color"), the 📋
+Ações header's unbalanced spacing, the ITAG ask (📊 Índices), the 34
+hermetic-kwarg thread warnings in the suite, and the two frontier
+reviews of the 60 commit (z.ai APPROVE-WITH-FIXES · openai REJECT —
+every finding executed or disclosed) + THE EXECUTED FINDINGS:
+
+  · THE SAPR4 WALL, END TO END — consolidado_pref/consolidado_
+    wanted/statement_basis (data_sources/cvm/_db): the 71 engine
+    sites + _desc_match + the five financials fetcher seams read
+    the FILER'S OWN SHAPE (an individual-only filer's statements
+    answer instead of the empty wall — a mixed filer keeps the
+    consolidated read, never an open door closed); the payload
+    carries its basis and the Demonstrações page SAYS which version
+    it shows (the basis_note banner);
+  · THE POR CARGO PG WALL — _query_by_role ordered by ARITHMETIC
+    over output ALIASES (SQLite allows, PostgreSQL refuses) and
+    the swallowed exception wore the "sincronize a fonte" costume
+    while Movimentações worked on the same CNPJ; the ORDER BY
+    spells the aggregates now, and the insiders service's honest
+    empty (_vlmo_empty_msg) surfaces engine errors as errors — a
+    defect never reads as sync advice;
+  · THE INSTRUMENTS PORTABLE READS — the .59/.60 GROUP BY class,
+    both sites (the row read + the name map): the composite
+    listing collapse rides ORDER BY RptDt DESC + a Python
+    first-seen walk (the NEWEST snapshot owns the listing — never
+    SQLite's arbitrary pick);
+  · THE RESUMO MATH (the 60 reviews' books, all pinned):
+    z.ai P2-1 + openai's split repro — the dark-window veto is
+    SYMMETRIC (|run_qty| catches a short COVER; a short ADD no
+    longer false-vetoes) and a factor-carrying corp action
+    (split/group/bonus) inside the window poisons the fallback (a
+    pre-action state can't be marked at a post-action close);
+    z.ai P3-2 — the dark badge/note names EVERY darkening ticker
+    (the .60 early-return stopped the walk at the first); z.ai P3-8
+    — Custo reads the CLOSE-FREE walk (Σ q×PM needs no cotação; a
+    dark END edge no longer blanks the cost basis); z.ai P3-9a —
+    the Pregões window disclosure; the ONE declarative signed
+    palette (YRLY_SIGNED → payload.columns[].signed → the table,
+    the exports AND the PNG painter read the same flag — the .60
+    exports signed DARF/Pregões/Custo the table left neutral);
+  · THE SYNC ROUND — "Forçar sincronização" arms QUEUED jobs too
+    (z.ai P3-5 + openai P2: the arm rides BEFORE the dedupe
+    early-return, and the grouped chain arms the members it does
+    not own); the b3_dividends errors tolerance scales with the
+    ATTEMPTED set (z.ai Q3: a retry-tail walk that hard-fails its
+    every attempt can no longer stamp fresh behind its skipped
+    roots — it poisons and heals itself) while the .17 minority-
+    canary contract stays (openai's 7/91/2 counterexample stamped
+    — the USER'S own 2-ok/73-degraded machine shape owns the
+    contract; a real outage trips the 15-consecutive breaker, and
+    the detail discloses the split by name);
+  · THE TRIPWIRE'S FOUNDING CASE (openai P1 + z.ai P2-2) — a test
+    that DELETES a watched b3 file gets its bytes BACK (the .60
+    walk restored only files that still existed); a FAILED
+    quarantine copy never overwrites the current bytes (openai
+    P2); the b3 half lives in its own extracted helper so the
+    suite pins the restore paths directly;
+  · THE BELT'S STANDARD SHAPES (z.ai P3-4 + openai P3) — sendmsg's
+    optional args, the connected-socket no-address sendto lets the
+    REAL error surface (CPython requires the address — a TypeError
+    must read as the bug it is, never the belt's refusal), the
+    AF_UNIX datagram owns the family exemption;
+  · THE CLIENT — the anchor toolbar's two mismatched tags (z.ai
+    P3-1), the modifier-click guard RETURNS before switchView (z.ai
+    P3-6 + openai P2: Ctrl-click used to open the tab AND switch
+    the current one), the Busca options family (one rose for the
+    whole family — the strike digits never match the suffix
+    palette, every option fell to the whole-ticker hash), the
+    compound category value reads the longest vocabulary entry it
+    contains, the listing header's balanced chrome, and ITAG joins
+    the ACTIVE indices (the user's ask);
+  · THE INFRA — the js-smoke gate rides CI as its OWN job (openai:
+    the harness only rode a skipping pytest module — a node-less
+    runner served green while the JS gate never executed), the two
+    stale test stubs accept the hermetic kwarg (34 swallowed
+    thread warnings — real exceptions hid behind the noise), the
+    240→365 docstring drift + the IRRF/DARF numeric pins (openai
+    P3), and the delivery page becomes the TEMPLATE (docs/release/
+    release-page-template.html + RELEASE_PAGE.md — the .60 page's
+    copy buttons died on one stray bracket in the script block;
+    the template's hardened copy engine catches the clipboard
+    rejection and falls back).
+
+[1.0.0.60] THE FOUR-REVIEWS-EXECUTED + THE USER'S-OWN-SYNC-ROUND —
 the user's own asks (the four-frontier-LLM reviews of the 59 commit
 — claude · mistral · openai · z.ai, every finding executed or
 disclosed; the shared-db startup report: the 1317-ok walk that
@@ -45,7 +137,7 @@ Windows failures, every one the new socket belt's unconditional
     fallback close and silently dropped an intra-window buy's known
     gain), answers '—' on a SELL inside the dark window (openai's
     P2: a partial sale mixes a known realized gain with an unknowable
-    opening), and the STALENESS GATE (240 dias — claude's P2: a
+    opening), and the STALENESS GATE (365 dias — claude's P2: a
     2-year-old close no longer anchors an edge; the whole-dark year
     answers '—' and the gap gain stops landing in the next year);
     MAX/MIN close the window at the last HELD date (z.ai's P3-3: a
@@ -365,4 +457,4 @@ the commands split into THREE blocks each with its own copy button
 (install+run · git · tests), plus the review prompt block.
 """
 
-__version__ = "1.0.0.60"
+__version__ = "1.0.0.61"

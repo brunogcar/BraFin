@@ -5,7 +5,7 @@ take on the static ``index_dashboard.html`` reference (built by
 skills/b3/index/modes/dashboard.py: 6 flat tabs — Resumo + 5 per-index
 tabs). Third family of the Mercado page (focus v1.12, fluxo v1.13) —
 B3 index compositions from the indexProxy API (5 active indices:
-IBOV/SMLL/BDRX/IFIX/IDIV, 26 catalogued).
+IBOV/SMLL/BDRX/IFIX/IDIV/ITAG, 27 catalogued).
 
 Per the v1.8–v1.13 reorganization spirit the static's gaps get fixed,
 not copied:
@@ -290,9 +290,10 @@ class IndexesService:
                 "maior peso individual e a concentração do top 5 — clique "
                 "no índice nas sub-abas abaixo para a composição completa."
             ),
-            note=("Ativos por padrão: IBOV, SMLL, BDRX, IFIX e IDIV; o "
-                  "catálogo da B3 lista 26 — os demais podem ser ativados "
-                  "no sincronizador."),
+            note=("Ativos por padrão: IBOV, SMLL, BDRX, IFIX, IDIV e "
+                  "ITAG ([1.0.0.61] o índice de tag along entrou no padrão); "
+                  f"o catálogo da B3 lista {len(INDEX_CATALOG)} — os demais "
+                  "podem ser ativados no sincronizador."),
         )
         tbl["sortable"] = True
 

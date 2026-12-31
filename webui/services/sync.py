@@ -589,15 +589,23 @@ class SyncService:
         it, sees a non-queued status and skips it (it always
         skipped claimed jobs)."""
         job = self._register_job(source)
+        # [1.0.0.61] z.ai P3-5 + openai P2 — THE ARM RIDES BEFORE THE
+        # DEDUPE EARLY-RETURN: a Force click that finds a QUEUED job
+        # (a chain registered it; the tooltip's own promise) used to
+        # promote/return it UNARMED, so the promoted worker re-walked
+        # INCREMENTAL while the button said "Forçar sincronização".
+        # Arming first makes the promoted job run force=True (the
+        # flag lives on the job dict and survives the promotion);
+        # arming a job already past the worker's read point is a
+        # harmless no-op.
+        if bulk_force:
+            self._arm_bulk_force(job["job_id"])
         if job.get("already_running"):
             if job.get("status") == "queued":
                 promoted = self._promote_queued_job(job, source)
                 if promoted is not None:
                     return promoted
             return job
-        # [1.0.0.60] the Force path's own job carries the flag
-        if bulk_force:
-            self._arm_bulk_force(job["job_id"])
         try:
             key = _exec_lock_key(source)
         except _LockKeyUnresolved as e:
@@ -1677,6 +1685,15 @@ class SyncService:
                             continue
                         if job.get("already_running"):
                             already_running += 1
+                            # [1.0.0.61] the Force pass arms the
+                            # queued member it did not own too (the
+                            # .60 path armed only its OWN
+                            # registrations — a member queued by an
+                            # earlier chain kept the incremental
+                            # flag while the button promised a
+                            # full re-walk)
+                            if bulk_force and job.get("status") == "queued":
+                                self._arm_bulk_force(job["job_id"])
                             continue
                         owned[src] = job["job_id"]
                         started.append(dict(job))

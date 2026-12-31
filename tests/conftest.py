@@ -310,6 +310,106 @@ def _tripwire_b3_snapshot() -> dict:
 _TRIPWIRE_B3_SNAPSHOT = _tripwire_b3_snapshot()
 
 
+def _tripwire_b3_teardown(files=None, snapshot=None, shadow_dir=None) \
+        -> tuple[list, list, list, str]:
+    """[1.0.0.61] THE B3 HALF, EXTRACTED (openai's P1 + z.ai's P2-2 +
+    openai's quarantine P2 on the 60 reviews — all executed):
+
+    · a test that DELETES a watched file gets its bytes BACK — the
+      .60 walk restored only files that still existed, so the shadow
+      held the original bytes while the user's DB stayed missing
+      (exactly the 1.0.0.40 founding incident the wire was built for;
+      copy2 creates the destination, no quarantine needed for a file
+      that isn't there to preserve);
+    · a FAILED quarantine copy never overwrites the current bytes —
+      the .60 shape quarantined best-effort and restored anyway, so a
+      concurrent legit writer's rows died without a trace; the
+      current bytes stay, the message owns the path to the shadow.
+
+    Returns (dirty, quarantine, restored_ok, restore_fail) — the
+    caller raises with the honest ledger. Extracted so the suite can
+    pin the restore paths DIRECTLY (test_tripwire_restore_61): the
+    optional args point the walk at a sandbox (the production call
+    reads the module globals; the pins NEVER patch them — the
+    autouse wire itself would see the sandbox at teardown).
+    """
+    files = _TRIPWIRE_B3_FILES if files is None else files
+    snapshot = (_TRIPWIRE_B3_SNAPSHOT if snapshot is None
+                else snapshot)
+    shadow_dir = (_TRIPWIRE_B3_SHADOW_DIR if shadow_dir is None
+                  else shadow_dir)
+    dirty: list[str] = []
+    quarantine: list[str] = []
+    restored_ok: list[bool] = []
+    restore_fail = ""
+    for p in files:
+        snap = snapshot.get(str(p))
+        st_now = p.stat() if p.exists() else None
+        if snap is None:
+            if st_now is not None:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+                dirty.append(f"b3/{p.name}")
+            continue
+        if st_now is None or (st_now.st_size, st_now.st_mtime_ns,
+                              st_now.st_ino, st_now.st_dev) != (
+                snap[0], snap[1], snap[2], snap[3]):
+            # [1.0.0.60] mistral's F5 + openai's P2 + z.ai's P3-4 on
+            # the 59 reviews — THE HONEST RESTORE: the message claims
+            # success ONLY when the bytes actually went back.
+            restored = False
+            if snap[4]:
+                if p.exists():
+                    _ok_q = False
+                    try:
+                        _q = _TripPath(shadow_dir) / (
+                            "quarantine-" + p.name)
+                        _trip_shutil.copy2(p, _q)
+                        quarantine.append(str(_q))
+                        _ok_q = True
+                    except OSError as _qe:
+                        # [1.0.0.61] openai's P2 — the pre-restore
+                        # bytes could NOT be preserved: NEVER
+                        # overwrite them (a concurrent legit writer's
+                        # rows stay on disk, the shadow's path rides
+                        # the message for manual recovery)
+                        restore_fail += (
+                            f" a quarentena de {p.name} FALHOU "
+                            f"({type(_qe).__name__}) — os bytes atuais "
+                            f"foram MANTIDOS; a cópia original está "
+                            f"em: {snap[4]}")
+                    if _ok_q:
+                        try:
+                            _trip_shutil.copy2(snap[4], p)
+                            restored = True
+                        except OSError as _re:
+                            restore_fail += (
+                                f" a restauração de {p.name} FALHOU "
+                                f"({type(_re).__name__}) — a cópia "
+                                f"original está em: {snap[4]}")
+                else:
+                    # [1.0.0.61] THE DELETED FILE — copy2 creates the
+                    # destination: the shadow's bytes go back (openai
+                    # P1 + z.ai P2-2 — the .60 walk never restored a
+                    # deletion, exactly the 1.0.0.40 incident class)
+                    try:
+                        _trip_shutil.copy2(snap[4], p)
+                        restored = True
+                    except OSError as _re:
+                        restore_fail += (
+                            f" a restauração de {p.name} (apagado) "
+                            f"FALHOU ({type(_re).__name__}) — a cópia "
+                            f"original está em: {snap[4]}")
+            else:
+                restore_fail += (" não havia cópia sombra de "
+                                 f"{p.name} para restaurar")
+            dirty.append(f"b3/{p.name}")
+            restored_ok.append(restored)
+    return dirty, quarantine, restored_ok, restore_fail
+
+
 @pytest.fixture(autouse=True)
 def _user_data_tripwire(request):
     """Any test that touches the real root's user stores fails here —
@@ -375,54 +475,9 @@ def _user_data_tripwire(request):
     # the test whose teardown happened to fire. The pre-restore bytes
     # are QUARANTINED beside the shadow now and the message owns the
     # rollback and the external-writer possibility.
-    quarantine: list[str] = []
-    # [1.0.0.60] the per-file restore verdicts (the honest message's
-    # own ledger — "foi restaurado" only when the bytes went back)
-    _restored_ok: list[bool] = []
-    for p in _TRIPWIRE_B3_FILES:
-        snap = _TRIPWIRE_B3_SNAPSHOT.get(str(p))
-        st_now = p.stat() if p.exists() else None
-        if snap is None:
-            if st_now is not None:
-                try:
-                    p.unlink()
-                except OSError:
-                    pass
-                dirty.append(f"b3/{p.name}")
-            continue
-        if st_now is None or (st_now.st_size, st_now.st_mtime_ns,
-                              st_now.st_ino, st_now.st_dev) != (
-                snap[0], snap[1], snap[2], snap[3]):
-            # [1.0.0.60] mistral's F5 + openai's P2 + z.ai's P3-4 on
-            # the 59 reviews — THE HONEST RESTORE: the message claims
-            # success ONLY when the bytes actually went back. A
-            # failed quarantine copy, a failed restore (Windows
-            # lock) or a snapshot with no shadow (the mutation of a
-            # file that appeared mid-session — snap None handled
-            # above) all say so by name, with the shadow's path so
-            # the user can recover by hand.
-            restored = False
-            restore_fail = ""
-            if snap[4] and p.exists():
-                try:
-                    _q = _TripPath(_TRIPWIRE_B3_SHADOW_DIR) / (
-                        "quarantine-" + p.name)
-                    _trip_shutil.copy2(p, _q)
-                    quarantine.append(str(_q))
-                except OSError:
-                    pass
-                try:
-                    _trip_shutil.copy2(snap[4], p)
-                    restored = True
-                except OSError as _re:
-                    restore_fail = (
-                        f" a restauração FALHOU ({type(_re).__name__}) "
-                        f"— a cópia original está em: {snap[4]}")
-            elif not snap[4]:
-                restore_fail = (" não havia cópia sombra deste "
-                                 "arquivo para restaurar")
-            dirty.append(f"b3/{p.name}")
-            _restored_ok.append(restored)
+    _b3_dirty, quarantine, _restored_ok, restore_fail = (
+        _tripwire_b3_teardown())
+    dirty.extend(_b3_dirty)
     if dirty:
         _q_note = (""
                    if not quarantine else
@@ -430,7 +485,7 @@ def _user_data_tripwire(request):
                    + "; ".join(quarantine) + ".")
         # [1.0.0.60] the restore claim rides the per-file truth —
         # never an unconditional "foi restaurado"
-        if all(_restored_ok):
+        if _restored_ok and all(_restored_ok):
             _r_note = " O conteúdo original foi restaurado."
         elif any(_restored_ok):
             _r_note = (" A restauração funcionou para parte dos "
@@ -674,6 +729,19 @@ def _no_outbound_sockets():
         import errno
         return errno.ECONNREFUSED
 
+    def _peer_address(self, address):
+        """[1.0.0.61] z.ai P3-4 + openai P3 — the CONNECTED-socket
+        shapes' own address: the peer the patched connect already
+        vetted (getpeername), or None when there is none (an
+        unconnected socket lets the REAL call raise its real
+        ENOTCONN, never the belt's refusal)."""
+        if address is None:
+            try:
+                return self.getpeername()
+            except OSError:
+                return None
+        return address
+
     def _blocked_sendto(self, data, *args, **kwargs):
         # [1.0.0.60] an unconnected UDP datagram rides the same
         # loopback policy as connect (openai's repro: sendto on a
@@ -681,7 +749,25 @@ def _no_outbound_sockets():
         # call shapes ride it: sendto(data, address) and
         # sendto(data, flags, address) — the address is the LAST
         # positional either way.
+        # [1.0.0.61] THE STANDARD CALL SHAPES:
+        # · a CONNECTED socket's sendto(data) — no address at all —
+        #   used to read addr None and refuse with "a datagram to
+        #   None" while the peer had already passed the patched
+        #   connect (z.ai RAN the repro); the peer answers via
+        #   getpeername now;
+        # · an AF_UNIX datagram's sendto(data, "/path") — the
+        #   connect exemption's own twin (the family owns the
+        #   policy, never the address's shape).
+        af = getattr(self, "family", _socket.AF_INET)
+        if _af_unix is not None and af == _af_unix:
+            return _real_sendto(self, data, *args, **kwargs)
         addr = args[-1] if args else kwargs.get("address")
+        if addr is None or not isinstance(addr, (tuple, list, str)):
+            addr = _peer_address(self, addr)
+            if addr is None:
+                # no address and no peer — the real call raises the
+                # real error (ENOTCONN), never the belt's costume
+                return _real_sendto(self, data, *args, **kwargs)
         if _loopback(addr):
             return _real_sendto(self, data, *args, **kwargs)
         raise ConnectionRefusedError(
@@ -689,13 +775,26 @@ def _no_outbound_sockets():
             "suite is hermetic (loopback only). BRAFIN_TESTS_ALLOW_"
             "NET=1 for a deliberate online run.")
 
-    def _blocked_sendmsg(self, buffers, ancdata, flags, address,
-                         *args, **kwargs):
-        if _loopback(address):
+    def _blocked_sendmsg(self, buffers, ancdata=(), flags=0,
+                         address=None, *args, **kwargs):
+        # [1.0.0.61] openai P3 — the REAL signature: ancdata/flags/
+        # address are all OPTIONAL (sock.sendmsg([b"x"]) used to
+        # TypeError inside the belt before the policy ever ran).
+        # The connected-socket twin rides _peer_address, the AF_UNIX
+        # exemption rides the family — the sendto contract exactly.
+        af = getattr(self, "family", _socket.AF_INET)
+        if _af_unix is not None and af == _af_unix:
+            return _real_sendmsg(self, buffers, ancdata, flags,
+                                 address, *args, **kwargs)
+        addr = _peer_address(self, address)
+        if addr is None:
+            return _real_sendmsg(self, buffers, ancdata, flags,
+                                 address, *args, **kwargs)
+        if _loopback(addr):
             return _real_sendmsg(self, buffers, ancdata, flags,
                                  address, *args, **kwargs)
         raise ConnectionRefusedError(
-            f"a test tried to send a message to {address!r} — the "
+            f"a test tried to send a message to {addr!r} — the "
             "suite is hermetic (loopback only). BRAFIN_TESTS_ALLOW_"
             "NET=1 for a deliberate online run.")
 

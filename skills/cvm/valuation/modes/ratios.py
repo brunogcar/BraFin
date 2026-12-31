@@ -300,9 +300,15 @@ def ratios(company: str = "", offline: bool = False) -> dict:
                                 "porém SEM contas armazenadas: sincronização "
                                 "incompleta/interrompida; sincronize DFP/ITR)")
                     elif _consol == 0:
+                        # [1.0.0.61] the engines read the filer's OWN shape
+                        # now (consolidado_pref) — an individual-only filer
+                        # reaches this branch only when its individual
+                        # accounts still matched no engine (template gap)
                         diag = (f" (companhia {_nome}: apenas demonstrações "
-                                "individuais no DFP — os motores leem a versão "
-                                "consolidada; sincronize DFP/ITR)")
+                                "individuais no DFP/ITR — os motores já leem "
+                                "a versão individual deste emissor, mas "
+                                "nenhuma conta casou; relate as contas "
+                                "para mapearmos o template)")
                     else:
                         _sample = _c.execute(
                             f"SELECT c.codigo, c.descricao FROM contas c "

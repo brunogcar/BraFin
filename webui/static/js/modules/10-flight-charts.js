@@ -3145,6 +3145,16 @@ function renderFinStatements(tab, ticker, data) {
   var stmts = data.statements || {};
   var html = '';
 
+  // [1.0.0.61] the individual-filer banner (the user's SAPR4 report:
+  // SANEPAR files only demonstrações individuais — the payload now
+  // reads them AND says which version it is showing)
+  if (data.basis_note) {
+    html += '<div class="sync-note" style="margin:0 0 10px 0;padding:' +
+      '8px 12px;border-left:3px solid #d97706;background:#fef3c7;' +
+      'border-radius:4px;font-size:12.5px;">ℹ️ ' +
+      esc(data.basis_note) + '</div>';
+  }
+
   var viewKey = state.statement === 'balanco' ? state.subview : state.statement;
   var titles = {
     completo: 'Balanço Completo — BPA + BPP',

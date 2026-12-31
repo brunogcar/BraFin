@@ -212,6 +212,23 @@ def _safe(fn, **kwargs) -> dict:
         return {"status": "error", "error": f"{type(e).__name__}: {e}"}
 
 
+def _vlmo_empty_msg(*results: dict) -> str:
+    """[1.0.0.61] THE HONEST EMPTY — 'sem movimentações' only when the
+    engine actually answered empty; a real engine ERROR (the .60 Por
+    Cargo wall: PostgreSQL refused the alias-arithmetic ORDER BY and
+    the swallowed exception read as "sincronize a fonte" while
+    Movimentações worked on the same data) surfaces its own message —
+    a defect must never wear the sync-advice costume."""
+    for res in results:
+        if isinstance(res, dict) and res.get("status") == "error":
+            err = str(res.get("error") or "")[:300]
+            return ("Leitura da fonte vlmo falhou — " + err +
+                    " — o erro está no console do servidor.")
+    return ("Sem movimentações de insiders — sincronize a fonte "
+            "vlmo (CVM — movimentação de valores mobiliários por "
+            "administradores) na página Sincronização.")
+
+
 def _trunc(s: str, n: int = _CARGO_CAP) -> str:
     """Truncate long cargo names for chart labels / KPI values."""
     s = (s or "").strip()
@@ -614,10 +631,7 @@ class InsiderService:
         movements = hist.get("movements") if hist.get("status") == "ok" else None
 
         if not monthly and not movements:
-            return error_payload(
-                tk, "Sem movimentações de insiders — sincronize a fonte "
-                    "vlmo (CVM — movimentação de valores mobiliários por "
-                    "administradores) na página Sincronização.")
+            return error_payload(tk, _vlmo_empty_msg(summ, hist))
 
         kpis: list[dict[str, Any]] = []
         sections: list[dict[str, Any]] = []
@@ -876,10 +890,7 @@ class InsiderService:
         res = _safe(_vlmo_query, company=tk, limit=_TX_CAP)
         movements = res.get("movements") if res.get("status") == "ok" else None
         if not movements:
-            return error_payload(
-                tk, "Sem movimentações de insiders — sincronize a fonte "
-                    "vlmo (CVM — movimentação de valores mobiliários por "
-                    "administradores) na página Sincronização.")
+            return error_payload(tk, _vlmo_empty_msg(res))
 
         dated = [m.get("Data_Movimentacao") for m in movements
                  if m.get("Data_Movimentacao")]
@@ -942,10 +953,7 @@ class InsiderService:
         res = _safe(_vlmo_query, company=tk, by_role=True, limit=30)
         roles = res.get("by_role") if res.get("status") == "ok" else None
         if not roles:
-            return error_payload(
-                tk, "Sem movimentações de insiders — sincronize a fonte "
-                    "vlmo (CVM — movimentação de valores mobiliários por "
-                    "administradores) na página Sincronização.")
+            return error_payload(tk, _vlmo_empty_msg(res))
 
         enriched: list[dict[str, Any]] = []
         for r in roles:
@@ -1085,10 +1093,7 @@ class InsiderService:
         res = _safe(_vlmo_query, company=tk, by_tipo=True, limit=30)
         tipos = res.get("by_tipo") if res.get("status") == "ok" else None
         if not tipos:
-            return error_payload(
-                tk, "Sem movimentações de insiders — sincronize a fonte "
-                    "vlmo (CVM — movimentação de valores mobiliários por "
-                    "administradores) na página Sincronização.")
+            return error_payload(tk, _vlmo_empty_msg(res))
 
         enriched: list[dict[str, Any]] = []
         for r in tipos:
@@ -1248,10 +1253,7 @@ class InsiderService:
         res = _safe(_vlmo_query, company=tk, by_ativo=True, limit=30)
         ativos = res.get("by_ativo") if res.get("status") == "ok" else None
         if not ativos:
-            return error_payload(
-                tk, "Sem movimentações de insiders — sincronize a fonte "
-                    "vlmo (CVM — movimentação de valores mobiliários por "
-                    "administradores) na página Sincronização.")
+            return error_payload(tk, _vlmo_empty_msg(res))
 
         enriched: list[dict[str, Any]] = []
         for r in ativos:
@@ -1404,10 +1406,7 @@ class InsiderService:
         summ = _safe(_vlmo_query, company=tk, summary=True)
         monthly = summ.get("monthly") if summ.get("status") == "ok" else None
         if not monthly:
-            return error_payload(
-                tk, "Sem movimentações de insiders — sincronize a fonte "
-                    "vlmo (CVM — movimentação de valores mobiliários por "
-                    "administradores) na página Sincronização.")
+            return error_payload(tk, _vlmo_empty_msg(summ))
 
         buyers = [m for m in monthly if (m.get("net_volume") or 0) > 0]
         sellers = [m for m in monthly if (m.get("net_volume") or 0) < 0]

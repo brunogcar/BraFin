@@ -1,7 +1,7 @@
 """data_sources/b3/index/__init__.py -- B3 index sub-domain manifest + router.
 
 B3 indexProxy: index composition (constituents + weights).
-26 indices catalogued, 5 active for sync (IBOV, SMLL, BDRX, IFIX, IDIV).
+27 indices catalogued, 6 active for sync (IBOV, SMLL, BDRX, IFIX, IDIV, ITAG).
 
 Modes:
   sync_index  -- sync a single index (params: index_code)
@@ -21,7 +21,7 @@ MANIFEST = {
     "sub_domain":  "index",
     "description": (
         "B3 index composition (constituents + weights). "
-        "26 indices catalogued, 5 active: IBOV, SMLL, BDRX, IFIX, IDIV. "
+        "27 indices catalogued, 6 active: IBOV, SMLL, BDRX, IFIX, IDIV, ITAG. "
         "Historical compositions preserved for tracking changes."
     ),
     "source":  "https://sistemaswebb3-listados.b3.com.br/indexProxy",

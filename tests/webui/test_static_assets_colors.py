@@ -74,3 +74,56 @@ def test_isin_type_colors_mirror_the_registry():
         f"ISIN_TYPE_COLORS drifted from skills/_colors/vocab.py: "
         f"{ {k: (js.get(k), py.get(k)) for k in set(js) | set(py) if js.get(k) != py.get(k)} }"
     )
+
+
+def test_family_ticker_colors_mirror_the_registry():
+    """[1.0.0.61] THE OPTIONS FAMILY — the user's Busca report
+    ("EQUITY-DERIVATE - OPTION ON EQUITIES … all have different
+    random color"): the family hues must stay IDENTICAL on both
+    sides (a drifted JS family paints the rainbow again — an
+    option's strike digits never match the suffix palette)."""
+    import json as _json
+    js_src = _APP_JS.read_text(encoding="utf-8")
+    m = re.search(r"var TK_FAMILY_COLORS\s*=\s*(\{.*?\});",
+                  js_src, re.S)
+    assert m, "00-bootstrap.js no longer declares TK_FAMILY_COLORS"
+    # unquoted JS keys + single-quoted hues → JSON (this literal's
+    # own shape — hex colors carry no apostrophes)
+    lit = re.sub(r"([\{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:",
+                 r'\1"\2":', m.group(1)).replace("'", '"')
+    js = _json.loads(lit)
+    py = _py_dict("FAMILY_TICKER_COLORS")
+    # one-way containment: every family the CLIENT paints must be
+    # identical server-side (the server owns extra families the
+    # client never paints — termo rides the suffix palette there)
+    drift = {k: (js[k], py.get(k)) for k in js if js[k] != py.get(k)}
+    assert not drift, f"TK_FAMILY_COLORS drifted from vocab.py: {drift}"
+    # the options family owns its rose (the vocabulary's own
+    # "OPTION ON EQUITIES" hue — one color for the whole family)
+    assert js.get("options", {}).get("base") == "#fb7185"
+
+
+def test_the_options_family_and_the_compound_ctgy_color():
+    """[1.0.0.61] the options family answers ONE hue for every option
+    ticker, and the compound B3 category value ("EQUITY-DERIVATE -
+    OPTION ON EQUITIES") reads the longest vocabulary entry it
+    contains — the same rose — instead of the hash fallback."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("vocab_mod", _VOCAB)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+
+    assert mod.family_ticker_color(
+        "PETRA357", "options") == "#fb7185"
+    # an option's strike digits never match the suffix palette — the
+    # family hue must own the pill, never the whole-ticker hash
+    assert mod.ticker_suffix("PETRA357") == "357"
+    assert mod.ticker_suffix_color("PETRA357") != "#fb7185"
+    # the compound category value reads its family's own hue
+    assert mod.scty_ctgy_color(
+        "EQUITY-DERIVATE - OPTION ON EQUITIES") == "#fb7185"
+    # …and the plain exact values keep their own registry hues
+    # (EQUITY-DERIVATE alone is an MKT vocabulary value — the CTGY
+    # lookup correctly leaves it to the stable hash)
+    assert mod.scty_ctgy_color("OPTION ON EQUITIES") == "#fb7185"
+    assert mod.mkt_name_color("EQUITY-DERIVATE") == "#dc2626"

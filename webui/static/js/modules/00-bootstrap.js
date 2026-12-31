@@ -282,11 +282,18 @@ function tkPillHtml(ticker, cls) {
 // — the SAME color the Receipts subtab wears for it. One symbol, one
 // color, every surface.
 // receipts: cyan · rights: purple · warrants: pink · block: slate
+// [1.0.0.61] options: rose — the user's Busca report ("EQUITY-DERIVATE
+// - OPTION ON EQUITIES … all have different random color"): an
+// option's strike digits (PETRA357 → "357") never match the suffix
+// palette, so every option ticker fell to the whole-ticker hash
+// rainbow. The family hue mirrors vocab.py's own "OPTION ON
+// EQUITIES" rose.
 var TK_FAMILY_COLORS = {
   receipts:      { base: '#0891b2', f: '#155e75' },
   rights:        { base: '#9333ea', f: '#6b21a8' },
   warrants:      { base: '#db2777', f: '#9d174d' },
-  block_trading: { base: '#475569', f: '#334155' }
+  block_trading: { base: '#475569', f: '#334155' },
+  options:       { base: '#fb7185' }
 };
 var FUT_MONTH_CODES = 'FGHJKMNQUVXZ';
 var FUT_MONTH_SHADES = ['#9a3412', '#c2410c', '#ea580c', '#f97316'];
@@ -341,6 +348,10 @@ function tkFamilyOfCtgy(ctgy) {
   if (c.indexOf('RIGHT') >= 0) return 'rights';
   if (c.indexOf('WARRANT') >= 0) return 'warrants';
   if (c.indexOf('BLOCK') >= 0) return 'block_trading';
+  // [1.0.0.61] the options family ("EQUITY-DERIVATE - OPTION ON
+  // EQUITIES" carries the word; check after RIGHT so "RIGHTS" wins
+  // its own family first)
+  if (c.indexOf('OPTION') >= 0) return 'options';
   return '';
 }
 // family_ticker_color's mirror: the month shade on the futures, the

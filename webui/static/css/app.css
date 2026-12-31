@@ -4232,7 +4232,14 @@ td[title], .kpi-card[title] { cursor: help; }
   border-radius: var(--radius-lg);
   margin-bottom: var(--space-3);
 }
-.ticker-sec-box .cart-sec-head { margin-bottom: var(--space-2); }
+/* [1.0.0.61] the listing header's BALANCED CHROME (the user's ask:
+   "there is a bigger space above the text than below, reduce the
+   above to match below spacing") — the inherited global
+   .cart-sec-head margin-top (24px) stacked on the box's own 16px
+   padding and read 40px above the 📋 title vs 24px below; the box's
+   own rule now owns ALL margins (8px top rides with the 16px
+   paddings — 24px above, 24px below, symmetric). */
+.ticker-sec-box .cart-sec-head { margin: var(--space-2) 0 var(--space-2); }
 .ticker-sec-box .cart-sec-head h3 { margin: 0; }
 .ticker-sec-box .fin-source-note { margin: var(--space-1) 0 0; }
 .ticker-sec-box .ticker-search-grid { margin-bottom: 0; }

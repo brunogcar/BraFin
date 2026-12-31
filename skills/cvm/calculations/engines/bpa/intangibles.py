@@ -42,7 +42,7 @@ Usage:
 from __future__ import annotations
 
 from core.br_validator import parse_escala, moeda_is_brl
-from data_sources.cvm._db import connect_dfp, connect_itr
+from data_sources.cvm._db import connect_dfp, connect_itr, consolidado_pref
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
 
@@ -64,11 +64,17 @@ def _get_dfp_intangibles(company: str) -> dict[str, dict]:
         if not empresa_ids:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
+        # [1.0.0.61] THE FILER'S OWN SHAPE — consolidado=1
+        # hard-walls individual-only filers (the user's
+        # SAPR4/SAPR3/SAPR11 report: SANEPAR files only
+        # demonstrações individuais; the engines read the
+        # shape the filer publishes — data_sources/cvm/_db)
+        consol = consolidado_pref(conn, empresa_ids)
         rows = conn.execute(
             f"""SELECT c.valor, c.escala, c.moeda, c.data_fim_exerc, e.ano
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
-                 AND c.consolidado = 1
+                 AND c.consolidado = {consol}
                  AND c.codigo = '{INTANGIVEL_CODE}'
                  AND c.meses = 12
                ORDER BY e.ano DESC""",
@@ -107,11 +113,17 @@ def _get_itr_intangibles(company: str) -> dict[str, dict]:
         if not empresa_ids:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
+        # [1.0.0.61] THE FILER'S OWN SHAPE — consolidado=1
+        # hard-walls individual-only filers (the user's
+        # SAPR4/SAPR3/SAPR11 report: SANEPAR files only
+        # demonstrações individuais; the engines read the
+        # shape the filer publishes — data_sources/cvm/_db)
+        consol = consolidado_pref(conn, empresa_ids)
         rows = conn.execute(
             f"""SELECT c.valor, c.escala, c.moeda, c.data_fim_exerc, c.meses, e.ano
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
-                 AND c.consolidado = 1
+                 AND c.consolidado = {consol}
                  AND c.codigo = '{INTANGIVEL_CODE}'
                  AND c.meses IN (3, 6, 9)
                ORDER BY e.ano DESC, c.data_fim_exerc DESC""",

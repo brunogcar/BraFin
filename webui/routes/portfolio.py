@@ -747,20 +747,24 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
     fname = f"{fname_stem}-{stamp}." + fmt
     keys = [k for _, k, _ in columns]
     GREEN, RED = "16A34A", "DC2626"
-    # [1.0.0.59] the user's own palette read: "no need to color font
-    # in column % Total · % Lucro · % Prov · MAX · MIN" — the export
-    # matches the table (the %/MAX/MIN cells stay neutral; the signed
-    # money columns keep their green/red)
-    _NEUTRAL = {"pt", "pl", "pp", "max", "min"}
+    # [1.0.0.61] THE ONE DECLARATIVE PALETTE (z.ai P2-3 + the-one-thing
+    # + openai's P2 on the 59 reviews, finally executed): the .60
+    # export's _NEUTRAL allowlist signed EVERYTHING else — a positive
+    # DARF (tax due) read green, Pregões (a count) read green, a short
+    # book's negative Custo read red — six columns the table left
+    # neutral. The export now reads the payload's OWN ``signed`` flag
+    # (YRLY_SIGNED server-side): exactly the columns that can gain or
+    # lose paint, the SAME flag the table and the PNG painter read.
+    _signed = {str(c.get("key")) for c in (data.get("columns") or [])
+               if c.get("signed")}
 
     def _color(k: str, v) -> str | None:
         """The FONT colors (the user's ask — never the background):
-        the signed money columns green/red by their own sign; the %
-        columns and MAX/MIN stay neutral (the 59 ask). [1.0.0.60]
-        mistral's polish — Proventos joins the SIGNED palette (a
-        short payer's debit reads RED, the same contract the table
-        owns now that the column wears R$)."""
-        if v is None or k in _NEUTRAL:
+        the SIGNED money columns green/red by their own sign; every
+        other column (% · MAX/MIN · taxas · custo · counts) stays
+        neutral — the payload's own signed flag owns the palette
+        (the table's identical contract, never a second copy)."""
+        if v is None or k not in _signed:
             return None
         return GREEN if v > 0 else (RED if v < 0 else None)
 

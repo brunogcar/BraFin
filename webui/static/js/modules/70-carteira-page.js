@@ -1841,10 +1841,10 @@ function initCarteiraPage() {
       // (weekly compra ∥ venda clusters) for the companies THIS
       // carteira holds, chronological, each row linking to the
       // company's Insiders page.
-      '<a class="cart-pill' + (st.view === 'insiders' ? ' is-active' : '') + '" href="' + pillHref('insiders') + '" data-view="insiders" title="Clusters de compra/venda de insiders nos papéis mantidos">🕵️ Insiders</button></div>' +
+      '<a class="cart-pill' + (st.view === 'insiders' ? ' is-active' : '') + '" href="' + pillHref('insiders') + '" data-view="insiders" title="Clusters de compra/venda de insiders nos papéis mantidos">🕵️ Insiders</a></div>' +
       '<span class="cart-toolbar-spacer"></span>' +
       '<button class="cart-btn" data-act="sim" ' +
-        'title="Simular vendas/compras sem gravar nada">🧪 Simular</a>' +
+        'title="Simular vendas/compras sem gravar nada">🧪 Simular</button>' +
       '<button class="cart-btn" data-act="fund" ' +
         'title="Registrar aporte ou retirada de caixa nesta conta">➕ Movimentação</button>' +
       // [v2.2.0.9] the user's ask — ➕ Transação wears the same neutral
@@ -7544,17 +7544,14 @@ function renderResumo(j) {
     // [1.0.0.59] the user's own palette read ("no need to color font
     // in column % Total · % Lucro · % Prov · MAX · MIN"): those five
     // stay NEUTRAL; the signed money columns keep their green/red.
-    //   'sign' green/red by sign · 'pos' green when positive
-    // [1.0.0.60] prov joins the SIGNED palette (mistral's polish:
-    // a short payer's debit reads RED now that the column
-    // wears R$ — the same contract total/lucro/realizado own)
-    var YRLY_PAL = { total: 'sign', lucro: 'sign', prov: 'sign',
-                     realizado: 'sign', ir: 'sign', aporte: 'sign' };
+    // [1.0.0.61] THE ONE DECLARATIVE PALETTE (z.ai P2-3 +
+    // the-one-thing): the hand-maintained YRLY_PAL copy is GONE —
+    // the column's own ``signed`` flag from the PAYLOAD owns the
+    // table, the same flag the exports read server-side (a new
+    // column ships consistent everywhere by construction).
     var clsFor = function(c, raw) {
       if (raw == null) return '';
-      var pal = YRLY_PAL[c.key] || 'num';
-      if (pal === 'pos') return raw > 0 ? 'val-pos' : '';
-      if (pal === 'sign') {
+      if (c.signed) {
         return raw > 0 ? 'val-pos' : (raw < 0 ? 'val-neg' : 'val-zero');
       }
       return '';
@@ -11269,8 +11266,16 @@ function loadAlloc() {
       // tab). A plain left click keeps the in-app switch (no full
       // navigation); middle/ctrl/shift clicks keep the browser's own
       // open-in-new-tab contract.
-      if (el.tagName === 'A' && !e.metaKey && !e.ctrlKey
-          && !e.shiftKey && !e.altKey && e.button === 0) {
+      // [1.0.0.61] z.ai P3-6 + openai P2 — the guard OWNS the return
+      // now: the .60 shape only skipped preventDefault for a modified
+      // click but still ran switchView + pushState after it, so
+      // Ctrl-click opened the new tab AND switched the current page's
+      // tab too (the browser's open-in-background contract broke).
+      if (el.tagName === 'A' && (e.metaKey || e.ctrlKey || e.shiftKey
+          || e.altKey || e.button !== 0)) {
+        return;   // the browser owns the click — never the in-app view
+      }
+      if (el.tagName === 'A') {
         e.preventDefault();
       }
       // [v2.1.13] switchView() runs the pane/lazy-loader logic (the same

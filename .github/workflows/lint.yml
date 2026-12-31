@@ -116,6 +116,33 @@ jobs:
       - run: pip install ruff==0.17.7
       - run: ruff check .
 
+  # [1.0.0.61] openai's CI note on the 60 reviews — THE JS SMOKE GATE,
+  # STANDALONE: the harness rode the pytest suite only through
+  # test_js_smoke.py, which SKIPS cleanly when node is absent — a
+  # runner without node served the whole suite green while the JS
+  # gate never executed once (openai: "I found no standalone node
+  # tests/webui/js_smoke_harness.js invocation in this Actions run").
+  # This job installs node explicitly and runs the harness directly
+  # — the syntax/render/free-variable gates can never silently skip.
+  # Local twin:  node tests/webui/js_smoke_harness.js .
+  js-smoke:
+    name: js-smoke — the renderer gate, never a silent skip
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repository — manual)
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git fetch --no-tags --prune --no-recurse-submodules --depth=1 \
+            origin "+${{ github.ref }}"
+          git checkout --progress --force "${{ github.sha }}"
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+      - uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a  # v4
+        with:
+          node-version: "22"
+      - run: node tests/webui/js_smoke_harness.js .
+
   pytest:
     name: pytest — the Windows suite + the launchers' machine verdicts
     # [1.0.0.34] THE ONE-SUITE JOB (the user's ask): the ubuntu twin

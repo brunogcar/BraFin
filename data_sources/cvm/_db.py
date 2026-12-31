@@ -62,6 +62,60 @@ def cnpj_norm_sql(alias: str = "") -> str:
             "'/', ''), '-', '')")
 
 
+# ── Statement shape (consolidated vs individual) ─────────────────────────────
+
+def consolidado_pref(conn, empresa_ids) -> int:
+    """[1.0.0.61] THE FILER'S OWN STATEMENT SHAPE — 1 when the company
+    files consolidated statements, 0 when it only files INDIVIDUAIS.
+
+    The user's SAPR4/SAPR3/SAPR11 report (SANEPAR): every
+    financeiro/demonstrações/valuation/histórico page answered blank
+    or "No data found" because the engines hard-read ``consolidado =
+    1`` while the filer never publishes consolidated statements —
+    CVM DFP/ITR accepts individual-only filers (companies without
+    subsidiaries). The engines now ask this helper ONCE per resolved
+    empresa set and read the shape the filer actually publishes: 1
+    when any consolidated row exists, else 0.
+
+    Mixed-shape filers (consolidated in recent years, individual-only
+    before an acquisition) keep the consolidated read — the same
+    rows they answer today; this fallback only OPENS the
+    individual-only wall, never closes an open door.
+    """
+    if not empresa_ids:
+        return 1
+    ph = ",".join("?" * len(empresa_ids))
+    try:
+        row = conn.execute(
+            f"SELECT MAX(consolidado) FROM contas"
+            f" WHERE id_empresa IN ({ph})", empresa_ids).fetchone()
+    except Exception:
+        return 1
+    if row and row[0]:
+        return 1
+    return 0
+
+
+def statement_basis(conn, empresa_ids) -> str:
+    """[1.0.0.61] The human-readable twin of consolidado_pref —
+    "consolidado" or "individuais" (the payload's own disclosure
+    label, so a page can say WHICH version of the statements it is
+    showing)."""
+    return "consolidado" if consolidado_pref(conn, empresa_ids) else \
+        "individuais"
+
+
+def consolidado_wanted(conn, empresa_ids, wanted: int) -> int:
+    """[1.0.0.61] The financials fetchers' normalizer — an explicit
+    ``0`` (the caller asked individual) stays 0; a requested ``1``
+    falls to the filer's own shape (an individual-only filer reads
+    its individual statements instead of the empty wall; a filer
+    that publishes consolidated keeps the consolidated read)."""
+    if wanted != 1:
+        return wanted
+    return consolidado_pref(conn, empresa_ids)
+
+
 # ── Escala (scale) parsing ───────────────────────────────────────────────────
 # [v1.2] parse_escala moved to core/br_validator.py for reuse across skills.
 # Re-exported here for backward compatibility with existing callers.

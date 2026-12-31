@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>brafin {{VERSION}} — {{ROUND_NAME}}</title>
+<style>
+  :root { --bg:#0f1216; --card:#171b21; --card2:#1d222a; --border:#2a313b;
+          --text:#dde3ea; --muted:#8b95a1; --accent:#5eb0ef;
+          --ok:#3fb96a; --warn:#e0a93e; --bad:#e05c5c; }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text);
+         font: 14px/1.55 "Segoe UI", system-ui, sans-serif; margin: 0; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 26px 22px 70px; }
+  h1 { font-size: 27px; margin: 4px 0 2px; }
+  h2 { font-size: 19px; margin: 30px 0 10px; border-bottom: 1px solid var(--border);
+       padding-bottom: 6px; }
+  h3 { font-size: 15px; margin: 22px 0 8px; color: var(--accent); }
+  .sub { color: var(--muted); margin-bottom: 16px; }
+  code { background: #232a33; border: 1px solid var(--border); border-radius: 4px;
+         padding: 1px 5px; font-size: 12.5px; font-family: Consolas, monospace; }
+  pre { background: #10141a; border: 1px solid var(--border); border-radius: 8px;
+        padding: 14px 16px; overflow-x: auto; font-size: 12.5px; line-height: 1.6;
+        margin: 0; font-family: Consolas, monospace; white-space: pre-wrap; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13px; }
+  th, td { border: 1px solid var(--border); padding: 7px 9px; text-align: left;
+           vertical-align: top; }
+  th { background: var(--card2); color: var(--muted); font-weight: 600; }
+  .card { background: var(--card); border: 1px solid var(--border);
+          border-radius: 8px; padding: 13px 16px; margin: 10px 0; }
+  .note { border-radius: 8px; padding: 11px 14px; margin: 12px 0; font-size: 13.5px; }
+  .note.warn { background: rgba(224,169,62,.08); border: 1px solid rgba(224,169,62,.4); }
+  .note.flag { background: rgba(94,176,239,.07); border: 1px solid rgba(94,176,239,.35); }
+  .note.ok { background: rgba(63,185,106,.07); border: 1px solid rgba(63,185,106,.35); }
+  .note.bad { background: rgba(224,92,92,.07); border: 1px solid rgba(224,92,92,.35); }
+  .chip { display: inline-block; border-radius: 10px; font-size: 10.5px; font-weight: 700;
+          padding: 2px 9px; margin-right: 7px; text-transform: uppercase; letter-spacing: .4px; }
+  .chip.done { background: rgba(63,185,106,.15); color: #7fe0a4; }
+  .chip.fix  { background: rgba(224,169,62,.15); color: #f0c471; }
+  .chip.p1   { background: rgba(224,92,92,.18); color: #ff9d9d; }
+  .chip.p2   { background: rgba(224,169,62,.18); color: #f0c471; }
+  .chip.p3   { background: rgba(94,176,239,.16); color: #9ecdf5; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+          gap: 10px; margin: 12px 0; }
+  .stat { background: var(--card2); border: 1px solid var(--border); border-radius: 8px;
+          padding: 11px 13px; }
+  .stat b { display: block; font-size: 21px; color: var(--accent); }
+  .stat span { font-size: 11.5px; color: var(--muted); }
+  .block { position: relative; margin: 16px 0; }
+  .block .copybtn { position: absolute; top: 8px; right: 8px; z-index: 3; }
+  .copybtn { background: var(--card2); color: var(--text); border: 1px solid var(--border);
+             border-radius: 7px; padding: 5px 11px; font-size: 11.5px; font-weight: 600;
+             cursor: pointer; }
+  .copybtn:hover { border-color: var(--accent); color: var(--accent); }
+  #tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 20px;
+          border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+  #tabs button { background: var(--card); color: var(--muted);
+                 border: 1px solid var(--border); border-radius: 8px 8px 8px 8px;
+                 padding: 7px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  #tabs button.on { background: var(--accent); color: #0c1116; border-color: var(--accent); }
+  .pane { display: none; }
+  .pane.on { display: block; }
+  ul { margin: 8px 0; padding-left: 22px; }
+  li { margin: 4px 0; }
+  .muted { color: var(--muted); }
+  .big-legend { font-size: 12px; color: var(--muted); margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📦 brafin <span style="color:var(--accent)">{{VERSION}}</span></h1>
+  <div class="sub">{{ROUND_SUBTITLE}} ·
+    <b>{{FILES_CHANGED}} files changed</b> · zip with only the changed files +
+    <code>.git-commit-message.txt</code></div>
+
+  <!-- THE TAB BAR: keep 🚀 Overview · 📦 Install · 🧠 Reviews · ✅ Tiers · 📁 Files ·
+       📨 Prompt ALWAYS; add the round's own panes between Reviews and Tiers
+       (rename their buttons to the round's areas, e.g. 🧮 math · 🔁 sync · 📋 tab) -->
+  <div id="tabs">
+    <button data-pane="overview" class="on">🚀 Overview</button>
+    <button data-pane="install">📦 Install &amp; commands</button>
+    <button data-pane="reviews">🧠 The reviews, executed</button>
+    {{AREA_PANE_BUTTONS}}
+    <button data-pane="tiers">✅ The tiers</button>
+    <button data-pane="files">📁 Files</button>
+    <button data-pane="prompt">📨 LLM review prompt</button>
+  </div>
+
+  <!-- ═══════════════ OVERVIEW (always first) ═══════════════ -->
+  <div class="pane on" id="overview">
+    <!-- 4-6 stat cards: big number + one-line story. First card = the headline. -->
+    <div class="grid">
+      {{STAT_CARDS}}
+    </div>
+
+    <!-- the 📌 note: WHAT THIS ROUND IS — name the user's own reports/asks that
+         seeded it, and the verdicts when reviews rode the round -->
+    <div class="note flag">📌 <b>What this round is</b> — {{ROUND_NOTE}}</div>
+
+    <h2>TL;DR — what changed</h2>
+    <table>
+      <tr><th>Area</th><th>What {{VERSION}} does</th><th>Source</th></tr>
+      {{TLDR_TABLE}}
+    </table>
+  </div>
+
+  <!-- ═══════════════ INSTALL (stable shape; adjust paths/notes) ═══════════════ -->
+  <div class="pane" id="install">
+    <h2>1 · Unpack</h2>
+    <div class="sub">in <code>D:\github\brafin</code> (the zip carries only the
+      changed files + the commit message):</div>
+    <div class="block">
+      <button class="copybtn" onclick="copyBlock(this)">📋 copy</button>
+      <pre>Expand-Archive -Path "E:\Downloads\brafin-{{VERSION}}.zip" -DestinationPath . -Force</pre>
+    </div>
+
+    <h2>2 · Run</h2>
+    <div class="block">
+      <button class="copybtn" onclick="copyBlock(this)">📋 copy</button>
+      <pre>python run.py</pre>
+    </div>
+    <div class="note">🖥️ then open <code>http://127.0.0.1:8000/webui</code> —
+      {{RUN_NOTE}}</div>
+
+    <h2>3 · Commit + push</h2>
+    <div class="block">
+      <button class="copybtn" onclick="copyBlock(this)">📋 copy</button>
+      <pre>git add -A
+git commit -F .git-commit-message.txt
+git push
+del .git-commit-message.txt</pre>
+    </div>
+
+    <h2>4 · Tests (the tiers this round shipped green)</h2>
+    <div class="block">
+      <button class="copybtn" onclick="copyBlock(this)">📋 copy</button>
+      <pre>python -m pytest -q
+python -m pytest -q -m "not slow"
+python -m pytest -q -m full tests/data_sources/test_pg_external.py
+BRAFIN_TEST_CLOCK_SHIFT_DAYS=8 TZ=America/Sao_Paulo python -m pytest -q
+TZ=UTC python -m pytest -q -m tz_sensitive
+ruff check .
+node tests/webui/js_smoke_harness.js .</pre>
+    </div>
+    {{WINDOWS_NOTE}}
+    <!-- the Windows note (.note.warn) — only when the round touched
+         platform behavior; delete the placeholder when not needed -->
+  </div>
+
+  <!-- ═══════════════ REVIEWS (when reviews rode the round) ═══════════════ -->
+  <div class="pane" id="reviews">
+    <h2>The reviews, verdict by verdict</h2>
+    <table>
+      <tr><th>Model</th><th>Verdict</th><th>Their top findings → what {{VERSION}} did</th></tr>
+      {{REVIEWS_TABLE}}
+    </table>
+    {{REVIEWS_DISCLOSED}}
+    <!-- the "disclosed, not executed" note (.note.warn) — every finding the round
+         deliberately did NOT fix, with the why. Never let a finding vanish -->
+  </div>
+
+  {{AREA_PANES}}
+  <!-- the round's own panes: one per area, each with the full story —
+       numbered sections, tables, code blocks with copy buttons. Rich, not
+       summarized: tabs · info · tables · emotes · working copy buttons -->
+
+  <!-- ═══════════════ TIERS ═══════════════ -->
+  <div class="pane" id="tiers">
+    <h2>The test tiers this round shipped green</h2>
+    <table>
+      <tr><th>Tier</th><th>Command</th><th>This round</th></tr>
+      <tr><td>dev</td><td><code>python -m pytest -q</code></td><td>{{TIER_DEV}}</td></tr>
+      <tr><td>release gate</td><td><code>python -m pytest -q -m "not slow"</code></td><td>{{TIER_RELEASE}}</td></tr>
+      <tr><td>PG full</td><td><code>python -m pytest -q -m full tests/data_sources/test_pg_external.py</code></td><td>{{TIER_PG}}</td></tr>
+      <tr><td>clock +8 / +400</td><td><code>BRAFIN_TEST_CLOCK_SHIFT_DAYS=…</code></td><td>{{TIER_CLOCK}}</td></tr>
+      <tr><td>tz smoke</td><td><code>TZ=UTC python -m pytest -q -m tz_sensitive</code></td><td>{{TIER_TZ}}</td></tr>
+      <tr><td>ruff</td><td><code>ruff check .</code> (0.17.7)</td><td>✅ clean</td></tr>
+      <tr><td>JS gate</td><td><code>node tests/webui/js_smoke_harness.js .</code></td><td>✅ all ok</td></tr>
+    </table>
+    <h3>The new pins this round</h3>
+    <table>
+      <tr><th>File</th><th>What it pins</th></tr>
+      {{NEW_PINS_TABLE}}
+    </table>
+  </div>
+
+  <!-- ═══════════════ FILES ═══════════════ -->
+  <div class="pane" id="files">
+    <h2>Every changed file</h2>
+    <table>
+      <tr><th>File</th><th>What changed</th></tr>
+      {{FILES_TABLE}}
+    </table>
+    <h3>The commit message</h3>
+    <div class="sub">it ships in the zip as <code>.git-commit-message.txt</code>
+      (<code>git commit -F .git-commit-message.txt</code>):</div>
+    <div class="block">
+      <button class="copybtn" onclick="copyText(document.getElementById('commitmsg').textContent, this)">📋 copy commit message</button>
+      <pre id="commitmsg">{{COMMIT_MESSAGE}}</pre>
+    </div>
+  </div>
+
+  <!-- ═══════════════ PROMPT (always last) ═══════════════ -->
+  <div class="pane" id="prompt">
+    <h2>📨 The prompt for the next review round</h2>
+    <div class="sub">copy it raw and hand it to the frontier models with the repo/commit
+      (the same prompt ships inside the app on the 🤖 Revisão LLM page):</div>
+    <div class="block">
+      <button class="copybtn" onclick="copyText(document.getElementById('llmprompt').textContent, this)">📋 copy prompt</button>
+      <pre id="llmprompt">{{LLM_PROMPT}}</pre>
+    </div>
+  </div>
+
+  <div class="sub" style="margin-top:34px">brafin {{VERSION}} · the zip carries only the
+    {{FILES_CHANGED}} changed files + .git-commit-message.txt ·
+    the prompt ships in-app on 🤖 Revisão LLM too</div>
+</div>
+
+<script>
+// [template] THE PAGE SCRIPT — the tab bar + the copy engine.
+// The .60 page died here: one stray bracket ("if (h && panes])") was a
+// SyntaxError that killed the WHOLE script block — every copy button on
+// the page went silent. This copy ships hardened:
+// · the hash-nav reads `if (h && panes[h])`;
+// · _copy CATCHES the clipboard rejection and falls back to execCommand
+//   (navigator.clipboard is undefined or rejects outside secure contexts
+//   — a downloaded file opened in a browser without focus says nothing).
+(function () {
+  var bar = document.getElementById('tabs');
+  var panes = {};
+  bar.querySelectorAll('button').forEach(function (b) {
+    panes[b.getAttribute('data-pane')] =
+      document.getElementById(b.getAttribute('data-pane'));
+    b.addEventListener('click', function () {
+      Array.prototype.forEach.call(bar.querySelectorAll('button'), function (x) {
+        x.classList.remove('on');
+      });
+      b.classList.add('on');
+      Object.keys(panes).forEach(function (k) {
+        panes[k].classList.toggle('on', k === b.getAttribute('data-pane'));
+      });
+      try { history.replaceState(null, '', '#' + b.getAttribute('data-pane')); }
+      catch (e) { /* noop */ }
+      window.scrollTo({ top: bar.offsetTop - 8, behavior: 'smooth' });
+    });
+  });
+  var h = (location.hash || '').replace('#', '');
+  if (h && panes[h]) {
+    var btn = bar.querySelector('[data-pane="' + h + '"]');
+    if (btn) btn.click();
+  }
+})();
+
+function _copy(txt, btn) {
+  var done = function () {
+    btn.textContent = '✅ copied!';
+    setTimeout(function () { btn.textContent = '📋 copy'; }, 1600);
+  };
+  var fallback = function () {
+    var ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { /* noop */ }
+    ta.remove();
+    btn.textContent = ok ? '✅ copied!' : '⚠️ select & Ctrl+C';
+    setTimeout(function () { btn.textContent = '📋 copy'; }, 1600);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done, fallback);
+    return;
+  }
+  fallback();
+}
+
+function copyBlock(btn) {
+  var pre = btn.parentElement.querySelector('pre');
+  _copy(pre.textContent, btn);
+}
+
+function copyText(txt, btn) {
+  _copy(txt, btn);
+}
+</script>
+</body>
+</html>

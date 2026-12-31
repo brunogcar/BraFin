@@ -167,6 +167,14 @@ FAMILY_TICKER_COLORS: dict[str, dict[str, str]] = {
     "warrants":      {"base": "#db2777", "f": "#9d174d"},       # pink
     "block_trading": {"base": "#475569", "f": "#334155"},   # slate
     "termo":         {"base": TERMO_COLOR},                   # amber
+    # [1.0.0.61] the options family — the user's Busca report
+    # ("EQUITY-DERIVATE - OPTION ON EQUITIES … all have different
+    # random color"): an option's strike digits (PETRA357 → "357")
+    # never match the suffix palette, so every option ticker fell to
+    # the whole-ticker hash rainbow. The family hue is the SCTY
+    # vocabulary's own "OPTION ON EQUITIES" rose — one color for the
+    # whole family, every surface.
+    "options":       {"base": "#fb7185"},                     # rose
 }
 
 # [v1.28.6 fix 1] BDR ticker endings run 31-39 (XPBR31 opened the range).
@@ -602,11 +610,25 @@ def mkt_name_label(market: Any) -> str:
 
 
 def scty_ctgy_color(category: Any) -> str:
-    """Stable pill color for a B3 SctyCtgyNm value (vocab + fallback)."""
+    """Stable pill color for a B3 SctyCtgyNm value (vocab + fallback).
+
+    [1.0.0.61] COMPOUND VALUES — the catalog ships combined
+    SctyCtgyNm strings ("EQUITY-DERIVATE - OPTION ON EQUITIES") the
+    exact vocabulary lookup never hits; the longest vocabulary entry
+    the value CONTAINS owns the hue now (the user's Busca report:
+    options read a hash fallback while their own family hue sat
+    unused in the vocabulary)."""
     hit = _vocab_hit(category, SCTY_CTGY_COLORS)
     if hit:
         return hit
-    return _fallback_color(str(category or "").strip().upper())
+    v = str(category or "").strip().upper()
+    best = ""
+    for k in SCTY_CTGY_COLORS:
+        if k in v and len(k) > len(best):
+            best = k
+    if best:
+        return SCTY_CTGY_COLORS[best]
+    return _fallback_color(v)
 
 
 def scty_ctgy_label(category: Any) -> str:
