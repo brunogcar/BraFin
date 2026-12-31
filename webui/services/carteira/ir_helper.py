@@ -894,7 +894,8 @@ def _user_rows(user: dict, accounts: list[dict], txs: list[dict],
             "available_years": available_years}
 
 
-def ir_report(scope: str, year: str = "") -> dict[str, Any]:
+def ir_report(scope: str, year: str = "",
+             _snap: dict | None = None) -> dict[str, Any]:
     """The GET /ir payload for 'all' | 'user:<id>' | 'account:<id>'.
 
     [v2.0.19] ``year`` ('' = every year, or 'YYYY') filters the month
@@ -908,9 +909,17 @@ def ir_report(scope: str, year: str = "") -> dict[str, Any]:
     from the already-filtered rows, so picking 2026 dropped every
     other year from the dropdown (the Proventos selector's known-good
     pattern, mirrored here).
+
+    [1.0.0.60] openai's P2 on the 59 reviews — ``_snap``: an OPTIONAL
+    already-captured portfolio snapshot. The Resumo walk passes ITS
+    OWN snapshot so trades/fees/IR answer ONE revision (the 59 call
+    took a second snapshot internally; a concurrent edit between the
+    two reads answered a row whose halves disagreed). Callers without
+    a snapshot keep the fresh read (the public route's own contract).
     """
     from webui.services.carteira.portfolio import portfolio_service
-    snap = portfolio_service()._snapshot()          # same-package read
+    snap = _snap if _snap is not None \
+        else portfolio_service()._snapshot()   # same-package read
 
     partial = None
     if scope.startswith("account:"):

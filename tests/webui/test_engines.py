@@ -342,8 +342,10 @@ def test_sync_all_force_param_reaches_the_service():
     from webui.routes import sync as syncmod
     orig = syncmod._sync_service.trigger_sync_all
 
-    def _spy(stale_only=True):
-        calls.append(stale_only)
+    # [1.0.0.60] the Force path's own flag rides the call too
+    # (bulk_force — the bulk engines walk force=True)
+    def _spy(stale_only=True, bulk_force=False):
+        calls.append((stale_only, bulk_force))
         return {"started": [], "skipped_fresh": 0, "already_running": 0,
                 "total_sources": 0}
 
@@ -353,7 +355,7 @@ def test_sync_all_force_param_reaches_the_service():
         assert client.post("/api/webui/sync/all?force=1").status_code == 200
     finally:
         syncmod._sync_service.trigger_sync_all = orig
-    assert calls == [True, False]
+    assert calls == [(True, False), (False, True)]
 
 
 class TestBdrxSeed:

@@ -543,7 +543,24 @@ class SyncService:
                        "source": source, "status": "failed",
                        "message": why})
 
-    def trigger_sync(self, source: str, delay: float = 0.0) -> dict:
+    def _arm_bulk_force(self, job_id: str) -> None:
+        """[1.0.0.60] THE FORCE FLAG ON THE JOB'S OWN REGISTRY ENTRY —
+        the "Forçar sincronização" button (POST /all?force=1) must
+        reach the BULK engines (b3_dividends · bridge) as force=True
+        (a FULL re-walk), not only bypass the source-level 24h gate:
+        the 59 path dispatched every bulk entry with force=False, so
+        "Forçar" re-walked exactly the stale roots and the no-op
+        detail's own advice ("forçar: o botão da fonte") pointed at a
+        button that ALSO walked incremental. The flag rides the job
+        dict the worker already owns — no signature threading through
+        the chain/lock plumbing."""
+        with self._lock:
+            j = self._jobs.get(job_id)
+            if j is not None:
+                j["_bulk_force"] = True
+
+    def trigger_sync(self, source: str, delay: float = 0.0,
+                     bulk_force: bool = False) -> dict:
         """Trigger a background sync for one source. Returns the job dict.
 
         Raises ValueError for sources outside the sync_guard allow-list.
@@ -578,6 +595,9 @@ class SyncService:
                 if promoted is not None:
                     return promoted
             return job
+        # [1.0.0.60] the Force path's own job carries the flag
+        if bulk_force:
+            self._arm_bulk_force(job["job_id"])
         try:
             key = _exec_lock_key(source)
         except _LockKeyUnresolved as e:
@@ -882,8 +902,18 @@ class SyncService:
             except (TypeError, ValueError):
                 hours = SYNC_FRESHNESS_HOURS
             return (datetime.now() - ts) > timedelta(hours=hours)
-        except Exception:
-            return False
+        except Exception as e:
+            # [1.0.0.60] openai's P2 on the 59 reviews — an inability
+            # to READ the dependency's freshness no longer answers
+            # "ready" (the pre-55 fail-open let an unreadable walk
+            # certify a possibly-stale CAD). Unknown DEFERS — the
+            # honest "sincronize o CAD primeiro" (a real cad sync
+            # rewrites the stamp and heals the defer; the raised
+            # walk is still LOGGED so a machinery defect can't hide).
+            print(f"[webui-sync] barreira CAD→bridge: não consegui "
+                  f"ler a frescura do CAD ({type(e).__name__}: {e}) — "
+                  "adiando a perna (fail-closed)", file=sys.stderr)
+            return True
 
     def _await_source_terminal(self, source: str,
                                timeout: float = 900.0) -> str:
@@ -1538,6 +1568,14 @@ class SyncService:
         mod = importlib.import_module(module_path)
         bulk_fn = getattr(mod, fn_name)
         kwargs: dict[str, Any] = {}
+        # [1.0.0.60] THE FORCE FLAG — "Forçar sincronização" arms the
+        # job's registry entry; the bulk engine rides force=True (a
+        # FULL re-walk) instead of the incremental skip. The per-source
+        # button and the regular "Sincronizar tudo" keep the .10/.30
+        # incremental contract (the user's own "fetch just what
+        # changed" ask).
+        _job = self._jobs.get(job_id) or {}
+        _force = bool(_job.get("_bulk_force")) or bulk_force
         if ttl_setting:
             hours = settings_service().get(ttl_setting, SYNC_FRESHNESS_HOURS)
             try:
@@ -1557,14 +1595,15 @@ class SyncService:
             })
             syslog.log("info", "sync", f"{source}: {msg}")
 
-        result = bulk_fn(force=bulk_force, trace_id="",
+        result = bulk_fn(force=_force, trace_id="",
                          on_progress=_on_progress, **kwargs)
         # Shape like _trigger_sync's contract so _run_sync's status logic
         # sees a plain ok/error status.
         status = result.get("status", "unknown")
         return {"status": status, "source": source, "result": result}
 
-    def trigger_sync_all(self, stale_only: bool = True) -> dict:
+    def trigger_sync_all(self, stale_only: bool = True,
+                          bulk_force: bool = False) -> dict:
         """[v1.5 fix1] Trigger background syncs for every syncable source.
 
         Powers the painel's "Sincronizar tudo" button. With stale_only=True
@@ -1642,6 +1681,11 @@ class SyncService:
                         owned[src] = job["job_id"]
                         started.append(dict(job))
                     if owned:
+                        # [1.0.0.60] the Force path arms every chain
+                        # member's job (the worker reads the flag)
+                        if bulk_force:
+                            for _jid in owned.values():
+                                self._arm_bulk_force(_jid)
                         # [1.0.0.33] THE OWNED FILTER (z.ai's P3-1): the
                         # chain runs ONLY the members this dispatch owns —
                         # a member already running elsewhere that finishes
@@ -1694,7 +1738,8 @@ class SyncService:
                                     started[_i] = (
                                         self.job_status(_jid) or _entry)
                 else:
-                    job = self.trigger_sync(sources[0], delay=_delay)
+                    job = self.trigger_sync(sources[0], delay=_delay,
+                                            bulk_force=bulk_force)
                     if job.get("already_running"):
                         already_running += 1
                     else:

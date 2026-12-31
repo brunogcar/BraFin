@@ -1174,12 +1174,18 @@ def sync_all(
     # [v2.1.10] THE BDRX UNIVERSE — union with whatever is already
     # tracked (first run adds ~90 BDR tickers; later runs only pick
     # the quarterly rebalance's newcomers).
+    # [1.0.0.60] THE SEEDED LABEL NARROWED — bdrx/bridge/etf newcomers
+    # no longer flip ``seeded`` (the user's log read "81 emissores
+    # (seeded)" over a walk whose universe came from sync_state's
+    # own stale retries — the label lied). ``seeded`` now means ONLY
+    # "the walk bootstrapped from the seed arms because sync_state
+    # was empty"; each arm's own count rides the result
+    # (bdrx_seeded / bridge_seeded / etf_seeded) as ever.
     bdrx_tks = _bdrx_tickers()
     seen = {t.upper() for t in tracked}
     bdr_new = [t for t in bdrx_tks if t not in seen]
     if bdr_new:
         tracked = sorted(set(tracked) | set(bdr_new))
-        seeded = True
 
     # [1.0.0.10] THE TARGETED UNIVERSE — the user's own two arms:
     # the bridge's CVM companies + the ETF roots (BDRX above already
@@ -1192,13 +1198,11 @@ def sync_all(
     bridge_new = [t for t in bridge_tks if t not in seen]
     if bridge_new:
         tracked = sorted(set(tracked) | set(bridge_new))
-        seeded = True
     etf_roots = _etf_roots()
     implied_roots = {t[:4] for t in tracked if len(t) >= 4}
     etf_new = [r for r in etf_roots if r not in implied_roots]
     if etf_new:
         tracked = sorted(set(tracked) | set(etf_new))
-        seeded = True
 
     if not tracked:
         # every seed arm is necessarily empty here (any ticker would
@@ -1285,7 +1289,8 @@ def sync_all(
             _progress(f"[b3_div] sync_all: {skipped} emissores já "
                       "frescos (<24h) — nada a re-buscar")
             detail = (f"{skipped} emissores já frescos (<24h) — "
-                      "nada a re-buscar (forçar: o botão da fonte)")
+                      "nada a re-buscar (forçar: o botão Forçar "
+                      "sincronização re-busca todos)")
         else:
             _progress("[b3_div] sync_all: nenhum emissor válido a "
                       "buscar — a fonte não leu atualizada")
@@ -1789,7 +1794,22 @@ def sync_all(
     # empties still stamp; those are answers, not failures), and the
     # next stale pass re-walks EXACTLY the errored roots (the
     # incremental skip owns the healthy ones — cheap and honest).
-    stamp_fresh = (not breaker_fired and healthy_ok > 0 and errors == 0)
+    # [1.0.0.60] THE ERRORS TOLERANCE (the user's own report: the
+    # startup walk — 1317 ok / 74 degraded / 7 errors over 1398
+    # emitters — left b3_dividends "desatualizado" and every boot
+    # re-walked the whole universe; the .50 errors clause was written
+    # for the dominated-by-errors shape, but a 0.5% timeout tail is
+    # the REAL-machine shape): a completed walk whose hard errors are
+    # a small minority (≤2% of the issuers, capped at 25) still
+    # stamps fresh. The errored roots keep no row of their own, so
+    # the next incremental pass retries EXACTLY them (the skip reads
+    # per-root rows, not the marker); the startup's stale-only pass
+    # waits the TTL window — the fair trade. A run dominated by
+    # errors, an aborted walk, or a walk with no healthy answer
+    # keeps the poison row as ever.
+    _err_tol = min(25, max(0, len(issuers) // 50))
+    stamp_fresh = (not breaker_fired and healthy_ok > 0
+                   and errors <= _err_tol)
     try:
         conn = connect(read_only=False)
         try:
@@ -1813,10 +1833,14 @@ def sync_all(
     if stamp_fresh and overall == "partial":
         # the partial walk that CARRIED itself — the box's line says
         # the source is fresh, NAMES the split, and the unhealthy
-        # roots will retry
+        # roots will retry. [1.0.0.60] the errors tolerance's own
+        # disclosure: a stamped walk that still owes retries says so
+        # by name (never a silent tail).
         split = (f"{healthy_ok} saudáveis, {degraded} degradadas"
                  + (f", {http_empty_count} vazios-HTTP"
-                    if http_empty_count else ""))
+                    if http_empty_count else "")
+                 + (f", {errors} erros (re-tentam no próximo sync)"
+                    if errors else ""))
         result["detail"] = (
             (result.get("detail") or "")
             + (" — " if result.get("detail") else "")

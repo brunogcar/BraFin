@@ -180,7 +180,10 @@ function initCarteiraPage() {
     var base = levelUrl(st.level);
     if (st.level.kind !== 'account') return base;
     var s = CART_VIEW_SLUGS[v];
-    return (s && s !== 'posicoes') ? base + '/' + s : base;
+    // [1.0.0.60] /posicoes gains its own URL segment (the user's
+    // ask: the 📌 Posições tab carries its deep link beside every
+    // other tab — the bare conta URL stays the canonical default)
+    return s ? base + '/' + s : base;
   }
 
   // [v2.1.13] The boot's one-shot view (the route's data-view attribute,
@@ -1409,7 +1412,7 @@ function initCarteiraPage() {
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'ir_estimativa_' + (j.year || 'tudo') + '_' +
-      new Date().toISOString().slice(0, 10) + '.csv';
+      _localDateStamp() + '.csv';
     document.body.appendChild(a);
     a.click();
     setTimeout(function() {
@@ -1799,6 +1802,19 @@ function initCarteiraPage() {
     // display) — the pills + action buttons ride a plain bar now (the
     // v2.2.1.6 boxed chrome was the ask THEN; the consistency pass
     // now reads the bar as a floating toolbar again).
+    // [1.0.0.60] THE TABS CARRY THEIR OWN URLS (the user's ask:
+    // "add url for 📌 Posiões tab on the links on the tab") — every
+    // pill is an anchor now (href = the deep link the route already
+    // owns: /carteira/conta/{id}/posicoes, .../resumo, ...), so a
+    // right-click → copiar endereço works on every tab. A plain
+    // left click stays the in-app switch (the delegated handler
+    // preventDefaults it); the URL follows via the pushState the
+    // handler already owns.
+    var pillHref = function(vid) {
+      var base = levelUrl(st.level);
+      var s = CART_VIEW_SLUGS[vid];
+      return s ? base + '/' + s : base;
+    };
     html += '<div class="cart-viewbar"><div class="cart-pills" role="group" aria-label="Visão">' +
       // [1.0.0.58] 📋 RESUMO — the FIRST tab (the user's ask: "before
       // tab 📌 Posições lets add new tab to show Resumo"): the
@@ -1807,38 +1823,28 @@ function initCarteiraPage() {
       // (one row per mês), Total · % Total · Lucro · % Lucro ·
       // Proventos · % Prov · Realizado · Taxas · IR · Compra · Venda
       // · Aporte · MAX · MIN, computed from the app's engines.
-      '<button class="cart-pill' + (st.view === 'resumo' ? ' is-active' : '') +
-        '" data-view="resumo" title="O resumo da carteira — todos os anos ou mês a mês do ano escolhido: Total, Lucro, Proventos, Realizado, Taxas, IR, Compra, Venda, Aporte e o patrimônio MAX/MIN">📋 Resumo</button>' +
-      '<button class="cart-pill' + (st.view === 'positions' ? ' is-active' : '') +
-        '" data-view="positions">📌 Posições</button>' +
-      '<button class="cart-pill' + (st.view === 'txs' ? ' is-active' : '') +
-        '" data-view="txs">🔄 Transações</button>' +
-      '<button class="cart-pill' + (st.view === 'caixa' ? ' is-active' : '') +
-        '" data-view="caixa" title="Movimentações de caixa: aportes e retiradas">💰 Caixa</button>' +
-      '<button class="cart-pill' + (st.view === 'proventos' ? ' is-active' : '') +
-        '" data-view="proventos">🪙 Proventos</button>' +
-      '<button class="cart-pill' + (st.view === 'agenda' ? ' is-active' : '') +
-        '" data-view="agenda" title="Datas com e pagamentos futuros com o valor estimado">📅 Agenda</button>' +
+      '<a class="cart-pill' + (st.view === 'resumo' ? ' is-active' : '') + '" href="' + pillHref('resumo') + '" data-view="resumo" title="O resumo da carteira — todos os anos ou mês a mês do ano escolhido: Total, Lucro, Proventos, Realizado, Taxas, IR, Compra, Venda, Aporte e o patrimônio MAX/MIN">📋 Resumo</a>' +
+      '<a class="cart-pill' + (st.view === 'positions' ? ' is-active' : '') + '" href="' + pillHref('positions') + '" data-view="positions">📌 Posições</a>' +
+      '<a class="cart-pill' + (st.view === 'txs' ? ' is-active' : '') + '" href="' + pillHref('txs') + '" data-view="txs">🔄 Transações</a>' +
+      '<a class="cart-pill' + (st.view === 'caixa' ? ' is-active' : '') + '" href="' + pillHref('caixa') + '" data-view="caixa" title="Movimentações de caixa: aportes e retiradas">💰 Caixa</a>' +
+      '<a class="cart-pill' + (st.view === 'proventos' ? ' is-active' : '') + '" href="' + pillHref('proventos') + '" data-view="proventos">🪙 Proventos</a>' +
+      '<a class="cart-pill' + (st.view === 'agenda' ? ' is-active' : '') + '" href="' + pillHref('agenda') + '" data-view="agenda" title="Datas com e pagamentos futuros com o valor estimado">📅 Agenda</a>' +
       // [v2.1.5] 🏢 EVENTOS — the corporate-actions audit timeline, its
       // own pill right after the Agenda (the user's ask: splits/
       // grupamentos/bonificações deserve a "Central de eventos" — the
       // before/after of qty · PM · custo total, the cost-preservation
       // ✓/⚠ and the warnings, one auditable row per event).
-      '<button class="cart-pill' + (st.view === 'events' ? ' is-active' : '') +
-        '" data-view="events" title="Splits, grupamentos e bonificações — a auditoria do antes/depois">🏢 Eventos</button>' +
-      '<button class="cart-pill' + (st.view === 'perf' ? ' is-active' : '') +
-        '" data-view="perf">📈 Evolução</button>' +
-      '<button class="cart-pill' + (st.view === 'alloc' ? ' is-active' : '') +
-        '" data-view="alloc">🥧 Alocação</button>' +
+      '<a class="cart-pill' + (st.view === 'events' ? ' is-active' : '') + '" href="' + pillHref('events') + '" data-view="events" title="Splits, grupamentos e bonificações — a auditoria do antes/depois">🏢 Eventos</a>' +
+      '<a class="cart-pill' + (st.view === 'perf' ? ' is-active' : '') + '" href="' + pillHref('perf') + '" data-view="perf">📈 Evolução</a>' +
+      '<a class="cart-pill' + (st.view === 'alloc' ? ' is-active' : '') + '" href="' + pillHref('alloc') + '" data-view="alloc">🥧 Alocação</a>' +
       // [v2.2.2.2] 🕵️ INSIDERS — the user's ask: the insiders actions
       // (weekly compra ∥ venda clusters) for the companies THIS
       // carteira holds, chronological, each row linking to the
       // company's Insiders page.
-      '<button class="cart-pill' + (st.view === 'insiders' ? ' is-active' : '') +
-        '" data-view="insiders" title="Clusters de compra/venda de insiders nos papéis mantidos">🕵️ Insiders</button></div>' +
+      '<a class="cart-pill' + (st.view === 'insiders' ? ' is-active' : '') + '" href="' + pillHref('insiders') + '" data-view="insiders" title="Clusters de compra/venda de insiders nos papéis mantidos">🕵️ Insiders</button></div>' +
       '<span class="cart-toolbar-spacer"></span>' +
       '<button class="cart-btn" data-act="sim" ' +
-        'title="Simular vendas/compras sem gravar nada">🧪 Simular</button>' +
+        'title="Simular vendas/compras sem gravar nada">🧪 Simular</a>' +
       '<button class="cart-btn" data-act="fund" ' +
         'title="Registrar aporte ou retirada de caixa nesta conta">➕ Movimentação</button>' +
       // [v2.2.0.9] the user's ask — ➕ Transação wears the same neutral
@@ -7431,6 +7437,17 @@ function initCarteiraPage() {
   // first column header with its own month. The FONT wears the sign
   // colors (val-pos / val-neg), never the background; the 💾 menu
   // carries 🖼️ PNG · 📊 XLSX · 📄 HTML for the VISIBLE view.
+  // [1.0.0.60] THE LOCAL-DATE STAMP (z.ai's P3-6 — toISOString
+  // reads UTC: a São Paulo evening stamped tomorrow's filename) —
+  // one helper, every client export filename reads the browser's
+  // own calendar day.
+  function _localDateStamp() {
+    var d = new Date();
+    return d.getFullYear() + '-'
+      + String(d.getMonth() + 1).padStart(2, '0') + '-'
+      + String(d.getDate()).padStart(2, '0');
+  }
+
 var _yrlyGen = 0;
 function loadResumo() {
     var box = $('cart-resumo');
@@ -7465,7 +7482,12 @@ function loadResumo() {
         if (v.length) return v;
       }
     } catch (e) { /* the default owns a corrupt store */ }
-    return all.slice();
+    // [1.0.0.60] the fresh store honors the payload's own
+    // default_on (the user's ask: the six new .60 columns — Custo,
+    // Valor, Patrim. médio, IRRF, DARF, Pregões — stay HIDDEN until
+    // ticked in 🧱 Colunas)
+    return cols.filter(function(c) { return c.default_on !== false; })
+               .map(function(c) { return c.key; });
   }
   function yrlySaveCols(v) {
     try { localStorage.setItem(YRLY_COLS_KEY, JSON.stringify(v)); }
@@ -7509,14 +7531,24 @@ function renderResumo(j) {
     // Colunas manager orders the same list.
     var allCols = j.columns || [];
     var visKeys = yrlyVisibleCols(allCols);
-    var cols = allCols.filter(function(c) {
-      return visKeys.indexOf(c.key) >= 0;
-    });
+    // [1.0.0.60] THE REORDER FIX (mistral's F1 + openai's P2 +
+    // z.ai's P2-1, all three executed on the 59 reviews): the 59
+    // filter iterated allCols (the payload's order) and used the
+    // stored list only as a SET — the 🧱 drag/▲▼ reorganized
+    // NOTHING (pop-only theater). The stored order owns the table
+    // now, the same grammar the Posições table owns.
+    var byKey = {};
+    allCols.forEach(function(c) { byKey[c.key] = c; });
+    var cols = visKeys.map(function(k) { return byKey[k]; })
+                      .filter(Boolean);
     // [1.0.0.59] the user's own palette read ("no need to color font
     // in column % Total · % Lucro · % Prov · MAX · MIN"): those five
     // stay NEUTRAL; the signed money columns keep their green/red.
     //   'sign' green/red by sign · 'pos' green when positive
-    var YRLY_PAL = { total: 'sign', lucro: 'sign', prov: 'pos',
+    // [1.0.0.60] prov joins the SIGNED palette (mistral's polish:
+    // a short payer's debit reads RED now that the column
+    // wears R$ — the same contract total/lucro/realizado own)
+    var YRLY_PAL = { total: 'sign', lucro: 'sign', prov: 'sign',
                      realizado: 'sign', ir: 'sign', aporte: 'sign' };
     var clsFor = function(c, raw) {
       if (raw == null) return '';
@@ -7538,9 +7570,18 @@ function renderResumo(j) {
         '</td>';
     };
     var tr = function(r, bold) {
+      // [1.0.0.60] z.ai's one-thing — the row badges ITSELF when a
+      // dark edge made its Lucro read '—' (the tickers whose cotação
+      // faltou na borda; the note owns the WHY)
+      var darkBadge = (r.dark && r.dark.length)
+        ? ' <span class="muted" title="Sem cotação na borda do ' +
+          'período: ' + esc(r.dark.join(', ')) + ' — o Lucro deste ' +
+          'período responde \u2014">⚠️ ' + esc(String(r.dark.length)) +
+          '</span>'
+        : '';
       var lab = bold
         ? '<b>Total</b>'
-        : '<b>' + esc(String(r.label)) + '</b>' +
+        : '<b>' + esc(String(r.label)) + darkBadge + '</b>' +
           (r.current ? ' <span class="muted">(até agora)</span>' : '');
       return '<tr><td>' + lab + '</td>' +
         cols.map(function(c) { return td(c, r, bold); }).join('') +
@@ -7756,7 +7797,7 @@ function exportYrlyImage(fmt) {
       var mcells = trs[m].querySelectorAll('td');
       var mlab = mcells[0] ? (mcells[0].textContent || '') : '';
       ctx.font = (m === trs.length - 1)
-        ? '700 12px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
+        ? '700 13px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
       if (ctx.measureText(mlab).width > labW) {
         labW = ctx.measureText(mlab).width;
       }
@@ -7767,7 +7808,7 @@ function exportYrlyImage(fmt) {
       for (var r0 = 1; r0 < trs.length; r0 += 1) {
         var cells0 = trs[r0].querySelectorAll('td');
         ctx.font = (r0 === trs.length - 1)
-          ? '700 12px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
+          ? '700 13px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
         var t0 = cells0[c0] ? (cells0[c0].textContent || '') : '';
         if (ctx.measureText(t0).width > w0) w0 = ctx.measureText(t0).width;
       }
@@ -7800,7 +7841,19 @@ function exportYrlyImage(fmt) {
     // the rows — each cell reads its span's own computed color when
     // it has one (the val-pos/val-neg font palette)
     var y = titleH + headH;
+    // [1.0.0.60] the user's ask — the PNG carries the table's own
+    // zebra + the TOTAL row's highlight (different background, a
+    // BIGGER bold font). Translucent grays read on both themes.
+    var isTotal = function(idx) { return idx === trs.length - 1; };
     for (var r = 1; r < trs.length; r += 1) {
+      if (isTotal(r)) {
+        ctx.fillStyle = 'rgba(128,128,128,0.18)';
+        ctx.fillRect(pad - 4, y, W - pad * 2 + 8, rowH);
+      } else if (r % 2 === 0) {
+        ctx.fillStyle = 'rgba(128,128,128,0.08)';
+        ctx.fillRect(pad - 4, y, W - pad * 2 + 8, rowH);
+      }
+      ctx.fillStyle = fg;
       var cells = trs[r].querySelectorAll('td');
       var x = pad + labW;
       for (var c2 = 1; c2 < cols && c2 < cells.length; c2 += 1) {
@@ -7808,7 +7861,7 @@ function exportYrlyImage(fmt) {
         var span = tdNode.querySelector('.val-pos, .val-neg, .val-zero');
         ctx.fillStyle = span ? getComputedStyle(span).color : fg;
         ctx.font = (r === trs.length - 1)
-          ? '700 12px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
+          ? '700 13px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
         ctx.textAlign = 'right';
         ctx.fillText((tdNode.textContent || '').trim(),
                      x + colW[c2], y + 19);
@@ -7817,16 +7870,19 @@ function exportYrlyImage(fmt) {
       if (cells.length) {
         ctx.fillStyle = fg;
         ctx.font = (r === trs.length - 1)
-          ? '700 12px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
+          ? '700 13px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
         ctx.textAlign = 'left';
         ctx.fillText((cells[0].textContent || '').trim(), pad, y + 19);
       }
       y += rowH;
     }
+    // [1.0.0.60] the filename reads the BROWSER's own local date
+    // (toISOString reads UTC — a São Paulo evening stamped tomorrow)
+    var _ds = _localDateStamp();
     var a = document.createElement('a');
     a.href = cv.toDataURL('image/png');
     a.download = (isAll ? 'resumo-anual-' : 'resumo-' + st.yrlyYear + '-')
-      + new Date().toISOString().slice(0, 10) + '.png';
+      + _ds + '.png';
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -11074,7 +11130,7 @@ function loadAlloc() {
             { type: 'application/json' });
           var a = document.createElement('a');
           a.href = URL.createObjectURL(blob);
-          a.download = 'webui_portfolio_' + new Date().toISOString().slice(0, 10) +
+          a.download = 'webui_portfolio_' + _localDateStamp() +
                        '.json';
           document.body.appendChild(a);
           a.click();
@@ -11208,6 +11264,15 @@ function loadAlloc() {
       return;
     }
     if (el.hasAttribute('data-view')) {
+      // [1.0.0.60] the pills are ANCHORS now (the deep links the user
+      // asked for — right-click → copiar endereço answers on every
+      // tab). A plain left click keeps the in-app switch (no full
+      // navigation); middle/ctrl/shift clicks keep the browser's own
+      // open-in-new-tab contract.
+      if (el.tagName === 'A' && !e.metaKey && !e.ctrlKey
+          && !e.shiftKey && !e.altKey && e.button === 0) {
+        e.preventDefault();
+      }
       // [v2.1.13] switchView() runs the pane/lazy-loader logic (the same
       // extraction carteiraPop uses) + the view URL follows (a history
       // entry per subtab — reload lands on the right tab, the user's ask).

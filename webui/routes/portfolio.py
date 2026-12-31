@@ -288,8 +288,11 @@ def get_positions_export(scope: str = "all", cols: str = "",
         if scope.startswith(prefix) and label == scope:
             label = pretty + scope[len(prefix):]
 
-    from datetime import date
-    stamp = date.today().strftime("%Y-%m-%d")
+    # [1.0.0.60] openai's P3 + z.ai's P3-6 — ONE CLOCK: the export's
+    # filename/stamp reads Brasília like the service (a UTC host in
+    # the Brasília evening used to stamp tomorrow's date).
+    from webui.services.carteira.portfolio import _br_today
+    stamp = _br_today().strftime("%Y-%m-%d")
     fname = f"posicoes-{stamp}." + fmt
 
     if fmt == "html":
@@ -354,7 +357,9 @@ def get_positions_export(scope: str = "all", cols: str = "",
             "th{background:#eef1f5;font-size:12px}"
             "td.num,th.num{text-align:right;font-variant-numeric:"
             "tabular-nums}"
-            "tfoot td{font-weight:700;background:#f2f4f7}"
+            "tbody tr:nth-child(even){background:#f2f5f9}"
+            "tfoot td{font-weight:700;background:#e4e9f2;"
+            "font-size:15px;border-top:2px solid #c9d3e3}"
             "</style></head><body>"
             f"<h1>Posições</h1>"
             f"<div class=\"sub\">{_he(label)} · gerado em {stamp} · "
@@ -688,13 +693,28 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
     from webui.services.carteira.portfolio_yearly import (
         YRLY_COLUMNS, yearly_summary_report,
     )
-    # the 🧱 visible-columns contract — validated, order-preserving
+    # the 🧱 visible-columns contract — validated, and ORDERED BY THE
+    # CLIENT'S OWN LIST (mistral's F1 + openai's P2 + z.ai's P2-1 on
+    # the 59 reviews: the 59 membership filter preserved the server's
+    # canonical order, so the 🧱 drag/▲▼ reorganized NOTHING and the
+    # `len(_wanted) < len(_all_keys)` guard even dropped a pure
+    # reorder of every column back to the default order — pop-only
+    # theater). The wanted list's own order owns the sheet now; an
+    # empty list still means the full default.
     _all_keys = [k for _, k, _ in YRLY_COLUMNS]
     _wanted = [k.strip() for k in (cols or "").split(",") if k.strip()]
     _wanted = [k for k in _wanted if k in _all_keys]
-    columns = ([c for c in YRLY_COLUMNS if c[1] in _wanted]
-               if _wanted and len(_wanted) < len(_all_keys)
-               else list(YRLY_COLUMNS))
+    # [1.0.0.60] the dedupe rides the wanted order's own first
+    # occurrence (the 59 membership filter deduped implicitly — the
+    # order-based rewrite must own it explicitly)
+    _dedup: list[str] = []
+    for _k in _wanted:
+        if _k not in _dedup:
+            _dedup.append(_k)
+    _wanted = _dedup
+    _by_key = {c[1]: c for c in YRLY_COLUMNS}
+    columns = ([_by_key[k] for k in _wanted]
+               if _wanted else list(YRLY_COLUMNS))
     data = yearly_summary_report(scope)
     if data.get("_error"):
         return JSONResponse({"_error": data["_error"]}, status_code=503)
@@ -719,8 +739,11 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
         first_col, head = "Ano", "📋 Resumo anual"
         fname_stem = "resumo-anual"
     label = data.get("scope_label") or scope
-    from datetime import date
-    stamp = date.today().strftime("%Y-%m-%d")
+    # [1.0.0.60] openai's P3 + z.ai's P3-6 — ONE CLOCK (the export's
+    # stamp reads Brasília, the same helper the service owns — a UTC
+    # host in the Brasília evening used to stamp tomorrow's date)
+    from webui.services.carteira.portfolio import _br_today
+    stamp = _br_today().strftime("%Y-%m-%d")
     fname = f"{fname_stem}-{stamp}." + fmt
     keys = [k for _, k, _ in columns]
     GREEN, RED = "16A34A", "DC2626"
@@ -733,11 +756,12 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
     def _color(k: str, v) -> str | None:
         """The FONT colors (the user's ask — never the background):
         the signed money columns green/red by their own sign; the %
-        columns and MAX/MIN stay neutral (the 59 ask)."""
+        columns and MAX/MIN stay neutral (the 59 ask). [1.0.0.60]
+        mistral's polish — Proventos joins the SIGNED palette (a
+        short payer's debit reads RED, the same contract the table
+        owns now that the column wears R$)."""
         if v is None or k in _NEUTRAL:
             return None
-        if k == "prov":
-            return GREEN if v > 0 else None
         return GREEN if v > 0 else (RED if v < 0 else None)
 
     if fmt == "html":
@@ -782,7 +806,12 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
             "th.num{text-align:right}"
             "td.num,th.num{text-align:right;font-variant-numeric:"
             "tabular-nums}"
-            "tfoot td{font-weight:700;background:#f2f4f7}"
+            # [1.0.0.60] the user's ask — the exports carry the
+            # table's own zebra + the TOTAL row's highlight (bigger
+            # font, different background, bold data)
+            "tbody tr:nth-child(even){background:#f2f5f9}"
+            "tfoot td{font-weight:700;background:#e4e9f2;"
+            "font-size:15px;border-top:2px solid #c9d3e3}"
             "</style></head><body>"
             "<h1>" + _he(head) + "</h1>"
             "<div class='sub'>" + _he(label) + " · gerado em " + stamp
@@ -808,6 +837,11 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
     ws.title = head.replace("📋 ", "")
     head_font = Font(bold=True)
     head_fill = PatternFill("solid", fgColor="EEF1F5")
+    # [1.0.0.60] the user's ask — the exports carry the table's own
+    # ZEBRA and the TOTAL row's highlight: alternate row fills, and
+    # the Total row bold + its own background + a BIGGER font (14)
+    zebra_fill = PatternFill("solid", fgColor="F2F5F9")
+    total_fill = PatternFill("solid", fgColor="E4E9F2")
     ws.append([f"{head} — {label} — gerado em {stamp}"])
     ws["A1"].font = Font(bold=True, size=13)
     # [1.0.0.56] the =-neutralizer's own belt (the label is USER
@@ -819,13 +853,18 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
     for cell in ws[ws.max_row]:
         cell.font = head_font
         cell.fill = head_fill
-    for r in rows:
+    for _ri, r in enumerate(rows):
         lab = str(r.get("label"))
         out = [int(lab) if lab.isdigit() else lab]
         for _, k, _shape in columns:
             v = r.get(k + "_raw")
             out.append(None if v is None else float(v))
         ws.append(out)
+        # [1.0.0.60] the zebra — every second body row carries the
+        # tint (the 2nd, 4th, ... body row)
+        if _ri % 2 == 1:
+            for _c in ws[ws.max_row]:
+                _c.fill = zebra_fill
         for i, (_, k, shape) in enumerate(columns, start=2):
             cell = ws.cell(row=ws.max_row, column=i)
             if cell.data_type == "f":
@@ -847,7 +886,16 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
         if cell.value is not None:
             cell.number_format = xl_num[shape]
         col = _color(k, cell.value)
-        cell.font = Font(bold=True, **({"color": col} if col else {}))
+        # [1.0.0.60] the TOTAL row's own highlight — bold + the fill
+        # + a BIGGER font (the user's ask, the same read the table
+        # and the HTML export own)
+        cell.font = Font(bold=True, size=14,
+                         **({"color": col} if col else {}))
+        cell.fill = total_fill
+    # the label cell wears the same TOTAL highlight
+    _lab = ws.cell(row=ws.max_row, column=1)
+    _lab.font = Font(bold=True, size=14)
+    _lab.fill = total_fill
     # the width pass — the BRL strings are wide
     from openpyxl.utils import get_column_letter
     ws.column_dimensions["A"].width = 14

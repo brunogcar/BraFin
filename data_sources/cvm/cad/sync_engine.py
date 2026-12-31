@@ -70,9 +70,35 @@ def sync(force: bool = False, trace_id: str = "", verbose: bool = True) -> dict:
 
     # Parse CSV
     reader = csv.DictReader(io.StringIO(csv_text), delimiter=CSV_DELIMITER)
+    # [1.0.0.60] openai's P2 on the 59 reviews — THE REQUIRED-HEADER
+    # VALIDATION: a malformed CSV with a DIFFERENT header and at least
+    # one data row parsed to all-blank records (DictReader fills every
+    # missing column with ""), the DELETE below wiped the good table
+    # and the fresh marker certified an unusable snapshot. The two
+    # columns every consumer owns (CD_CVM — the bridge's own lookup
+    # key; DENOM_SOCIAL — the display name) must be present BEFORE
+    # the existing table is touched.
+    _required = {"CD_CVM", "DENOM_SOCIAL"}
+    _missing = _required - set(reader.fieldnames or [])
+    if _missing:
+        return {"status": "error",
+                "error": "CSV sem as colunas obrigatórias "
+                         f"({', '.join(sorted(_missing))}) — a tabela "
+                         "atual foi preservada"}
     rows = list(reader)
     if not rows:
         return {"status": "error", "error": "CSV parsed to zero rows"}
+    # [1.0.0.60] THE MEANINGFUL-RECORD GATE (the same review): at
+    # least half the rows must carry a REAL CD_CVM (digits) — a
+    # header-drifted file parses rows whose every field is "".
+    _with_cvm = sum(
+        1 for r in rows
+        if str(r.get("CD_CVM") or "").strip().isdigit())
+    if _with_cvm * 2 < len(rows) or _with_cvm == 0:
+        return {"status": "error",
+                "error": f"CSV sem registros úteis — apenas "
+                         f"{_with_cvm}/{len(rows)} linhas com CD_CVM "
+                         "válido (a tabela atual foi preservada)"}
 
     _log(f"parsed {len(rows):,} rows")
 

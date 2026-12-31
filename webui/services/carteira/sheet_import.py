@@ -39,6 +39,8 @@ import io
 import re
 import unicodedata
 from datetime import date as _date, datetime as _datetime
+
+from webui.services.carteira.portfolio import _br_today
 from typing import Any
 
 from webui.services._fmt import brl2 as _brl2, fmt_date as _fmt_date
@@ -532,7 +534,11 @@ def preview_spreadsheet(file_b64: str, filename: str) -> dict[str, Any]:
             problem = "ticker inválido (padrão B3, ex: PETR4, BOVA11)"
         elif not dt:
             problem = "data inválida (use dd/mm/aaaa)"
-        elif dt > _date.today().isoformat():
+        # [1.0.0.60] z.ai's P3-5 — ONE CLOCK: the preview reads
+        # Brasília too (the commit door already re-validates on
+        # _br_today via _validate_tx; a UTC host ahead of
+        # Brasília marked rows OK the commit then refused).
+        elif dt > _br_today().isoformat():
             problem = "data no futuro"
         elif qty is None:
             problem = "quantidade inválida (maior que zero)"

@@ -945,7 +945,7 @@ def test_backfill_targets_incomplete_meta(tmp_path, monkeypatch):
     calls: list[str] = []
     monkeypatch.setattr(
         svc, "_spawn_meta_refresh",
-        lambda tk, _origin_path=None: calls.append(tk))
+        lambda tk, _origin_path=None, hermetic=None: calls.append(tk))
     svc._store["tickers"] = {
         "KLBN4": {"name": "Klabin", "sector": "", "updated_at": ""},
         "MBRF3": {"name": "", "sector": "", "updated_at": ""},
@@ -1562,7 +1562,7 @@ def test_v212_darf_registry_survives_the_store_reload(tmp_path, monkeypatch):
     # The worker owns the spawn-time hermeticity capture now; this
     # patch keeps the test's own story honest about it.
     monkeypatch.setattr(pfmod.PortfolioService, "_spawn_meta_refresh",
-                        lambda self, ticker, origin_path=None: None)
+                        lambda self, ticker, origin_path=None, hermetic=None: None)
     pf = pfmod.PortfolioService()
     monkeypatch.setattr(pfmod, "_portfolio_service", pf)
     u = pf.create_user({"name": "Ana"})["user"]
@@ -6533,7 +6533,7 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
     shares' own 12→13 move)."""
     from tests.webui.conftest import _fake_events, _fake_prices, _seed, _tx
     from webui.services.carteira.portfolio_yearly import (
-        YRLY_COLUMNS, yearly_summary_report,
+        YRLY_COLUMNS, YRLY_DEFAULT_HIDDEN, yearly_summary_report,
     )
     _, aid = _seed(svc)
     # 2024: buy 100 PETR4 @ 10 (compras 1000, taxas 5) + aporte 1000
@@ -6550,10 +6550,22 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
                             "date": "2025-03-20"})["ok"]
     _fake_prices(monkeypatch, {"PETR4": [
         ("2024-06-28", 10.0), ("2024-12-30", 12.0),
-        ("2025-06-30", 13.0), ("2025-12-28", 14.0)]})
+        ("2025-06-30", 13.0), ("2025-12-28", 14.0),
+        ("2026-12-28", 14.0)]})
     _fake_events(monkeypatch, {"PETR4": [
         {"ex_date": "2024-11-01", "pay_date": "2024-12-20",
          "rate": 1.0, "type": "Dividendo"}]})
+    # [1.0.0.60] THE FROZEN REPORT CLOCK — the lifetime/2026 rows
+    # read their END edge at "today", and the real clock advancing
+    # past the book's last close would drift those reads stale day
+    # by day (the 240-day staleness gate flipping the pinned
+    # 395,00 to '—' the moment the gap crossed the bound). The
+    # report reads a FIXED today now — the pins are eternal — and
+    # the fresh 2026-12-28 close keeps the whole sheet lit.
+    from datetime import date as _fdate
+    import webui.services.carteira.portfolio_yearly as _pymod
+    monkeypatch.setattr(_pymod, "_brazil_today",
+                        lambda: _fdate(2026, 12, 31))
 
     rep = yearly_summary_report(f"account:{aid}")
     assert rep["ok"] and not rep.get("empty"), rep
@@ -6576,7 +6588,7 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
     # 2024 — the money story, in the sheet's own number shapes
     assert y24["total_br"] == "R$ 295,00"          # rs2
     assert y24["lucro_br"] == "200,00"             # n2 (fee-free MTM)
-    assert y24["prov_br"] == "100,00"             # n2
+    assert y24["prov_br"] == "R$ 100,00"         # rs2 (the 60 ask)
     assert y24["taxas_br"] == "R$ 5,00"            # rs2 (the 59 ask)
     assert y24["compra_br"] == "R$ 1.000"          # rs0 (the 59 ask)
     assert y24["venda_br"] == "R$ 0"
@@ -6629,22 +6641,35 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
     assert empty_m["max_br"] == "—" and empty_m["min_br"] == "—"
 
     # the 14 columns, in the sheet's own order
+    # [1.0.0.60] six new columns join the map (hidden by default —
+    # the user's ask: "suggest more columns to be added, hide them
+    # at first"): Custo, Valor, Patrim. médio, IRRF, DARF, Pregões
     assert [h for h, _, _ in YRLY_COLUMNS] == [
         "Total", "% Total", "Lucro", "% Lucro", "Proventos", "% Prov",
         "Realizado", "Taxas", "IR", "Compra", "Venda", "Aporte",
-        "MAX", "MIN"]
+        "MAX", "MIN", "Custo", "Valor", "Patrim. médio", "IRRF",
+        "DARF", "Pregões"]
     # [1.0.0.59] the SERIALIZED map the tab renders from (openai's
     # P2: the JS re-declared the 14 headers by hand — ONE map now) —
     # the shapes carry the 59 R$ family (realizado/taxas/ir rs2,
     # compra/venda/aporte rs0; lucro/prov keep the bare n2)
     assert rep["columns"] == [
-        {"label": h, "key": k, "shape": s}
+        {"label": h, "key": k, "shape": s,
+         "default_on": k not in YRLY_DEFAULT_HIDDEN}
         for h, k, s in YRLY_COLUMNS]
     assert {c["key"]: c["shape"] for c in rep["columns"]} == {
         "total": "rs2", "pt": "pct", "lucro": "n2", "pl": "pct",
-        "prov": "n2", "pp": "pct", "realizado": "rs2", "taxas": "rs2",
+        "prov": "rs2", "pp": "pct", "realizado": "rs2", "taxas": "rs2",
         "ir": "rs2", "compra": "rs0", "venda": "rs0", "aporte": "rs0",
-        "max": "rs0", "min": "rs0"}
+        "max": "rs0", "min": "rs0", "custo": "rs0", "valor": "rs0",
+        "patmed": "rs0", "irrf": "rs2", "darf": "rs2", "preg": "n0"}
+    # [1.0.0.60] the hidden-by-default contract: the sheet's own 14
+    # answer ON, the six new ones wait for the user's 🧱 tick
+    _on = {c["key"]: c["default_on"] for c in rep["columns"]}
+    assert all(_on[k] for k in
+               ("total", "lucro", "prov", "max", "min"))
+    assert not any(_on[k] for k in
+                  ("custo", "valor", "patmed", "irrf", "darf", "preg"))
     # every row ships the raw + the pt-BR read for every column
     for _, k, _s in YRLY_COLUMNS:
         assert f"{k}_raw" in y24 and f"{k}_br" in y24
@@ -6719,7 +6744,7 @@ def test_the_yearly_summary_review_fixes_59(svc, monkeypatch):
     y25s = {r["label"]: r for r in rep2["all"]["rows"]}["2025"]
     # qty at the ex-date is −100: the provento is a DEBIT, signed
     assert y25s["prov_raw"] == -100.0, y25s
-    assert y25s["prov_br"] == "-100,00"
+    assert y25s["prov_br"] == "-R$ 100,00"       # rs2 signed (60)
 
     # ── 3 · the net-zero valuation day (openai's P2) — long 100 of
     # one ticker, short 100 of another, both at R$ 10: the book HOLDS
@@ -6944,3 +6969,184 @@ def test_the_yearly_summary_empty_and_route_shapes_58(svc, client):
     assert hdr2[0] == "Ano" and hdr2[1] == "Total", hdr2
 
 
+
+
+def test_the_yearly_dark_window_hardening_60(svc, monkeypatch):
+    """[1.0.0.60] THE FOUR REVIEW BOOKS, EXECUTED — the 59 reviews'
+    Resumo math findings, each seeded and measured against the real
+    service (the user's ask: "check if the formulas ... are correct,
+    ask the other LLMs to check this and other potential bugs, edge
+    cases, things we missed"):
+
+    · z.ai P2-2 — a close ON the period's first day is INSIDE the
+      period: the 59 fallback's bisect_right anchored the opening at
+      the NEXT close and the year row contradicted its own months
+      (year +200 vs months +100);
+    · mistral F6 + claude — the START-EDGE STATE read: the 59 read
+      took the ladder state AT the fallback close and silently
+      dropped an intra-window buy's known gain (1000,00 measured;
+      the honest book owns 1500,00);
+    · openai P2 — a PARTIAL SALE inside the dark window mixes a
+      known realized gain with an unknowable opening mark: '—',
+      never a number;
+    · claude P2-1 — the STALENESS GATE: a whole-year-dark book
+      answers '—' (the 59 read 0,00) and the gap gain stops landing
+      in the next year (the 59 gave 2026 the whole dark move);
+    · z.ai P3-3 — MAX/MIN close the window at the last HELD date (a
+      book that exited in June never answered MIN R$ 0 again).
+    """
+    from tests.webui.conftest import _fake_prices, _seed, _tx
+    from webui.services.carteira.portfolio_yearly import (
+        yearly_summary_report,
+    )
+
+    def _one_book(ticker, txs, closes):
+        _, aid = _seed(svc)
+        for kw in txs:
+            assert _tx(svc, aid, ticker=ticker, **kw)["ok"], kw
+        _fake_prices(monkeypatch, {ticker: closes})
+        return yearly_summary_report(f"account:{aid}")
+
+    # ── 1 · z.ai P2-2 — the on-edge-date fallback: Jan 1's own close
+    # anchors the year's opening, and the months telescope INTO the
+    # year (the 59 shape answered year +200 over months +100)
+    rep = _one_book("EDGE4", [
+        {"quantity": 100, "price": 10.0, "date": "2024-11-20"}], [
+        ("2025-01-01", 12.0), ("2025-03-03", 11.0),
+        ("2025-12-28", 13.0)])
+    ys = {r["label"]: r for r in rep["all"]["rows"]}
+    months = rep["by_year"]["2025"]["rows"]
+    assert months[0]["lucro_raw"] == 0.0      # Jan: start anchored
+    # AT Jan 1's own close (12), end anchored at the same 12
+    assert ys["2025"]["lucro_raw"] == 100.0   # 12 → 13 over the year
+    assert round(sum(m["lucro_raw"] for m in months), 2) == \
+        ys["2025"]["lucro_raw"], (
+        "the year row and its own months agree — the 59 bisect_right "
+        "anchor made them diverge by the skipped close's whole move")
+
+    # ── 2 · mistral F6 — the START-EDGE STATE read (the pre-held leg
+    # + an intra-dark-window buy: the known 1500,00, never 1000,00)
+    rep2 = _one_book("F6ED4", [
+        {"quantity": 100, "price": 10.0, "date": "2024-12-20"},
+        {"quantity": 100, "price": 15.0, "date": "2025-01-05"}], [
+        ("2025-01-20", 20.0), ("2025-12-30", 25.0)])
+    y2 = {r["label"]: r for r in rep2["all"]["rows"]}["2025"]
+    # old leg 20→25 (500) + new leg 15→25 (1000) — every needed price
+    # is KNOWN; the 59 read marked the opening at the fallback close
+    # (200 shares × PM 12.5) and answered 1000,00
+    assert y2["lucro_raw"] == 1500.0, y2
+
+    # ── 3 · openai P2 — the PARTIAL SALE in the dark window: the
+    # opening mark of the sold half is unknowable — '—' the row,
+    # the realized leg keeps its own column
+    rep3 = _one_book("PART4", [
+        {"quantity": 100, "price": 10.0, "date": "2024-06-10"},
+        {"type": "sell", "quantity": 50, "price": 21.0,
+         "date": "2025-01-10"}], [
+        ("2025-01-20", 20.0), ("2025-12-28", 20.0)])
+    y3 = {r["label"]: r for r in rep3["all"]["rows"]}["2025"]
+    assert y3["lucro_br"] == "—", y3            # never the 550,00
+    assert y3["realizado_br"] == "R$ 550,00"   # 50 × (21 − 10)
+
+    # ── 4 · claude P2-1 — the STALENESS GATE: quotes 2024 + 2026,
+    # none in 2025 — the dark year answers '—' (the 59 read 0,00)
+    # and 2026 owns only its own lit move (the 59 gave it the whole
+    # two-year gap gain)
+    rep4 = _one_book("GAPP4", [
+        {"quantity": 100, "price": 10.0, "date": "2024-06-10"}], [
+        ("2024-12-30", 10.0), ("2026-06-30", 18.0),
+        ("2026-12-28", 19.0)])
+    y4 = {r["label"]: r for r in rep4["all"]["rows"]}
+    assert y4["2025"]["lucro_br"] == "—", y4["2025"]
+    # 2026's opening falls back to ITS OWN first close (18) — the
+    # 10→18 dark move belongs to no year (the 59 answered +900)
+    assert y4["2026"]["lucro_raw"] == 100.0, y4["2026"]
+    # the note names the ticker + the telescope disclosure rides it
+    assert any("GAPP4" in n and "divergir" in n
+               for n in rep4["notes"]), rep4["notes"]
+
+    # ── 5 · z.ai P3-3 — the MAX/MIN window closes at the LAST HELD
+    # date: a book held Jan→Jun 10 (valued 1.000→1.200) that fully
+    # exited Jun 11 never drags the post-exit equity-0 pregões into
+    # MIN (the 59 read answered MIN R$ 0 over a book worth R$ 1.000)
+    rep5 = _one_book("EXIT4", [
+        {"quantity": 100, "price": 10.0, "date": "2025-01-10"},
+        {"type": "sell", "quantity": 100, "price": 12.5,
+         "date": "2025-06-11"}], [
+        ("2025-01-10", 10.0), ("2025-03-10", 11.0),
+        ("2025-06-10", 12.0), ("2025-12-28", 20.0)])
+    y5 = {r["label"]: r for r in rep5["all"]["rows"]}["2025"]
+    assert y5["max_br"] == "R$ 1.200", y5
+    assert y5["min_br"] == "R$ 1.000", y5   # never R$ 0
+
+
+def test_the_yearly_export_cols_and_reorder_60(svc, client):
+    """[1.0.0.60] THE 🧱 COLS CONTRACT + THE REORDER, END TO END
+    (mistral's F1/F4 + openai's P2 + z.ai's P2-1, all three executed
+    on the 59 reviews): the 59 export filtered YRLY_COLUMNS by
+    membership (canonical order preserved — a reordered cols param
+    reorganized nothing) and the `len(_wanted) < len(_all_keys)`
+    guard dropped a pure reorder of every column back to the
+    DEFAULT order. The wanted list's own order owns the sheet now —
+    unknown keys drop, an empty list means the full default, and a
+    full-set reorder keeps its order. The zebra + the TOTAL row's
+    highlight ride the xlsx/html (the user's ask: "alternate color
+    lines and highlight to total, with bigger font, different
+    background and bold data")."""
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+    from tests.webui.conftest import _fake_prices, _seed, _tx
+    from webui.services.carteira.portfolio_yearly import YRLY_COLUMNS
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+               date="2024-03-10")["ok"]
+    # the header strip is what this test owns — a price-less book
+    # still answers the columns/headers contract (the rows read '—')
+
+    def _hdrs(cols: str, fmt: str = "xlsx"):
+        r = client.get(
+            "/api/webui/portfolio/yearly-summary/export",
+            params={"scope": f"account:{aid}", "fmt": fmt,
+                    "cols": cols})
+        assert r.status_code == 200, r.text
+        if fmt == "html":
+            import re as _re
+            return _re.findall(r"<th class='num'>([^<]+)</th>",
+                               r.text)
+        wb = load_workbook(BytesIO(r.content))
+        ws = wb.active
+        row3 = [c.value for c in ws[3]]
+        return [h for h in row3[1:] if h]
+
+    # the contract (mistral's F4 — pinned nowhere in 59): unknown
+    # keys drop, duplicates dedupe, the wanted order owns the sheet
+    assert _hdrs("total,zzz,total,max") == ["Total", "MAX"]
+    # an empty list = the full default, in the sheet's own order
+    full = _hdrs("")
+    assert full == [h for h, _, _ in YRLY_COLUMNS]
+    # THE REORDER (z.ai P2-1 + openai's P2): the wanted list's own
+    # order — even a full-set reorder keeps it (the 59 guard fell
+    # back to the default order exactly here)
+    assert _hdrs("taxas,total,lucro") == ["Taxas", "Total", "Lucro"]
+    every = ",".join(k for _, k, _ in reversed(YRLY_COLUMNS))
+    assert _hdrs(every) == [h for h, _, _ in reversed(YRLY_COLUMNS)]
+    # the html leg follows the same contract
+    assert _hdrs("taxas,total", "html") == ["Taxas", "Total"]
+    # the zebra + the TOTAL highlight ride the html (the user's ask)
+    r = client.get(
+        "/api/webui/portfolio/yearly-summary/export",
+        params={"scope": f"account:{aid}", "fmt": "html", "cols": ""})
+    assert "tbody tr:nth-child(even){background:#f2f5f9}" in r.text
+    assert "font-size:15px" in r.text          # the TOTAL row
+    # the xlsx TOTAL row: bold + size 14 + its own fill
+    rx = client.get(
+        "/api/webui/portfolio/yearly-summary/export",
+        params={"scope": f"account:{aid}", "fmt": "xlsx", "cols": ""})
+    wb = load_workbook(BytesIO(rx.content))
+    ws = wb.active
+    tot_cells = ws[ws.max_row]
+    assert tot_cells[0].value == "Total"
+    assert tot_cells[1].font.bold is True
+    assert tot_cells[1].font.size == 14
+    assert tot_cells[1].fill.fgColor.rgb.endswith("E4E9F2")

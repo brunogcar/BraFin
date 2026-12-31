@@ -622,12 +622,21 @@ def _translate(sql: str, has_params: bool = True,
     #     before the positive look (the sub-pattern would otherwise
     #     eat it). Runs BEFORE the placeholder pass (the ? rides
     #     through untouched for _rewrite_placeholders to number).
+    #     [1.0.0.60] openai's P3 + z.ai's P3-1 — CASE-INSENSITIVE
+    #     (flags=re.I, the sibling rowid/LIKE/DESC passes' own rule):
+    #     SQL keywords are case-insensitive and a lowercase ``is ?``
+    #     speaker would ride through untranslated and fail on
+    #     PostgreSQL at runtime — the exact "every future engine
+    #     rides the same pass" class the comment claims. (\s+
+    #     already spans newlines between IS and ?.)
     out = _map_outside_literals(
         out,
-        lambda seg: re.sub(r"\bIS\s+NOT\s+\?", "IS DISTINCT FROM ?", seg))
+        lambda seg: re.sub(r"\bIS\s+NOT\s+\?", "IS DISTINCT FROM ?",
+                           seg, flags=re.I))
     out = _map_outside_literals(
         out,
-        lambda seg: re.sub(r"\bIS\s+\?", "IS NOT DISTINCT FROM ?", seg))
+        lambda seg: re.sub(r"\bIS\s+\?", "IS NOT DISTINCT FROM ?",
+                          seg, flags=re.I))
     # 1b · unaccent(X) → translate(X, accents, plain) (the CAD
     #     engine's own custom function — registered as create_function
     #     on a real sqlite3 connection; the no-op registration on

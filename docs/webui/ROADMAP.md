@@ -112,6 +112,52 @@ Every entry answers the same three questions, always in this order:
   - **What changes**: the 12m result per broker (the accounts grouped by their `broker` field), fees included — the same Resumo math, one grouping up.
   - **Result**: which house is actually making money — the multi-broker user's comparison at a glance.
 
+### [painel] — the 1.0.0.60 registry (the four frontier reviews + own, organized by category)
+
+The user's ask ("now its general bug hunt ... also ask that to other LLMs ... ask the other LLMs for suggestions to add more cards to painel, add those to roadmap, in same category and organized"): the claude · mistral · openai · z.ai reviews of the 59 commit answered with 30+ grounded suggestions; every one that is NOT a duplicate of the eight registered above joins its own category below (deduped across models — the shared idea keeps every author's name). The categories mirror the painel's own card families.
+
+#### 📊 Retorno & benchmark
+- [ ] **Retorno real vs IPCA** — the benchmark card's sibling deflated by SGS IPCA: "did I beat inflation *really*?" (claude · mistral) `[painel]`
+  - **Status (1.0.0.60)**: 🔕 OPEN — the SGS door the macro family already speaks (ddm/inflation), the same window as the registered benchmark card.
+- [ ] **Benchmark card: IBOV preço vs total + SELIC acumulada** — the registered benchmark card grows the disclosure (an IBOV close is a PRICE index — a payer's book is silently flattered) + the SELIC accumulated line over the same window (mistral · z.ai · openai)
+- [ ] **Beta da carteira vs IBOV (12m)** — weekly book returns regressed on IBOV: beta + R², the benchmark card's natural sibling (z.ai)
+- [ ] **Realizado vs não realizado (12m)** — the year's gain split cash-in-hand vs paper: the Resumo's own realized/unrealized split, one aggregation up (z.ai)
+- [ ] **Sparklines de patrimônio por conta** — the yearly walk is already scope-parameterized; a small multi-line card across accounts (mistral · z.ai — feeds the per-broker card too)
+- [ ] **Rentabilidade por corretora: fluxo-ajustada + taxas** — the registered card's own upgrade: flow-adjusted returns (raw P&L is not comparable across brokers with different capital timing) + the fees each house charged (openai · z.ai · mistral)
+
+#### 🪙 Renda & proventos
+- [ ] **Sazonalidade dos proventos (24m)** — a 12-column per-month receipts mini-heatmap: "when does my income arrive?" (mistral)
+- [ ] **Cobertura de pagadores + yield on cost** — % of held positions that paid in 12m + the portfolio's yield on cost (entitlement ÷ cost basis — both engines exist) (mistral)
+- [ ] **Confiabilidade: anunciado vs recebido** — trailing-12m announced income vs received/confirmed + the overdue pay dates and the tickers behind the shortfall (openai)
+- [ ] **IRRF retido na fonte (12m)** — "you already paid R$ X of IR at the source this year" — the events' own IRRF per scope, feeds the declaration workflow (z.ai)
+
+#### 🧾 IR & impostos
+- [ ] **IR do mês** — DARF due, its deadline, and the room left under the R$ 20k monthly Ações swing exemption, from the IR engine (claude)
+- [ ] **Folga de IR + prejuízos a compensar** — remaining monthly sales room, realized gains/losses by tax pool, carried losses, estimated DARF — Ações vs FII/ETF/BDR, swing vs day, separated (openai · mistral)
+
+#### ⚠️ Risco & concentração
+- [ ] **Liquidez: quantos pregões para sair?** — per position, liquidation days at 10% of the median 20-session volume + the aggregate exit time; missing/stale volume history is flagged, never invented (claude · mistral · openai — all three named it)
+- [ ] **Crowding por correlação** — the most correlated pairs over 60/120 sessions + the portfolio-weighted average correlation: ten different tickers can still be one concentrated risk (openai)
+- [ ] **Volatilidade/drawdown na curva de patrimônio** — the registered risk card's own fix: flow-adjusted daily returns over TOTAL wealth (equity + caixa — deposits are not performance, withdrawals are not drawdowns), "—" across quote gaps (openai · z.ai · claude)
+- [ ] **Concentração líquida long/short + por emissor** — the registered card's fix: gross long and short concentration separated (a short must not silently cancel a long in the allocation), tickers consolidated by CNPJ/issuer (claude · openai)
+- [ ] **Risco de evento: resultados nos próximos 14 dias** — CVM's reporting calendar × held tickers: the volatility risk read before each earnings season (z.ai)
+- [ ] **Aluguel na carteira** — lending rate and open balance per holding + the 30-day change (B3 lending — the extra tab's own data) (claude)
+
+#### 🩺 Dados & qualidade
+- [ ] **Saúde dos dados** — holdings with no quote or a stale one, and the failed sources behind them: the surfacing of every ❌ the sync table owns (claude)
+- [ ] **Eventos não lançados** — splits, inplits and bonuses on your tickers with no matching transaction in the book (claude · mistral)
+- [ ] **Fatos relevantes novos** — IPE filings for holdings since your last visit (claude)
+- [ ] **Insiders nas minhas posições** — net buying/selling in the last 30 days for the companies the book holds (VLMO) (claude)
+- [ ] **Deterioração fundamental** — for held companies: latest filing date + the YoY movement in revenue, operating result, net income and debt — "three holdings deteriorated most", never an invented quality score (openai)
+
+#### 📈 Comportamento & patrimônio
+- [ ] **Turnover + idade média da posição** — 12m turnover, average days held (lot-to-lot), % of the book > 1 year old, fee-to-turnover ratio (openai · mistral · z.ai — all three)
+- [ ] **Custo do caixa parado** — average idle cash balance × CDI: "your idle cash cost R$ Y in CDI this year" (mistral · z.ai)
+- [ ] **Piores/melhores dias (12m)** — the top-3 daily P&L days with the driving ticker — the "what moved my money" digest (z.ai)
+- [ ] **Radar de rebalanceamento** — the largest deviations from target weights (when targets exist), the amount needed to rebalance, top-3 under/overweight — long and short weights separated (openai)
+- [ ] **Pulso macro** — current Selic/CDI, 12m IPCA and the latest Focus median revisions + which exposures they hit (cash, financials, utilities, real estate, leveraged names) (openai)
+- [ ] **Simulador de aporte até a meta** — "at R$ 1.000/month at the current 12m yield you reach your income goal in N months" (z.ai)
+
 ## [renda] — income reads
 ## [performance] — returns, benchmarks, attribution
 

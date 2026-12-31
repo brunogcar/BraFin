@@ -119,23 +119,38 @@ def instrument_class(ticker: str) -> dict:
     try:
         conn = connect(read_only=True)
         try:
-            # [1.0.0.59] GROUP BY bdi_code, spec_code — the user's own
-            # shared-db log: "ERROR: column "cotahist.spec_code" must
-            # appear in the GROUP BY clause" (SQLite tolerates a bare
-            # column in an aggregate; PostgreSQL refuses — the external
-            # layer passes the statement through). The dominant
-            # (bdi, spec) pair answers the same bdi the old dominant
-            # bdi did on every real series (a ticker's spec is stable
-            # inside its bdi — UNT rows are all UNT), now portably.
+            # [1.0.0.59] the GROUP BY grew spec_code (the user's own
+            # shared-db log: "column cotahist.spec_code must appear in
+            # the GROUP BY clause" — SQLite tolerates a bare column in
+            # an aggregate; PostgreSQL refuses).
+            # [1.0.0.60] THE DOMINANT BDI FIRST, THEN THE DOMINANT SPEC
+            # INSIDE IT (claude's P2 + openai's P2 + z.ai's P3-7, all
+            # three on the 59 reviews): the 59 dominant-PAIR query
+            # could let a smaller single-spec bdi (100 rows, one spec)
+            # OUTVOTE a larger bdi split across two specs (90+80) and
+            # flip the classification — openai RAN the shape on
+            # SQLite. The bdi decision now rides the AGGREGATE bdi
+            # count; the spec only sorts within the winner. Two
+            # queries, deterministic tie-breakers, both portable
+            # (no bare column, no SQLite-only aggregate).
             row = conn.execute(
-                "SELECT bdi_code, spec_code, COUNT(*) AS n FROM cotahist"
-                " WHERE symbol = ? AND market_type IN (10, 20)" + " "
+                "SELECT bdi_code, COUNT(*) AS n FROM cotahist"
+                " WHERE symbol = ? AND market_type IN (10, 20) "
                 + _NOT_DIRREC +
-                " GROUP BY bdi_code, spec_code ORDER BY n DESC LIMIT 1",
+                " GROUP BY bdi_code"
+                " ORDER BY n DESC, bdi_code ASC LIMIT 1",
                 (tk,)).fetchone()
-            if row is not None:
-                bdi = int(row[0]) if row[0] is not None else None
-                spec = str(row[1] or "").strip().upper()
+            if row is not None and row[0] is not None:
+                bdi = int(row[0])
+                srow = conn.execute(
+                    "SELECT spec_code, COUNT(*) AS n FROM cotahist"
+                    " WHERE symbol = ? AND market_type IN (10, 20) "
+                    + _NOT_DIRREC +
+                    " AND bdi_code = ? GROUP BY spec_code"
+                    " ORDER BY n DESC, spec_code ASC LIMIT 1",
+                    (tk, bdi)).fetchone()
+                spec = (str(srow[0] or "").strip().upper()
+                        if srow is not None else "")
                 is_unit = (bdi == 2 and spec.startswith("UNT"))
         finally:
             conn.close()

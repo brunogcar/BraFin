@@ -1118,3 +1118,44 @@ def test_v2114_darf_payment_rejects_non_string_ids(client):
     assert m3["darf_payments"] == []
     assert m3["darf_paid"] is False
 
+
+
+def test_the_report_rides_the_callers_own_snapshot_60(svc):
+    """[1.0.0.60] openai's P2 on the 59 reviews — the Resumo walk
+    passes ITS OWN snapshot to ir_report (``_snap``): a concurrent
+    portfolio edit between the two reads used to answer trades/fees
+    from one revision and IR from another. The pin: a snapshot taken
+    BEFORE an edit still answers the OLD book — the report never
+    re-reads the store behind the caller's back."""
+    from webui.services.carteira.portfolio import portfolio_service
+    from webui.services.carteira.ir_helper import ir_report
+    uid, accf = _ir_seed(svc)
+    aid = accf()
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2025-01-10")
+    snap_old = portfolio_service()._snapshot()
+    # a NEW tx lands AFTER the capture — the caller's snapshot must
+    # never see it
+    _tx(svc, aid, ticker="PETR4", type="sell", quantity=100,
+        price=30.0, date="2025-06-10")
+    rep = ir_report(f"account:{aid}", "", _snap=snap_old)
+    assert rep["ok"], rep
+    # the OLD snapshot's own months: the June sell is NOT there
+    _junes = [m for u in rep.get("users") or []
+              for m in (u.get("months") or [])
+              if str(m.get("month"))[:7] == "2025-06"]
+    assert all(
+        float(m.get("swing_vol") or 0) == 0.0
+        and float(m.get("day_vol") or 0) == 0.0 for m in _junes), (
+        "the caller's snapshot owns the read — a tx that landed AFTER "
+        "the capture never leaks in (openai's P2: one revision per "
+        "row, both halves)")
+    # without a snapshot the fresh read sees the June sell
+    rep2 = ir_report(f"account:{aid}", "")
+    _junes2 = [m for u in rep2.get("users") or []
+               for m in (u.get("months") or [])
+               if str(m.get("month"))[:7] == "2025-06"]
+    assert _junes2 and any(
+        float(m.get("swing_vol") or 0) > 0 for m in _junes2), (
+        "the default fresh read still re-reads the store (the public "
+        "route's own contract)")

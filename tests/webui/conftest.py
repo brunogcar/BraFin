@@ -217,7 +217,7 @@ def _pristine_portfolio_singletons():
     # below (a sentinel string could never match every path).
     sing._maybe_backfill_meta = lambda: None
     sing._meta_backfill_done_for = None
-    sing._spawn_meta_refresh = lambda ticker: None
+    sing._spawn_meta_refresh = lambda ticker, origin_path=None, hermetic=None: None
     sing._meta_inflight = set()
     sing._rev += 1                     # invalidates every replay memo
     sing._replay_cache.clear()
@@ -394,7 +394,7 @@ def client(tmp_path, monkeypatch):
                         "_maybe_backfill_meta", lambda self: None)
     from webui.routes import portfolio as _pfroute
     monkeypatch.setattr(_pfroute._svc, "_spawn_meta_refresh",
-                        lambda ticker: None)
+                        lambda ticker, origin_path=None, hermetic=None: None)
     import webui.app as m
     from fastapi.testclient import TestClient
     return TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
@@ -441,7 +441,7 @@ def svc(tmp_path, monkeypatch):
     monkeypatch.setattr(pfmod.PortfolioService,
                         "_maybe_backfill_meta", lambda self: None)
     s = pfmod.PortfolioService()
-    monkeypatch.setattr(s, "_spawn_meta_refresh", lambda ticker: None)
+    monkeypatch.setattr(s, "_spawn_meta_refresh", lambda ticker, origin_path=None, hermetic=None: None)
     s._test_quotes = quotes          # type: ignore[attr-defined]
     s._test_refdates = refdates      # type: ignore[attr-defined]
     s._test_calls = calls            # type: ignore[attr-defined]

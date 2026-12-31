@@ -1171,6 +1171,19 @@ class PortfolioService:
         # stop the walk after the first ticker); the ROOT is the
         # identity that must hold (openai F5's cross-generation case).
 
+        # [1.0.0.60] openai's P2 on the 59 reviews — THE SEQUENCER'S
+        # OWN CAPTURE: the 59 fix captured the pytest verdict inside
+        # ``_spawn_meta_refresh`` — but THIS sequencer sleeps ``0.35 * i``
+        # seconds between spawns, so a later child was captured
+        # BETWEEN tests (PYTEST_CURRENT_TEST absent → _hermetic=False
+        # → a REAL network fetch against the REAL root — exactly the
+        # leak the 59 fix promised to close). The verdict is captured
+        # HERE, before the thread starts (synchronous with the test
+        # that armed the walk), and handed to every child.
+        _seq_hermetic = (
+            os.environ.get("CVM_SKIP_SYNC") == "1"
+            or "PYTEST_CURRENT_TEST" in os.environ)
+
         def _sequencer() -> None:
             for i, tk in enumerate(sorted(pending)):
                 time.sleep(0.35 * i)          # stagger the herd
@@ -1185,7 +1198,11 @@ class PortfolioService:
                 # the worker then ran under the NEW root for the OLD
                 # store's list, invisible to every guard). The worker
                 # now owns EXACTLY the path this check verified.
-                self._spawn_meta_refresh(tk, origin_path)
+                # [1.0.0.60] the hermeticity verdict rides the same
+                # hand-off (captured at sequencer START, never at the
+                # child's own wake time).
+                self._spawn_meta_refresh(tk, origin_path,
+                                        hermetic=_seq_hermetic)
 
         # [1.0.0.33] THE START-FAILURE UNWIND (z.ai's P2-3 on the
         # 1.0.0.32 reviews): this spawn runs UNDER self._lock inside
@@ -1869,7 +1886,8 @@ class PortfolioService:
         self._spawn_meta_refresh(ticker)
 
     def _spawn_meta_refresh(self, ticker: str,
-                            origin_path: Path | None = None) -> None:
+                            origin_path: Path | None = None,
+                            hermetic: bool | None = None) -> None:
         """Background FCA/CAD metadata fetch (deduped, daemon thread).
 
         [v2.2.0.6] openai F10 + mimo's orphaned-worker theory — the
@@ -1914,7 +1932,12 @@ class PortfolioService:
         # tripwire blamed innocent bystanders). Captured at spawn —
         # synchronous with the test — the verdict is airtight for the
         # thread's whole life, sequencers included.
-        _hermetic = (
+        # [1.0.0.60] openai's P2 — a CALLER-OWNED verdict wins: the
+        # backfill sequencer captures the flag BEFORE its staggered
+        # sleeps and hands it down, so a child spawned BETWEEN tests
+        # rides the walk's own verdict instead of re-reading an
+        # already-blank environment.
+        _hermetic = hermetic if hermetic is not None else (
             os.environ.get("CVM_SKIP_SYNC") == "1"
             or "PYTEST_CURRENT_TEST" in os.environ)
 

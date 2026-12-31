@@ -390,6 +390,25 @@ def test_the_translate_layer():
     # the literal pass stays honest — a quoted 'IS ?' never rewrites
     out = _translate("SELECT * FROM t WHERE note = 'is ?'")
     assert "'is ?'" in out and "DISTINCT" not in out, out
+    # [1.0.0.60] openai's P3 + z.ai's P3-1 — CASE-INSENSITIVE (SQL
+    # keywords are; a lowercase speaker rode through untranslated and
+    # failed on PostgreSQL at runtime), and the newline between IS
+    # and ? rides \s+ as ever
+    out = _translate(
+        "DELETE FROM cash_dividends "
+        "WHERE approved_on is ? AND label is not ?")
+    assert "approved_on is not distinct from %s".upper() \
+        not in out and "IS NOT DISTINCT FROM %s" in out, out
+    assert "LABEL IS DISTINCT FROM" in out.upper(), out
+    out = _translate("SELECT * FROM t WHERE a Is\n\t? AND b iS\n ?")
+    assert out.count("IS NOT DISTINCT FROM %s") == 2, out
+    # the user's own LIKE '% IS ?%' shape stays literal-safe: the
+    # IS ? inside the quoted text never rewrites (the %% doubling is
+    # the .42 param-mode contract — psycopg formats the whole
+    # statement then, literals included)
+    out = _translate("SELECT * FROM t WHERE note LIKE '% IS ?%' AND k = ?")
+    assert "'%% IS ?%%'" in out and out.count("%s") == 1, out
+    assert "DISTINCT" not in out, out
 
 
 def test_the_migration_is_idempotent(rig, monkeypatch):

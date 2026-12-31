@@ -311,7 +311,9 @@ async def trigger_sync_all(force: bool = False):
     registration order, and "/all" would otherwise be captured as a source
     name and rejected with 400.
     """
-    return JSONResponse(_sync_service.trigger_sync_all(stale_only=not force))
+    return JSONResponse(
+        _sync_service.trigger_sync_all(stale_only=not force,
+                                       bulk_force=force))
 
 
 @router.post("/{source}")

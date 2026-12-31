@@ -863,6 +863,101 @@ class TestTheCaixaAndLucroFrontend:
 # (_height_units), and the string-form parse range rides settings.py.
 # ═════════════════════════════════════════════════════════════════════════════
 
+class TestTheResumoRound60Frontend:
+    """[1.0.0.60] THE RESUMO TAB'S OWN ROUND — the executed review
+    findings (mistral F1 + openai P2 + z.ai P2-1: the 🧱 reorder; the
+    user's asks: R$ on Proventos, the tabs' own URLs, the new hidden
+    columns; z.ai's one-thing: the row badge; the PNG's zebra + the
+    TOTAL highlight + the local-date filename)."""
+
+    @staticmethod
+    def _js70() -> str:
+        return (REPO / "webui" / "static" / "js" / "modules"
+                / "70-carteira-page.js").read_text(encoding="utf-8")
+
+    def test_the_reorder_owns_the_rendered_order(self):
+        """The 59 render filtered allCols by membership (the payload's
+        own order) — the 🧱 drag/▲▼ reorganized NOTHING (pop-only
+        theater, all three reviews measured it). The stored order
+        owns the table now: visKeys.map(byKey…) — never a filter."""
+        js = self._js70()
+        assert "var byKey = {};" in js, "the byKey map"
+        assert "visKeys.map(function(k) { return byKey[k]; })" in js, (
+            "the table's columns read the STORED order — the 59 "
+            "allCols.filter kept the canonical order")
+        assert ("allCols.filter(function(c) {\n"
+                "      return visKeys.indexOf(c.key) >= 0;\n"
+                "    });") not in js, (
+            "the membership filter is retired")
+
+    def test_the_fresh_store_honors_default_on(self):
+        """The user's ask ("hide them at first"): a fresh store shows
+        the payload's default_on columns only — the six new .60
+        columns wait in 🧱 Ocultas."""
+        js = self._js70()
+        assert "c.default_on !== false" in js, (
+            "yrlyVisibleCols reads the payload's own default_on")
+
+    def test_proventos_joins_the_signed_palette(self):
+        """mistral's polish + the user's R$ ask: a short payer's
+        debit reads RED (the 'pos' palette never colored a debit)."""
+        js = self._js70()
+        assert "prov: 'sign'" in js, (
+            "prov rides the signed palette")
+
+    def test_the_row_badges_its_own_dark_tickers(self):
+        """z.ai's one-thing: a '—' Lucro row names ITS OWN tickers —
+        the badge rides the label cell, the note owns the WHY."""
+        js = self._js70()
+        assert "r.dark && r.dark.length" in js, "the row's own list"
+        assert 'Sem cotação na borda do ' in js, (
+            "the badge's title (the string rides a JS concatenation)")
+
+    def test_the_pills_are_anchors_with_their_own_urls(self):
+        """The user's ask ("add url for 📌 Posições tab on the links
+        on the tab"): every pill is an anchor with its deep link —
+        /posicoes included (the 59 viewUrl excluded it)."""
+        js = self._js70()
+        assert "var pillHref = function(vid)" in js, (
+            "the pill href helper")
+        assert '<a class="cart-pill' in js, "the anchors"
+        # viewUrl carries the posicoes segment now
+        assert "return s ? base + '/' + s : base;" in js, (
+            "viewUrl owns every slug's segment — the 59 shape "
+            "special-cased posicoes back to the bare conta URL")
+        # a plain left click stays the in-app switch
+        assert "e.preventDefault();" in js and "e.button === 0" in js
+
+    def test_the_png_carries_zebra_and_the_total_highlight(self):
+        """The user's ask: the exports "display alternate color lines
+        and highlight to total, with bigger font, different
+        background and bold data" — the painter's zebra fills, the
+        TOTAL row's stronger fill + the 13px bold font, and the
+        filename reads the BROWSER's local date (z.ai P3-6:
+        toISOString read UTC and stamped tomorrow)."""
+        js = self._js70()
+        assert "rgba(128,128,128,0.08)" in js, "the zebra fill"
+        assert "rgba(128,128,128,0.18)" in js, "the total's fill"
+        assert "'700 13px system-ui, sans-serif'" in js, (
+            "the TOTAL row's bigger bold font")
+        assert "toISOString().slice(0, 10)" not in js, (
+            "the UTC filename stamp is retired")
+        assert "String(d.getMonth() + 1).padStart(2, '0')" in js, (
+            "the local-date helper's own stamp")
+
+    def test_the_posicoes_export_reads_the_one_clock(self):
+        """z.ai's P3-6 (openai's P3 twin): the Posições and Resumo
+        export stamps read Brasília (the route imports _br_today —
+        never the host's date.today)."""
+        from pathlib import Path as _P
+        _route = _P(REPO / "webui" / "routes" / "portfolio.py") \
+            .read_text(encoding="utf-8")
+        assert "_br_today().strftime" in _route, (
+            "the export stamps read the Brasília clock")
+        assert "date.today()" not in _route, (
+            "the host-clock stamp is retired")
+
+
 class TestTheTenLineWidget:
 
     @staticmethod

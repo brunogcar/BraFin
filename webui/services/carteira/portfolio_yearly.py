@@ -104,6 +104,43 @@ from webui.services.carteira import portfolio_perf as _perf
 from webui.services.carteira.portfolio_provents import _scope_accounts
 
 
+# [1.0.0.60] claude P2-1 — THE STALENESS GATE: a close older than
+# _MAX_STALE_DAYS calendar days cannot anchor an edge (the 2-year-gap
+# book answered 0,00 for the dark year and dumped the whole gap gain
+# into the next one). The bound is ONE YEAR — the annual window's own
+# length: a close older than the sheet's own recorte cannot speak for
+# its edge. z.ai's verified regains-quotes book (a 212-day carry) and
+# the .58 flagship book's months stay lit; claude's 2-year gap and
+# any whole-year-dark shape answer '—'.
+_MAX_STALE_DAYS = 365
+
+
+def _days_between(a: str, b: str) -> int:
+    """Calendar days between two ISO dates (abs); unparseable reads
+    infinitely stale (the loud '—' owns it, never a silent anchor).
+    [1.0.0.60] the month rows' own end key is an overshoot string
+    ("2025-02-31" — the .58 string-compare artifact that never
+    parsed): the day clamps to the month's real last day, so a
+    February edge measures staleness against Feb 28/29, never
+    against a ValueError that reads as infinitely stale."""
+
+    def _parse(s: str) -> _date | None:
+        try:
+            return _date.fromisoformat(s)
+        except ValueError:
+            try:
+                import calendar as _cal
+                y, m, d = int(s[:4]), int(s[5:7]), int(s[8:10])
+                return _date(y, m, min(d, _cal.monthrange(y, m)[1]))
+            except (ValueError, IndexError):
+                return None
+
+    da, db = _parse(a[:10]), _parse(b[:10])
+    if da is None or db is None:
+        return 1 << 30
+    return abs((da - db).days)
+
+
 _MONTHS = ("Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
            "Jul", "Ago", "Set", "Out", "Nov", "Dez")
 
@@ -111,14 +148,25 @@ _MONTHS = ("Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
 # client renders, the key the row carries, and the shape each value
 # wears (the format helper's name). [1.0.0.59] the R$ family grows
 # (the user's ask: "R$ to those columns as well — Realizado · Taxas
-# · IR · Compra · Venda · Aporte"): Lucro/Proventos keep the sheet's
-# bare 2-decimal read, the six money columns wear the R$ shapes.
+# · IR · Compra · Venda · Aporte"): Lucro keeps the sheet's bare
+# 2-decimal read, the six money columns wear the R$ shapes.
+# [1.0.0.60] Proventos joins the R$ family too (the user's ask:
+# "add to Proventos column data R$ as well") — signed, a short
+# payer's debit reads -R$ …
+# [1.0.0.60] SIX NEW COLUMNS (the user's ask: "suggest more columns
+# to be added, hide them at first, so i can choose which ones i
+# actually want to display") — Custo (o PM × qty do fim do recorte,
+# assinado), Valor (o valor de mercado do fim), Patrim. médio (o
+# divisor das colunas %, na mesa), IRRF/DARF (o IR aberto em suas
+# duas metades — retido na fonte vs devido) e Pregões (os pregões
+# do recorte). They ride the payload + the 🧱 manager + the export
+# contract, HIDDEN until the user ticks them (YRLY_DEFAULT_HIDDEN).
 YRLY_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("Total", "total", "rs2"),
     ("% Total", "pt", "pct"),
     ("Lucro", "lucro", "n2"),
     ("% Lucro", "pl", "pct"),
-    ("Proventos", "prov", "n2"),
+    ("Proventos", "prov", "rs2"),
     ("% Prov", "pp", "pct"),
     ("Realizado", "realizado", "rs2"),
     ("Taxas", "taxas", "rs2"),
@@ -128,7 +176,22 @@ YRLY_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("Aporte", "aporte", "rs0"),
     ("MAX", "max", "rs0"),
     ("MIN", "min", "rs0"),
+    ("Custo", "custo", "rs0"),
+    ("Valor", "valor", "rs0"),
+    ("Patrim. médio", "patmed", "rs0"),
+    ("IRRF", "irrf", "rs2"),
+    ("DARF", "darf", "rs2"),
+    ("Pregões", "preg", "n0"),
 )
+
+# [1.0.0.60] the .60 columns stay HIDDEN on a fresh store — the
+# sheet's own 14 answer first, the new ones wait in 🧱 Colunas
+# ("Ocultas") until the user chooses. A SAVED store is the user's
+# own set: a column absent from it stays hidden (the manager's own
+# + adds it back).
+YRLY_DEFAULT_HIDDEN: frozenset[str] = frozenset({
+    "custo", "valor", "patmed", "irrf", "darf", "preg",
+})
 
 
 # ── the sheet's own number shapes ───────────────────────────────────────
@@ -201,13 +264,18 @@ def _ir_month_key(m: dict) -> str:
     (YYYY-MM-DD · date · int) would fail every slice compare SILENTLY
     and the IR column would read 0,00 forever with the suite green.
     Normalize (YYYY-MM · YYYY-MM-DD · date); anything else answers ''
-    (dropped — a numeric pin owns the engine's own key)."""
+    (dropped — a numeric pin owns the engine's own key).
+    [1.0.0.60] z.ai's P3-8 — the drop LOGS now ("the failure LOGS,
+    so a real defect can't hide": a silent drop is exactly the
+    silent-zero class the round's own convention refuses)."""
     v = (m or {}).get("month")
     if isinstance(v, _date):
         return v.isoformat()[:7]
     s = str(v or "").strip()
     if len(s) >= 7 and s[4] == "-" and s[:4].isdigit():
         return s[:7]
+    print(f"[webui] resumo: mês do motor de IR não reconhecido "
+          f"({v!r}) — o mês foi ignorado na coluna IR", file=sys.stderr)
     return ""
 
 
@@ -292,18 +360,15 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
     # [1.0.0.59] the DARK-WINDOW tickers — held before their series'
     # first close (claude 2's P1: the 58 walk fabricated a zero at the
     # dark edge and booked the whole move in the first lit year): the
-    # note names them so the '—' rows answer for themselves
-    dark_start: list[str] = []
-    for tk in price_dates:
-        d0 = price_dates[tk][0]
-        for key, (lad_dates, lad) in ladders.items():
-            if key.split("\u0001", 1)[1] != tk:
-                continue
-            for r in lad:
-                if abs(float(r.get("run_qty") or 0.0)) > 1e-9:
-                    if r["date"] < d0:
-                        dark_start.append(tk)
-                    break
+    # note names them so the '—' rows answer for themselves.
+    # [1.0.0.60] mistral's F3 + z.ai's P3-2 — the PRE-computation is
+    # RETIRED: it over-fired (a held row before the first close with
+    # every edge lit still printed the note) and it named a ticker
+    # once per ladder key (DUPA4, DUPA4 on a two-account book). The
+    # dark tickers are collected from the rows' own dark edges NOW
+    # (dark_seen below — every ticker that actually darkened a read,
+    # deduped, sorted).
+    dark_seen: set[str] = set()
 
     # ── the per-date flow buckets (the txs' own money) ─────────────
     buyvol: dict[str, float] = {}
@@ -376,11 +441,20 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
     # the column reads None; the failure LOGS so a real defect can't
     # hide behind the honest note. The month key is normalized
     # (deepseek's P2-2), never a blind [:7].
+    # [1.0.0.60] TWO FIXES: (1) openai's P2 — the IR read rides the
+    # SAME snapshot the Resumo walk owns (``_snap=snap`` — the 59
+    # call took its own; a concurrent edit between the two reads
+    # answered trades/fees from one revision and IR from another);
+    # (2) the IRRF/DARF split (the user's new-columns ask) — the
+    # "ir" column keeps its own pinned sum, the two new hidden
+    # columns carry the engine's own halves.
     ir_by_month: dict[str, float] | None = {}
+    irrf_by_month: dict[str, float] | None = {}
+    darf_by_month: dict[str, float] | None = {}
     ir_ok = True
     try:
         from webui.services.carteira import ir_helper as _ir
-        rep = _ir.ir_report(scope, "")
+        rep = _ir.ir_report(scope, "", _snap=snap)
         if not rep.get("ok"):
             raise ValueError(
                 f"motor da aba IR respondeu ok={rep.get('ok')!r}")
@@ -389,14 +463,19 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
                 k = _ir_month_key(m)
                 if not k:
                     continue
-                v = ((m.get("irrf_s") or 0.0)
-                     + (m.get("irrf_d") or 0.0)
-                     + (m.get("due_s") or 0.0)
-                     + (m.get("due_d") or 0.0))
-                ir_by_month[k] = ir_by_month.get(k, 0.0) + v
+                v_irrf = ((m.get("irrf_s") or 0.0)
+                          + (m.get("irrf_d") or 0.0))
+                v_due = ((m.get("due_s") or 0.0)
+                         + (m.get("due_d") or 0.0))
+                ir_by_month[k] = ir_by_month.get(k, 0.0) \
+                    + v_irrf + v_due
+                irrf_by_month[k] = irrf_by_month.get(k, 0.0) + v_irrf
+                darf_by_month[k] = darf_by_month.get(k, 0.0) + v_due
     except Exception as e:                     # noqa: BLE001 — logged
         ir_ok = False
         ir_by_month = None
+        irrf_by_month = None
+        darf_by_month = None
         print(f"[webui] resumo: leitura do IR indisponível — {e}",
               file=sys.stderr)
 
@@ -454,7 +533,9 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
               for e, d in zip(equity, dates)]
 
     def _unrl_at(t: str, incl: bool,
-                 fb_end: str | None = None) -> float | None:
+                 fb_end: str | None = None,
+                 dark_out: set[str] | None = None,
+                 ) -> tuple[float, float, float] | None:
         """[1.0.0.58] The mark-to-market unrealized at instant ``t``:
         Σ qty × (último close − PM), every leg read at the instant's
         OWN state — qty/PM from the ladder (the txs dated ≤ t when
@@ -464,6 +545,10 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         leg in the month it happened, never silently in the next
         month's unrealized (the pre-58 read re-used the last
         walk-date's qty and answered Fev −50 for a +50 month).
+        [1.0.0.60] the walk answers the (unrl, valor, custo) TRIPLE
+        now (the user's new-columns ask: Custo = Σ q×PM · Valor =
+        Σ q×close, both signed — the same one-pass read, never a
+        second walk).
 
         [1.0.0.59] THE DARK WINDOW (claude 2's P1): a leg held at
         the edge with no close at/before it is UNKNOWN — None, never
@@ -473,8 +558,34 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         after the edge and still inside the period, PROVIDED the leg
         is still held at that close (a leg sold inside the dark
         window stays dark — its realized leg owns the story); the
-        END edge never reaches outside its period."""
+        END edge never reaches outside its period.
+        [1.0.0.60] FOUR HARDENINGS, all executed/pinned by the 60
+        reviews:
+        · z.ai P2-2 — bisect_LEFT on the fallback anchor: a close ON
+          the period's first day is INSIDE the period (the old
+          bisect_right anchored at the NEXT close and the year row
+          contradicted its own months);
+        · mistral F6 + claude — the START-EDGE STATE read: the edge
+          position's own qty/PM marked at the fallback close (the
+          59 read took the state AT the close, silently dropping an
+          intra-window buy's known gain);
+        · openai P2 — a SELL inside the dark window (any
+          qty-decreasing ladder row before the fallback close)
+          mixes a known realized gain with an unknowable opening
+          mark: the honest answer is None, never a number;
+        · claude P2-1 — THE STALENESS GATE (240 dias): a close older
+          than 240 days can't anchor an edge (the 2-year-gap book
+          answered 0,00 for the dark year and dumped the whole gap
+          gain into the next one). On the START edge a too-stale
+          close falls into the SAME dark-window fallback (the first
+          close INSIDE the period prices the opening — the same
+          contract a never-quoted series owns); on the END edge the
+          row answers None — nothing recent lit the period.
+        The tickers that darkened a read join ``dark_out`` (the
+        row badge + the note's own honest list)."""
         tot = 0.0
+        valor = 0.0
+        custo = 0.0
         for key, (lad_dates, lad) in ladders.items():
             tk = key.split("\u0001", 1)[1]
             il = (_bs.bisect_right if incl else _bs.bisect_left)(
@@ -487,24 +598,55 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
                 continue
             dts = price_dates.get(tk)
             if not dts:
+                if dark_out is not None:
+                    dark_out.add(tk)
                 return None               # held, no series at all
             ic = ((_bs.bisect_right if incl else _bs.bisect_left)
                   (dts, t)) - 1
-            if ic >= 0:
-                tot += q * (price_closes[tk][ic] - float(r["run_pm"]))
+            tt = t[:10]
+            if (ic >= 0 and _days_between(str(dts[ic])[:10], tt)
+                    <= _MAX_STALE_DAYS):
+                # a FRESH close at/before the edge — the anchor
+                close_i = price_closes[tk][ic]
+                tot += q * (close_i - float(r["run_pm"]))
+                valor += q * close_i
+                custo += q * float(r["run_pm"])
                 continue
-            # held at the edge, no close at/before it — the dark window
+            # held at the edge, no FRESH close at/before it — the
+            # dark window (the 60 staleness gate widens the 59
+            # no-close rule to the too-stale close)
             if fb_end is None:
+                if dark_out is not None:
+                    dark_out.add(tk)
                 return None
-            j = _bs.bisect_right(dts, t)
-            if j >= len(dts) or dts[j] > fb_end:
-                return None               # nothing lit inside
-            r2 = lad[_bs.bisect_right(lad_dates, dts[j]) - 1]
-            if abs(float(r2["run_qty"])) <= 1e-9:
-                return None               # sold inside the dark window
-            tot += (float(r2["run_qty"])
-                    * (price_closes[tk][j] - float(r2["run_pm"])))
-        return tot
+            # z.ai P2-2 — bisect_left: a close ON the edge date is
+            # inside its own period
+            j = _bs.bisect_left(dts, t)
+            if j >= len(dts) or str(dts[j])[:10] > fb_end[:10]:
+                if dark_out is not None:
+                    dark_out.add(tk)
+                return None           # nothing lit inside
+            # openai P2 — a SELL inside the dark window (any
+            # qty-decreasing ladder row before the fallback
+            # close) poisons the opening mark: '—', never a
+            # number mixing known realized with unknown opening
+            kf = _bs.bisect_right(lad_dates, dts[j]) - 1
+            for ri in range(il, kf + 1):
+                if (float(lad[ri]["run_qty"])
+                        < float(lad[ri - 1]["run_qty"]) - 1e-9):
+                    if dark_out is not None:
+                        dark_out.add(tk)
+                    return None
+            # mistral F6 + claude — the START-EDGE state (q/PM at
+            # il−1, the row this loop already read), marked at
+            # the fallback close (never the state AT the close —
+            # that swallowed an intra-window buy's known gain)
+            close_j = price_closes[tk][j]
+            tot += q * (close_j - float(r["run_pm"]))
+            valor += q * close_j
+            custo += q * float(r["run_pm"])
+            continue
+        return (tot, valor, custo)
 
     def _period_row(label: str, start: str, end: str,
                     current: bool) -> dict[str, Any]:
@@ -515,9 +657,19 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         # the valuation window — from the first date the book held
         # anything (a period that starts empty never answers a 0,00
         # minimum; leading flat dates stay out of MAX/MIN — and a
-        # held-but-net-zero day IS a valuation day, the 59 rule)
-        vals: list[float] = []
+        # held-but-net-zero day IS a valuation day, the 59 rule).
+        # [1.0.0.60] z.ai's P3-3 — the window CLOSES at the last
+        # HELD date too: a book that fully exited in June used to
+        # drag every post-exit equity-0 pregão into MIN (the year
+        # answered R$ 0 for a book that had been worth R$ 1.000 —
+        # the walk is stocks-only, the post-exit caixa never rides
+        # it). First-held → last-held is the honest window.
+        last_held = -1
         for i in range(lo, hi):
+            if held_any[i]:
+                last_held = i
+        vals: list[float] = []
+        for i in range(lo, min(hi, last_held + 1)):
             v = equity[i]
             if vals or held_any[i] or abs(v) > 1e-9:
                 vals.append(v)
@@ -535,8 +687,16 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         # fall back to the first close inside its own period).
         realized = math.fsum(v for d, v in real_by.items()
                              if start <= d <= d_end)
-        un_start = _unrl_at(start, False, fb_end=d_end)
-        un_end = _unrl_at(d_end, True)
+        # [1.0.0.60] the two edges carry their own dark sets — the
+        # row's own badge (z.ai's one-thing) + the report's note
+        dark_a: set[str] = set()
+        dark_b: set[str] = set()
+        un_start = _unrl_at(start, False, fb_end=d_end,
+                            dark_out=dark_a)
+        un_end = _unrl_at(d_end, True, dark_out=dark_b)
+        dark_seen.update(dark_a)
+        dark_seen.update(dark_b)
+        row_dark = sorted(dark_a | dark_b)
         taxas = math.fsum(v for d, v in fees_by.items()
                           if start <= d <= d_end)
         prov = math.fsum(v for d, v in prov_by.items()
@@ -550,9 +710,20 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         ir = (None if ir_by_month is None else math.fsum(
             v for k, v in ir_by_month.items()
             if start[:7] <= k <= end[:7]))
+        irrf = (None if irrf_by_month is None else math.fsum(
+            v for k, v in irrf_by_month.items()
+            if start[:7] <= k <= end[:7]))
+        darf = (None if darf_by_month is None else math.fsum(
+            v for k, v in darf_by_month.items()
+            if start[:7] <= k <= end[:7]))
         lucro = (None if (un_start is None or un_end is None)
-                 else realized + (un_end - un_start))
+                 else realized + (un_end[0] - un_start[0]))
         total = (None if lucro is None else lucro + prov - taxas)
+        # [1.0.0.60] the new columns' own reads — Custo/Valor ride
+        # the END edge's walk (a dark end edge answers '—' too, the
+        # same honesty the Lucro owns)
+        custo_v = (None if un_end is None else round(un_end[2], 0))
+        valor_v = (None if un_end is None else round(un_end[1], 0))
         # the % divisor — the period's average TOTAL wealth over its
         # pregões ([1.0.0.59] a failed caixa leg answers no % at all,
         # never a quiet equity-only divisor)
@@ -569,6 +740,11 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             return round(v / avg_w * 100.0, 2)
 
         row: dict[str, Any] = {"label": label, "current": current}
+        # [1.0.0.60] z.ai's one-thing — the row carries its own dark
+        # list: a '—' Lucro row badges ITSELF with the tickers whose
+        # cotação faltou na borda (the global note owns the WHY)
+        if row_dark:
+            row["dark"] = row_dark
         raws = {
             "total": (round(total, 2) if total is not None else None),
             "pt": _pct_of(total),
@@ -582,6 +758,13 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             "aporte": round(aporte, 0),
             "max": (round(max_v, 0) if max_v is not None else None),
             "min": (round(min_v, 0) if min_v is not None else None),
+            # [1.0.0.60] the six new columns (hidden by default)
+            "custo": custo_v, "valor": valor_v,
+            "patmed": (round(avg_w, 0)
+                       if avg_w is not None else None),
+            "irrf": (round(irrf, 2) if irrf is not None else None),
+            "darf": (round(darf, 2) if darf is not None else None),
+            "preg": (len(span) if span else 0),
         }
         for _, key, shape in YRLY_COLUMNS:
             row[f"{key}_raw"] = raws[key]
@@ -614,13 +797,23 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             "Sem cotação histórica para " + ", ".join(no_prices)
             + " — o patrimônio desses papéis fica fora do resumo e o "
             "Lucro dos períodos com posição responde '—'.")
-    if dark_start:
+    # [1.0.0.60] the note's own honest list — the tickers that
+    # ACTUALLY darkened a read this report (the 59 pre-computation
+    # over-fired: it named held-before-first-close tickers whose
+    # every edge was lit, and twice per account). [1.0.0.60]
+    # mistral's F2 — the telescope disclosure rides the same note:
+    # when the first close falls in a month LATER than the first
+    # position, the months' sum can diverge from the year's row (the
+    # dark leg belongs to no month — both rows stay honest).
+    if dark_seen:
         notes.append(
-            "Cotações começam depois da primeira posição de "
-            + ", ".join(dark_start)
+            "Cotações insuficientes na borda do período para "
+            + ", ".join(sorted(dark_seen))
             + " — os períodos sem cotação na borda respondem '—' no "
             "Lucro (nunca um número inventado); a partir da primeira "
-            "cotação o ganho volta a ser medido.")
+            "cotação o ganho volta a ser medido. Quando a primeira "
+            "cotação cai em mês posterior ao da primeira posição, a "
+            "soma dos meses pode divergir da linha do ano.")
     notes.append(
         "Lucro = realizado + variação não realizada, bruto de taxas; "
         "Total = Lucro + Proventos − Taxas (a própria conta da "
@@ -629,7 +822,9 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         "posição vendida a descoberto paga o débito do provento.")
     notes.append(
         "MAX/MIN — o patrimônio em ações nos pregões do período "
-        "(quantidade × cotação do pregão); a linha Total carrega o "
+        "(quantidade × cotação do pregão), da primeira à última "
+        "posição do recorte (após a saída total o pregão deixa de "
+        "contar — o caixa não anda no walk); a linha Total carrega o "
         "maior MAX e o menor MIN do recorte.")
     notes.append(
         "% — sobre o patrimônio total médio do período (ações + "
@@ -653,9 +848,13 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         "months_labels": list(_MONTHS),
         # [1.0.0.59] the serialized shape map — the tab renders FROM
         # the payload (openai's P2: never a second hand-maintained
-        # copy in the JS) and the 🧱 Colunas manager orders it
+        # copy in the JS) and the 🧱 Colunas manager orders it.
+        # [1.0.0.60] ``default_on`` rides each column (the user's ask:
+        # the six new .60 columns stay HIDDEN on a fresh store — the
+        # sheet's own 14 answer first, 🧱 “Ocultas” owns the choice)
         "columns": [
-            {"label": h, "key": k, "shape": s}
+            {"label": h, "key": k, "shape": s,
+             "default_on": k not in YRLY_DEFAULT_HIDDEN}
             for h, k, s in YRLY_COLUMNS],
         "all": {"rows": all_rows, "total": all_total},
         "by_year": by_year,

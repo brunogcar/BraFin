@@ -277,7 +277,15 @@ def _tripwire_b3_snapshot() -> dict:
     the compare only ever read (size, mtime_ns) — a same-size rewrite
     that restores the mtime (the copy2 class the sibling freshness
     memo documents) slipped the wire. The inode AND device join the
-    snapshot now, the exact key the freshness memo owns."""
+    snapshot now, the exact key the freshness memo owns.
+    [1.0.0.60] mistral's F5 + openai's P2 on the 59 reviews — THE
+    SNAPSHOT-TIME FAILURE: a live file whose shadow copy FAILS
+    (Windows lock, permissions) used to ride on with shadow=None,
+    so a later mutation had NO backup to restore from while the
+    teardown message still claimed "O conteúdo original foi
+    restaurado". A file that EXISTS but cannot be backed up fails
+    the session HONESTLY right here — never a restore promise the
+    suite cannot keep."""
     out: dict = {}
     for p in _TRIPWIRE_B3_FILES:
         if not p.exists():
@@ -287,8 +295,12 @@ def _tripwire_b3_snapshot() -> dict:
         try:
             shadow = _TripPath(_TRIPWIRE_B3_SHADOW_DIR) / p.name
             _trip_shutil.copy2(p, shadow)
-        except OSError:
-            shadow = None
+        except OSError as e:
+            raise RuntimeError(
+                f"TRIPWIRE: não consegui copiar {p.name} para a sombra "
+                f"({type(e).__name__}) — sem backup o suite não pode "
+                "prometer a restauração. Feche o app (ele segura o "
+                "arquivo) e rode de novo.") from e
         st = p.stat()
         out[str(p)] = (st.st_size, st.st_mtime_ns, st.st_ino,
                        st.st_dev, str(shadow) if shadow else None)
@@ -364,6 +376,9 @@ def _user_data_tripwire(request):
     # are QUARANTINED beside the shadow now and the message owns the
     # rollback and the external-writer possibility.
     quarantine: list[str] = []
+    # [1.0.0.60] the per-file restore verdicts (the honest message's
+    # own ledger — "foi restaurado" only when the bytes went back)
+    _restored_ok: list[bool] = []
     for p in _TRIPWIRE_B3_FILES:
         snap = _TRIPWIRE_B3_SNAPSHOT.get(str(p))
         st_now = p.stat() if p.exists() else None
@@ -378,6 +393,16 @@ def _user_data_tripwire(request):
         if st_now is None or (st_now.st_size, st_now.st_mtime_ns,
                               st_now.st_ino, st_now.st_dev) != (
                 snap[0], snap[1], snap[2], snap[3]):
+            # [1.0.0.60] mistral's F5 + openai's P2 + z.ai's P3-4 on
+            # the 59 reviews — THE HONEST RESTORE: the message claims
+            # success ONLY when the bytes actually went back. A
+            # failed quarantine copy, a failed restore (Windows
+            # lock) or a snapshot with no shadow (the mutation of a
+            # file that appeared mid-session — snap None handled
+            # above) all say so by name, with the shadow's path so
+            # the user can recover by hand.
+            restored = False
+            restore_fail = ""
             if snap[4] and p.exists():
                 try:
                     _q = _TripPath(_TRIPWIRE_B3_SHADOW_DIR) / (
@@ -388,14 +413,30 @@ def _user_data_tripwire(request):
                     pass
                 try:
                     _trip_shutil.copy2(snap[4], p)
-                except OSError:
-                    pass
+                    restored = True
+                except OSError as _re:
+                    restore_fail = (
+                        f" a restauração FALHOU ({type(_re).__name__}) "
+                        f"— a cópia original está em: {snap[4]}")
+            elif not snap[4]:
+                restore_fail = (" não havia cópia sombra deste "
+                                 "arquivo para restaurar")
             dirty.append(f"b3/{p.name}")
+            _restored_ok.append(restored)
     if dirty:
         _q_note = (""
                    if not quarantine else
                    " O conteúdo de antes da restauração foi guardado em: "
                    + "; ".join(quarantine) + ".")
+        # [1.0.0.60] the restore claim rides the per-file truth —
+        # never an unconditional "foi restaurado"
+        if all(_restored_ok):
+            _r_note = " O conteúdo original foi restaurado."
+        elif any(_restored_ok):
+            _r_note = (" A restauração funcionou para parte dos "
+                       "arquivos — veja abaixo.")
+        else:
+            _r_note = ""
         raise AssertionError(
             f"TRIPWIRE: {request.node.nodeid} modificou o(s) arquivo(s) "
             f"do usuário {', '.join(dirty)} na raiz de dados REAL "
@@ -404,8 +445,8 @@ def _user_data_tripwire(request):
             "estava rodando) — e a restauração abaixo reverteu esses "
             "bytes. Nenhum teste pode escrever nos stores do usuário "
             "— isole a raiz (monkeypatch cfg.database_root, o padrão "
-            "_isolated_root) ou use tmp_path. O conteúdo original foi "
-            "restaurado." + _q_note + " Este tripwire existe porque a "
+            "_isolated_root) ou use tmp_path." + _r_note + restore_fail
+            + _q_note + " Este tripwire existe porque a "
             "1.0.0.40 apagou o book do usuário com exatamente esse "
             "descuido.")
 
@@ -576,6 +617,16 @@ def _reset_b3_quote_state():
 # PostgreSQL; a local app/fixture is not the internet). Escape hatch:
 # BRAFIN_TESTS_ALLOW_NET=1 restores the raw sockets (a deliberate
 # online debugging run).
+# [1.0.0.60] openai's P1 on the 59 reviews — WINDOWS: the 59 belt
+# read ``_socket.AF_UNIX`` UNCONDITIONALLY and Windows Python has no
+# AF_UNIX, so the fixture itself crashed and 93 tests failed on the
+# user's machine (the CI's Linux legs never saw it). The attribute is
+# read with getattr(None) now — a belt that installs everywhere.
+# [1.0.0.60] openai's P2 + claude's P3 — UDP: connect/connect_ex are
+# patched but ``sendto`` left the process — an unconnected UDP socket
+# to 192.0.2.1 sent its datagram with NO patched method ever firing
+# (openai RAN the repro). sendto/sendmsg ride the same loopback policy
+# now (sendmsg only exists on POSIX — guarded the same way).
 @pytest.fixture(autouse=True, scope="session")
 def _no_outbound_sockets():
     import os as _os
@@ -585,16 +636,26 @@ def _no_outbound_sockets():
         yield
         return
 
+    # [1.0.0.60] THE WINDOWS-SAFE READS — AF_UNIX (absent on Windows)
+    # and sendmsg (POSIX-only) both degrade to None
+    _af_unix = getattr(_socket, "AF_UNIX", None)
+    _has_sendmsg = hasattr(_socket.socket, "sendmsg")
     _real_connect = _socket.socket.connect
     _real_connect_ex = _socket.socket.connect_ex
+    _real_sendto = _socket.socket.sendto
+    _real_sendmsg = (_socket.socket.sendmsg if _has_sendmsg else None)
+
+    def _loopback(address) -> bool:
+        host = address[0] if (address and isinstance(
+            address, (tuple, list)) and address) else ""
+        return (host in ("localhost", "::1")
+                or (isinstance(host, str) and host.startswith("127.")))
 
     def _blocked(self, address):
         af = getattr(self, "family", _socket.AF_INET)
-        if af == _socket.AF_UNIX:
+        if _af_unix is not None and af == _af_unix:
             return _real_connect(self, address)
-        host = address[0] if address else ""
-        if (host in ("localhost", "::1")
-                or (isinstance(host, str) and host.startswith("127."))):
+        if _loopback(address):
             return _real_connect(self, address)
         raise ConnectionRefusedError(
             f"a test tried to reach {address!r} — the suite is "
@@ -606,19 +667,48 @@ def _no_outbound_sockets():
     def _blocked_ex(self, address):
         # connect_ex's own contract: an errno, never an exception
         af = getattr(self, "family", _socket.AF_INET)
-        if af == _socket.AF_UNIX:
+        if _af_unix is not None and af == _af_unix:
             return _real_connect_ex(self, address)
-        host = address[0] if address else ""
-        if (host in ("localhost", "::1")
-                or (isinstance(host, str) and host.startswith("127."))):
+        if _loopback(address):
             return _real_connect_ex(self, address)
         import errno
         return errno.ECONNREFUSED
 
+    def _blocked_sendto(self, data, *args, **kwargs):
+        # [1.0.0.60] an unconnected UDP datagram rides the same
+        # loopback policy as connect (openai's repro: sendto on a
+        # raw AF_INET socket to 192.0.2.1 left the process). Both
+        # call shapes ride it: sendto(data, address) and
+        # sendto(data, flags, address) — the address is the LAST
+        # positional either way.
+        addr = args[-1] if args else kwargs.get("address")
+        if _loopback(addr):
+            return _real_sendto(self, data, *args, **kwargs)
+        raise ConnectionRefusedError(
+            f"a test tried to send a datagram to {addr!r} — the "
+            "suite is hermetic (loopback only). BRAFIN_TESTS_ALLOW_"
+            "NET=1 for a deliberate online run.")
+
+    def _blocked_sendmsg(self, buffers, ancdata, flags, address,
+                         *args, **kwargs):
+        if _loopback(address):
+            return _real_sendmsg(self, buffers, ancdata, flags,
+                                 address, *args, **kwargs)
+        raise ConnectionRefusedError(
+            f"a test tried to send a message to {address!r} — the "
+            "suite is hermetic (loopback only). BRAFIN_TESTS_ALLOW_"
+            "NET=1 for a deliberate online run.")
+
     _socket.socket.connect = _blocked
     _socket.socket.connect_ex = _blocked_ex
+    _socket.socket.sendto = _blocked_sendto
+    if _has_sendmsg:
+        _socket.socket.sendmsg = _blocked_sendmsg
     try:
         yield
     finally:
         _socket.socket.connect = _real_connect
         _socket.socket.connect_ex = _real_connect_ex
+        _socket.socket.sendto = _real_sendto
+        if _has_sendmsg:
+            _socket.socket.sendmsg = _real_sendmsg

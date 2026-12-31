@@ -7271,6 +7271,13 @@ ul.cart-manage-list > li.hm-dragging {
 .pos-pop-acts { display: flex; gap: 4px; }
 .pos-pop-hidden { margin-top: 8px; }
 
+/* [1.0.0.60] THE TABS ARE ANCHORS (the user's ask: every tab carries
+   its deep-link URL — /carteira/conta/{id}/posicoes etc.): the pill's
+   own skin stays, the anchor's browser defaults don't. */
+a.cart-pill { text-decoration: none; color: inherit; }
+a.cart-pill:focus-visible { outline: 2px solid var(--color-accent, #5eb0ef);
+                            outline-offset: 2px; }
+
 /* ══════════════════════════════════════════════════════════════════════════
    [1.0.0.59] THE 📋 RESUMO TABLE'S OWN READS (the user's asks): the
    toolbar reads Ano LEFT + 🧱 Colunas/💾 Exportar RIGHT; headers and
@@ -7280,7 +7287,13 @@ ul.cart-manage-list > li.hm-dragging {
    plus a bigger font. Fallback declarations ride first for the
    older browsers without color-mix.
    ══════════════════════════════════════════════════════════════════════════ */
-.pos-tools .pos-tools-lead { margin-right: auto; }
+/* [1.0.0.60] THE ANO FIX (the user's report: "ano switch is
+   centered, i wanted it on the left side") — the base
+   .cart-year-picker owns margin-left:auto (the Proventos/IR far-edge
+   push), which combined with the lead's margin-right:auto CENTERED
+   the picker inside .pos-tools. The lead drops BOTH pushes and owns
+   the left edge outright. */
+.pos-tools .pos-tools-lead { margin-left: 0; margin-right: auto; }
 .cart-yrly-table th:not(:first-child),
 .cart-yrly-table td.num {
   text-align: right; font-variant-numeric: tabular-nums;

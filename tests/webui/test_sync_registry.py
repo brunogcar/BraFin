@@ -2235,14 +2235,18 @@ def test_the_durable_marker_read_its_stale_rule_55(monkeypatch):
         "a stamp that cannot be parsed cannot prove freshness — the "
         "self-healing defer, not a silent pass over an unreadable "
         "record")
-    # a RAISED walk stays fail-open (machinery ≠ data verdict)
+    # [1.0.0.60] openai's P2 on the 59 reviews — a RAISED walk
+    # DEFERS now (fail-closed): the pre-55 fail-open let an unreadable
+    # freshness WALK certify a possibly-stale CAD as "ready". Unknown
+    # answers the honest "sincronize o CAD primeiro" (self-healing —
+    # a real cad sync rewrites the stamp), and the raised walk still
+    # LOGS so a machinery defect cannot hide behind the defer.
     def _boom():
         raise RuntimeError("server unreachable")
     monkeypatch.setattr(syncmod, "get_freshness", _boom)
-    assert svc._dep_durable_stale("cad") is False, (
-        "a raised freshness WALK never defers — the preflight owns "
-        "connectivity verdicts; a transient read error must not wall "
-        "a fresh dependency")
+    assert svc._dep_durable_stale("cad") is True, (
+        "an unreadable freshness walk defers — never a silent "
+        "ready over a possibly-stale dependency (fail-closed)")
 
 
 def test_the_boot_clean_ledger_reads_the_durable_marker_55(monkeypatch):

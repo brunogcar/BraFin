@@ -726,22 +726,26 @@ def test_policy_bank_lane_is_the_marked_curated_roots(database_root):
     assert itub_nodb["source"] == "curated:bank-roots:BBAS"
 
 
-def test_the_dominant_bdi_query_groups_both_columns_59(
-        cotahist_db):
-    """[1.0.0.59] the user's own shared-db log: "ERROR: column
-    "cotahist.spec_code" must appear in the GROUP BY clause" — the
-    classifier's dominant-spec query grouped by bdi_code alone with
-    spec_code BARE in the SELECT (SQLite tolerates a bare column in
-    an aggregate; PostgreSQL — the external layer passes the
-    statement through — refuses). GROUP BY bdi_code, spec_code now:
-    the dominant (bdi, spec) PAIR answers, and the query text itself
-    carries both columns (the portability contract, on the record).
+def test_the_dominant_bdi_wins_before_the_spec_60(cotahist_db):
+    """[1.0.0.59 → 1.0.0.60] THE CLASSIFIER'S OWN TWO CONTRACTS:
+
+    · [1.0.0.59] the user's shared-db log — "column cotahist.spec_code
+      must appear in the GROUP BY clause" — the bare-column aggregate
+      SQLite tolerates and PostgreSQL refuses: BOTH queries group
+      every column they select now (the portability contract).
+    · [1.0.0.60] claude's P2 + openai's P2 + z.ai's P3-7 (openai RAN
+      the shape on SQLite): the 59 dominant-PAIR query could let a
+      smaller single-spec bdi OUTVOTE a larger bdi split across two
+      specs — the aggregate BDI count decides FIRST now, the spec
+      only sorts within the winner (two queries, deterministic
+      tie-breakers).
     """
     import sqlite3
     from data_sources.b3.cotahist import query_engine as _qe
     _qe._INSTRUMENT_CACHE.clear()
     c = sqlite3.connect(str(cotahist_db))
-    # a UNT: 3 rows spec UNT under bdi 2 — the dominant pair
+    # a UNT: 3 rows spec UNT under bdi 2 — the dominant spec within
+    # the dominant bdi
     c.executemany(
         "INSERT INTO cotahist (refdate, symbol, bdi_code, spec_code,"
         " market_type) VALUES (?, ?, ?, ?, ?)",
@@ -751,20 +755,41 @@ def test_the_dominant_bdi_query_groups_both_columns_59(
     c.execute("INSERT INTO cotahist (refdate, symbol, bdi_code,"
               " spec_code, market_type)"
               " VALUES ('2026-12-18', 'FUND11', 12, 'CI', 10)")
+    # [1.0.0.60] openai's counterexample — bdi 2 split 3+3 across two
+    # specs (6 rows) vs bdi 12 carrying 5 single-spec rows: the 59
+    # dominant-PAIR query answered the PAIR (12, CI) and flipped the
+    # class to FII; the aggregate BDI count owns the decision now
+    c.executemany(
+        "INSERT INTO cotahist (refdate, symbol, bdi_code, spec_code,"
+        " market_type) VALUES (?, ?, ?, ?, ?)",
+        [("2026-12-18", "FLIP4", 2, "UNT", 10)] * 3
+        + [("2026-12-18", "FLIP4", 2, "ON", 10)] * 3
+        + [("2026-12-18", "FLIP4", 12, "CI", 10)] * 5)
     c.commit()
     c.close()
     assert _qe.instrument_class("UNIT4") == {
         "bdi": 2, "kind": "Ação", "is_unit": True}
     assert _qe.instrument_class("FUND11")["kind"] == "FII"
+    # the flip book: bdi 2's SIX rows beat bdi 12's five — Ação, and
+    # the dominant spec within bdi 2 answers UNT (the tie 3×3 breaks
+    # deterministically by spec_code ASC — never the bdi 12 FII read
+    # the 59 pair query gave this exact shape)
+    flip = _qe.instrument_class("FLIP4")
+    assert flip["bdi"] == 2 and flip["kind"] == "Ação", flip
+    assert flip["is_unit"] is False  # the 3×3 spec tie breaks to ON
+    # (spec_code ASC) — deterministic, never a coin flip
     _qe._INSTRUMENT_CACHE.clear()
-    # the query text owns the portable GROUP BY (PostgreSQL's own
-    # requirement — the external layer passes it straight through)
+    # the query texts own the portable GROUP BYs (PostgreSQL's own
+    # requirement — the external layer passes them straight through)
     from pathlib import Path as _P
     _src = _P(_qe.__file__).read_text(encoding="utf-8")
-    assert "GROUP BY bdi_code, spec_code" in _src, (
-        "the dominant-pair query must group by BOTH columns — "
-        "PostgreSQL refuses a bare spec_code (the user's own "
-        "shared-db error log)")
+    assert '" GROUP BY bdi_code"' in _src, (
+        "the BDI decision must ride the AGGREGATE bdi count — "
+        "grouped by bdi_code alone, spec_code never bare in the "
+        "SELECT (the user's own shared-db error log)")
+    assert "AND bdi_code = ? GROUP BY spec_code" in _src, (
+        "the spec query groups by spec_code and rides the winning "
+        "bdi — both portable, both deterministic")
 
 
 def test_policy_cotahist_and_suffix_rungs(database_root, monkeypatch):

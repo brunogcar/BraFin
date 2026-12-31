@@ -1,4 +1,95 @@
-"""core/version.py — [1.0.0.59] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.60] THE ONE VERSION STAMP.
+
+[1.0.0.60] THE SIX-REVIEWS-EXECUTED + THE USER'S-OWN-SYNC-ROUND —
+the user's own asks (the four-frontier-LLM reviews of the 59 commit
+— claude · mistral · openai · z.ai, every finding executed or
+disclosed; the shared-db startup report: the 1317-ok walk that
+still read "desatualizado", the 81-emitter manual re-walk, and the
+"check the sync buttons and also Sincronizar tudo and Forçar
+sincronização"; the 📋 Resumo asks: R$ on Proventos too, the /posicoes
+URL ON THE TAB LINKS, more columns "suggest more columns to be
+added, hide them at first, so i can choose which ones i actually
+want to display", the Ano switch on the LEFT (the .cart-year-picker
+far-edge push centered it inside .pos-tools), and the exports
+carrying the table's own zebra + TOTAL highlight "with bigger font,
+different background and bold data"; the lint/pytest report — 94
+Windows failures, every one the new socket belt's unconditional
+``socket.AF_UNIX`` read) + THE EXECUTED REVIEW FINDINGS:
+
+  · P1 WINDOWS — the belt reads AF_UNIX via getattr(None) now
+    (openai's P1: 93 CI failures + the user's own 94 — the fixture
+    itself crashed on Windows before a single test ran) and the UDP
+    door closes with it (sendto/sendmsg ride the loopback policy —
+    openai's P2 ran the repro: a datagram to 192.0.2.1 left the
+    process untouched);
+  · THE SYNC ROUND — the marker's errors clause learns the REAL-
+    machine tolerance (≤2% capped at 25 hard errors still stamp:
+    the 1317-ok/7-errors startup walk left the source
+    "desatualizado" and every boot re-walked 1398 emitters; the
+    errored roots keep no row so the incremental pass retries
+    exactly them); "Forçar sincronização" reaches the BULK engines
+    as force=True (the 59 path dispatched b3_dividends force=False
+    — "Forçar" re-walked the stale roots and the no-op advice
+    pointed at a button that ALSO walked incremental); the seeded
+    label means only the empty-sync_state bootstrap ("81 emissores
+    (seeded)" was the stale-retry set); openai's P2 — the CAD
+    barrier fails CLOSED on an unreadable freshness walk, the CAD
+    CSV validates required headers + a meaningful CD_CVM population
+    BEFORE the table is replaced, and the bridge's availability gate
+    demands a USABLE record (not any single row);
+  · THE RESUMO MATH (the four reviews' books, all executed): the
+    dark-start fallback anchors at bisect_LEFT (z.ai's P2-2: a
+    close ON the period's first day is inside it — the year row
+    contradicted its own months), reads the START-EDGE state
+    (mistral F6 + claude: the 59 read took the state AT the
+    fallback close and silently dropped an intra-window buy's known
+    gain), answers '—' on a SELL inside the dark window (openai's
+    P2: a partial sale mixes a known realized gain with an unknowable
+    opening), and the STALENESS GATE (240 dias — claude's P2: a
+    2-year-old close no longer anchors an edge; the whole-dark year
+    answers '—' and the gap gain stops landing in the next year);
+    MAX/MIN close the window at the last HELD date (z.ai's P3-3: a
+    book that exited in June answered MIN R$ 0); the dark note
+    collects the tickers that actually darkened a read (mistral F3)
+    and carries the telescope disclosure (mistral's F2); the IR read
+    rides the SAME snapshot as the walk (openai's P2) and an
+    unrecognized engine month LOGS (z.ai's P3-8);
+  · THE RESUMO TAB — the 🧱 reorder ACTUALLY reorders (mistral F1 +
+    openai's P2 + z.ai's P2-1, all three: the 59 stored order was
+    only a membership set — the drag/▲▼ reorganized nothing; both
+    the table AND the export route order by the client's own list
+    now); Proventos wears R$ (the user's ask) and joins the SIGNED
+    palette (a short payer's debit reads red — mistral's polish);
+    SIX NEW COLUMNS hidden by default (Custo · Valor · Patrim.
+    médio · IRRF · DARF · Pregões — the user's ask, ticked via 🧱);
+    the row badges its own dark tickers (z.ai's one-thing); the
+    exports carry zebra + the TOTAL highlight (bigger font,
+    different background, bold — the user's ask) and the date stamps
+    read Brasília (openai's P3 + z.ai's P3-6);
+  · THE TABS — every carteira pill is an ANCHOR with its deep link
+    (/posicoes included — the user's ask), a plain click keeps the
+    in-app switch and the URL follows;
+  · THE PG LAYER — the ``IS ?`` translation is case-insensitive
+    (openai's P3 + z.ai's P3-1: a lowercase speaker rode through
+    untranslated); the tripwire promises a restore only when the
+    bytes went back (mistral F5 + openai's P2 + z.ai's P3-4) and a
+    live file that can't be backed up fails the session up front;
+    the meta backfill sequencer captures the pytest verdict BEFORE
+    its staggered sleeps (openai's P2: a child spawned between tests
+    read a blank environment and fetched for real); the instrument
+    classifier picks the dominant BDI first, then the spec within it
+    (claude + openai + z.ai: the 59 dominant-PAIR query could flip
+    the class — openai ran the 90+80-vs-100 shape);
+  · THE ROADMAP — the painel-card registry grows by the four
+    reviews' suggestions (liquidity · IR headroom · dividend
+    reliability · fundamental deterioration · macro pulse · cash
+    drag · turnover · correlation · yield-on-cost · seasonality ·
+    pending corp-actions · beta · realized-vs-paper · worst/best
+    days · IRRF · earnings risk · rebalance radar · simulation-to-
+    goal), organized by category, plus the fixes to the registered
+    eight (the benchmark card's IPCA/SELIC reads, the concentration
+    card's net long/short, the volatility card's wealth-curve basis,
+    the TWR disclosure).
 
 [1.0.0.59] THE SIX-FRONTIER-REVIEWS-EXECUTED + THE RESUMO'S-OWN-TABLE
 ROUND — the user's own asks (the shared-db PostgreSQL errors pasted
@@ -274,4 +365,4 @@ the commands split into THREE blocks each with its own copy button
 (install+run · git · tests), plus the review prompt block.
 """
 
-__version__ = "1.0.0.59"
+__version__ = "1.0.0.60"

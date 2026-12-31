@@ -867,13 +867,21 @@ def _cad_source_available() -> bool:
     to stamp a pass whose cad.db is missing or EMPTY (a cad with
     rows is the honest shape — a per-ticker miss is a miss, not
     an outage; the sync.py barrier owns the boot race, this owns
-    every other door)."""
+    every other door).
+    [1.0.0.60] openai's P2 on the 59 reviews — USABLE records, not
+    just any row: the 51 check asked ``SELECT 1 … LIMIT 1`` and a
+    single BLANK record (a header-drifted CSV that carried one
+    all-empty row) answered cad_available=True while no ticker
+    could ever resolve. The gate now demands a row with a REAL
+    CD_CVM — the key every lookup rides."""
     try:
         from data_sources.cvm._db import connect_cad
         conn = connect_cad(read_only=True)
         try:
             row = conn.execute(
-                "SELECT 1 FROM cia_aberta LIMIT 1").fetchone()
+                "SELECT 1 FROM cia_aberta"
+                " WHERE CD_CVM IS NOT NULL AND TRIM(CD_CVM) != ''"
+                " LIMIT 1").fetchone()
         finally:
             try:
                 conn.close()

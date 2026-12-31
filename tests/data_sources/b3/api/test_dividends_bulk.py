@@ -2007,3 +2007,69 @@ def test_a_connect_error_keeps_its_ladder_seat_57(monkeypatch):
     resp = se2._fetch_listed("https://portal/x", 8.0)
     assert resp.status_code == 200
     assert len(calls) == 2 and sleeps == [4.0], (calls, sleeps)
+
+
+def test_the_errors_tolerance_stamps_the_real_machine_walk_60(
+        tmp_path, monkeypatch):
+    """[1.0.0.60] THE ERRORS TOLERANCE (the user's own startup report:
+    1317 ok / 74 degraded / 7 errors over 1398 emitters left
+    b3_dividends "desatualizado" and every boot re-walked the whole
+    universe — the .50 errors clause was written for the
+    dominated-by-errors shape, but a 0.5% timeout tail is the real
+    machine). A completed walk whose hard errors are a small
+    minority (≤2%, capped at 25) still stamps fresh; the errored
+    roots keep no row so the incremental pass retries exactly them.
+    A run dominated by errors keeps the poison row as ever."""
+    _hermetic(monkeypatch, [f"TK{i:02d}4" for i in range(100)])
+    n = {"i": 0}
+
+    def _with_a_small_error_tail(**k):
+        n["i"] += 1
+        # 98 healthy + 2 hard errors over 100 issuers — the user's
+        # 1317/7 shape, miniature (2% is exactly the tolerance)
+        if n["i"] in (50, 51):
+            return {"status": "error", "ticker": k.get("ticker"),
+                    "error": "ReadTimeout"}
+        return {"status": "ok", "ticker": k.get("ticker")}
+
+    monkeypatch.setattr(se2, "sync", _with_a_small_error_tail)
+    res = se2.sync_all(force=True)
+    assert res["status"] == "partial" and res["ok"] == 98
+    assert res["errors"] == 2
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None
+        # the small-tail walk STAMPS — never "desatualizado" over a
+        # 98% healthy walk (the user's own boot report)
+        assert (row["synced_at"] or "") != ""
+    finally:
+        conn.close()
+
+    # …but a run DOMINATED by errors keeps the poison row (the .50
+    # contract owns the shape it was written for)
+    n2 = {"i": 0}
+
+    def _mostly_errors(**k):
+        n2["i"] += 1
+        if n2["i"] > 10:
+            return {"status": "ok", "ticker": k.get("ticker")}
+        return {"status": "error", "ticker": k.get("ticker"),
+                "error": "ReadTimeout"}
+
+    monkeypatch.setattr(se2, "sync", _mostly_errors)
+    res2 = se2.sync_all(force=True)
+    assert res2["errors"] == 10
+    conn = se2.connect(read_only=True)
+    try:
+        row = conn.execute(
+            "SELECT synced_at FROM sync_state"
+            " WHERE ticker = ? ORDER BY rowid DESC LIMIT 1",
+            (se2._BULK_MARKER,)).fetchone()
+        assert row is not None
+        assert (row["synced_at"] or "") == ""
+    finally:
+        conn.close()
