@@ -1,5 +1,16 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[1.0.0.58] THE FAMILY BUMP — ?v=233 (JS, css stays v=216): the 📋
+Resumo tab's spreadsheet-structure round (the user's ask: "check the
+pdfs i want for all the years and for each year, with a selection to
+choose the desired year, current should be default … i want it the
+way its structured on the pdfs") — the year selector (current year
+default, 'Todos os anos' the ALL walk), the sheet's own 14 columns
+(Total · % Total · Lucro · % Lucro · Proventos · % Prov · Realizado
+· Taxas · IR · Compra · Venda · Aporte · MAX · MIN), the YEAR walk's
+Jan..Dez rows, the export quartet riding the visible view (the year
+param on XLSX/HTML, the 15-column PNG painter) in 70-carteira-page.
+
 [1.0.0.57] THE FAMILY BUMP — ?v=232 (JS) + ?v=216 (css): the 📋
 Resumo tab round (the FIRST carteira tab — the yearly summary table
 with aportes/retiradas/compras/vendas/proventos/patrimônio/MAX/MIN/
@@ -2019,14 +2030,14 @@ options opening tabs" round):
      loads it — base.html's script order). The next installments split
      the two remaining giants (20-company-charts 6.7k · 70-carteira-page
      9.4k — initCarteiraPage is the single biggest construct). ── #}
-  <script src="/static/js/modules/00-bootstrap.js?v=232"></script>
-  <script src="/static/js/modules/10-flight-charts.js?v=232"></script>
-  <script src="/static/js/modules/20-company-charts.js?v=232"></script>
-  <script src="/static/js/modules/30-ticker-tools.js?v=232"></script>
-  <script src="/static/js/modules/40-sim-widgets.js?v=232"></script>
-  <script src="/static/js/modules/50-grid-system.js?v=232"></script>
-  <script src="/static/js/modules/60-alerts-global.js?v=232"></script>
-  <script src="/static/js/modules/70-carteira-page.js?v=232"></script>
-  <script src="/static/js/modules/80-settings-boot.js?v=232"></script>
+  <script src="/static/js/modules/00-bootstrap.js?v=233"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=233"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=233"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=233"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=233"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=233"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=233"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=233"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=233"></script>
 </body>
 </html>

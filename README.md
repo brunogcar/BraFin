@@ -43,9 +43,11 @@ PT-BR dashboard.
   says exactly what's fresh, stale or missing.
 - **A money engine, not a spreadsheet** — deterministic replay of
   your transaction book: preço médio with fee splits and long/short
-  legs, corporate-action re-bases, the 💰 Caixa ledger, a yearly
-  📋 Resumo with patrimônio MAX/MIN per year, TWR/XIRR vs
-  CDI/IBOV, and an IR helper for the Brazilian tax season.
+  legs, corporate-action re-bases, the 💰 Caixa ledger, a 📋 Resumo
+  that mirrors your own control sheet (all years or one year
+  month-by-month, the sheet's own columns, patrimônio MAX/MIN),
+  TWR/XIRR vs CDI/IBOV, and an IR helper for the Brazilian tax
+  season.
 - **A proventos model that matches how B3 actually works** — data-com,
   data-ex and pagamento as separate fields, split-adjusted rates, JCP
   gross/net named, B3 + DDM agendas merged with a deterministic rule,
@@ -65,7 +67,7 @@ PT-BR dashboard.
 | Page | What you get |
 |---|---|
 | 🏠 **Painel** | The 🕰️ digest, the 📊 Indicadores macro card (TR, Meta Selic, CDI…), ticker KPI cards with 52-week charts, the day's movers, ⭐ carteira cards that update live |
-| 💼 **Carteira** | 📋 Resumo (the year-by-year: aportes, retiradas, compras, vendas, proventos, patrimônio MAX/MIN — PNG/XLSX/HTML export), positions with signed Lucro $/%, the 💰 Caixa movements, proventos per position with 🎯 metas de renda, evolução patrimonial, TWR/XIRR, 🧪 Simular, IR helper |
+| 💼 **Carteira** | 📋 Resumo (the control-sheet summary — all years one row per ano or one year month-by-month: Total · % Total · Lucro · % Lucro · Proventos · % Prov · Realizado · Taxas · IR · Compra · Venda · Aporte · MAX/MIN patrimônio, with a year selector and PNG/XLSX/HTML export), positions with signed Lucro $/%, the 💰 Caixa movements, proventos per position with 🎯 metas de renda, evolução patrimonial, TWR/XIRR, 🧪 Simular, IR helper |
 | 📈 **Mercado** | The B3 board, índices, family rankings |
 | 🏷️ **Tickers** | Multi-set watchlists, rankings, and the Extra family (termo, after-hours, block trading, rights, warrants) |
 | 🏭 **Empresa** | One page per ticker: Visão geral, Financeiro, Valuation (the Radar — nota 0-100 per axis + the Heatmap de Valuação), Proventos, Governança, IPE, Insiders, Acionistas |

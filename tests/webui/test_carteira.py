@@ -123,14 +123,21 @@ def test_the_positions_foot_totals_55(svc, monkeypatch):
     NO total — a sum there would lie."""
     from datetime import date, timedelta
     from tests.webui.conftest import _fake_events
+    from webui.services.carteira.portfolio_provents import _today as _br_today
     _, aid = _seed(svc)
     _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
         date="2024-01-05")
     _tx(svc, aid, ticker="VALE3", quantity=200, price=5.0,
         date="2024-01-06")
     svc._test_quotes.update({"PETR4": 20.0, "VALE3": 10.0})
-    today = date.today().isoformat()
-    old = (date.today() - timedelta(days=400)).isoformat()
+    # [1.0.0.58] the test's own "today" reads the service's ONE
+    # CLOCK (Brasília — the 57 round's completion): a host whose
+    # local date is already ahead of Brasília (this very sandbox,
+    # UTC+8) would seed the "paid today" event as a FUTURE ex-date
+    # and the entitlement join would honestly drop it — div12 None,
+    # the flake the 58 bug hunt caught on the 57 commit.
+    today = _br_today().isoformat()
+    old = (_br_today() - timedelta(days=400)).isoformat()
     _fake_events(monkeypatch, {
         "PETR4": [
             {"ex_date": today, "pay_date": today, "rate": 1.0,
@@ -6438,24 +6445,30 @@ def test_the_positions_columns_markup_and_guards_54():
     assert "Total: " in src
 
 
-def test_the_yearly_summary_rows_57(svc, monkeypatch):
-    """[1.0.0.57] THE 📋 RESUMO TAB (the user's ask: "before tab 📌
-    Posições lets add new tab to show Resumo … MAX and MIN are the
-    patrimonio, the rest i guess you can figure out whats what and
-    how to calc it") — the yearly walk's own math pinned over a book
-    whose every year owns known flows: aportes/retiradas from the
-    Caixa ledger, compras/vendas from the txs, proventos from the
-    entitlement join, patrimônio/MAX/MIN from the per-pregão equity
-    walk (qty-at-date × close-at-date, the ladder's own run_qty)."""
+def test_the_yearly_summary_rows_58(svc, monkeypatch):
+    """[1.0.0.58] THE 📋 RESUMO TAB, THE SPREADSHEET'S OWN SHAPE (the
+    user's ask: "check the pdfs i want for all the years and for each
+    year, with a selection to choose the desired year, current should
+    be default … i want it the way its structured on the pdfs as i
+    had on my spreadsheet") — the ALL walk (one row per ANO + a Total
+    row) and the YEAR walk (one row per mês Jan..Dez + a Total row),
+    the sheet's own 14 columns with the sheet's own number shapes,
+    and the identity Total = Lucro + Proventos − Taxas holding row
+    for row. The month math pins the boundary-correct read: a sell
+    between pregões lands its realized leg in the month it happened
+    (Fev answers 0,00 lucro — the realized +100 and the sold shares'
+    −100 unrealized are the SAME month's economics), never leaked
+    into the next month's unrealized (Jun answers +50, the 50 kept
+    shares' own 12→13 move)."""
     from tests.webui.conftest import _fake_events, _fake_prices, _seed, _tx
     from webui.services.carteira.portfolio_yearly import (
-        yearly_summary_report,
+        YRLY_COLUMNS, yearly_summary_report,
     )
     _, aid = _seed(svc)
-    # 2024: buy 100 PETR4 @ 10 (compras 1000) + aporte 1000
+    # 2024: buy 100 PETR4 @ 10 (compras 1000, taxas 5) + aporte 1000
     assert _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
-               date="2024-03-10")["ok"]
-    # 2025: sell 50 @ 12 (vendas 600) + retirada 200
+               fees=5.0, date="2024-03-10")["ok"]
+    # 2025: sell 50 @ 12 (vendas 600, realizado 100) + retirada 200
     assert _tx(svc, aid, ticker="PETR4", type="sell", quantity=50,
                price=12.0, date="2025-02-10")["ok"]
     assert svc.create_fund({"account_id": aid, "kind": "deposit",
@@ -6473,43 +6486,94 @@ def test_the_yearly_summary_rows_57(svc, monkeypatch):
 
     rep = yearly_summary_report(f"account:{aid}")
     assert rep["ok"] and not rep.get("empty"), rep
-    ys = {r["ano"]: r for r in rep["years"]}
-    assert 2024 in ys and 2025 in ys, sorted(ys)
-    y24, y25 = ys[2024], ys[2025]
 
-    # 2024 — the money story
-    assert y24["aportes_br"] == "R$ 1.000,00"
-    assert y24["retiradas_br"] == "R$ 0,00"
-    assert y24["compras_br"] == "R$ 1.000,00"
-    assert y24["vendas_br"] == "R$ 0,00"
-    # the provento: 100 shares × rate 1.0 = R$ 100,00 in the PAY year
-    assert y24["prov_br"] == "R$ 100,00"
-    # the equity walk: 100 × 10 = 1000 → 100 × 12 = 1200
-    assert y24["pat_raw"] == 1200.0, y24
-    assert y24["max_raw"] == 1200.0 and y24["min_raw"] == 1000.0, y24
-    assert y24["var_raw"] == 20.0, y24
+    # the year selector's own payload: the years DESCENDING (the
+    # current year rides FIRST) + the current-year default
+    today_year = rep["current_year"]
+    assert rep["years"] == sorted(rep["years"], reverse=True)
+    assert rep["years"][0] == today_year, rep["years"]
+    assert rep["months_labels"] == ["Jan", "Fev", "Mar", "Abr", "Mai",
+                                     "Jun", "Jul", "Ago", "Set", "Out",
+                                     "Nov", "Dez"]
 
-    # 2025 — the sell year
-    assert y25["aportes_br"] == "R$ 0,00"
-    assert y25["retiradas_br"] == "R$ 200,00"
-    assert y25["compras_br"] == "R$ 0,00"
-    assert y25["vendas_br"] == "R$ 600,00"
-    # 50 × 13 = 650 → 50 × 14 = 700
-    assert y25["pat_raw"] == 700.0, y25
-    assert y25["max_raw"] == 700.0 and y25["min_raw"] == 650.0, y25
+    # ── the ALL walk (ALL.pdf): one row per ANO, ascending, + Total
+    all_rows = rep["all"]["rows"]
+    assert [r["label"] for r in all_rows] == [
+        str(y) for y in sorted(rep["years"])]
+    ys = {r["label"]: r for r in all_rows}
+    y24, y25 = ys["2024"], ys["2025"]
+    # 2024 — the money story, in the sheet's own number shapes
+    assert y24["total_br"] == "R$ 295,00"          # rs2
+    assert y24["lucro_br"] == "200,00"             # n2 (fee-free MTM)
+    assert y24["prov_br"] == "100,00"             # n2
+    assert y24["taxas_br"] == "5,00"               # n2
+    assert y24["compra_br"] == "1.000"            # n0
+    assert y24["venda_br"] == "0"
+    assert y24["aporte_br"] == "1.000"            # the net deposit
+    assert y24["max_br"] == "R$ 1.200"            # rs0 (100 × 12)
+    assert y24["min_br"] == "R$ 1.000"            # (100 × 10)
+    assert y24["pt_br"] == "25,65%"               # pct over avg wealth
+    # the sheet's identity, row for row
+    for r in all_rows:
+        assert round(r["lucro_raw"] + r["prov_raw"] - r["taxas_raw"],
+                     2) == r["total_raw"], r
+    # 2025 — the sell year: realizado 100, Δ não realizado 0
+    assert y25["realizado_br"] == "100,00"
+    assert y25["lucro_br"] == "100,00"
+    assert y25["venda_br"] == "600"
+    assert y25["aporte_br"] == "-200"             # retirada, signed
+    assert y25["max_br"] == "R$ 700" and y25["min_br"] == "R$ 650"
+    # the Total row — the sheet's own last line
+    tot = rep["all"]["total"]
+    assert tot["label"] == "Total"
+    assert tot["total_br"] == "R$ 395,00"
+    assert tot["max_br"] == "R$ 1.200"            # the biggest MAX
+    assert tot["min_br"] == "R$ 650"              # the smallest MIN
 
-    # the totals row — the money columns own one
-    tot = rep["totals"]
-    assert tot["aportes_br"] == "R$ 1.000,00"
-    assert tot["vendas_br"] == "R$ 600,00"
-    assert tot["prov_br"] == "R$ 100,00"
+    # ── the YEAR walk (YEAR.pdf): Jan..Dez + Total, 2025's own math
+    y25m = rep["by_year"]["2025"]
+    assert [r["label"] for r in y25m["rows"]] == rep["months_labels"]
+    m = {r["label"]: r for r in y25m["rows"]}
+    # Fev — the sell month: the realized leg lands HERE (the pre-58
+    # walk double-counted it and stole Jun's honest +50)
+    assert m["Fev"]["realizado_br"] == "100,00"
+    assert m["Fev"]["lucro_br"] == "0,00" and \
+        m["Fev"]["total_br"] == "R$ 0,00"
+    # Mar — the retirada: aporte's own column, never inside Lucro
+    assert m["Mar"]["aporte_br"] == "-200"
+    assert m["Mar"]["lucro_br"] == "0,00"
+    # Jun / Dez — the honest mark-to-market months (12→13, 13→14)
+    assert m["Jun"]["lucro_br"] == "50,00"
+    assert m["Dez"]["lucro_br"] == "50,00"
+    # the months sum to the year's own Total row
+    assert round(sum(r["total_raw"] for r in y25m["rows"]),
+                 2) == y25m["total"]["total_raw"] == \
+        y25["total_raw"]
+    # the current-year view answers too (all zero here — the book's
+    # fake prices end in 2025, and a period without pregões owns its
+    # honest '—' MAX/MIN, never a made-up 0)
+    assert "2025" in rep["by_year"]
+    empty_m = rep["by_year"][str(today_year)]["rows"][0]
+    assert empty_m["total_br"] == "R$ 0,00"
+    assert empty_m["max_br"] == "—" and empty_m["min_br"] == "—"
+
+    # the 14 columns, in the sheet's own order
+    assert [h for h, _, _ in YRLY_COLUMNS] == [
+        "Total", "% Total", "Lucro", "% Lucro", "Proventos", "% Prov",
+        "Realizado", "Taxas", "IR", "Compra", "Venda", "Aporte",
+        "MAX", "MIN"]
+    # every row ships the raw + the pt-BR read for every column
+    for _, k, _s in YRLY_COLUMNS:
+        assert f"{k}_raw" in y24 and f"{k}_br" in y24
 
 
-def test_the_yearly_summary_empty_and_route_shapes_57(svc, client):
-    """[1.0.0.57] the empty book's honest shape + the routes: the
+def test_the_yearly_summary_empty_and_route_shapes_58(svc, client):
+    """[1.0.0.58] the empty book's honest shape + the routes: the
     report answers the SAME empty reads the other carteira reports
-    own, the /yearly-summary route serves the payload, and the
-    export route validates its format before serving bytes."""
+    own, the /yearly-summary route serves the ALL + by_year payload
+    the tab renders, and the export route serves the VISIBLE view
+    (the year param: '' the ALL walk, 'YYYY' the mês walk) while
+    validating its format AND its year before serving bytes."""
     from webui.services.carteira.portfolio_yearly import (
         yearly_summary_report,
     )
@@ -6525,28 +6589,62 @@ def test_the_yearly_summary_empty_and_route_shapes_57(svc, client):
                    params={"scope": f"account:{aid}"})
     assert r.status_code == 200
     body = r.json()
-    assert body["ok"] and body["years"], body
-    assert any(str(y["ano"]) in (y["pat_br"] or "") or True
-               for y in body["years"])      # the rows answer
+    assert body["ok"] and body["all"]["rows"] and body["by_year"], body
+    assert body["current_year"] and body["years"]
     # the export — an invalid format answers the 400, never bytes
     r2 = client.get("/api/webui/portfolio/yearly-summary/export",
                     params={"scope": f"account:{aid}", "fmt": "jpg"})
     assert r2.status_code == 400
     assert "Formato inválido" in r2.json()["_error"]
-    # the html export answers the attachment
+    # an invalid year answers its own 400 (the selector's own list)
+    r25 = client.get("/api/webui/portfolio/yearly-summary/export",
+                     params={"scope": f"account:{aid}", "fmt": "xlsx",
+                             "year": "1999"})
+    assert r25.status_code == 400
+    assert "Ano inválido" in r25.json()["_error"]
+    # the html export — the ALL view answers 'Ano' + the attachment
     r3 = client.get("/api/webui/portfolio/yearly-summary/export",
                     params={"scope": f"account:{aid}", "fmt": "html"})
     assert r3.status_code == 200
     assert "attachment" in r3.headers.get("content-disposition", "")
-    assert "Resumo anual" in r3.text
-    # the xlsx export answers a real workbook
+    assert "Resumo anual" in r3.text and "<th>Ano</th>" in r3.text
+    assert "<th>Total</th>" in r3.text and "<th>MIN</th>" in r3.text
+    # the html export — the YEAR view answers the year itself as the
+    # first column header (the YEAR.pdf shape)
+    r4 = client.get("/api/webui/portfolio/yearly-summary/export",
+                    params={"scope": f"account:{aid}", "fmt": "html",
+                            "year": "2024"})
+    assert r4.status_code == 200
+    assert "<th>2024</th>" in r4.text
+    assert "<th>Ano</th>" not in r4.text
+    assert "Jan" in r4.text and "Dez" in r4.text
+    assert "resumo-2024-mensal" in r4.headers.get(
+        "content-disposition", "")
+    # the xlsx export — the YEAR view answers a real workbook
     from io import BytesIO
     from openpyxl import load_workbook
-    r4 = client.get("/api/webui/portfolio/yearly-summary/export",
-                    params={"scope": f"account:{aid}", "fmt": "xlsx"})
-    assert r4.status_code == 200
-    wb = load_workbook(BytesIO(r4.content))
+    r5 = client.get("/api/webui/portfolio/yearly-summary/export",
+                    params={"scope": f"account:{aid}", "fmt": "xlsx",
+                            "year": "2024"})
+    assert r5.status_code == 200
+    wb = load_workbook(BytesIO(r5.content))
     ws = wb.active
-    assert ws.title == "Resumo anual"
-    assert [c.value for c in ws[3]][:3] == ["Ano", "Aportes",
-                                           "Retiradas"]
+    assert ws.title == "Resumo 2024"
+    hdr = [c.value for c in ws[3]]
+    assert hdr[0] == "2024" and hdr[1] == "Total", hdr
+    assert hdr[7] == "Realizado" and hdr[13] == "MAX" and \
+        hdr[14] == "MIN", hdr
+    # the month rows answer their own labels (the sheet's Jan..Dez)
+    labels = [row[0].value for row in ws.iter_rows(min_row=4)]
+    assert labels[:12] == ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
+                           "Jul", "Ago", "Set", "Out", "Nov", "Dez"]
+    assert labels[12] == "Total"
+    # the xlsx ALL view keeps the 'Resumo anual' sheet
+    r6 = client.get("/api/webui/portfolio/yearly-summary/export",
+                    params={"scope": f"account:{aid}", "fmt": "xlsx"})
+    wb2 = load_workbook(BytesIO(r6.content))
+    assert wb2.active.title == "Resumo anual"
+    hdr2 = [c.value for c in wb2.active[3]]
+    assert hdr2[0] == "Ano" and hdr2[1] == "Total", hdr2
+
+

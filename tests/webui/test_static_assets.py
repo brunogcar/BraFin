@@ -173,7 +173,12 @@ def test_css_and_asset_versions():
     # FONT-sign colors + the 💾 export quartet, the resumo slug
     # maps in 60-alerts-global.js, and the tick's keep-charts-alive
     # + boot-epoch round in 70-carteira-page.js).
-    assert "00-bootstrap.js?v=232" in _BASE
+    # [1.0.0.58] the family bump: JS v=232 → v=233 (css stays v=216 —
+    # no css changed): the 📋 Resumo tab's spreadsheet-structure
+    # round — the year selector (current year default), the ALL/YEAR
+    # views, the sheet's 14 columns, the export quartet riding the
+    # visible view (70-carteira-page.js).
+    assert "00-bootstrap.js?v=233" in _BASE
     assert "app.css?v=216" in _BASE
     # the family of modules all ride the same bump
     # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
@@ -184,13 +189,13 @@ def test_css_and_asset_versions():
                  "50-grid-system", "80-settings-boot",
                  "20-company-charts", "00-bootstrap",
                  "60-alerts-global"):
-        assert f"{name}.js?v=232" in _BASE
+        assert f"{name}.js?v=233" in _BASE
 
 
 def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     assert "app.css?v=216" in base
-    assert "00-bootstrap.js?v=232" in base
+    assert "00-bootstrap.js?v=233" in base
     # the stale versions never ride a live tag
     assert 'app.css?v=201"' not in base
     assert '00-bootstrap.js?v=212"' not in base
@@ -204,6 +209,9 @@ def test_static_version_bumped():
     # tab + the tick round)
     assert 'app.css?v=215"' not in base
     assert '00-bootstrap.js?v=231"' not in base
+    # [1.0.0.58] the 57 family joins the stale list (the resumo
+    # spreadsheet-structure round — JS only, css stays v=216)
+    assert '00-bootstrap.js?v=232"' not in base
     # [1.0.0.45] the two MISSED families join the stale list — a
     # browser holding them kept serving the 1.0.0.42 assets
     assert 'app.css?v=207"' not in base
@@ -262,13 +270,17 @@ def test_the_changed_module_is_explicitly_pinned():
     changed).
     [1.0.0.57] the changed set is the resumo one — 70-carteira-page.js
     (the 📋 Resumo tab's family + the tick's keep-charts-alive/
-    boot-epoch round) and 60-alerts-global.js (the resumo slug maps)."""
-    assert "10-flight-charts.js?v=232" in _BASE
+    boot-epoch round) and 60-alerts-global.js (the resumo slug maps).
+    [1.0.0.58] the changed set is the resumo-structure one —
+    70-carteira-page.js alone (the year selector, the ALL/YEAR views,
+    the sheet's 14 columns, the export quartet's visible-view read);
+    the css stays v=216."""
+    assert "10-flight-charts.js?v=233" in _BASE
     assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=232" in _BASE
-    assert "30-ticker-tools.js?v=232" in _BASE
-    assert "40-sim-widgets.js?v=232" in _BASE
-    assert "70-carteira-page.js?v=232" in _BASE
+    assert "20-company-charts.js?v=233" in _BASE
+    assert "30-ticker-tools.js?v=233" in _BASE
+    assert "40-sim-widgets.js?v=233" in _BASE
+    assert "70-carteira-page.js?v=233" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -705,6 +717,67 @@ class TestTheCaixaAndLucroFrontend:
         # sign palette rides the font, the same rule the positions
         # painter owns)
         assert "querySelector('.val-pos, .val-neg, .val-zero')" in js
+
+    def test_the_resumo_tab_owns_the_spreadsheet_shape_58(self):
+        """[1.0.0.58] THE RESUMO TAB'S OWN SPREADSHEET STRUCTURE (the
+        user's ask: "check the pdfs i want for all the years and for
+        each year, with a selection to choose the desired year,
+        current should be default … i want it the way its structured
+        on the pdfs as i had on my spreadsheet") — the year selector
+        (id yrly-year, 'Todos os anos' + one option per year, the
+        CURRENT year the default via j.current_year), the ALL walk
+        ('Ano' first column) and the YEAR walk (the year itself the
+        first column header, the by_year block), the sheet's own 14
+        columns in the sheet's own order, and the export quartet
+        riding the VISIBLE view (the year param on the XLSX/HTML
+        legs, the 15-column PNG painter)."""
+        js = self._js70()
+        # the year selector — the ask's own three legs
+        assert 'id="yrly-year"' in js, (
+            "the year selector rides the toolbar")
+        assert ">Todos os anos</option>" in js, (
+            "the ALL walk is the selector's own first option")
+        assert "st.yrlyYear = String(j.current_year" in js, (
+            "the CURRENT year is the default pick")
+        # the year switch re-renders from the cached payload
+        assert "st.yrly = j;" in js, (
+            "the payload rides the state")
+        assert "renderResumo(st.yrly);" in js, (
+            "a year switch re-renders from the cache, no refetch")
+        # the two views' own first column
+        assert "var firstCol = isAll ? 'Ano' : st.yrlyYear;" in js, (
+            "ALL answers 'Ano'; a picked year answers the year itself "
+            "— the YEAR.pdf header shape")
+        assert "((j.by_year || {})[st.yrlyYear] || {})" in js, (
+            "the YEAR walk reads the by_year block")
+        # the sheet's own 14 columns, in the sheet's own order —
+        # Total · % Total · Lucro · % Lucro · Proventos · % Prov ·
+        # Realizado · Taxas · IR · Compra · Venda · Aporte · MAX · MIN
+        assert "['Total', 'total', 'sign'], ['% Total', 'pt', 'sign']" \
+            in js, "the column set opens Total · % Total"
+        for col in ("['Lucro', 'lucro', 'sign']",
+                    "['% Lucro', 'pl', 'sign']",
+                    "['Proventos', 'prov', 'pos']",
+                    "['% Prov', 'pp', 'pos']",
+                    "['Realizado', 'realizado', 'sign']",
+                    "['Taxas', 'taxas', 'num']",
+                    "['IR', 'ir', 'sign']",
+                    "['Compra', 'compra', 'num']",
+                    "['Venda', 'venda', 'num']",
+                    "['Aporte', 'aporte', 'sign']",
+                    "['MAX', 'max', 'pos']",
+                    "['MIN', 'min', 'min']"):
+            assert col in js, col
+        # the export quartet rides the VISIBLE view
+        assert "'&year=' + encodeURIComponent(st.yrlyYear || '')" in js, (
+            "the XLSX/HTML legs carry the year param")
+        assert "st.yrlyYear === '' || st.yrlyYear === undefined" in js, (
+            "the painter/popover read the selector's own state")
+        # the PNG painter reads the table's own column count (the
+        # label + the 14 — never a hand-maintained constant)
+        assert "var ths = trs[0].querySelectorAll('th');" in js and \
+            "var cols = ths.length;" in js, (
+            "the painter measures the table, not a constant")
 
     def test_the_png_export_keeps_the_sign_colors_56(self):
         """[1.0.0.56] The user's report: "exporting as png isnt setting

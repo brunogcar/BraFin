@@ -1,4 +1,62 @@
-"""core/version.py — [1.0.0.57] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.58] THE ONE VERSION STAMP.
+
+[1.0.0.58] THE RESUMO-TAB'S-OWN-SPREADSHEET-STRUCTURE ROUND — the
+user's own ask, verbatim: "check the pdfs i want for all the years and
+for each year, with a selection to choose the desired year, current
+should be default … i want it the way its structured on the pdfs as i
+had on my spreadsheet" — the two uploaded PDFs (ALL.pdf · YEAR.pdf,
+"JNC - Controle de Ações") are the tab's own blueprint now, read from
+the files themselves this round (the 57 shape was built from
+inference and the user called it: "you kinda did what i wanted, but
+not fully").
+
+THE SHEET'S OWN 14 COLUMNS, both views, in the sheet's own order and
+the sheet's own number shapes: Total ('R$ 72.950,58') · % Total
+('38,29%') · Lucro ('73.944,00') · % Lucro · Proventos · % Prov ·
+Realizado · Taxas · IR · Compra ('810.599', integer) · Venda · Aporte
+(signed, aportes − retiradas) · MAX ('R$ 75.767') · MIN ('-R$ 200')
+— one shape map (YRLY_COLUMNS), the service formatting the raws, the
+route and the tab and every export reading the SAME map, never a
+second hand-maintained copy.
+
+THE TWO VIEWS + THE YEAR SELECTOR: the ALL.pdf walk (one row per
+ANO, first column 'Ano', a Total row at the bottom) and the YEAR.pdf
+walk (one row per mês Jan..Dez, first column header the year itself,
+its own Total row) — the selector rides the tab's toolbar ('Todos os
+anos' + one option per year, the CURRENT year the default), a switch
+re-renders from the cached payload, and the 💾 export quartet
+(💾 Exportar a tabela · 🖼️ PNG · 📊 XLSX · 📄 HTML) serves the VISIBLE
+view (the year param rides the server legs; the 15-column PNG painter
+measures the table's own column count).
+
+THE MATH, EACH COLUMN'S OWN HONEST READ (the sheet's identity Total =
+Lucro + Proventos − Taxas holds row for row — pinned): LUCRO is
+realizado + the mark-to-market Δ NÃO realizada, BRUTO de taxas (the
+fee-free PM ladder — the same _ticker_ladder, never a forked
+numeric); [1.0.0.58] the Δ reads the book's state at the period's
+OWN edges (qty · PM · close at the period's start, strictly before
+it, and at its end, inclusive) so a sell between pregões lands its
+realized leg in the month it happened — the pre-58 walk re-used the
+last walk-date's state and answered Fev −50 for a book that had
+actually earned +50 that month, the wrong split on every month after
+a sell (the months still summed, but the sheet's own month story
+lied); REALIZADO off the fee-free ladder; PROVENTOS the gross PAID
+entitlement (rate × qty at the data com, pay date inside the period);
+TAXAS the txs' own fees; IR the IR tab's own estimate engine; COMPRA/
+VENDA the traded money; APORTE net deposits; MAX/MIN the patrimônio
+extremes over the period's pregões (a period without pregões answers
+'—', never a made-up 0); % over the period's average total wealth
+(ações + caixa).
+
+THE 58 BUG HUNT — the div12 flake on the 57 commit: the 57 round
+moved every 'today' in portfolio_provents to the Brasília clock (the
+ONE CLOCK completion) but the positions foot test still seeded its
+"paid today" event on the HOST clock — on any host whose local date
+runs ahead of Brasília (a UTC+8 box between 21:00Z and midnight, the
+CI's own timezone legs) the event landed as a FUTURE ex-date and the
+entitlement join honestly dropped it (div12 None, the red the 58
+round caught while re-running the 57 suite). The test seeds its
+dates on the service's ONE CLOCK now.
 
 [1.0.0.57] THE FOUR-FRONTIER-REVIEWS-EXECUTED + THE USER'S-NEW-REPORTS
 ROUND — the user's own asks (the new 📋 Resumo tab BEFORE 📌 Posições
@@ -108,4 +166,4 @@ the commands split into THREE blocks each with its own copy button
 (install+run · git · tests), plus the review prompt block.
 """
 
-__version__ = "1.0.0.57"
+__version__ = "1.0.0.58"

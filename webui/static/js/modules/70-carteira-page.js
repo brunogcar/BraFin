@@ -1800,13 +1800,15 @@ function initCarteiraPage() {
     // v2.2.1.6 boxed chrome was the ask THEN; the consistency pass
     // now reads the bar as a floating toolbar again).
     html += '<div class="cart-viewbar"><div class="cart-pills" role="group" aria-label="Visão">' +
-      // [1.0.0.57] 📋 RESUMO — the FIRST tab (the user's ask: "before
-      // tab 📌 Posições lets add new tab to show Resumo"): the yearly
-      // summary table — aportes, retiradas, compras, vendas,
-      // proventos, patrimônio, MAX/MIN (the spreadsheet's own
-      // columns, computed from the app's engines).
+      // [1.0.0.58] 📋 RESUMO — the FIRST tab (the user's ask: "before
+      // tab 📌 Posições lets add new tab to show Resumo"): the
+      // spreadsheet's own table — the year selector (current year
+      // default), the ALL walk (one row per ano) and the YEAR walk
+      // (one row per mês), Total · % Total · Lucro · % Lucro ·
+      // Proventos · % Prov · Realizado · Taxas · IR · Compra · Venda
+      // · Aporte · MAX · MIN, computed from the app's engines.
       '<button class="cart-pill' + (st.view === 'resumo' ? ' is-active' : '') +
-        '" data-view="resumo" title="O ano a ano da carteira — aportes, retiradas, compras, vendas, proventos e patrimônio (máx/mín) de cada ano">📋 Resumo</button>' +
+        '" data-view="resumo" title="O resumo da carteira — todos os anos ou mês a mês do ano escolhido: Total, Lucro, Proventos, Realizado, Taxas, IR, Compra, Venda, Aporte e o patrimônio MAX/MIN">📋 Resumo</button>' +
       '<button class="cart-pill' + (st.view === 'positions' ? ' is-active' : '') +
         '" data-view="positions">📌 Posições</button>' +
       '<button class="cart-pill' + (st.view === 'txs' ? ' is-active' : '') +
@@ -7408,15 +7410,20 @@ function initCarteiraPage() {
     });
   }
 
-  // ═══ [1.0.0.57] 📋 RESUMO — the yearly summary tab ═══════════════════
-  // The user's ask: "before tab 📌 Posições lets add new tab to show
-  // Resumo … uploaded 2 pdfs from one spreadsheet … MAX and MIN are
-  // the patrimonio, the rest i guess you can figure out whats what
-  // and how to calc it. instead of color background, use the colors
-  // to the font. also add 💾 Exportar a tabela 🖼️ PNG 📊 XLSX 📄 HTML".
-  // One row per year: aportes · retiradas · compras · vendas ·
-  // proventos · patrimônio (fim) · MAX · MIN · variação — the FONT
-  // wears the sign colors (val-pos/val-neg), never the background.
+  // ═══ [1.0.0.58] 📋 RESUMO — the spreadsheet's own shape ═════════════
+  // The user's ask: "check the pdfs i want for all the years and for
+  // each year, with a selection to choose the desired year, current
+  // should be default … i want it the way its structured on the pdfs
+  // as i had on my spreadsheet" — the ALL.pdf view (one row per ANO
+  // + a Total row) and the YEAR.pdf view (one row per mês + a Total
+  // row), the sheet's own 14 columns both views own:
+  //   Total · % Total · Lucro · % Lucro · Proventos · % Prov ·
+  //   Realizado · Taxas · IR · Compra · Venda · Aporte · MAX · MIN
+  // The year selector defaults to the CURRENT year ('Todos os anos'
+  // is the ALL walk, first column 'Ano'); a picked year rides the
+  // first column header with its own month. The FONT wears the sign
+  // colors (val-pos / val-neg), never the background; the 💾 menu
+  // carries 🖼️ PNG · 📊 XLSX · 📄 HTML for the VISIBLE view.
 var _yrlyGen = 0;
 function loadResumo() {
     var box = $('cart-resumo');
@@ -7443,81 +7450,119 @@ function renderResumo(j) {
     }
     if (j.empty) {
       box.innerHTML = '<div class="cart-empty"><h3>💡 Sem dados ainda</h3>' +
-        '<p>Registre transações ou aportes para ver o ano a ano da ' +
-        'carteira.</p></div>';
+        '<p>Registre transações ou aportes para ver o resumo.</p></div>';
       return;
     }
+    // [1.0.0.58] the payload rides the state — a year switch re-renders
+    // from the cache, never a refetch
+    st.yrly = j;
+    // the year selector's own state — the CURRENT year is the
+    // default (the user's ask); a stale pick (a year the book no
+    // longer owns) falls back to it, never to a 400
+    if (st.yrlyYear === undefined ||
+        (st.yrlyYear !== '' &&
+         (j.years || []).indexOf(parseInt(st.yrlyYear, 10)) < 0)) {
+      st.yrlyYear = String(j.current_year || (j.years || [])[0] || '');
+    }
+    var isAll = st.yrlyYear === '';
+    var view = isAll ? (j.all || {})
+                     : ((j.by_year || {})[st.yrlyYear] || {});
+    var rows = view.rows || [];
+    var tot = view.total || {};
+    var firstCol = isAll ? 'Ano' : st.yrlyYear;
+    // the sheet's own 14 columns — [header, raw key, palette]:
+    // 'sign' green/red by sign · 'pos' green when positive · 'min'
+    // red when negative · 'num' neutral
+    var cols = [
+      ['Total', 'total', 'sign'], ['% Total', 'pt', 'sign'],
+      ['Lucro', 'lucro', 'sign'], ['% Lucro', 'pl', 'sign'],
+      ['Proventos', 'prov', 'pos'], ['% Prov', 'pp', 'pos'],
+      ['Realizado', 'realizado', 'sign'], ['Taxas', 'taxas', 'num'],
+      ['IR', 'ir', 'sign'], ['Compra', 'compra', 'num'],
+      ['Venda', 'venda', 'num'], ['Aporte', 'aporte', 'sign'],
+      ['MAX', 'max', 'pos'], ['MIN', 'min', 'min']
+    ];
     // the FONT colors (the user's ask — never the background): the
     // palette rides the same val-pos/val-neg spans the tables own
-    var sgn = function(v) {
-      if (v == null) return 'val-zero';
-      return v > 0 ? 'val-pos' : (v < 0 ? 'val-neg' : 'val-zero');
+    var clsFor = function(c, raw) {
+      if (raw == null) return '';
+      if (c[2] === 'pos') return raw > 0 ? 'val-pos' : '';
+      if (c[2] === 'min') return raw < 0 ? 'val-neg' : '';
+      if (c[2] === 'sign') {
+        return raw > 0 ? 'val-pos' : (raw < 0 ? 'val-neg' : 'val-zero');
+      }
+      return '';
     };
-    var td = function(v, cls) {
-      return '<td class="num">' +
-        (cls ? '<span class="' + cls + '">' + v + '</span>' : v) +
+    var td = function(c, r, bold) {
+      var raw = r[c[1] + '_raw'];
+      var br = r[c[1] + '_br'];
+      var body = (raw == null || br == null || br === '—')
+        ? '—' : (clsFor(c, raw)
+          ? '<span class="' + clsFor(c, raw) + '">' + br + '</span>'
+          : br);
+      return '<td class="num">' + (bold ? '<b>' + body + '</b>' : body) +
         '</td>';
     };
-    var head = ['Ano', 'Aportes', 'Retiradas', 'Compras', 'Vendas',
-                'Proventos', 'Patrimônio', 'MAX', 'MIN', 'Variação'];
-    var rows = '';
-    (j.years || []).forEach(function(y) {
-      rows += '<tr><td><b>' + y.ano + '</b>' +
-        (y.current ? ' <span class="cart-muted">(até agora)</span>'
-                   : '') + '</td>' +
-        td(y.aportes_br || '—') +
-        td(y.retiradas_br || '—') +
-        td(y.compras_br || '—') +
-        td(y.vendas_br || '—') +
-        td(y.prov_br === '—' ? '—' : y.prov_br, 'val-pos') +
-        td(y.pat_br) +
-        td(y.max_br === '—' ? '—' : y.max_br, 'val-pos') +
-        td(y.min_br === '—' ? '—' : y.min_br, 'val-neg') +
-        td(y.var_br || '—', sgn(y.var_raw)) +
+    var tr = function(r, bold) {
+      var lab = bold
+        ? '<b>Total</b>'
+        : '<b>' + esc(String(r.label)) + '</b>' +
+          (r.current ? ' <span class="muted">(até agora)</span>' : '');
+      return '<tr><td>' + lab + '</td>' +
+        cols.map(function(c) { return td(c, r, bold); }).join('') +
         '</tr>';
-    });
-    var t = j.totals || {};
-    var foot = '<tr><td><b>Total</b></td>' +
-      '<td class="num"><b>' + (t.aportes_br || '—') + '</b></td>' +
-      '<td class="num"><b>' + (t.retiradas_br || '—') + '</b></td>' +
-      '<td class="num"><b>' + (t.compras_br || '—') + '</b></td>' +
-      '<td class="num"><b>' + (t.vendas_br || '—') + '</b></td>' +
-      '<td class="num"><b><span class="val-pos">' + (t.prov_br || '—') +
-      '</span></b></td>' +
-      '<td class="num">—</td><td class="num">—</td>' +
-      '<td class="num">—</td><td class="num">—</td></tr>';
-    var notes = (j.notes || []).map(function(n) {
-      return '<p class="cart-muted">' + esc(n) + '</p>';
-    }).join('');
-    // the 💾 export quartet — the Posições family's own menu shape
+    };
+    // the year selector — the current year FIRST, the default
+    var opts = (['<option value=""' + (isAll ? ' selected' : '') +
+      '>Todos os anos</option>'].concat((j.years || []).map(
+        function(y) {
+          return '<option value="' + valEsc(String(y)) + '"' +
+            (String(y) === st.yrlyYear ? ' selected' : '') + '>' +
+            valEsc(String(y)) + '</option>';
+        }))).join('');
     var tools = '<div class="pos-tools">' +
+      '<label class="cart-year-picker">Ano ' +
+      '<select id="yrly-year" class="cart-select" title="O recorte da ' +
+        'tabela — Todos os anos (um ano por linha) ou um ano (um mês ' +
+        'por linha)">' + opts + '</select></label>' +
       '<button type="button" class="pos-tool-btn" data-yrly-export="1" ' +
-        'title="💾 Exportar a tabela — PNG, XLSX ou HTML">💾 Exportar</button>' +
+        'title="💾 Exportar a tabela — PNG, XLSX ou HTML">' +
+        '💾 Exportar a tabela</button>' +
       '<div class="pos-pop" id="yrly-export-pop" hidden></div>' +
       '</div>';
     box.innerHTML = tools +
-      '<div class="cart-table-wrap"><table class="val-table cart-table" id="cart-yrly-table"><thead><tr>' +
-      head.map(function(h) { return '<th>' + h + '</th>'; }).join('') +
-      '</tr></thead><tbody>' + rows + '</tbody><tfoot>' + foot +
-      '</tfoot></table></div>' + notes;
+      '<div class="cart-table-wrap"><table class="val-table cart-table" ' +
+      'id="cart-yrly-table"><thead><tr><th>' + esc(String(firstCol)) +
+      '</th>' +
+      cols.map(function(c) { return '<th>' + c[0] + '</th>'; }).join('') +
+      '</tr></thead><tbody>' +
+      rows.map(function(r) { return tr(r, false); }).join('') +
+      '</tbody><tfoot>' + tr(tot, true) + '</tfoot></table></div>' +
+      (j.notes || []).map(function(n) {
+        return '<p class="cart-muted">' + esc(n) + '</p>';
+      }).join('');
     renderYrlyExportPop();
   }
 
 function renderYrlyExportPop() {
     var pop = $('yrly-export-pop');
     if (!pop) return;
+    var isAll = st.yrlyYear === '' || st.yrlyYear === undefined;
     pop.innerHTML = '<div class="pos-pop-title">💾 Exportar a tabela</div>' +
       '<div class="pos-pop-row">' +
       '<button type="button" class="cart-btn" data-yrly-dl="png">🖼️ PNG</button>' +
       '<button type="button" class="cart-btn" data-yrly-dl="xlsx">📊 XLSX</button>' +
       '<button type="button" class="cart-btn" data-yrly-dl="html">📄 HTML</button></div>' +
-      '<p class="cart-muted pos-pop-note">O resumo anual — um ano por ' +
-        'linha, as mesmas colunas da tabela.</p>';
+      '<p class="cart-muted pos-pop-note">' + (isAll
+        ? 'Todos os anos — um ano por linha, as mesmas colunas da tabela.'
+        : 'O ano ' + valEsc(String(st.yrlyYear)) + ' — um mês por ' +
+          'linha, as mesmas colunas da tabela.') + '</p>';
   }
 
-  // [1.0.0.57] the Resumo PNG painter — the Posições painter's own
-  // shape over the yearly table (the FONT colors ride the computed
-  // color of each cell's span, the theme's own palette)
+  // [1.0.0.58] the Resumo PNG painter — the Posições painter's own
+  // shape over the sheet's 15 columns (the label + the 14); the FONT
+  // colors ride the computed color of each cell's span, the theme's
+  // own palette
 function exportYrlyImage(fmt) {
     var table = $('cart-yrly-table');
     if (!table) return;
@@ -7526,12 +7571,19 @@ function exportYrlyImage(fmt) {
     var cs = getComputedStyle(document.body);
     var bg = (cs.backgroundColor || '#ffffff');
     var fg = (cs.color || '#111111');
-    var title = '📋 Resumo anual — ' + (st.level && st.level.kind === 'account'
+    var isAll = st.yrlyYear === '' || st.yrlyYear === undefined;
+    var scopeName = (st.level && st.level.kind === 'account'
       ? 'esta conta'
       : (st.level && st.level.kind === 'user'
          ? 'as contas deste usuário' : 'todas as contas'));
-    var cols = 10, pad = 12, rowH = 30, headH = 34, titleH = 40;
-    var W = Math.max(860, pad * 2 + cols * 92);
+    var title = isAll
+      ? '📋 Resumo anual — ' + scopeName
+      : '📋 Resumo ' + st.yrlyYear + ' — ' + scopeName;
+    var ths = trs[0].querySelectorAll('th');
+    var cols = ths.length;                     // the label + the 14
+    var pad = 12, rowH = 30, headH = 34, titleH = 40;
+    var labW = 110, colW = 96;                  // the BRL strings are wide
+    var W = Math.max(980, pad * 2 + labW + (cols - 1) * colW);
     var H = titleH + headH + (trs.length - 1) * rowH + pad * 2;
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     var cv = document.createElement('canvas');
@@ -7544,15 +7596,13 @@ function exportYrlyImage(fmt) {
     ctx.fillStyle = fg;
     ctx.font = '700 14px system-ui, sans-serif';
     ctx.fillText(title, pad, 26);
-    var colW = (W - pad * 2) / cols;
     // the header
     ctx.font = '700 11px system-ui, sans-serif';
-    var ths = trs[0].querySelectorAll('th');
     for (var c = 0; c < cols; c += 1) {
       var label = ths[c] ? ths[c].textContent : '';
+      var x = c === 0 ? pad : pad + labW + (c - 1) * colW;
       ctx.textAlign = (c === 0) ? 'left' : 'right';
-      ctx.fillText(label, pad + colW * c + (c === 0 ? 0 : colW),
-                   titleH + 21);
+      ctx.fillText(label, c === 0 ? x : x + colW, titleH + 21);
     }
     // the rows — each cell reads its span's own computed color when
     // it has one (the val-pos/val-neg font palette)
@@ -7564,17 +7614,17 @@ function exportYrlyImage(fmt) {
         var tdNode = cells[c2];
         var span = tdNode.querySelector('.val-pos, .val-neg, .val-zero');
         ctx.fillStyle = span ? getComputedStyle(span).color : fg;
+        var x2 = c2 === 0 ? pad : pad + labW + (c2 - 1) * colW;
         ctx.textAlign = (c2 === 0) ? 'left' : 'right';
         ctx.fillText((tdNode.textContent || '').trim(),
-                     pad + colW * c2 + (c2 === 0 ? 0 : colW),
-                     y + 19);
+                    c2 === 0 ? x2 : x2 + colW, y + 19);
       }
       y += rowH;
     }
     var a = document.createElement('a');
     a.href = cv.toDataURL('image/png');
-    a.download = 'resumo-anual-' + new Date().toISOString().slice(0, 10)
-      + '.png';
+    a.download = (isAll ? 'resumo-anual-' : 'resumo-' + st.yrlyYear + '-')
+      + new Date().toISOString().slice(0, 10) + '.png';
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -7602,11 +7652,21 @@ function wireYrlyTools() {
         if (fmt === 'png') {
           exportYrlyImage('png');
         } else {
+          // the VISIBLE view rides the year param ('' = the ALL walk)
           window.location.href = '/api/webui/portfolio/yearly-summary/export'
             + '?scope=' + encodeURIComponent(scopeStr())
+            + '&year=' + encodeURIComponent(st.yrlyYear || '')
             + '&fmt=' + encodeURIComponent(fmt);
         }
       }
+    });
+    // the year selector — one re-render from the cache, no refetch
+    document.body.addEventListener('change', function(e) {
+      var sel = (e.target && e.target.id === 'yrly-year') ? e.target
+                                                          : null;
+      if (!sel) return;
+      st.yrlyYear = sel.value || '';
+      if (st.yrly) renderResumo(st.yrly);
     });
   }
   wireYrlyTools();
