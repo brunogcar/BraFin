@@ -768,6 +768,228 @@ runs.push(runHistLoader(
   runs.push(run);
 })();
 
+// ── [1.0.0.68] THE POPSTATE RUN (mistral's F-1 pin shape on the .67:
+// "a carteiraPop run over a stubbed history asserting the pane
+// repaints on pop belongs in the same harness"). The .67 shipped the
+// Alocação panes' URLs' PUSH half — the pop half parsed the perf/
+// prov families only, so a Back from …/alocacao-setor to
+// …/alocacao-liquidez early-returned with the DOM on the OLD pane.
+// This run drives the REAL carteiraPop over a popped
+// /webui/carteira/conta/<id>/alocacao-liquidez URL: the pane state
+// must follow the URL and loadAlloc must repaint.
+(function () {
+  const calls = { loadAlloc: 0, loadPerf: 0, loadProventos: 0 };
+  const st = {
+    level: { kind: 'account', id: '1826e51756' },
+    view: 'alloc', allocTab: 'setor', allocSector: 'X',
+    perfTab: 'live', liveTab: 'diario', liveMensalMode: 'diario',
+    provTab: 'visao',
+  };
+  const fx = Object.assign({}, fixtures, {
+    document: { getElementById: (id) =>
+      (id === 'carteira-root' ? {} : null) },
+    location: {
+      pathname: '/webui/carteira/conta/1826e51756/alocacao-liquidez',
+    },
+    st: st,
+    CART_VIEW_IDS: { 'alocacao-liquidez': 'alloc',
+                     'alocacao-setor': 'alloc', 'positions': 'positions' },
+    loadAlloc: () => { calls.loadAlloc += 1; },
+    loadPerf: () => { calls.loadPerf += 1; },
+    loadProventos: () => { calls.loadProventos += 1; },
+    switchView: () => {},
+    goto: () => {},
+  });
+  const run = runRenderer(fns, fx, 'carteiraPop', []);
+  run.checks = {
+    allocRepaintsOnPop: st.allocTab === 'liq' && calls.loadAlloc === 1,
+    sectorFilterCleared: st.allocSector === '',
+  };
+  runs.push(run);
+})();
+
+// ── [1.0.0.68] THE REJECTION RUN (deepseek's P3-1 on the .67): the
+// .67's loader gates drove the SUCCESS order (a synchronous thenable)
+// and _histFail directly — the loader's own .catch, the real async
+// rejection path, never ran under the gate. A REJECTING thenable
+// walks the exact chain the browser walks: each .then without a
+// rejection handler propagates, the .catch tail invokes the real
+// _histFail (injected from the module's own extraction), and the
+// failed PERIOD refetch must restore the last good render + the
+// retry line.
+(function () {
+  const { panel, rec } = makeHistPanel();
+  const _lastGood = '<div class="opt-mat-bar hist-period-bar"'
+    + ' data-hist-sub="valuation">old</div>';
+  panel._loaded = true;
+  panel._lastGood = _lastGood;
+  rec.html = _lastGood;
+  const err = new Error('fonte fora do ar');
+  const syncThenLocal = (value) => ({
+    then: function (cb) {
+      const next = cb(value);
+      return (next && typeof next.then === 'function')
+        ? next : syncThenLocal(next);
+    },
+    catch: function () { return syncThenLocal(value); },
+  });
+  const syncRejecting = {
+    then: function (onRes, onRej) {
+      if (onRej) {
+        const next = onRej(err);
+        return (next && typeof next.then === 'function')
+          ? next : syncThenLocal(next);
+      }
+      return syncRejecting;      // no rejection handler → propagate
+    },
+    catch: function (onRej) {
+      const next = onRej(err);
+      return (next && typeof next.then === 'function')
+        ? next : syncThenLocal(next);
+    },
+  };
+  const doc = { getElementById: (id) =>
+    (id === 'tab-hist-valuation' ? panel : null) };
+  const fx = Object.assign({}, fixtures, {
+    document: doc,
+    fetch: function () { return syncRejecting; },
+    histPeriodBarHtml: function (sub, periods, active) {
+      return '<div class="opt-mat-bar hist-period-bar" data-hist-sub="'
+        + sub + '"></div>';
+    },
+    // the REAL _histFail, driven through the harness's own machinery
+    // (the module's extracted body over the same panel)
+    _histFail: function (p, sub, periodo, msg) {
+      fx.HIST_REJ_PANEL = p;
+      fx.HIST_REJ_MSG = msg;
+      runRenderer(chartFns, fx, '_histFail',
+        ['HIST_REJ_PANEL', "'valuation'", "'1A'", 'HIST_REJ_MSG']);
+    },
+  });
+  const run = runRenderer(chartFns, fx, 'loadHistSubtab',
+    ["'valuation'", "'1A'"]);
+  run.checks = {
+    rejectionRestoresLastGood:
+      /hist-period-bar/.test(rec.html || '')
+      && rec.adj.some((e) => /Tentar novamente/.test(e[1] || '')),
+    loadingCleared: panel._loading === false,
+  };
+  runs.push(run);
+})();
+
+// ── [1.0.0.68] THE PURE-RUN executor — _valRangeSlice is a pure
+// function (labels + range → {start, end}); the renderer machinery
+// discards return values, so its own executor mirrors the same
+// with-scope + ledger discipline and KEEPS the return value for the
+// checks. The free names ride the same fixtures-first resolution.
+function runPure(fns, fixtures, fnName, argExprs) {
+  const fn = fns[fnName];
+  const out = { fn: fnName, label: argExprs.join(','), error: null,
+                synthesized: [], writes: [] };
+  if (!fn) { out.error = 'function not found'; return out; }
+  const synth = [];
+  const own = declaredNames(fn.body, fn.params);
+  const scope = new Proxy({}, {
+    has(t, k) {
+      if (typeof k !== 'string' || own.has(k)) return false;
+      return (k in fixtures) || !(k in globalThis);
+    },
+    get(t, k) {
+      if (typeof k !== 'string' || own.has(k)) return undefined;
+      if (k in fixtures) return fixtures[k];
+      if (k in globalThis) return globalThis[k];
+      if (!synth.includes(k)) synth.push(k);
+      return makeStub(k);
+    },
+    set() { return true; },
+  });
+  try {
+    const argVals = argExprs.map((e) =>
+      Function('fixtures', `with (fixtures) { return (${e}); }`)(fixtures));
+    const src = 'with (scope) {\n' + fn.body + '\n}';
+    const real = Function.apply(
+      null, fn.params.concat(['scope', src]));
+    out.result = real.apply(null, argVals.concat([scope]));
+  } catch (e) {
+    out.error = String((e && e.stack) || e).split('\n')[0];
+  }
+  out.synthesized = synth.slice().sort();
+  return out;
+}
+
+// ── [1.0.0.68] THE ANNUAL-SLICE RUNS (deepseek's P2-3 + openai's
+// P2 + mistral's F-6 — three reviews, one finding): a sub-year
+// window over ANNUAL observations must answer the picked YEAR (the
+// year in progress, else the latest), never the 21-trading-days
+// tail (openai's repro: a 1M click over a series ending last year
+// answered the WHOLE history). The label sets are built from the
+// LIVE clock so the pin is stable on any day it runs.
+(function () {
+  const Y = new Date().getFullYear();
+  // a series ending LAST year (no current-year point yet)
+  const lastYearLabels = [];
+  for (let y = Y - 9; y <= Y - 1; y += 1) lastYearLabels.push(String(y));
+  // a series carrying the current year
+  const withNowLabels = lastYearLabels.concat([String(Y)]);
+  fixtures.SLICE_ANNUAL_LAST = { labels: lastYearLabels,
+                                data: [lastYearLabels.map(() => 1)] };
+  fixtures.SLICE_ANNUAL_NOW = { labels: withNowLabels,
+                                data: [withNowLabels.map(() => 1)] };
+
+  // 1M over a series ending last year → the LATEST annual point,
+  // never the whole history (openai's exact repro)
+  const r1 = runPure(chartFns, fixtures, '_valRangeSlice',
+    ['SLICE_ANNUAL_LAST', "'1m'"]);
+  r1.checks = {
+    subyearPicksLatestYear:
+      r1.result && r1.result.start === 8 && r1.result.end === 9
+      && r1.result.annual_subyear === true
+      && r1.result.annual_year === String(Y - 1),
+  };
+  runs.push(r1);
+
+  // 6M over a series carrying the current year → THIS year's point
+  const r2 = runPure(chartFns, fixtures, '_valRangeSlice',
+    ['SLICE_ANNUAL_NOW', "'6m'"]);
+  r2.checks = {
+    subyearPicksCurrentYear:
+      r2.result && r2.result.start === 9 && r2.result.end === 10
+      && r2.result.annual_year === String(Y),
+  };
+  runs.push(r2);
+
+  // 1A over annual data → the last ~12 months in YEARS (1-2 points),
+  // never the trading-days tail
+  const r3 = runPure(chartFns, fixtures, '_valRangeSlice',
+    ['SLICE_ANNUAL_LAST', "'1y'"]);
+  r3.checks = {
+    oneYearCountsYears:
+      r3.result && r3.result.start === 8 && r3.result.end === 9,
+  };
+  runs.push(r3);
+
+  // the monthly labels keep the trading-month semantics (the same
+  // walk the Inflação family owns — unchanged by the annual round)
+  const mLabels = [];
+  for (let i = 0; i < 24; i += 1) {
+    const d = new Date();
+    d.setDate(1);
+    d.setMonth(d.getMonth() - (23 - i));
+    mLabels.push(d.getFullYear() + '-' +
+      ('0' + (d.getMonth() + 1)).slice(-2));
+  }
+  fixtures.SLICE_MONTHLY = { labels: mLabels, data: [mLabels.map(() => 1)] };
+  const r4 = runPure(chartFns, fixtures, '_valRangeSlice',
+    ['SLICE_MONTHLY', "'6m'"]);
+  r4.checks = {
+    // the boundary month rides INSIDE the window (the [v2.0.8]
+    // day-1 fix: Jul..Jan inclusive = 7 labels of 24)
+    monthlySixMonths: r4.result && r4.result.start === 17
+      && r4.result.end === 24,
+  };
+  runs.push(r4);
+})();
+
 // ── [1.0.0.54] THE HARNESS'S OWN SELF-TEST ────────────────────────────────
 // z.ai's ship-it-differently on the 53 reviews: "ship grammar fixes
 // WITH their own counterexample pins — the two node repros are eight

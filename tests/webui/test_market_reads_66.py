@@ -568,7 +568,18 @@ def _seed_aloc(tmp_path, monkeypatch, ibov, smll):
     from data_sources.b3.index.catalog import SCHEMA_SQL as _IDX_DDL
     ix = sqlite3.connect(str(b3 / "index.db"))
     ix.executescript(_IDX_DDL)
-    for d in ("2026-11-01", "2026-12-01"):
+    # [1.0.0.68] THE SNAPSHOTS RIDE THE APP'S OWN CLOCK (openai's
+    # +400-day CI leg): the fixed 2026-11/2026-12 dates fell outside
+    # rank_history's 120-day window under the shifted clock and the
+    # application (correctly) read them as stale. The seeds answer
+    # br_today()'s own last two month-ends instead — inside the
+    # window on every clock the leg rides.
+    from data_sources.b3._br_date import br_today as _br_today
+    from datetime import date as _d, timedelta as _td
+    _t = _d.fromisoformat(_br_today())
+    _snaps = ((_t - _td(days=30)).isoformat(),
+              (_t - _td(days=1)).isoformat())
+    for d in _snaps:
         for code, members in (("IBOV", ibov), ("SMLL", smll)):
             for tk in members:
                 ix.execute(

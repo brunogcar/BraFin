@@ -3362,14 +3362,11 @@ class TickersService:
     # pane's 30/90/365, which is 4.29/12.86/52.14 weeks: the label
     # said "semanas" and the window answered something else).
     _PRECO_WINDOWS: dict[int, int] = {4: 28, 12: 84, 52: 364}
-    # [1.0.0.67] THE MISSING-PRINT CARRY (claude's P1 on the .65,
-    # reproduced by the review — one VALE3 session without a print
-    # stepped the composite 23.67 → 11.0 → 23.67, because the day's
-    # divisor dropped the name ENTIRELY): a printless main keeps its
-    # last close + frozen weight for up to this many pregões (the
-    # index practice — the divisor may not drop a name just because
-    # it did not print), then falls out until it prints again.
-    _CARRY_SESSIONS = 10
+    # [1.0.0.68] THE CARRY RETIRED WITH THE CHAIN (claude's one-thing:
+    # "that single change … removes the need for a carry window or a
+    # quarantine") — a name without a print contributes no return and
+    # no cliff now, so the 10-pregão carry window (and its
+    # union-calendar counting, openai's P2) left with the spot fold.
     # the base composite spans the WIDEST window's needs: 364 visible
     # days + 364 more for the LOW/HIGH trailing lookback + ~290 for
     # the M 200 warmup (200 pregões) — 850 days covers every window
@@ -3683,58 +3680,91 @@ class TickersService:
                         continue
                     main_seen.add(sym)
                     closes_by_sym.setdefault(sym, {})[d] = float(r[2])
-                # [1.0.0.67] THE SPLIT QUARANTINE (claude's P2 on the
-                # .65 — the composite rides UNADJUSTED closes, and a
-                # split in a high-float name steps the whole series
-                # down; there is no adjustment-factor source in the
-                # tree): a main whose own series moves ≥2× between
-                # CONSECUTIVE pregões (the same desdobramento
-                # heuristic the índices pane owns — a legal lote
-                # padrão session cannot move that much) stays OUT of
-                # the composite for the whole span, named in the
-                # pane's note. Honest over fake-adjusted: one fewer
-                # company beats a fabricated crash in the window.
+                # [1.0.0.68] THE CHAIN-LINKED COMPOSITE (claude's
+                # P2-1/P2-2 — its one-thing: "build that composite
+                # from chained daily returns. That single change fixes
+                # both findings and removes the need for a carry
+                # window or a quarantine"; openai's P2 + its
+                # calendar-counting P2; deepseek's P2-2): the .67's
+                # SPOT average (Σ w·close ÷ Σ w over the day's own
+                # divisor, a 10-pregão carry, a whole-span ≥2×
+                # quarantine) stepped the level whenever a name left
+                # the divisor (claude's repro: VALE3 absent 15
+                # pregões → 23,67 → 11,0 → 23,67, the 11,0 a fabricated
+                # low) and DROPPED a legitimate crash from the whole
+                # history (claude's Americanas −77% — a real session,
+                # not a split; openai: B3's legal Vista boundary IS
+                # ±100%/−50%). The composite CHAINS the weighted
+                # daily returns now: the base is the first pregão's
+                # own weighted average, and each next pregão moves
+                # the level by Σ (w_i × close_i/último_i − 1) over
+                # the names that PRINTED — a name without a print
+                # contributes no return and no cliff (the carry is
+                # gone, and openai's union-calendar counting question
+                # with it: each name reads its OWN last print), and a
+                # ≥2× move on a name's OWN series excludes only THAT
+                # DAY's return for the name — the último resyncs to
+                # the new close (a real split is absorbed without a
+                # fabricated crash; a genuine crash loses exactly one
+                # day, named in the note as "salto ≥2×"). The level
+                # is a chain-linked index in R$ (the base = the first
+                # pregão's weighted average), disclosed in the
+                # pane's notes.
                 all_dates = sorted({d for m2d in closes_by_sym.values()
                                     for d in m2d})
-                _d_idx = {d: i for i, d in enumerate(all_dates)}
-                quarantined: list[str] = []
-                for sym in sorted(closes_by_sym):
-                    _pts = sorted((_d_idx[d], c) for d, c in
-                                  closes_by_sym[sym].items())
-                    for (_i1, c1), (_i2, c2) in zip(_pts, _pts[1:]):
-                        if _i2 - _i1 == 1 and (
-                                c2 >= 2.0 * c1 or c1 >= 2.0 * c2):
-                            quarantined.append(sym)
-                            break
-                for sym in quarantined:
-                    closes_by_sym.pop(sym, None)
-                    main_seen.discard(sym)
-                # [1.0.0.67] THE CARRY FOLD (claude's P1, reproduced:
-                # one missing print stepped the composite to the
-                # survivor's own price): each pregão divides by the
-                # weights of the names that printed OR whose last
-                # close is fresh enough to carry — frozen weight, the
-                # index practice. After _CARRY_SESSIONS printless
-                # pregões the name falls out until it prints again.
+                # the constant divisor — the WHOLE weighted universe
+                # (Σ ff of every main WITH a series in the span —
+                # closes_by_sym only holds weighted mains): a name
+                # without a print on a given day contributes a zero
+                # return against its own weight, so it dilutes the
+                # day's move instead of amplifying the survivors (the
+                # .67's spot divisor answered the print-only names'
+                # own average — the cliff claude reproduced). A main
+                # with NO print in the span never rides and never
+                # dilutes (an arbitrary weight must not scale every
+                # move).
+                _w_total = (sum(weights.get(s, 0.0)
+                                for s in closes_by_sym) or 1.0)
                 last_close: dict[str, float] = {}
-                last_idx: dict[str, int] = {}
-                num: dict[str, float] = {}
-                den: dict[str, float] = {}
-                _carry = self._CARRY_SESSIONS
-                for _i, _d in enumerate(all_dates):
-                    for sym, m2d in closes_by_sym.items():
-                        c = m2d.get(_d)
-                        if c is None:
-                            _li = last_idx.get(sym)
-                            if _li is None or _i - _li > _carry:
-                                continue
-                            c = last_close[sym]
-                        else:
+                jumped: list[tuple[str, str]] = []   # (sym, date)
+                levels: list[float] = []
+                for _d in all_dates:
+                    day_prints = [(sym, m2d[_d])
+                                  for sym, m2d in closes_by_sym.items()
+                                  if _d in m2d]
+                    if not levels:
+                        # the BASE: the first pregão's own weighted
+                        # average (the names printing that day; later
+                        # entrants join through their returns — their
+                        # price never enters the base)
+                        _num0 = sum(weights[s] * c for s, c in day_prints)
+                        _den0 = sum(weights[s] for s, _c in day_prints)
+                        if _den0 <= 0:
+                            continue
+                        levels.append(_num0 / _den0)
+                        for s, c in day_prints:
+                            last_close[s] = c
+                        continue
+                    _r_day = 0.0
+                    for sym, c in day_prints:
+                        _lc = last_close.get(sym)
+                        if _lc is None:
+                            # the seed print — its returns ride from
+                            # the NEXT print on
                             last_close[sym] = c
-                            last_idx[sym] = _i
-                        w = weights[sym]
-                        num[_d] = num.get(_d, 0.0) + w * c
-                        den[_d] = den.get(_d, 0.0) + w
+                            continue
+                        if c >= 2.0 * _lc or _lc >= 2.0 * c:
+                            # salto ≥2×: THIS day's return for the
+                            # name stays out, the último resyncs (a
+                            # split is absorbed; a genuine ≥2× crash
+                            # loses one day, named in the note)
+                            jumped.append((sym, _d))
+                            last_close[sym] = c
+                            continue
+                        _r_day += weights[sym] * (c / _lc - 1.0)
+                        last_close[sym] = c
+                    levels.append(levels[-1] *
+                                  (1.0 + _r_day / _w_total))
                 # companies WITH a series but WITHOUT free float stay
                 # OUT of the composite (counted + disclosed — the
                 # honest "what the composite misses" read); the n is
@@ -3744,9 +3774,8 @@ class TickersService:
                     main = main_by_root.get(root)
                     if main and main not in weights:
                         excluded += 1
-                dates = sorted(num)
-                closes = [num[d] / den[d] for d in dates if den[d]]
-                dates = [d for d in dates if den[d]]
+                dates = list(all_dates)
+                closes = levels
                 if len(dates) < 2:
                     # [1.0.0.66] THE EMPTY STATE MEMOIZES (the .65
                     # review round's finding): a cotahist that exists
@@ -3759,7 +3788,7 @@ class TickersService:
                     _walk = {"dates": [], "closes": [], "m20": [],
                              "m200": [], "n": 0,
                              "n_excluded": excluded,
-                             "quarantined": [],
+                             "jumped": [],
                              "first": None, "last": None,
                              "empty": True}
                     self._walk_memo_put("extra_preco", "cotahist",
@@ -3788,7 +3817,7 @@ class TickersService:
                          "n": len({tick2cnpj.get(m) or m
                                     for m in main_seen}),
                          "n_excluded": excluded,
-                         "quarantined": quarantined,
+                         "jumped": jumped,
                          "first": dates[0], "last": dates[-1]}
                 self._walk_memo_put("extra_preco", "cotahist", _walk,
                                     sig=sig)
@@ -3808,7 +3837,7 @@ class TickersService:
                 "m20": list(_walk["m20"]),
                 "m200": list(_walk["m200"]),
                 "n": _walk["n"], "n_excluded": _walk["n_excluded"],
-                "quarantined": list(_walk.get("quarantined") or []),
+                "jumped": list(_walk.get("jumped") or []),
                 "first": _walk["first"], "last": _walk["last"]}
 
     def _extra_preco_rows(self, out: dict[str, Any],
@@ -3826,12 +3855,16 @@ class TickersService:
         out["src_note"] = (
             "Fonte cotahist.db (fechamentos à vista, lote padrão) × "
             "bridge.db + fre.db (CVM — o free float da última "
-            "distribuição de capital declarada) — o composto pondera "
-            "o fechamento da PRINCIPAL classe de cada companhia (a "
-            "mais negociada do recorte) pelo seu free float. Os pesos "
-            "são os ATUAIS — a última distribuição declarada — "
-            "aplicados a todo o histórico (não é um índice histórico "
-            "com rebalanceamentos por data).")
+            "distribuição de capital declarada) — o composto encadeia os "
+            "RETORNOS diários ponderados pelo free float das principais "
+            "classes (a mais negociada do recorte): a base é a média "
+            "ponderada do 1º pregão e cada pregão seguinte move o nível "
+            "pelos retornos de quem printou (quem não printa não move o "
+            "nível — sem degraus). Os pesos são os ATUAIS — a última "
+            "distribuição declarada — aplicados a todo o histórico (não "
+            "é um índice histórico com rebalanceamentos por data); um "
+            "salto ≥2× num pregão (desdobramento ou oscilação) fica fora "
+            "do retorno DAQUELE dia, nomeado na nota.")
         walk = self._preco_walk()
         if walk is None:
             out["db_missing"] = True
@@ -3905,11 +3938,11 @@ class TickersService:
                 f"composto nos {lb} dias corridos terminando em cada "
                 "ponto — a mesma regra dos gráficos de evolução da "
                 "página de preço da empresa) e as médias móveis "
-                "M 20 e M 200 sobre a série COMPOSTA. Peso = free "
-                "float ATUAL aplicado a todo o histórico; companhia "
-                "sem pregão no dia carrega o último fechamento por "
-                "até 10 pregões (a prática dos índices — a divisão "
-                "nunca fica só com quem printou)."),
+                "M 20 e M 200 sobre a série COMPOSTA. Nível encadeado "
+                "pelos retornos diários ponderados por free float "
+                "ATUAL: a base é a média ponderada do 1º pregão e uma "
+                "companhia sem pregão no dia simplesmente não move o "
+                "nível (sem degrau de divisão)."),
             "chart": {
                 "type": "line",
                 "data": {"labels": vis_dates, "datasets": [
@@ -3975,18 +4008,27 @@ class TickersService:
                     "declarado no FRE — ficam de fora (um peso "
                     "arbitrário seria pior)"},
         ]
-        # [1.0.0.67] THE SPLIT QUARANTINE'S own row — the honest
-        # "who is missing and why" read (only when someone is).
-        if walk.get("quarantined"):
+        # [1.0.0.68] THE JUMP-DAY DISCLOSURE row — the honest "who
+        # lost a day and why" read (only when someone did): a ≥2×
+        # move on a name's own series excludes only THAT day's return
+        # (the .67 quarantined the whole span — claude's Americanas:
+        # a legitimate crash is real price action, not a split).
+        if walk.get("jumped"):
+            _by_sym: dict[str, list[str]] = {}
+            for _s, _d in walk["jumped"]:
+                _by_sym.setdefault(_s, []).append(_d)
             rows.append({
-                "label": "Desdobramento no recorte (fora)",
-                "value": str(len(walk["quarantined"])),
-                "tip": ("Companhias com salto ≥2× entre pregões "
-                        "seguintes no recorte (desdobramento/inplit — "
-                        "o cotahist é à vista, sem fator de ajuste): "
-                        + ", ".join(walk["quarantined"])
-                        + " — fora do composto enquanto o evento "
-                          "estiver no recorte.")})
+                "label": "Salto ≥2× no recorte",
+                "value": str(len(_by_sym)),
+                "tip": ("Companhias com salto ≥2× entre os próprios "
+                        "fechamentos (desdobramento ou oscilação — o "
+                        "cotahist é à vista, sem fator de ajuste): o "
+                        "retorno DO dia do salto fica fora do composto, "
+                        "os demais dias seguem normais — "
+                        + "; ".join(
+                            f"{s} ({', '.join(ds)})"
+                            for s, ds in sorted(_by_sym.items()))
+                        + ".")})
         out["rows"] = rows
         out["window"] = win
         out["counts"] = dict(out.get("counts") or {})

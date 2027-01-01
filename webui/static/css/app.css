@@ -3239,6 +3239,14 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   .val-side-cell.is-on { display: block; }
 }
 .val-range-bar { display: flex; gap: var(--space-1); flex-wrap: wrap; margin: var(--space-2) 0; }
+/* [1.0.0.68] THE SUB-YEAR-ON-ANNUAL NOTE — _valApplyRange paints it
+   under the annual chart when a 6M/3M/1M window rides annual
+   observations (the Juros page's third chart): names the year the
+   slice picked, so a one-point chart reads as the honest year. */
+.val-subyear-note {
+  margin: var(--space-2) 0 0; font-size: 12px;
+  color: var(--color-text-sec);
+}
 
 /* [WebUI v2.1.9] The índices drift chart's COMPANY SELECTOR (the user's
    ask: "add a box to select which companies i want from each index to
@@ -3525,32 +3533,12 @@ td[title], .kpi-card[title] { cursor: help; }
    tables"); the amber attention color moved out. */
 .val-zero { color: var(--color-text); font-weight: 600; }
 
-/* [1.0.0.66] THE RESUMO'S % PILL COLUMNS — the user's ask ("like the
-   ticker color scheme, but just with red if negative and green if
-   positive and yellow in case its 0"): % Total · % Lucro · % Prov wear
-   the .v-pill shape (border + font + translucent tint of the SAME
-   hue — the tkPillHtml grammar) instead of a bare font color. The
-   zero case is YELLOW here (the user's explicit ask — the .val-zero
-   default-text rule above is the money columns' own, this is the %
-   pill trio's). MAX/MIN stay neutral (the .59 read stands). */
-.v-pill.pct-pos {
-  border-color: var(--color-success, #22c55e);
-  color: var(--color-success, #22c55e);
-  background: color-mix(in srgb, var(--color-success, #22c55e) 10%,
-              transparent);
-}
-.v-pill.pct-neg {
-  border-color: var(--color-danger, #ef4444);
-  color: var(--color-danger, #ef4444);
-  background: color-mix(in srgb, var(--color-danger, #ef4444) 10%,
-              transparent);
-}
-.v-pill.pct-zero {
-  border-color: var(--color-warning, #b45309);
-  color: var(--color-warning, #b45309);
-  background: color-mix(in srgb, var(--color-warning, #b45309) 12%,
-              transparent);
-}
+/* [1.0.0.66] the Resumo's % pill trio — [1.0.0.68] REMOVED with the
+   user's own reversal ask ("remove color scheme from columns % Total
+   % Lucro % Prov"): the .v-pill.pct-* rules left with the JS branch
+   and the payload's pct_pill flag (a class nobody renders is dead
+   weight). The trio reads plain on every surface again, like
+   MAX/MIN. */
 
 /* [1.0.0.45] THE HEATMAP'S FOUR BOXES — the user's ask ("we split
    into 4 sets of columns, but make it each its own box, because
@@ -5802,8 +5790,24 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
    container keeps the LIVE family's own 450px height (the 1.5× ask
    the bare box carried). */
 .live-chart-section { margin-bottom: var(--space-5); }
-.live-chart-container { height: 450px; }
+/* [1.0.0.68] the container OWNS the overlay's coordinate system (the
+   in-chart range bar rides its top-right band — position: relative
+   turns the height rule into the anchor) */
+.live-chart-container { height: 450px; position: relative; }
 @media (max-width: 640px) { .live-chart-container { height: 360px; } }
+/* [1.0.0.68] THE IN-CHART RANGE BAR — the user's ask on the
+   evolução-live-anual page ("period selector is under the chart,
+   should be inside"): the ANUAL window chips overlay the canvas's own
+   top-right band (the juros/evolução GLOBAL bars stay OUTSIDE their
+   cards — the user's own contrast ask). The chips keep the
+   .range-selector/.range-btn language; the chart's layout padding
+   (36px top, set in renderLiveHistory) keeps the legend and the plot
+   clear of the band. */
+.live-range-in {
+  position: absolute; top: 8px; right: 12px; z-index: 6;
+  margin: 0; max-width: calc(100% - 24px);
+  justify-content: flex-end;
+}
 
 /* ── 🥧 Alocação: one doughnut + its table per section ──
    [v2.0.12] the user's ask — each section (🏭 Por setor / 🎯 Por

@@ -1358,7 +1358,10 @@ class DividendosService:
                 "Dividendos e JPC — e os principais pagadores "
                 "(o ⓘ da data carrega o top-6 do dia). Os valores são "
                 "SOMAS DE VALORES POR AÇÃO (DPA somado entre eventos do "
-                "dia), não caixa. Mais recentes primeiro; clique no "
+                "dia), não caixa. [1.0.0.68] As somas são por LINHA "
+                "LISTADA na agenda — um emissor com mais de uma "
+                "classe/BDR no mesmo dia soma uma vez por linha, não "
+                "uma por emissor. Mais recentes primeiro; clique no "
                 "cabeçalho para ordenar."
             ),
             note=(

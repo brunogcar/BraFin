@@ -235,7 +235,14 @@ COMPANY_TABS: list[dict] = [
     {"id": "historical", "slug": "historico", "label": "Histórico",
      "subs": [
          {"id": "overview", "slug": "visao-geral", "label": "Visão Geral"},
-         {"id": "valuation", "slug": "valuation-5a", "label": "Valuation 5A"},
+         # [1.0.0.68] THE SLUG RENAME — the user's ask ("rename url
+         # …/historico/valuation-5a to just valuation"): the period
+         # bar made 5A one of three windows (1A/3A/5A), so the
+         # hard-wired 5A left the slug AND the label; the old slug
+         # rides the aliases list (the .24 dividendos pattern — the
+         # bookmark 302s to the canonical URL, never a 404).
+         {"id": "valuation", "slug": "valuation", "label": "Valuation",
+          "aliases": ["valuation-5a"]},
          {"id": "profitability", "slug": "rentabilidade-e-crescimento",
           "label": "Rentabilidade e Crescimento"},
          {"id": "leverage", "slug": "alavancagem-e-risco",
@@ -507,14 +514,28 @@ def company_tab_from_slug(slug: str) -> dict | None:
 
 
 def company_sub_from_slug(tab_id: str, sub_slug: str) -> dict | None:
-    """Subtab slug (or legacy id) → the sub entry within a tab (or None)."""
+    """Subtab slug (or legacy id) → the sub entry within a tab (or None).
+
+    [1.0.0.68] ALIASES — the mercado resolver's own pattern, joined
+    by the company resolver: a sub may carry an "aliases" list (the
+    histórico valuation's old valuation-5a slug, e.g.) and every
+    alias resolves to the entry too; the page route then 302s the
+    alias to the canonical slug (a bookmark never breaks).
+    """
     tab = _COMPANY_BY_ID.get(tab_id)
     if not tab or not sub_slug:
         return None
     s = str(sub_slug).strip().lower()
     by_slug = _by(tab["subs"], "slug")
     by_id = _by(tab["subs"], "id")
-    return by_slug.get(s) or by_id.get(s) or by_id.get(s.replace("-", "_"))
+    hit = (by_slug.get(s) or by_id.get(s)
+           or by_id.get(s.replace("-", "_")))
+    if hit:
+        return hit
+    for sub in tab["subs"]:
+        if s in (sub.get("aliases") or []):
+            return sub
+    return None
 
 
 def company_href(ticker: str, tab_id: str | None = None,

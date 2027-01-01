@@ -129,18 +129,22 @@ class TestThePrecoComposite:
         return TickersService().extra_section(sub)
 
     def test_the_composite_math_and_channels(self, tmp_path):
-        """Hand math: 30 sessions; PETR4 (ff 20) reads 10.0 for 10
-        sessions then 11.0, VALE3 (ff 40) reads 30.0 flat → the
-        composite reads (20×10+40×30)/60 = 23,33 for the first 10
-        sessions and (20×11+40×30)/60 = 23,67 after; the 4-week
-        window ([1.0.0.67] 28 days — EXACT weeks) sees 29 of the 30
-        sessions; LOW 4 sem. = 23,33,
-        HIGH 4 sem. = 23,67; the M 20 first paints 23,50 at session
-        20 (mean of the first 20) and reads 23,67 at the end (the
-        last 20 are all high-era); the M 200 stays '—' (30 sessions
-        never fill it). PETR3 (999) never rides — the main class per
-        root is the most traded one; ZZKK3 (no bridge row) stays out
-        and COUNTS in the excluded row."""
+        """Hand math ([1.0.0.68] THE CHAIN-LINKED COMPOSITE — the
+        level is a chained index now, not a daily spot average): 30
+        sessions; PETR4 (ff 20) reads 10.0 for 10 sessions then 11.0,
+        VALE3 (ff 40) reads 30.0 flat → the base (session 0's own
+        weighted average) = (20×10+40×30)/60 = 23,33; from the 11th
+        session the level chains PETR4's +10% return at weight 1/3:
+        23,33 × (1 + 20/60×0,10) = 24,11 (VALE3 flat contributes
+        nothing — a name without a MOVE never moves the level). The
+        4-week window ([1.0.0.67] 28 days — EXACT weeks) sees 29 of
+        the 30 sessions; LOW 4 sem. = 23,33, HIGH 4 sem. = 24,11; the
+        M 20 first paints 23,72 at session 20 (mean of the first 20
+        LEVELS) and reads 24,11 at the end (the last 20 are all
+        high-era); the M 200 stays '—' (30 sessions never fill it).
+        PETR3 (999) never rides — the main class per root is the
+        most traded one; ZZKK3 (no bridge row) stays out and COUNTS
+        in the excluded row."""
         _seed_preco(tmp_path)
         out = self._render()
         assert out["status"] == "ok" and out["sub"] == "preco"
@@ -157,31 +161,35 @@ class TestThePrecoComposite:
         assert labels[0] == "2026-02-02" and labels[-1] == "2026-03-02"
         assert len(labels) == 29
         closes = dss[0]["data"]
-        assert closes[0] == _approx(23.33)      # (20×10+40×30)/60
+        # [1.0.0.68] the chained levels: the BASE is session 0's own
+        # weighted average (23,33 — both names flat, no returns), and
+        # the 11th session chains PETR4's +10% at weight 1/3
+        assert closes[0] == _approx(23.33)      # the base — flat names
         assert closes[8] == _approx(23.33)
-        assert closes[9] == _approx(23.67)     # (20×11+40×30)/60
-        assert closes[-1] == _approx(23.67)
+        assert closes[9] == _approx(24.11)     # 23,33 × (1 + 1/30)
+        assert closes[-1] == _approx(24.11)
         # the LOW/HIGH channel — trailing 28-day min/max at each
         # point (every point's lookback covers the whole seed)
         assert dss[1]["data"][-1] == _approx(23.33)
-        assert dss[2]["data"][-1] == _approx(23.67)
+        assert dss[2]["data"][-1] == _approx(24.11)
         assert dss[1]["data"][0] == _approx(23.33)
         # the M 20 — 18 Nones (the seed's first session is outside
-        # the window) then 23,50 at the first paint, 23,67 at the
-        # end (the last 20 sessions are all high-era)
+        # the window) then 23,72 at the first paint (mean of the
+        # first 20 LEVELS), 24,11 at the end (the last 20 sessions
+        # are all high-era)
         m20 = dss[3]["data"]
         assert m20[:18] == [None] * 18
-        assert m20[18] == _approx(23.50)
-        assert m20[-1] == _approx(23.67)
+        assert m20[18] == _approx(23.72)
+        assert m20[-1] == _approx(24.11)
         # the M 200 never fills — all None, the table reads '—'
         assert dss[4]["data"] == [None] * len(labels)
         # the reads table — the hand values + the company counts
         rows = {r["label"]: r["value"] for r in out["rows"]}
         from webui.services._fmt import brl2
-        assert rows["Cotação (composto)"] == brl2(23.6667)
+        assert rows["Cotação (composto)"] == brl2(24.1111)
         assert rows["LOW 4 semanas"] == brl2(23.3333)
-        assert rows["HIGH 4 semanas"] == brl2(23.6667)
-        assert rows["M 20 (composto)"] == brl2(23.6667)
+        assert rows["HIGH 4 semanas"] == brl2(24.1111)
+        assert rows["M 20 (composto)"] == brl2(24.1111)
         assert rows["M 200 (composto)"] == "—"
         assert rows["Companhias no composto"] == "2"
         assert rows["Sem free float (fora do composto)"] == "1"
@@ -278,8 +286,9 @@ class TestThePrecoComposite:
         third = TickersService().extra_section("preco:4")
         closes3 = third["charts"][0]["chart"]["data"]["datasets"][0][
             "data"]
-        # the new pregão reads (20×12+40×30)/60 = 24,00
-        assert closes3[-1] == _approx(24.0)
+        # the new pregão chains PETR4's +9,09% at weight 1/3:
+        # 24,11 × (1 + 1/33) = 24,84
+        assert closes3[-1] == _approx(24.84)
         # [1.0.0.67] the 28-day window SLIDES: the new pregão enters,
         # the seed's oldest session falls out — the count stays
         assert len(closes3) == len(first["charts"][0]["chart"][
@@ -304,7 +313,9 @@ class TestThePrecoComposite:
         # the visible window (30 days) is all high-era — but the
         # first visible point's 30-day lookback still meets the low
         # era → LOW 4 sem. answers 23,33, not 23,67
-        assert closes[0] == _approx(23.67)
+        # [1.0.0.68] the chained high era: base 23,33 chained by
+        # PETR4's +10% at weight 1/3 = 24,11
+        assert closes[0] == _approx(24.11)
         assert lows[0] == _approx(23.33)
         # the 12-week window (90 days) sees the whole seed
         out12 = self._render("preco:12")["charts"][0]["chart"]

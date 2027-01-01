@@ -103,6 +103,32 @@ GOLDEN_RUNS = [
      ["renderValSubtab"]],
     ["_histFail", "HIST_FAIL_PANEL,'valuation','1A','Erro: fonte fora do ar'",
      ["esc"]],
+    # [1.0.0.68] THE POPSTATE RUN (mistral's F-1 pin shape on the .67:
+    # "a carteiraPop run over a stubbed history asserting the pane
+    # repaints on pop belongs in the same harness") — the Alocação's
+    # dead Back/Forward leg drove green for eight rounds because no
+    # gate ever drove the popstate handler. Its free names are all
+    # provided fixtures (st, CART_VIEW_IDS, the loaders) — an EMPTY
+    # ledger is the contract (a NEW synthesized name here is a
+    # mispaste or a real closure dependency the pin must adopt).
+    ["carteiraPop", "",
+     []],
+    # [1.0.0.68] THE REJECTION RUN (deepseek's P3-1 on the .67): the
+    # loader's own .catch — the real async rejection path — drives the
+    # chain now (a rejecting thenable propagates through each .then
+    # without a rejection handler, the .catch tail invokes the real
+    # _histFail). Only ``esc`` reads free (the error line's own
+    # escape); renderValSubtab is never reached on a rejection.
+    ["loadHistSubtab", "'valuation','1A'",
+     ["esc"]],
+    # [1.0.0.68] THE ANNUAL-SLICE RUNS (deepseek's P2-3 + openai's
+    # P2 + mistral's F-6): _valRangeSlice is a pure function — the
+    # pure-run executor keeps its return value for the checks. No
+    # free names (Date/String ride the real globals).
+    ["_valRangeSlice", "SLICE_ANNUAL_LAST,'1m'", []],
+    ["_valRangeSlice", "SLICE_ANNUAL_NOW,'6m'", []],
+    ["_valRangeSlice", "SLICE_ANNUAL_LAST,'1y'", []],
+    ["_valRangeSlice", "SLICE_MONTHLY,'6m'", []],
 ]
 
 
@@ -562,3 +588,87 @@ def test_the_loader_runs_paint_the_panes_dom_contract_67():
         "(bar included) + a retry line, never a stranded error",
         fail[0])
     assert fchecks.get("lastGoodCleared") is True, fail[0]
+
+
+def test_the_popstate_and_rejection_runs_paint_their_contracts_68():
+    """[1.0.0.68] THE TWO NEW GATE CLASSES the .67's one-thing asked
+    for ("does this fix have a twin in the same family?" — the
+    pattern the round proved twice: a fix's second half is where the
+    regression lives):
+
+    · THE POPSTATE RUN — mistral's F-1/openai's P2 on the .67: the
+      Alocação panes' URLs shipped their PUSH half (the pills
+      pushState) while carteiraPop parsed the perf/prov families
+      only, so an in-app Back from …/alocacao-setor to
+      …/alocacao-liquidez early-returned with the DOM still on the
+      OLD pane and the pill's own guard swallowed the next click.
+      The gate drives the REAL carteiraPop over a popped
+      alocacao-liquidez URL: the pane state follows the URL, the
+      sector filter clears, and loadAlloc repaints exactly once.
+    · THE REJECTION RUN — deepseek's P3-1: the .67's loader gates
+      drove the success order (a synchronous thenable) and _histFail
+      directly; the loader's own .catch never ran. A rejecting
+      thenable walks the real chain — the last good render restores
+      with the retry line, and the _loading guard releases."""
+    data = _run_harness()
+    by_fn = {}
+    for r in data["runs"]:
+        by_fn.setdefault(r["fn"], []).append(r)
+    pop = by_fn.get("carteiraPop")
+    assert pop, "the carteiraPop run is missing from the harness"
+    pchecks = pop[0].get("checks") or {}
+    assert pchecks.get("allocRepaintsOnPop") is True, (
+        "a Back/Forward between the alocacao-* panes must repaint the "
+        "popped pane (the .67's dead leg — the push half shipped, the "
+        "pop half didn't)", pop[0])
+    assert pchecks.get("sectorFilterCleared") is True, pop[0]
+    # the rejection run is the SECOND loadHistSubtab run (the first
+    # is the .67 success-order run)
+    loaders = by_fn.get("loadHistSubtab") or []
+    assert len(loaders) >= 2, (
+        "the rejection run is missing — the .catch path never drove "
+        "under the gate", loaders)
+    rchecks = loaders[-1].get("checks") or {}
+    assert rchecks.get("rejectionRestoresLastGood") is True, (
+        "a rejected period refetch must restore the last good render "
+        "+ the retry line through the loader's own .catch (the real "
+        "async chain, not the direct _histFail run)", loaders[-1])
+    assert rchecks.get("loadingCleared") is True, loaders[-1]
+
+
+def test_the_annual_slice_runs_own_their_semantics_68():
+    """[1.0.0.68] THE ANNUAL-SLICE PINS (deepseek's P2-3 + openai's
+    P2 + mistral's F-6 — three reviews, one finding): the Juros
+    page's annual chart under the global 1M/3M/6M windows. The .67
+    sliced annual YYYY labels with the year-prefix rule and a
+    21-trading-days tail — a 1M click over a series ending last
+    year answered the WHOLE history (openai's node repro). The
+    annual series now owns its range semantics: a sub-year window
+    answers the picked YEAR (the year in progress, else the latest),
+    the tail counts YEARS, and _valApplyRange paints the note that
+    names the year (checked at the run level through the slice's
+    own annual_subyear marker)."""
+    data = _run_harness()
+    slices = [r for r in data["runs"] if r["fn"] == "_valRangeSlice"]
+    assert len(slices) == 4, (
+        "the annual-slice runs are missing from the harness", slices)
+    by_label = {r["label"]: r for r in slices}
+    c1 = (by_label.get("SLICE_ANNUAL_LAST,'1m'", {})
+              .get("checks") or {})
+    assert c1.get("subyearPicksLatestYear") is True, (
+        "a sub-year window over a series ending last year must answer "
+        "the LATEST annual point — never the 21-day tail that served "
+        "the whole history", by_label.get("SLICE_ANNUAL_LAST,'1m'"))
+    c2 = (by_label.get("SLICE_ANNUAL_NOW,'6m'", {})
+              .get("checks") or {})
+    assert c2.get("subyearPicksCurrentYear") is True, (
+        "a sub-year window over a series carrying the current year "
+        "must answer the current year", c2)
+    c3 = (by_label.get("SLICE_ANNUAL_LAST,'1y'", {})
+              .get("checks") or {})
+    assert c3.get("oneYearCountsYears") is True, c3
+    c4 = (by_label.get("SLICE_MONTHLY,'6m'", {})
+              .get("checks") or {})
+    assert c4.get("monthlySixMonths") is True, (
+        "the MONTHLY labels keep the trading-month semantics — the "
+        "annual round changed the annual family only", c4)

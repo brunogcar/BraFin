@@ -198,8 +198,14 @@ _COMBINED = [
 _YEAR_COLORS = [
     "#0d9488", "#f59e0b", "#3b82f6", "#8f5cf6", "#94a3b8",
     "#dc2626", "#0ea5e9", "#65a30d", "#c026d3", "#ea580c",
-    "#0f766e", "#b45309",
+    "#0f766e", "#facc15",
 ]
+# [1.0.0.68] THE 2035 SLOT READS YELLOW (the user's own report:
+# "charts still have 2033 and 2035 orange, change 2035 to yellow") —
+# the .67 slot (#b45309, a dark amber) read as one more orange beside
+# 2033's #ea580c; the horizon's last year wears a CLEAR yellow
+# (#facc15) now, as far from 2033's orange and 2025's amber (#f59e0b)
+# as the wheel allows.
 # the anchor the assignment rides on (2024 → the first hue) —
 # bumping it re-tints every year, so it moves ONLY with a deliberate
 # palette round, never a data change.

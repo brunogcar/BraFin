@@ -151,14 +151,58 @@ def _root_sig() -> str:
     chapter rides inside it — · derivatives · after_hours) join with
     their (WAL-aware mtime, size) stamps: a sync rewrites the file
     and busts the key by construction, the same signal every walk
-    signature in the tree already rides."""
+    signature in the tree already rides.
+    [1.0.0.68] THE EXTERNAL HALF (mistral's F-2 on the .67 — the
+    .67 shipped this exact class for the MEMBERSHIP memo and missed
+    it here): _one() routes through the external adapter (the server
+    is the source of truth) but the fingerprints above stat the
+    LOCAL files — which on an external-only box do not exist (a
+    CONSTANT ":-" key) or exist and are not what the server reads.
+    A same-process server-side sync that adds a stock-future chapter
+    never busted the key, and the new tab stayed hidden for the whole
+    TTL. External mode now keys on each source's server
+    MAX(synced_at) — the same five lines the membership memo's
+    _idx_memo_sig owns, one branch."""
     try:
         from data_sources._base.catalog import resolve_data_root
         out = [str(resolve_data_root()[0])]
     except Exception:
         return ""
+    import os as _os
+    if _os.environ.get(
+            "WEBUI_DB_SOURCE", "").strip().lower() == "external":
+        # the server owns the story — each source's own newest
+        # synced_at busts the key on a server-side sync
+        try:
+            from data_sources.b3.api.catalog import connect as _connect
+            for _src in ("instruments", "derivatives",
+                         "after_hours"):
+                try:
+                    c = _connect(_src, read_only=True)
+                except Exception:
+                    out.append(f"{_src}:srv:-")
+                    continue
+                try:
+                    try:
+                        row = c.execute(
+                            "SELECT MAX(synced_at) AS m FROM sync_state"
+                        ).fetchone()
+                        out.append(f"{_src}:srv:"
+                                   + str(row["m"]
+                                         if row is not None
+                                         and row["m"] is not None
+                                         else ""))
+                    except Exception:
+                        out.append(f"{_src}:srv:")
+                finally:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return "|".join(out)
     try:
-        import os as _os
         from data_sources.b3.api.catalog import db_path
         try:
             from data_sources._base.catalog import wal_aware_mtime_ns

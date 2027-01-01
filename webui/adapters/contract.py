@@ -317,6 +317,18 @@ _CELL_KEYS |= {"left"}
 # heat: {bg, color}}} — the kv branch renders before the heat branch,
 # and a kv payload without a usable heat renders the plain pair.
 _CELL_KEYS |= {"kv"}
+# [1.0.0.68] ``tk`` + ``href`` join — the TICKER-CELL shape the .67
+# round shipped server-side (the Presença em índices' Ticker column:
+# {tk, href?} paints the tkPill + the company link in the generic
+# renderer's own branch) without the whitelist entry, so every
+# indices:overview dispatch logged 141 "unknown keys ['href', 'tk']"
+# violations on a payload that renders perfectly — the same class
+# the .8 round closed for lines/payers/rs. ``tk`` is SELF-RENDERING
+# (the pill's own text; no `text` key rides the cell), and ``href``
+# carries the SAME scheme/character gate ``link`` owns (the renderer
+# writes it into an anchor's href — javascript: or an open authority
+# must never pass).
+_CELL_KEYS |= {"tk", "href"}
 # [1.0.0.51] ``metric`` joins the base cell vocabulary — the renderer's
 # TABLE branch reads it (the 1.0.0.42 metric-flag: a flagged label cell
 # renders left-aligned wherever it sits, the DCF grouped tables + the
@@ -326,7 +338,7 @@ _CELL_KEYS |= {"kv"}
 # these renders itself without a `text` (the lines fold, the band
 # fold, the payers stack, the checkbox): the "dict needs a 'text' key"
 # rule steps aside for them.
-_CELL_SELF_RENDERING = {"lines", "band", "payers", "rs"}
+_CELL_SELF_RENDERING = {"lines", "band", "payers", "rs", "tk"}
 _DELTA_KEYS = {"text", "dir"}
 # [v2.1.15.9] deepseek #2 — the VALUE whitelists the client actually
 # honors: a typo'd cls ("val-postive") or a future class name shipped
@@ -352,6 +364,27 @@ _HEAT_KEYS = {"text", "bg", "color", "tooltip", "value_num", "spec", "cls"}
 # 47 chip support in that renderer's value cells).
 _HEATBOX_KEYS = _HEAT_KEYS | {"metric", "chip"}
 _COL_KEYS = {"box", "tooltip", "text"}
+
+
+def _link_gate_issues(value: Any, path: str, key: str) -> list[str]:
+    """[1.0.0.68] The anchor-href gate, one home for BOTH keys that
+    render into an anchor (``link`` and ``href``): a string, no
+    backslashes/control chars, no protocol-relative ``//host``, and
+    only http(s):// or a site-relative path. The renderer writes both
+    into live <a href> attributes — the same open door, the same gate.
+    """
+    if not isinstance(value, str):
+        return [f"{path}: {key} must be a string"]
+    if "\\" in value or any(ord(_c) < 0x20 for _c in value):
+        return [f"{path}: {key} must not carry backslashes or "
+                "control characters"]
+    if value.startswith("//"):
+        return [f"{path}: protocol-relative links are not "
+                "allowed (site-relative only)"]
+    if not (value.startswith("http://") or value.startswith("https://")
+            or value.startswith("/")):
+        return [f"{path}: {key} must be http(s):// or a relative path"]
+    return []
 
 
 def _cell_issues(cell: Any, path: str, allowed: set[str],
@@ -408,20 +441,17 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
     # external authority. Backslashes + control chars are rejected
     # outright; "\\\\" never reaches the href.
     if "link" in cell:
-        _lnk = cell["link"]
-        if not isinstance(_lnk, str):
-            out.append(f"{path}: link must be a string")
-        elif "\\" in _lnk or any(ord(_c) < 0x20 for _c in _lnk):
-            out.append(f"{path}: link must not carry backslashes or "
-                       "control characters")
-        elif _lnk.startswith("//"):
-            out.append(f"{path}: protocol-relative links are not "
-                       "allowed (site-relative only)")
-        elif not (_lnk.startswith("http://") or
-                  _lnk.startswith("https://") or
-                  _lnk.startswith("/")):
-            out.append(f"{path}: link must be http(s):// or a relative "
-                       "path")
+        out.extend(_link_gate_issues(cell["link"], path, "link"))
+    # [1.0.0.68] the href twin — the SAME gate (the renderer writes
+    # both into anchor hrefs; a scheme bypass on either key is the
+    # same open door).
+    if "href" in cell:
+        out.extend(_link_gate_issues(cell["href"], path, "href"))
+    # [1.0.0.68] the tk cell's own shape — a string ticker (the pill
+    # paints from it; an object would render "[object Object]"
+    # inside the pill).
+    if "tk" in cell and not isinstance(cell["tk"], str):
+        out.append(f"{path}: tk must be a string (the pill's own text)")
     # [v2.1.15.9] openai #5, read precisely — `analysis` renders ONLY
     # inside the lines branch client-side (an analysis-only cell
     # renders an empty <td>): instead of exempting it from need-text,

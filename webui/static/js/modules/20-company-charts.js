@@ -2551,7 +2551,40 @@ function _valRangeSlice(full, range) {
   if (/^\d{4}-\d{2}$/.test(_firstLbl)) iso = iso.slice(0, 7);
   // [1.0.0.67] ANNUAL YYYY labels (the Juros page's annual chart):
   // the same prefix rule — "2024" must not lose to "2024-01-01".
-  else if (/^\d{4}$/.test(_firstLbl)) iso = iso.slice(0, 4);
+  // [1.0.0.68] …AND THEIR OWN RANGE SEMANTICS (deepseek's P2-3 +
+  // openai's P2 + mistral's F-6, the three reviews' one finding): a
+  // SUB-YEAR window (6M/3M/1M) has no annual answer — the year in
+  // progress IS the honest slice (its mean covers the months read so
+  // far), and a year with no data yet falls back to the LATEST
+  // annual point. The 21-trading-days tail NEVER applies to annual
+  // observations (months × 21 "labels" over a 9-point annual series
+  // answered the WHOLE history under 1M — openai's repro); the
+  // annual tail counts YEARS (ceil(months / 12), at least one). The
+  // slice marks itself ``annual_subyear`` so the renderer can note
+  // the year it picked.
+  var _annual = /^\d{4}$/.test(_firstLbl);
+  if (_annual && months < 12) {
+    var _nowY = String(new Date().getFullYear());
+    var _lastY = String(full.labels[full.labels.length - 1]);
+    var pick = (full.labels.indexOf(_nowY) >= 0) ? _nowY : _lastY;
+    var _n = full.labels.length;
+    var _start = 0, _end = _n;
+    if (_n >= 2 && String(full.labels[0]) > String(full.labels[_n - 1])) {
+      // newest→oldest: the in-window labels are a prefix
+      _end = 0;
+      for (var k = 0; k < _n; k++) {
+        if (String(full.labels[k]) <= pick) { _end = k + 1; break; }
+      }
+      if (_end < 1) _end = 1;
+    } else {
+      for (var m = 0; m < _n; m++) {
+        if (String(full.labels[m]) >= pick) { _start = m; break; }
+      }
+    }
+    return { start: _start, end: _end, annual_subyear: true,
+             annual_year: pick };
+  }
+  if (_annual) iso = iso.slice(0, 4);
   // [v2.0.10] Direction-aware (the external review's 1.5): the
   // horizontal composition charts reverse their labels (NEWEST
   // first), so "find the first label ≥ cutoff" always matched index 0
@@ -2561,8 +2594,11 @@ function _valRangeSlice(full, range) {
   // in-window index to the end, as always.
   var n = full.labels.length;
   // the TAIL FALLBACK size (roughly the range's own trading days —
-  // 21/mo): used when no label is in-window at all.
-  var tail = Math.min(n, Math.max(1, Math.round(months * 21)));
+  // 21/mo): used when no label is in-window at all. Annual labels
+  // count YEARS, never trading days ([1.0.0.68] — see above).
+  var tail = _annual
+    ? Math.min(n, Math.max(1, Math.ceil(months / 12)))
+    : Math.min(n, Math.max(1, Math.round(months * 21)));
   var descending = n >= 2 &&
     String(full.labels[0]) > String(full.labels[n - 1]);
   var start = 0, end = n, matched = false;
@@ -2595,6 +2631,29 @@ function _valApplyRange(cv, range) {
     if (full.data[di]) ds.data = full.data[di].slice(start, sliceEnd);
   });
   chart.update('none');
+  // [1.0.0.68] THE SUB-YEAR-ON-ANNUAL NOTE (deepseek's P2-3: "map
+  // sub-year selections to the full current year OR a note"): a
+  // 6M/3M/1M window over ANNUAL observations answers the picked
+  // year — the note names it, so a single-point annual chart under
+  // 1M reads as the honest year, never as a broken filter. The
+  // note rides the canvas's own chart-section and leaves with any
+  // non-subyear range.
+  var _sec = cv.closest ? cv.closest('.chart-section') : null;
+  if (_sec) {
+    var _note = _sec.querySelector('.val-subyear-note');
+    if (se && se.annual_subyear) {
+      if (!_note) {
+        _note = document.createElement('div');
+        _note.className = 'val-subyear-note';
+        _sec.appendChild(_note);
+      }
+      _note.textContent = 'Janela ' + String(range).toUpperCase() +
+        ' sobre dados anuais — exibindo o ano ' + se.annual_year +
+        ' (os dois gráficos mensais seguem a janela escolhida).';
+    } else if (_note) {
+      _note.remove();
+    }
+  }
 }
 
 window.valChartRange = function(btn) {

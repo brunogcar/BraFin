@@ -1485,6 +1485,13 @@ class PGCursor:
             self._close_stream()
             raise _to_sqlite_error(e) from e
         if row is None:
+            # [1.0.0.68] the fetchone-EOF door (openai's P2 on the
+            # .67 — the .67's door test covered fetchall, the second
+            # stream, GC and the iterator's exhaustion, but a
+            # caller that loops fetchone() to None kept the named
+            # leg's tuplestore alive server-side: the None IS the
+            # EOF, the stream closes with it)
+            self._close_stream()
             return None
         return PGRow(self._cols(), row)
 
@@ -1507,6 +1514,14 @@ class PGCursor:
             # [1.0.0.67] the stream leg's uncertain state closes too
             self._close_stream()
             raise _to_sqlite_error(e) from e
+        # [1.0.0.68] the SHORT-PAGE door (openai's P2 on the .67): a
+        # page shorter than the ask IS the EOF — the stream closes
+        # with it (the .67 leaked the named leg exactly when the
+        # caller paged to exhaustion: the final short page, then
+        # nobody). A FULL page keeps the leg open — the next page
+        # may still carry rows.
+        if len(page) < size:
+            self._close_stream()
         return [PGRow(self._cols(), r) for r in page]
 
     def fetchall(self):

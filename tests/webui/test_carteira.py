@@ -6752,20 +6752,28 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
     # P2: the JS re-declared the 14 headers by hand — ONE map now) —
     # the shapes carry the 59 R$ family (realizado/taxas/ir rs2,
     # compra/venda/aporte rs0; lucro/prov keep the bare n2).
-    # [1.0.0.66] ``pct_pill`` joins the map (the % pill trio — %
-    # Total · % Lucro · % Prov wear the ticker-pill shape, green/
-    # red/yellow; the same one-flag grammar ``signed`` owns)
-    from webui.services.carteira.portfolio_yearly import (
-        YRLY_SIGNED, YRLY_PCT_PILL)
+    # [1.0.0.68] ``pct_pill`` LEFT the map with the user's own
+    # reversal ("remove color scheme from columns % Total % Lucro
+    # % Prov") — the trio reads plain on every surface; the payload
+    # carries no flag nobody renders.
+    from webui.services.carteira.portfolio_yearly import YRLY_SIGNED
     assert rep["columns"] == [
         {"label": h, "key": k, "shape": s,
          "default_on": k not in YRLY_DEFAULT_HIDDEN,
-         "signed": k in YRLY_SIGNED,
-         "pct_pill": k in YRLY_PCT_PILL}
+         "signed": k in YRLY_SIGNED}
         for h, k, s in YRLY_COLUMNS]
-    # [1.0.0.66] the trio is exactly the three % columns — never a
-    # fourth flag drifting onto MAX/MIN
-    assert YRLY_PCT_PILL == {"pt", "pl", "pp"}
+    # the trio answers NEUTRAL on every surface — no pct_pill flag,
+    # no pill branch in the JS (js_bundle's source scan below), no
+    # pct-* class in the app.css, no YELLOW in the exports
+    import webui.services.carteira.portfolio_yearly as _py
+    assert not hasattr(_py, "YRLY_PCT_PILL")
+    assert not any("pct_pill" in c for c in rep["columns"])
+    from tests.webui.js_bundle import WEBUI_JS as _JS, REPO as _REPO
+    assert "c.pct_pill" not in _JS, "the pill branch left the renderer"
+    assert "pct-pos" not in _JS and "pct-zero" not in _JS
+    _css = (_REPO / "webui" / "static" / "css" / "app.css").read_text(
+        encoding="utf-8")
+    assert ".v-pill.pct-pos" not in _css and ".v-pill.pct-zero" not in _css
     assert {c["key"]: c["shape"] for c in rep["columns"]} == {
         "total": "rs2", "pt": "pct", "lucro": "n2", "pl": "pct",
         "prov": "rs2", "pp": "pct", "realizado": "rs2", "taxas": "rs2",

@@ -209,16 +209,14 @@ YRLY_SIGNED: frozenset[str] = frozenset({
 # we removed the coloring to font red if negative and green if
 # positive, but i want to add back but a bit different: like the
 # ticker color scheme, but just with red if negative and green if
-# positive and yellow in case its 0"): % Total · % Lucro · % Prov
-# wear the ticker-pill shape (border + font + translucent tint of
-# the SAME hue) — green positive, red negative, YELLOW at zero.
-# MAX/MIN stay neutral (the .59 read stands for them). One
-# declarative flag rides the payload — the table's pill, the PNG
-# painter and the exports all read it, the same one-flag grammar
-# ``signed`` owns.
-YRLY_PCT_PILL: frozenset[str] = frozenset({
-    "pt", "pl", "pp",
-})
+# positive and yellow in case its 0") — and [1.0.0.68] the user's
+# own reversal ("remove color scheme from columns % Total % Lucro
+# % Prov"): the trio went back to PLAIN after two rounds of the
+# pill — the flag, the table's pill branch, the PNG painter's
+# pct-* selectors, the exports' YELLOW and the app.css rules all
+# left together (the one-flag grammar's own discipline: a flag
+# nobody renders is a lie). The % columns read neutral black on
+# every surface again, like MAX/MIN.
 
 
 # ── the sheet's own number shapes ───────────────────────────────────────
@@ -1127,13 +1125,40 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
     # year only when it already owns a lit month or a settled
     # flow. The year selector keeps every year — the empty one
     # included (it fills as the year walks).
-    def _yr_has_data(d: dict[str, Any]) -> bool:
-        # a year owns the default when it carries SESSIONS or MONEY of
-        # its own — a fresh calendar year over a December book answers
-        # carried-forward zero rows (the .64 lit-year-with-tail state:
-        # lucro 0,00, no pregões, no flows), which is exactly the
-        # all-zero shape the user reported on the boundary
+    # [1.0.0.68] THE APORTE-ONLY EDGE (deepseek's P2-1 on the .67 —
+    # the .67 counted a bare aporte as "money of its own", so a
+    # user who funds the account on Jan-1 and opens the Resumo
+    # before any trade still landed on the all-zero report the fix
+    # was born to kill): a year owns the default when it carries
+    # MARKET of its own — trades, proventos, taxas, realizado or
+    # pregões with quotes — and a bare aporte no longer qualifies.
+    # The fallback ladder keeps every book shape honest: no year
+    # with market → the latest year with ANY money (the aporte one
+    # included — a funded-only account's own year is still its best
+    # page); none of that → the calendar year.
+    def _yr_cells(d: dict[str, Any]):
         for r in [d.get("total", {})] + list(d.get("rows") or []):
+            yield r
+
+    def _yr_has_market(d: dict[str, Any]) -> bool:
+        # a year owns the default when it carries trades, proventos,
+        # taxas, realizado or pregões of its own — real market
+        # activity, never a bare deposit
+        for r in _yr_cells(d):
+            for k in ("compra_raw", "venda_raw", "prov_raw",
+                      "taxas_raw", "realizado_raw"):
+                v = r.get(k)
+                if v is not None and abs(float(v)) > 1e-9:
+                    return True
+            pv = r.get("preg_raw")
+            if pv is not None and float(pv) > 0:
+                return True
+        return False
+
+    def _yr_has_money(d: dict[str, Any]) -> bool:
+        # the fallback leg — ANY money of its own (an aporte counts
+        # here: a funded-only account's own year is its best page)
+        for r in _yr_cells(d):
             for k in ("compra_raw", "venda_raw", "aporte_raw",
                       "prov_raw", "taxas_raw", "realizado_raw"):
                 v = r.get(k)
@@ -1146,9 +1171,15 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
 
     default_year = last_year
     for y in reversed(years):
-        if _yr_has_data(by_year[str(y)]):
+        if _yr_has_market(by_year[str(y)]):
             default_year = y
             break
+    else:
+        # no year with market — the latest year with ANY money
+        for y in reversed(years):
+            if _yr_has_money(by_year[str(y)]):
+                default_year = y
+                break
     return {
         "ok": True, "empty": None,
         "scope_label": _scope_label_safe(snap, scope),
@@ -1168,8 +1199,7 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         "columns": [
             {"label": h, "key": k, "shape": s,
              "default_on": k not in YRLY_DEFAULT_HIDDEN,
-             "signed": k in YRLY_SIGNED,
-             "pct_pill": k in YRLY_PCT_PILL}
+             "signed": k in YRLY_SIGNED}
             for h, k, s in YRLY_COLUMNS],
         "all": {"rows": all_rows, "total": all_total},
         "by_year": by_year,

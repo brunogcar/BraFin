@@ -358,6 +358,21 @@ function initCarteiraPage() {
     if (vseg === 'proventos-eventos') wantProv = 'eventos';
     if (vseg === 'proventos-previsao') wantProv = 'previsao';
     if (vseg === 'proventos-sustentabilidade') wantProv = 'sust';
+    // [1.0.0.68] THE ALOCAÇÃO TWIN (mistral's F-1 + openai's P2 on
+    // the .67 — the push half shipped, the pop half didn't): the four
+    // pane slugs parse their own wantAlloc here, so a Back/Forward
+    // between …/alocacao-setor and …/alocacao-liquidez repaints the
+    // pane (the .67 claimed "back/forward walks the panes" — the
+    // popstate handler parsed the perf/prov families only, a same-
+    // account pop early-returned with the DOM still on the OLD pane
+    // while the URL said the new one, and the pill's own guard then
+    // swallowed the next click — the exact [v2.1.15.7] class this
+    // repo already fixed twice).
+    var wantAlloc = null;
+    if (vseg === 'alocacao-setor') wantAlloc = 'setor';
+    if (vseg === 'alocacao-ativo') wantAlloc = 'ativo';
+    if (vseg === 'alocacao-liquidez') wantAlloc = 'liq';
+    if (vseg === 'alocacao-indices') wantAlloc = 'idx';
     // the ON-SCREEN selection before the state arms — the repaint
     // decision below compares what the DOM shows vs what the popped
     // URL asks for. [1.0.0.17] LIVE is the default now.
@@ -367,6 +382,10 @@ function initCarteiraPage() {
     if (wantLive) st.liveTab = wantLive;
     var prevMode = st.liveMensalMode || 'diario';
     if (wantMode) st.liveMensalMode = wantMode;
+    // [1.0.0.68] the alloc arm rides the pop parse too (the twin of
+    // the wantPerf/wantLive arms above)
+    var prevAlloc = st.allocTab || 'setor';
+    if (wantAlloc) st.allocTab = wantAlloc;
     var vid = (vseg && CART_VIEW_IDS[vseg]) || 'positions';
     var sameLevel = st.level.kind === kind &&
       (kind === 'users' || String(st.level.id) === String(id));
@@ -396,6 +415,20 @@ function initCarteiraPage() {
         st.provTab = wantProv;
         loadProventos();
       }
+      // [1.0.0.68] THE ALOCAÇÃO TWIN — the four pane slugs all map to
+      // the same 'alloc' view id, so a Back from …/alocacao-liquidez
+      // to …/alocacao-setor used to hit this early return with the
+      // DOM still on Liquidez while the URL said setor (and the
+      // pill's own guard swallowed the next click). The popped URL's
+      // pane repaints — loadAlloc() is the same idempotent loader the
+      // pill's own click runs, and the sector filter clears with the
+      // pane switch exactly as the pill does.
+      else if (vid === 'alloc' && wantAlloc &&
+               prevAlloc !== wantAlloc) {
+        st.allocTab = wantAlloc;
+        st.allocSector = '';
+        loadAlloc();
+      }
       return;
     }
     _carteiraSilent = true;
@@ -405,6 +438,12 @@ function initCarteiraPage() {
       // [v2.2.0.8] the proventos subtab arms BEFORE the first render
       if (kind === 'account' && vid === 'proventos' && wantProv)
         st.provTab = wantProv;
+      // [1.0.0.68] the alloc twin — a Forward that lands on an
+      // alocacao-* pane arms its sub BEFORE the first render too
+      // (else the stale st.allocTab from earlier in the page's life
+      // wins over the URL)
+      if (kind === 'account' && vid === 'alloc' && wantAlloc)
+        st.allocTab = wantAlloc;
     } finally { _carteiraSilent = false; }
   }
   // The listener is registered ONCE per process; the HANDLER is always the
@@ -6924,6 +6963,14 @@ function initCarteiraPage() {
     // company Cotação Histórica bar owns (one selector language
     // across the app's period bars)
     var periodBar = '';
+    // [1.0.0.68] THE IN-CHART OVERLAY TWIN — the user's ask ("period
+    // selector is under the chart, should be inside"): the ANUAL
+    // window chips overlay the canvas's own top-right band (the
+    // juros/evolução GLOBAL bars stay OUTSIDE the cards — their own
+    // ask; this pane's selector rides INSIDE the plot, the
+    // TradingView seat). The plain ``periodBar`` row stays for the
+    // no-data/empty shapes (nothing to overlay without a canvas).
+    var periodBarIn = '';
     if (which === 'anual') {
       var _y = st.liveYears || 1;
       var _pk = function(v, label) {
@@ -6932,10 +6979,14 @@ function initCarteiraPage() {
           '" data-liveyears="' + v + '" title="A janela do gráfico">' +
           label + '</button>';
       };
-      periodBar = '<div class="range-selector pills-row" role="group" aria-label="Período">' +
-        _pk(30, 'Tudo') + _pk(10, '10A') + _pk(5, '5A') +
-        _pk(4, '4A') + _pk(3, '3A') + _pk(2, '2A') + _pk(1, '1A') +
-        '</div>';
+      var _barHtml = function(cls) {
+        return '<div class="range-selector ' + cls + '" role="group" aria-label="Período">' +
+          _pk(30, 'Tudo') + _pk(10, '10A') + _pk(5, '5A') +
+          _pk(4, '4A') + _pk(3, '3A') + _pk(2, '2A') + _pk(1, '1A') +
+          '</div>';
+      };
+      periodBar = _barHtml('pills-row');
+      periodBarIn = _barHtml('live-range-in');
     }
     // [1.0.0.48] THE MENSAL GRANULARITY BAR (the user's ask:
     // "options to have the chart with daily data, the way it is
@@ -6996,7 +7047,7 @@ function initCarteiraPage() {
     // own shape (inside the card, under the title — the Cotação
     // Histórica selector's exact contract)
     var pillsOutside = (which === 'mensal') ? periodBar : '';
-    var pillsInside = (which === 'mensal') ? '' : periodBar;
+    var pillsInside = (which === 'mensal') ? '' : periodBarIn;
     if ((series.labels || []).length >= 1) {
       // [v2.2.0.11] THE COMPANY CHART STYLE (the user's ask: "make
       // charts have style as the company chart — chart name inside the
@@ -7009,16 +7060,20 @@ function initCarteiraPage() {
       // the pane owns its window (the year/the month).
       // [1.0.0.49] THE PILLS RIDE UNDER THE CHART TITLE (the user's
       // ask: the period selection "under chart title 🗓️ Ganho por
-      // pregão — 2026, not above the chart") — [1.0.0.51] the ANUAL
-      // bar keeps that seat (inside the card, under the header, the
-      // company selector's contract); the MENSAL bar rides OUTSIDE
-      // the card (the pane's own sub-tab row above the chart card).
+      // pregão — 2026, not above the chart") — [1.0.0.51] the MENSAL
+      // bar rides OUTSIDE the card (the pane's own sub-tab row);
+      // [1.0.0.68] the ANUAL bar moved INSIDE THE CANVAS (the user's
+      // ask: "period selector is under the chart, should be inside"
+      // — the overlay rides the chart-container's own top-right band,
+      // the layout padding below keeps the plot clear of it).
       html += pillsOutside;
       html += '<div class="chart-section live-chart-section">' +
         '<div class="chart-header"><div class="reg-title">' + head + '</div>' +
         chartSaveBtn('cart-live-' + which + '-chart') + '</div>' +
+        '<div class="chart-container live-chart-container">' +
         pillsInside +
-        '<div class="chart-container live-chart-container"><canvas id="cart-live-' + which + '-chart" height="225"></canvas></div>' +
+        '<canvas id="cart-live-' + which + '-chart" height="225"></canvas>' +
+        '</div>' +
         '</div>';
     } else {
       // the empty read keeps the pills — the window/mode choice
@@ -7027,8 +7082,10 @@ function initCarteiraPage() {
       // set pillsOutside only for MENSAL, so an ANUAL book with no
       // read pregões in the current window lost the Tudo·10A…1A
       // selector exactly when it was needed (the way OUT of the
-      // empty year). Both bars render now.
-      html += pillsOutside + pillsInside;
+      // empty year). Both bars render now ([1.0.0.68] the anual
+      // empty state keeps the PLAIN row — the overlay has no canvas
+      // to ride here).
+      html += pillsOutside + periodBar;
       html += '<div class="cart-empty"><p>' +
         (which === 'anual'
           ? 'Ainda não há pregões lidos neste ano.'
@@ -7135,6 +7192,11 @@ function initCarteiraPage() {
       data: { labels: labels, datasets: ds },
       options: {
         responsive: true, maintainAspectRatio: false,
+        // [1.0.0.68] THE OVERLAY'S OWN BAND — the in-chart range bar
+        // (live-range-in) owns the canvas's top-right; the layout
+        // padding keeps the legend/plot clear of the chips (the
+        // mensal pane keeps no padding — its bar rides outside).
+        layout: { padding: { top: (which === 'anual' ? 36 : 0) } },
         interaction: { mode: 'index', intersect: false },
         plugins: {
           // [1.0.0.51] THE ANUAL LEGEND NAMES BOTH COLORS (the
@@ -7585,24 +7647,18 @@ function renderResumo(j) {
       }
       return '';
     };
-    // [1.0.0.66] THE % PILL — the user's ask ("instead of color scheme
-    // just to color the font, i want it to be like the ticker color
-    // scheme, but just with red if negative and green if positive and
-    // yellow in case its 0"): % Total · % Lucro · % Prov wear the
-    // .v-pill shape (border + font + translucent tint of the same
-    // hue — the tkPillHtml grammar). The payload's own pct_pill flag
-    // owns it (the same one-flag grammar ``signed`` owns); MAX/MIN
-    // stay neutral (the .59 read stands for them).
+    // [1.0.0.68] THE % TRIO'S OWN REMOVAL — the user's ask ("remove
+    // color scheme from columns % Total % Lucro % Prov"): the .66
+    // pill branch (the .v-pill green/red/yellow shape the payload's
+    // pct_pill flag owned) is gone — the trio reads plain, the same
+    // neutral black MAX/MIN read. The pct_pill flag left the payload
+    // together with this branch (a flag nobody renders is a lie).
     var td = function(c, r, bold) {
       var raw = r[c.key + '_raw'];
       var br = r[c.key + '_br'];
       var body;
       if (raw == null || br == null || br === '—') {
         body = '—';
-      } else if (c.pct_pill) {
-        body = '<span class="v-pill ' +
-          (raw > 0 ? 'pct-pos' : (raw < 0 ? 'pct-neg' : 'pct-zero')) +
-          '">' + br + '</span>';
       } else if (clsFor(c, raw)) {
         body = '<span class="' + clsFor(c, raw) + '">' + br + '</span>';
       } else {
@@ -7990,8 +8046,11 @@ function exportYrlyImage(fmt) {
         // now paints the rounded background + border in the SAME
         // computed hues the table's .v-pill owns (the export is
         // visually equivalent, not just textually).
-        var span = tdNode.querySelector('.val-pos, .val-neg, .val-zero,' +
-                                       ' .pct-pos, .pct-neg, .pct-zero');
+        // [1.0.0.68] the % pill trio left the palette with the .68
+        // round's own removal ask — the selector reads the signed
+        // trio only (the .67 pill-painter treatment still paints the
+        // val-* shapes: the rounded bg + border of the signed spans).
+        var span = tdNode.querySelector('.val-pos, .val-neg, .val-zero');
         var _txt = (tdNode.textContent || '').trim();
         ctx.font = (r === trs.length - 1)
           ? '700 13px system-ui, sans-serif'
@@ -8581,14 +8640,16 @@ function loadAlloc() {
         '<thead><tr><th>Ticker</th>' +
         '<th class="th-num">Valor</th>' +
         // [1.0.0.67] the user's own reorder ("remove Pregões 20d
-        // column; move % do vol. 20d to after Vol. médio 20d"): the
-        // Pregões leg is GONE and the % read rides right after the
-        // volume it divides — 20d pair, then the 60d pair, then the
-        // Dias family.
+        // column; move % do vol. 20d to after Vol. médio 20d") —
+        // [1.0.0.68] and the follow-up ("rearange columns to this
+        // order: Vol. médio 60d · % do vol. 60d · Vol. médio 20d ·
+        // % do vol. 20d"): the 60-pregão pair leads (the longer
+        // window is the steadier read), the % read rides right after
+        // the volume it divides, then the Dias family.
+        '<th class="th-num" title="Média do volume financeiro à vista (lote padrão + fracionário, sem direitos/recibos DIR/REC) dos últimos 60 pregões do mercado">Vol. médio 60d</th>' +
+        '<th class="th-num" title="O valor da posição como % do volume médio diário (60 pregões)">% do vol. 60d</th>' +
         '<th class="th-num" title="Média do volume financeiro à vista (lote padrão + fracionário, sem direitos/recibos DIR/REC) dos últimos 20 pregões do mercado">Vol. médio 20d</th>' +
         '<th class="th-num" title="O valor da posição como % do volume médio diário (20 pregões)">% do vol. 20d</th>' +
-        '<th class="th-num" title="O mesmo, últimos 60 pregões">Vol. médio 60d</th>' +
-        '<th class="th-num" title="O valor da posição como % do volume médio diário (60 pregões)">% do vol. 60d</th>' +
         '<th class="th-num" title="Dias para liquidar a posição vendendo 5% do volume médio diário por pregão (janela de 20 pregões)">Dias @5%</th>' +
         '<th class="th-num" title="O mesmo, a 10% de participação">Dias @10%</th>' +
         '<th class="th-num" title="O mesmo, a 20% de participação">Dias @20%</th>' +
@@ -8609,12 +8670,13 @@ function loadAlloc() {
                   : '')) + '</td>' +
             '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
             // [1.0.0.67] the Pregões 20d cell left with its column (the
-            // user's ask); the % do vol. 20d cell moved after its own
-            // volume — the header's own order.
-            '<td class="val-val">' + (r.vol20_br === '—' ? '<span class="muted">—</span>' : esc(r.vol20_br)) + '</td>' +
-            '<td class="val-val">' + esc(r.pct20_br || '—') + '</td>' +
+            // user's ask); the % do vol. cell rides after its own volume.
+            // [1.0.0.68] the 60d pair leads the row too (the header's
+            // own order).
             '<td class="val-val">' + (r.vol60_br === '—' ? '<span class="muted">—</span>' : esc(r.vol60_br)) + '</td>' +
             '<td class="val-val">' + esc(r.pct60_br || '—') + '</td>' +
+            '<td class="val-val">' + (r.vol20_br === '—' ? '<span class="muted">—</span>' : esc(r.vol20_br)) + '</td>' +
+            '<td class="val-val">' + esc(r.pct20_br || '—') + '</td>' +
             '<td class="val-val">' + esc(r.days5_br) + '</td>' +
             '<td class="val-val"><b>' + esc(r.days10_br) + '</b></td>' +
             '<td class="val-val">' + esc(r.days20_br) + '</td>' +

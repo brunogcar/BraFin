@@ -97,7 +97,16 @@ _IDX_SIG_MEMO: tuple[float, str, tuple | None] = (0.0, "", None)
 
 def _idx_memo_sig() -> tuple | None:
     """The membership memo's own change signal — (resolved path,
-    WAL-aware mtime, size, [external] server synced_at)."""
+    WAL-aware mtime, size, [external] server synced_at).
+
+    [1.0.0.68] THE EXTERNAL BRANCH RIDES FIRST (openai's P2 on the
+    .67): the .67 stat'ed the LOCAL file before checking the mode —
+    on an external-only box (no local index.db) getsize() raised and
+    the whole sig answered None, so the server-stamp branch NEVER ran
+    and _idx_membership could never memoize (every render re-paid the
+    six rank_history reads). External mode now keys on (resolved
+    root, server MAX(synced_at)) without touching the local file;
+    file mode keeps the (mtime, size) stamps as always."""
     import os as _os
     import time as _time
     global _IDX_SIG_MEMO
@@ -113,35 +122,35 @@ def _idx_memo_sig() -> tuple | None:
     if _s is not None and _r == _root and now - _t < 3.0:
         return _s
     sig: tuple | None
-    try:
+    if _os.environ.get(
+            "WEBUI_DB_SOURCE", "").strip().lower() == "external":
+        # the local stamp is stale by construction here — the
+        # server's own newest synced_at owns the story (and the local
+        # file may not exist at all: never stat it in this mode)
         try:
-            from data_sources._base.catalog import wal_aware_mtime_ns
-            mtime = wal_aware_mtime_ns(p)
-        except Exception:
-            mtime = _os.path.getmtime(p)
-        sig = (_root, mtime, _os.path.getsize(p))
-        if _os.environ.get(
-                "WEBUI_DB_SOURCE", "").strip().lower() == "external":
-            # the local stamp is stale by construction here — the
-            # server's own newest synced_at owns the story
+            from data_sources.b3.index.catalog import connect \
+                as _idx_conn
+            c = _idx_conn(read_only=True)
             try:
-                from data_sources.b3.index.catalog import connect \
-                    as _idx_conn
-                c = _idx_conn(read_only=True)
-                try:
-                    row = c.execute(
-                        "SELECT MAX(synced_at) AS m FROM sync_state"
-                    ).fetchone()
-                    sig = sig + ("srv", str(
-                        row["m"] if row is not None else ""))
-                finally:
-                    c.close()
+                row = c.execute(
+                    "SELECT MAX(synced_at) AS m FROM sync_state"
+                ).fetchone()
+                sig = (_root, "srv", str(
+                    row["m"] if row is not None else ""))
+            finally:
+                c.close()
+        except Exception:
+            sig = (_root, "srv", "")
+    else:
+        try:
+            try:
+                from data_sources._base.catalog import wal_aware_mtime_ns
+                mtime = wal_aware_mtime_ns(p)
             except Exception:
-                sig = sig + ("srv", "")
-        else:
-            sig = sig + (None,)
-    except Exception:
-        sig = None
+                mtime = _os.path.getmtime(p)
+            sig = (_root, mtime, _os.path.getsize(p), None)
+        except Exception:
+            sig = None
     _IDX_SIG_MEMO = (now, _root, sig)
     return sig
 

@@ -181,119 +181,62 @@ def test_css_and_asset_versions():
     # round — the year selector (current year default), the ALL/YEAR
     # views, the sheet's 14 columns, the export quartet riding the
     # visible view (70-carteira-page.js).
-    assert "00-bootstrap.js?v=234" in _BASE
-    assert "app.css?v=217" in _BASE
-    # the family of modules all ride the same bump
-    # [1.0.0.32] z.ai's P3-6 — 60-alerts-global JOINS the loop: it rode
-    # base.html's ?v=217 tag but NO pin asserted it (10-flight has its
-    # own) — a future family bump that forgot it passed green, exactly
-    # the stale-mate hazard the family pin exists to catch.
-    for name in ("30-ticker-tools", "40-sim-widgets", "70-carteira-page",
-                 "50-grid-system", "80-settings-boot",
-                 "20-company-charts", "00-bootstrap",
-                 "60-alerts-global"):
-        assert f"{name}.js?v=234" in _BASE
+    # [1.0.0.68] THE STRUCTURAL CACHE-BUSTER — the tags read the
+    # {{ asset_v }} global (webui/templating.py = core.version's ONE
+    # stamp), so the literal-version pins are retired: the family
+    # cannot drift from the code again (the hand-bump discipline
+    # missed .60–.67 — eight rounds of JS changes the browsers never
+    # saw). The vendor files stay ?v=47 (frozen third-party libs).
+    assert "app.css?v={{ asset_v }}" in _BASE
+    for name in ("00-bootstrap", "10-flight-charts", "20-company-charts",
+                 "30-ticker-tools", "40-sim-widgets", "50-grid-system",
+                 "60-alerts-global", "70-carteira-page",
+                 "80-settings-boot"):
+        assert f"{name}.js?v={{{{ asset_v }}}}" in _BASE
+    from webui.templating import templates as _tpl
+    from core.version import __version__ as _v
+    assert _tpl.env.globals["asset_v"] == _v
+    assert re.fullmatch(r"1\.0\.0\.\d+", _v), (
+        "the asset cache-buster must ride the app version stamp")
 
 
 def test_static_version_bumped():
+    """[1.0.0.68] the literal-version guard retired with the family
+    discipline it policed: the tags read the {{ asset_v }} global, so
+    there is no hand-bumped number to leave stale. What stays is the
+    class guard the eight-round miss (.60-.67 changed JS while the
+    tags stayed ?v=234 from .59) proves matters: NO live module or
+    app.css tag may carry a literal numeric ?v= again — a number is
+    the miss class, the version stamp is the fix."""
     base = (TPL / "base.html").read_text(encoding="utf-8")
-    assert "app.css?v=217" in base
-    assert "00-bootstrap.js?v=234" in base
-    # the stale versions never ride a live tag
-    assert 'app.css?v=201"' not in base
-    assert '00-bootstrap.js?v=212"' not in base
-    assert '00-bootstrap.js?v=205"' not in base
-    assert 'app.css?v=203"' not in base
-    assert '00-bootstrap.js?v=214"' not in base
-    # [1.0.0.56] the 55 family joins the stale list
-    assert 'app.css?v=214"' not in base
-    assert '00-bootstrap.js?v=230"' not in base
-    # [1.0.0.57] the 56 family joins the stale list (the resumo
-    # tab + the tick round)
-    assert 'app.css?v=215"' not in base
-    assert '00-bootstrap.js?v=231"' not in base
-    # [1.0.0.58] the 57 family joins the stale list (the resumo
-    # spreadsheet-structure round — JS only, css stays v=216)
-    assert '00-bootstrap.js?v=232"' not in base
-    # [1.0.0.59] the 58 family joins the stale list (the resumo's
-    # own-table round — JS and CSS together)
-    assert '00-bootstrap.js?v=233"' not in base
-    assert 'app.css?v=216"' not in base
-    # [1.0.0.45] the two MISSED families join the stale list — a
-    # browser holding them kept serving the 1.0.0.42 assets
-    assert 'app.css?v=207"' not in base
-    assert '00-bootstrap.js?v=219"' not in base
-    # [1.0.0.49] the 48 family joins the stale list
-    assert '00-bootstrap.js?v=223"' not in base
-    assert 'app.css?v=209"' not in base
-    # [1.0.0.50] the 49 family joins the stale list (the carteira
-    # live no-data controls round — JS only, css stays v=210)
-    assert '00-bootstrap.js?v=224"' not in base
-    # [1.0.0.51] the 50 family joins the stale list (the renderProventos
-    # mispaste removal + the live-history layout round + the valuation
-    # side-by-side renderer — JS only, css stays v=210)
-    assert '00-bootstrap.js?v=225"' not in base
-    # [1.0.0.52] the 51 family joins the stale list (the valuation
-    # TABS round + the live dots + the macro delta line + the anual
-    # legend/pills — JS ?v=228 + app.css ?v=212)
-    assert '00-bootstrap.js?v=226"' not in base
-    assert 'app.css?v=210"' not in base
-    # [1.0.0.54] the 53 family joins the stale list (the posições
-    # column settings round — JS ?v=229 + app.css ?v=213)
-    assert '00-bootstrap.js?v=228"' not in base
-    assert 'app.css?v=212"' not in base
-    # [1.0.0.55] the 54 family joins the stale list (the user's own
-    # rules round — JS ?v=230 + app.css ?v=214)
-    assert '00-bootstrap.js?v=229"' not in base
-    assert 'app.css?v=213"' not in base
+    # no live module/app.css tag carries a literal numeric family
+    assert not re.search(r'modules/[^"?]+\.js\?v=\d', base), (
+        "a module tag carries a hand-bumped ?v=N — the miss class "
+        "that kept browsers on the .59 JS through .67")
+    assert not re.search(r"app\.css\?v=\d", base), (
+        "app.css carries a hand-bumped ?v=N — the miss class")
+    # the vendor files keep their frozen family (they never change)
+    assert 'src="/static/vendor/htmx.min.js?v=47"' in base
+    # the old hand-bumped families never ride a live tag again
+    assert "00-bootstrap.js?v=234" not in base
+    assert "app.css?v=217" not in base
 
 
 def test_the_changed_module_is_explicitly_pinned():
-    """[1.0.0.14] the openai 1.0.0.13 review's action item — "add an
-    explicit 20-company-charts.js?v=202 static-asset assertion … the
-    module whose behavior changed": the module that CHANGED carries
-    its own named pin (this round: 70-carteira-page.js — the LIVE-FIRST
-    Evolução + the flipped granularity bar; the whole family rides the
-    same bump, the changed one is what the regression must catch
-    first). [1.0.0.19] the changed set is the grid/sim/ticker one —
-    50-grid-system.js carries the round's headline (the manager's
-    eager catalog + the 1×1 default + the drag's own claim).
-    [1.0.0.20] the changed set is the painel one — 30-ticker-tools.js
-    (the day-colored chart + the ⭐ badge) and 50-grid-system.js (the
-    boot reset + the page tag). [1.0.0.24] the changed set is the
-    mercado one — 00-bootstrap.js (the classe param + the fluxo
-    investidores seat) and 10-flight-charts.js (applyMercadoState —
-    the classe pill row survives subtab switches). [1.0.0.26] no
-    module's payload changed — the pins ride the ALWAYS rule alone
-    (the debugging + data_sources round's fixes are python-side; the
-    header's own note). [1.0.0.29] the changed set is the financeiro
-    tabs-wrap one — 10-flight-charts.js (fetchWithBudget + the medians
-    poller), 20-company-charts.js (the red_flags budget) and
-    30-ticker-tools.js (the comparison column's own poll).
-    [1.0.0.56] the changed set is the four-reviews one —
-    70-carteira-page.js (the PNG sign colors + the mensal bar's
-    current-month read + the tick's pause/re-arm + the proventos sort
-    twin); the macro card's own CSS rides app.css (no other module
-    changed).
-    [1.0.0.57] the changed set is the resumo one — 70-carteira-page.js
-    (the 📋 Resumo tab's family + the tick's keep-charts-alive/
-    boot-epoch round) and 60-alerts-global.js (the resumo slug maps).
-    [1.0.0.58] the changed set is the resumo-structure one —
-    70-carteira-page.js alone (the year selector, the ALL/YEAR views,
-    the sheet's 14 columns, the export quartet's visible-view read);
-    the css stays v=216.
-    [1.0.0.59] the changed set is the resumo's-own-table one —
-    70-carteira-page.js (the 🧱 Colunas manager, the payload-driven
-    columns, the right-aligned sheet, the measured painter) and
-    app.css (the zebra rows, the standout TOTAL row, the toolbar's
-    own lead); 60-alerts-global.js's slug map is unchanged.
-    """
-    assert "10-flight-charts.js?v=234" in _BASE
-    assert '10-flight-charts.js?v=214"' not in _BASE
-    assert "20-company-charts.js?v=234" in _BASE
-    assert "30-ticker-tools.js?v=234" in _BASE
-    assert "40-sim-widgets.js?v=234" in _BASE
-    assert "70-carteira-page.js?v=234" in _BASE
+    """[1.0.0.14] the openai 1.0.0.13 review's action item — the module
+    that CHANGED carries its own named pin. [1.0.0.68] the tags ride
+    the {{ asset_v }} global, so the named pin reads the token on the
+    round's own changed set — the .68 round's changed modules are
+    20-company-charts.js (the tk cell + the annual range semantics),
+    30-ticker-tools.js (the popstate alloc leg) and
+    70-carteira-page.js (the popstate alloc leg + the resumo % trio's
+    plain cells + the live-anual selector's seat): a future edit that
+    re-hardcodes a literal version on any of them fails here first."""
+    assert "10-flight-charts.js?v={{ asset_v }}" in _BASE
+    assert "20-company-charts.js?v={{ asset_v }}" in _BASE
+    assert "30-ticker-tools.js?v={{ asset_v }}" in _BASE
+    assert "40-sim-widgets.js?v={{ asset_v }}" in _BASE
+    assert "70-carteira-page.js?v={{ asset_v }}" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────
@@ -1526,18 +1469,25 @@ class TestThe48CarteiraRound:
             in js
         assert "'&years=' + encodeURIComponent(_yrs)" in js
         assert "j.window_label || String(j.year" in js
-        # [1.0.0.49] the pills ride UNDER the chart title (the user's
+        # [1.0.0.49] the pills rode UNDER the chart title (the user's
         # ask: "under chart title 🗓️ Ganho por pregão — 2026, not
-        # above the chart") — [1.0.0.51] the ANUAL bar keeps that
-        # seat wearing the COMPANY selector's own classes (the user's
-        # report: "period selector not default like /company/PGMN3 —
-        # Cotação Histórica chart"), while the MENSAL bar rides
-        # OUTSIDE the card (the pane's own sub-tab row)
+        # above the chart") — [1.0.0.51] the company-style chips —
+        # [1.0.0.68] the ANUAL bar moved INSIDE THE CANVAS (the
+        # user's ask: "period selector is under the chart, should be
+        # inside"): the overlay rides the chart-container's own
+        # top-right band (.live-range-in) while the MENSAL bar stays
+        # OUTSIDE the card (the pane's own sub-tab row) and the
+        # no-data/empty shapes keep the plain pills-row
         assert "pillsInside +" in js
         assert "html += pillsOutside;" in js
-        # the company-style chips: .range-selector pills-row +
-        # .range-btn/.active (the Cotação Histórica contract)
-        assert 'class="range-selector pills-row"' in js
+        # the overlay class rides the container + the plain row
+        # keeps the company chips (the Cotação Histórica contract —
+        # the .68 builder parameterizes the class: pills-row for the
+        # plain shapes, live-range-in for the in-chart overlay)
+        assert "live-range-in" in js
+        assert "_barHtml('pills-row')" in js
+        assert "_barHtml('live-range-in')" in js
+        assert '\'<div class="range-selector \' + cls' in js
         assert "class=\"range-btn' +" in js
         assert "(_y === v ? ' active' : '')" in js
         # [1.0.0.51] the dual-color legend (the user: "legend Ganho do
@@ -1557,8 +1507,10 @@ class TestThe48CarteiraRound:
             "every custom legend item must carry the theme text color")
         # [1.0.0.52] z.ai's F-2 on 51 — the EMPTY anual read keeps its
         # period selector (the 51 pillsOutside was mensal-only, so an
-        # empty year lost the way OUT of the empty window)
-        assert "html += pillsOutside + pillsInside;" in js
+        # empty year lost the way OUT of the empty window) — [1.0.0.68]
+        # the empty shape keeps the PLAIN row (the overlay has no
+        # canvas to ride): pillsOutside + periodBar
+        assert "html += pillsOutside + periodBar;" in js
         # [1.0.0.51] the force flag rides the intradiário delegation
         assert "st.liveMensalForce = !!force;" in js
         assert "loadLiveMonthIntraday(_lf);" in js

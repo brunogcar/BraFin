@@ -757,29 +757,21 @@ def get_yearly_summary_export(scope: str = "all", year: str = "",
     # lose paint, the SAME flag the table and the PNG painter read.
     _signed = {str(c.get("key")) for c in (data.get("columns") or [])
                if c.get("signed")}
-    # [1.0.0.66] THE % PILL TRIO — the export reads the payload's own
-    # ``pct_pill`` flag (the same one-flag grammar ``signed`` owns):
-    # % Total · % Lucro · % Prov paint green positive / red negative /
-    # YELLOW at zero — the user's ask ("like the ticker color scheme,
-    # but just with red if negative and green if positive and yellow
-    # in case its 0"). The exports carry the FONT colors (their own
-    # standing rule — pills live in the table).
-    _pct = {str(c.get("key")) for c in (data.get("columns") or [])
-            if c.get("pct_pill")}
-    YELLOW = "B45309"   # the app's warn hue (val-warn's own fallback)
+    # [1.0.0.66] the % pill trio painted green/red/YELLOW at zero —
+    # [1.0.0.68] the user's own reversal ("remove color scheme from
+    # columns % Total % Lucro % Prov") took the trio back to
+    # neutral on every surface: the exports read the signed money
+    # columns only, the same palette the table paints.
 
     def _color(k: str, v) -> str | None:
         """The FONT colors (the user's ask — never the background):
-        the SIGNED money columns green/red by their own sign; the %
-        pill trio green/red/yellow (% Total · % Lucro · % Prov — the
-        1.0.0.66 ask, yellow at zero); every other column (MAX/MIN ·
-        taxas · custo · counts) stays neutral — the payload's own
-        signed/pct_pill flags own the palette (the table's identical
-        contract, never a second copy)."""
+        the SIGNED money columns green/red by their own sign; every
+        other column (% Total · % Lucro · % Prov — plain since the
+        .68 removal ask · MAX/MIN · taxas · custo · counts) stays
+        neutral — the payload's own signed flag owns the palette
+        (the table's identical contract, never a second copy)."""
         if v is None:
             return None
-        if k in _pct:
-            return GREEN if v > 0 else (RED if v < 0 else YELLOW)
         if k not in _signed:
             return None
         return GREEN if v > 0 else (RED if v < 0 else None)

@@ -92,6 +92,38 @@ def test_contract_heatmap_export_keys_are_valid():
     assert validate_section(sec) == []
 
 
+def test_contract_tk_cells_are_valid():
+    """[1.0.0.68] the .67 round shipped the {tk, href?} ticker cell
+    server-side (the Presença em índices' Ticker column) without the
+    whitelist entry — every indices:overview dispatch logged 141
+    "dict needs a 'text' key / unknown keys ['href', 'tk']" violations
+    on a payload that renders perfectly (the tkPill branch). The
+    vocabulary names ``tk`` (self-rendering — the pill's own text) and
+    ``href`` (the SAME anchor gate ``link`` owns), and the real
+    defects still report: a non-string tk, and the javascript: /
+    protocol-relative / backslash href doors."""
+    from webui.adapters.contract import validate_section
+    ok = {"type": "table", "title": "Presença em índices",
+          "columns": ["Ticker", "N"],
+          "rows": [[{"tk": "PETR4", "href": "/webui/company/PETR4"},
+                    "6"]]}
+    assert validate_section(ok) == []
+    # bare tk without a href is valid too (the pill alone)
+    ok2 = {"type": "table", "title": "t", "columns": ["T"],
+           "rows": [[{"tk": "VALE3"}]]}
+    assert validate_section(ok2) == []
+    # a non-string tk reports
+    bad = {"type": "table", "title": "t", "columns": ["T"],
+           "rows": [[{"tk": 4}]]}
+    assert validate_section(bad)
+    # the href anchor gate — same doors as link
+    for evil in ("javascript:alert(1)", "//evil.example/x",
+                 "/\\evil.example", "ftp://x/y", "http://ok\\x"):
+        bad2 = {"type": "table", "title": "t", "columns": ["T"],
+                "rows": [[{"tk": "PETR4", "href": evil}]]}
+        assert validate_section(bad2), evil
+
+
 def test_contract_proventos_card_sections_are_named():
     """[v2.2.2.1] the user's stderr report: ``[webui-adapters] contract
     violations in proventos:overview (PETR4): sections[0]: unknown type

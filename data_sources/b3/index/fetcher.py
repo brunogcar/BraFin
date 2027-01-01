@@ -28,11 +28,34 @@ _cache: dict[str, tuple[object, float]] = {}
 _cache_lock = threading.Lock()
 _concurrency_semaphore = threading.Semaphore(_MAX_CONCURRENT)
 
+from data_sources._retry import (
+    RETRY_AFTER,
+    is_deterministic_request_error,
+    retryable_status,
+)
+
+# [1.0.0.68] THE 403 ROUND — the minimal WAF shape ("Mozilla/5.0
+# (Windows NT 10.0; Win64; x64)" + a bare Accept) rode this fetcher
+# since the start, and B3's edge tightened: every index answered
+# 403 Forbidden on the user's own box (the startup log's six FAILED
+# lines — IBOV, SMLL, BDRX, IFIX, IDIV, ITAG, zero constituents).
+# The dividends fetcher hits the SAME sistemaswebb3-listados host with
+# the full browser shape (`_LISTED_HEADERS`) and kept answering, so
+# the index fetcher joins that discipline: the complete Chrome UA
+# string, the JSON accept, pt-BR language, Referer AND Origin (the
+# cross-origin pair the portal's own pages send). The GET also rides
+# the family's ONE retry ladder now (data_sources/_retry.py — 403/
+# 429/5xx retry twice with the shared sleeps, a deterministic
+# construction error fails fast, and a TIMEOUT never rides the ladder
+# per the .57 discipline — the breaker owns a hung source).
 _WAF_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-    "Accept": "application/json",
-    "Accept-Language": "en-US,en;q=0.9",
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                   "AppleWebKit/537.36 (KHTML, like Gecko) "
+                   "Chrome/131.0.0.0 Safari/537.36"),
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
     "Referer": "https://sistemaswebb3-listados.b3.com.br/",
+    "Origin": "https://sistemaswebb3-listados.b3.com.br",
 }
 
 
@@ -112,8 +135,36 @@ def fetch_index(index_code: str, force: bool = False) -> dict:
     _progress(f"[b3.index] Fetching {index_code}")
 
     with _concurrency_semaphore:
+        resp = None
+        last_err: Exception | None = None
+        for attempt in range(len(RETRY_AFTER) + 1):
+            if attempt:
+                time.sleep(RETRY_AFTER[attempt - 1])
+            try:
+                resp = httpx.get(url, headers=_WAF_HEADERS, timeout=30,
+                                  follow_redirects=True)
+            except httpx.TimeoutException:
+                # a timeout never rides the ladder (the .57 discipline:
+                # the source hung — the caller's error shape owns it)
+                return {"status": "error", "index": index_code,
+                        "error": (f"b3.index: timeout after "
+                                  f"{30}s on {index_code}")}
+            except httpx.HTTPError as e:      # transport — one more listen
+                if is_deterministic_request_error(e):
+                    return {"status": "error", "index": index_code,
+                            "error": f"b3.index: {e}"}
+                last_err = e
+                continue
+            except Exception as e:            # construction bugs fail fast
+                return {"status": "error", "index": index_code,
+                        "error": f"b3.index: {e}"}
+            if not retryable_status(resp.status_code):
+                break
+        if resp is None:
+            _e = (f"b3.index: {last_err}" if last_err else
+                  "b3.index: no response")
+            return {"status": "error", "index": index_code, "error": _e}
         try:
-            resp = httpx.get(url, headers=_WAF_HEADERS, timeout=30, follow_redirects=True)
             resp.raise_for_status()
         except httpx.HTTPError as e:
             return {"status": "error", "index": index_code, "error": f"b3.index: {e}"}

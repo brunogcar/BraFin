@@ -2615,6 +2615,35 @@ def test_every_stream_exit_closes_the_named_cursor(rig_env):
         cur.execute("SELECT COUNT(*) FROM fluxo_observations")
         assert cur.fetchone()[0] >= 2
         assert not _open_streams()
+        # [1.0.0.68] door 5 — fetchone() LOOPED TO EOF (openai's P2
+        # on the .67: the None IS the EOF, the stream closes with it;
+        # the .67's doors covered fetchall/GC/iterator/second-stream
+        # but a fetchone-only consumer kept the tuplestore alive)
+        cur = conn.cursor()
+        cur.execute(_sql, stream=True)
+        while cur.fetchone() is not None:
+            pass
+        assert not _open_streams(), \
+            "a fetchone-to-EOF loop left the named cursor open"
+        # [1.0.0.68] door 6 — a fetchmany() whose LAST page is SHORT
+        # (the EOF page): the stream closes with it; a FULL page
+        # keeps the leg open for the next one. Pages of 2 over the
+        # rig's N rows: every full page keeps the leg, the final
+        # short page (or the empty page on an even N) closes it.
+        _n_rows = conn.execute(
+            "SELECT COUNT(*) FROM fluxo_observations").fetchone()[0]
+        assert _n_rows >= 2, "the rig must carry rows to page through"
+        cur = conn.cursor()
+        cur.execute(_sql, stream=True)
+        page = cur.fetchmany(2)
+        if len(page) == 2 and _n_rows > 2:
+            # a full page with more rows to come — the leg stays open
+            assert _open_streams(), (
+                "a FULL fetchmany page must keep the named leg open")
+        while page:
+            page = cur.fetchmany(2)
+        assert not _open_streams(), \
+            "a fetchmany paged to exhaustion left the named leg open"
     finally:
         try:
             conn.close()
