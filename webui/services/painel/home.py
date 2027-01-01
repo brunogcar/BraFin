@@ -5064,7 +5064,7 @@ class HomeService:
         every held ticker's last close against the book's OWN newest
         pregão (the max close date across the held set — a clock that
         never depends on today's sync state): one that lags by more
-        than ~5 sessions is stale, the exact class the Resumo's
+        than 7 calendar days (≈5 pregões) is stale, the exact class the Resumo's
         staleness gate darkens ('—' years over a quote gap). The card
         names them BEFORE any year answers a fabricated number."""
         card: dict[str, Any] = {
@@ -5083,8 +5083,9 @@ class HomeService:
                      "do book).",
             "tooltip": "Cada papel MANTIDO: o último fechamento à vista "
                        "no cotahist contra o pregão mais novo entre os "
-                       "papéis mantidos — quem atrasa mais de ~5 "
-                       "sessões acende aqui (as lacunas de cotação são "
+                       "papéis mantidos — quem atrasa mais de 7 "
+                       "dias corridos (≈5 pregões) acende aqui (as "
+                       "lacunas de cotação são "
                        "as mesmas que escurecem anos do Resumo com "
                        "'—').",
             "items": [],

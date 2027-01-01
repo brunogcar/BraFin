@@ -383,6 +383,69 @@ _MEMO: dict[str, tuple[float, str, dict[str, bool]]] = {}
 _TTL = 300.0
 
 
+def _deriv_futures_in_root(root: str) -> bool | None:
+    """[1.0.0.66] THE DERIVATIVES CHAPTER'S OWN FUTURES PROBE — the
+    user's report ("company extra doesn't even display the stock
+    future tab, as it doesn't recognize petr4 has it").
+
+    The BDI split the instrument catalog in two (InstrumentsEquities →
+    the ``instruments`` table · InstrumentsDerivatives →
+    ``instruments_derivatives``) and the stock futures LIVE in the
+    derivatives chapter — the market-wide tab's own [1.0.0.62] fix and
+    the company pane's own [1.0.0.23] read both walked it, but THIS
+    capability scan kept reading the equities half alone, which
+    "answers no future at all": every company's 📈 Stock Future subtab
+    hid over a derivatives chapter full of rows (PETR4 → PETRPF27 ·
+    PETRPG27 …).
+
+    True/False when the chapter answers (a fenced root-future row
+    exists or a real empty), None when it is missing/unreadable —
+    the caller then keeps the equities verdict (a legacy consolidated
+    instruments table still owns its futures there; a vintage DB never
+    regresses). The probe rides the same discovery (TckrSymb · Asst ·
+    Undrlyg LIKE root%) + the same ownership fence the pane's own
+    _deriv_rows_for_root read owns."""
+    if not root:
+        return None
+    try:
+        from data_sources.b3.api.catalog import connect as _connect
+        conn = _connect("instruments_derivatives", read_only=True)
+    except Exception:
+        return None
+    try:
+        avail = {r[1] for r in conn.execute(
+            "PRAGMA table_info(instruments_derivatives)").fetchall()}
+        if "TckrSymb" not in avail:
+            return None
+        where = ["TckrSymb LIKE ?"]
+        params: list = [root + "%"]
+        if "Asst" in avail:
+            where.append("Asst LIKE ?")
+            params.append(root + "%")
+        if "UndrlygTckrSymb1" in avail:
+            where.append("UndrlygTckrSymb1 LIKE ?")
+            params.append(root + "%")
+        rows = conn.execute(
+            "SELECT TckrSymb, UndrlygTckrSymb1, Asst, SctyCtgyNm"
+            " FROM instruments_derivatives"
+            " WHERE (" + " OR ".join(where) + ")"
+            " AND SctyCtgyNm LIKE ?"
+            " ORDER BY TckrSymb",
+            (*params, "%STOCK FUTURE%")).fetchall()
+        for r in rows:
+            if _row_in_root(str(r[0] or ""), str(r[1] or ""),
+                            str(r[2] or ""), root):
+                return True
+        return False
+    except Exception:
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def _catalog_caps(tk: str, root: str) -> dict[str, bool]:
     """The five instruments-catalog buckets + db_ok — ONE issuer-root
     scan (the same discovery WHERE the ExtraService read rides), the
@@ -438,6 +501,16 @@ def _catalog_caps(tk: str, root: str) -> dict[str, bool]:
                     caps[sub] = True
             elif in_ctgy:
                 caps[sub] = True
+    # [1.0.0.66] THE FUTURES CHAPTER OWNS THE VERDICT when the equities
+    # half answers none — the split catalog keeps its stock futures in
+    # instruments_derivatives (the pane's own read walks it since
+    # [1.0.0.23]); a None probe (missing/locked chapter) keeps the
+    # equities answer — a legacy consolidated instruments table still
+    # owns its futures there, a vintage DB never regresses.
+    if not caps["stock_futures"]:
+        _deriv = _deriv_futures_in_root(root)
+        if _deriv is not None:
+            caps["stock_futures"] = _deriv
     return caps
 
 

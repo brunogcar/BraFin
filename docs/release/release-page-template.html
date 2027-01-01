@@ -204,7 +204,8 @@ node tests/webui/js_smoke_harness.js .</pre>
   <div class="pane" id="prompt">
     <h2>📨 The prompt for the next review round</h2>
     <div class="sub">copy it raw and hand it to the frontier models with the repo/commit
-      (the same prompt ships inside the app on the 🤖 Revisão LLM page):</div>
+      (the retired app tab's own home — this page is the prompt's
+      ONLY home since 1.0.0.65):</div>
     <div class="block">
       <button class="copybtn" onclick="copyText(document.getElementById('llmprompt').textContent, this)">📋 copy prompt</button>
       <pre id="llmprompt">{{LLM_PROMPT}}</pre>
@@ -212,8 +213,7 @@ node tests/webui/js_smoke_harness.js .</pre>
   </div>
 
   <div class="sub" style="margin-top:34px">brafin {{VERSION}} · the zip carries only the
-    {{FILES_CHANGED}} changed files + .git-commit-message.txt ·
-    the prompt ships in-app on 🤖 Revisão LLM too</div>
+    {{FILES_CHANGED}} changed files + .git-commit-message.txt</div>
 </div>
 
 <script>

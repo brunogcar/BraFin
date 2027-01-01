@@ -120,12 +120,17 @@ def _ctx(request: Request, **extra) -> dict:
         "_": lambda key, **fmt: t(key, locale=locale, **fmt),
     }
     active = extra.get("active_tab", "")
-    ctx["nav_tabs"] = nav_tabs(
-        active, settings_service().get("ui.tabs"))
     # [v2.2.1.6] the ☰ drawer's own six; [v2.2.1.7] it rides the
     # ui.tabs setting now (the header's tab bar left — the drawer is
     # the primary navigation and carries the configured order/
     # visibility).
+    # [1.0.0.66] THE DEAD nav_tabs LEG, RETIRED (the .65 review
+    # round's finding): no template has rendered the top tab bar
+    # since WebUI 2.0 — base.html reads drawer_tabs alone, the JS
+    # owns the highlight — yet every page render computed nav_tabs
+    # AND read the ui.tabs setting twice. One read, one leg; the
+    # nav.py comment that documented the dead render is fixed with
+    # it.
     ctx["drawer_tabs"] = drawer_tabs(
         active, settings_service().get("ui.tabs"))
     ctx.update(extra)
@@ -865,12 +870,17 @@ def review_page_gone(request: Request):
     project … remove and never add tabs like that unless i tell you
     to"). The route answers an honest 404 now — a retired page must
     never render, and a bookmark must not follow a redirect chain
-    into a dead drawer entry (the nav entry is gone with it)."""
-    from fastapi.responses import JSONResponse
-    return JSONResponse(status_code=404, content={
-        "error": "A página 🤖 Revisão LLM saiu do produto "
-                 "(1.0.0.65) — o prompt de revisão vive na página "
-                 "de release, fora do app."})
+    into a dead drawer entry (the nav entry is gone with it).
+    [1.0.0.66] AN HTML ROUTE ANSWERS HTML (the .65 review round's
+    finding): the .65 leg answered raw JSON on a browser bookmark —
+    the retired page's own story rides a minimal HTML body now."""
+    return HTMLResponse(
+        "<!DOCTYPE html><html lang='pt-BR'><head><meta charset="
+        "'utf-8'><title>404 — Revisão LLM</title></head><body style="
+        "'font:14px system-ui,sans-serif;padding:32px;color:#333'>"
+        "<h1>404</h1><p>A página 🤖 Revisão LLM saiu do produto "
+        "(1.0.0.65) — o prompt de revisão vive na página de release, "
+        "fora do app.</p></body></html>", status_code=404)
 
 
 @router.get("/settings", response_class=HTMLResponse)

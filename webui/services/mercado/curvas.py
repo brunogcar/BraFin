@@ -74,6 +74,18 @@ def _vertex_label(years: float) -> str:
     return f"{y}a"
 
 
+def _br_date(iso: Any) -> str:
+    """[1.0.0.66] The synced-curve dates in the BR format the user
+    asked for ("make charts legends display datas in the BR format
+    dd/mm/aa — atm its aaaa/mm/dd"): "2027-01-15" → "15/01/27".
+    Anything not an ISO date rides verbatim (never a broken legend)."""
+    s = str(iso or "")
+    parts = s[:10].split("-")
+    if len(parts) == 3 and len(parts[0]) == 4:
+        return f"{parts[2]}/{parts[1]}/{parts[0][2:]}"
+    return s
+
+
 class CurvasService:
     """The mercado/curvas family's payload builder."""
 
@@ -99,7 +111,7 @@ class CurvasService:
                                 "—", tooltip="vértice não publicado"))
                 continue
             tip = (f"Vértice {days} dias úteis · data "
-                   f"{curves[0]['ref_date']}"
+                   f"{_br_date(curves[0]['ref_date'])}"
                    + (f" · vs {o['prev_rate']:.2f}%".replace(".", ",")
                       if o.get("prev_rate") is not None else ""))
             kpis.append(kpi(
@@ -116,7 +128,8 @@ class CurvasService:
                 labels = [_vertex_label(o["years"])
                           for o in c["observations"]]
             datasets.append({
-                "label": c["ref_date"], "type": "line",
+                # [1.0.0.66] the legend reads dd/mm/aa (the user's ask)
+                "label": _br_date(c["ref_date"]), "type": "line",
                 "data": [o["rate"] for o in c["observations"]],
                 "borderColor": (palette[0] if i == 0
                                 else palette[i % len(palette)]),
@@ -142,7 +155,7 @@ class CurvasService:
                     "a antiga vira história. Fonte: ANBIMA (ETTJ "
                     "oficial); a página do DDM republica a mesma curva.")),
             table_section(
-                f"Vértices — {curves[0]['ref_date']}",
+                f"Vértices — {_br_date(curves[0]['ref_date'])}",
                 ["Prazo", "Taxa", "Variação (p.b.)"],
                 [[_vertex_label(o["years"]),
                   _rate(o["rate"]), _pb(o.get("delta_pb"))]

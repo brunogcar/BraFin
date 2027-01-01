@@ -1775,7 +1775,16 @@ class TickersService:
         DBs answer their counts — the same fail-open 0 contract).
         [1.0.0.65] MEMOIZED on the three sources' combined signature
         — a warm render answers from memory, a sync on any source
-        busts it (the counts follow the newest pregão)."""
+        busts it (the counts follow the newest pregão).
+        [1.0.0.66] THE 💵 PIGGYBACK, RETIRED (the .65 review round's
+        finding + the .65 pin's own contract): the ride-along read the
+        composite walk's memo and answered counts["preco"] on OTHER
+        panes whenever the counts memo missed after a walk — stale by
+        construction (the composite rides cotahist · FRE · bridge,
+        none of which the trio's sig sees) and contrary to the pinned
+        design ("answered only by the pane's payload, never a fake
+        pill on another pane"). The pane's own payload owns its count
+        (_extra_preco_rows sets it); no other pane ever paints one."""
         sig = (cls._src_walk_signature("derivatives"),
                cls._src_walk_signature("after_hours"),
                cls._src_walk_signature("lending"))
@@ -1912,13 +1921,9 @@ class TickersService:
                     conn.close()
                 except Exception:
                     pass
-        # [1.0.0.65] the 💵 preco badge rides ALONG when the composite
-        # walk is already memoized (its count is the composite's own
-        # company count — never a re-walk for a badge; the pane itself
-        # owns the miss)
-        _pre = cls._walk_memos.get("extra_preco")
-        if _pre and _pre.get("payload"):
-            counts["preco"] = _pre["payload"].get("n") or 0
+        # [1.0.0.66] THE 💵 PIGGYBACK, RETIRED — the pane's own payload
+        # owns its count ("answered only by the pane's payload" — the
+        # .65 pin's own words; see the docstring above)
         cls._SRC_COUNTS_MEMO = {"sig": sig, "counts": dict(counts)}
         return counts
 
@@ -2297,46 +2302,50 @@ class TickersService:
             out["db_missing"] = True
             return
         try:
-            # [v2.2.1.12] openai 3 — the session key normalizes [:10]
-            # here too (the badge's own substr — one session on every
-            # surface, never a mixed-representation split).
-            mx = conn.execute(
-                "SELECT MAX(substr(RptDt, 1, 10)) FROM after_hours"
-            ).fetchone()
-            latest = (mx[0] if mx else None) or ""
-            if not latest:
-                return
-            out["session_br"] = _fmt_date(latest)
-            # [1.0.0.63] THE SHAPE SNIFF — the user's parity ask
-            # ("qtd colum is with values — try to fix that as it
-            # shows on company page"): the market read hardcoded the
-            # LEGACY column names, while the company page rides
-            # _ah_read_columns/_ah_row (the BDI rescue's 8-column
-            # shape serves TradAvrgPric · FinInstrmQty · NtlFinVol —
-            # no OHLC family at all). The market read now rides the
-            # SAME shape machinery: the QTD column answers
-            # COALESCE(TradQty, FinInstrmQty) exactly like the company
-            # page, the OHLC family degrades to the honest "—" on the
-            # BDI shape, and the SQL never throws "no such column"
-            # over a db the company read answers fine.
-            from webui.services.extra.extra import (
-                _ah_read_columns, _ah_row)
-            _cols = _ah_read_columns(conn)
-            if _cols is None:
-                _cols = ["TckrSymb", "RptDt", "TradAvrgPric",
-                         "FinInstrmQty", "NtlFinVol"]
-            # [1.0.0.63] THE ALL-DATES WALK, MEMOIZED — the pane's
-            # table keeps the LATEST session (one row per ticker, the
-            # same (vol, qty) winner rule); the market CHART reads
-            # every pregão retained (openai P3/z.ai's bench — the
-            # linear-growth walk runs ONCE per after_hours stamp
-            # now, the memo answers every render after).
+            # [1.0.0.66] MEMO-FIRST (the .64 options/lending race class,
+            # closed here too — the .65 review round's finding): the MAX
+            # read used to run BEFORE the memo lookup and the stamp
+            # capture, and the payload filtered latest_rows by that
+            # fresh MAX — a sync committing between the read and the
+            # sig capture stored the stale session's table under the
+            # post-sync stamp (header and table permanently disagreed
+            # until the next sync) and every WARM render paid the
+            # aggregate scan. The stamp is captured FIRST now, the MAX
+            # rides the miss branch only, and the payload owns its own
+            # ``latest`` — a warm hit reads ZERO source queries.
             _walk = self._walk_memo_get("extra_after_hours",
                                         "after_hours")
             if _walk is None:
                 # [1.0.0.64] the PRE-READ stamp (the walk-memo put's
                 # own race fix — z.ai P2-1/openai P2)
                 _sig = self._src_walk_signature("after_hours")
+                # [v2.2.1.12] openai 3 — the session key normalizes
+                # [:10] here too (the badge's own substr — one session
+                # on every surface, never a mixed-representation split).
+                mx = conn.execute(
+                    "SELECT MAX(substr(RptDt, 1, 10)) FROM after_hours"
+                ).fetchone()
+                latest = (mx[0] if mx else None) or ""
+                if not latest:
+                    return
+                # [1.0.0.63] THE SHAPE SNIFF — the user's parity ask
+                # ("qtd colum is with values — try to fix that as it
+                # shows on company page"): the market read hardcoded the
+                # LEGACY column names, while the company page rides
+                # _ah_read_columns/_ah_row (the BDI rescue's 8-column
+                # shape serves TradAvrgPric · FinInstrmQty · NtlFinVol —
+                # no OHLC family at all). The market read now rides the
+                # SAME shape machinery: the QTD column answers
+                # COALESCE(TradQty, FinInstrmQty) exactly like the
+                # company page, the OHLC family degrades to the honest
+                # "—" on the BDI shape, and the SQL never throws "no
+                # such column" over a db the company read answers fine.
+                from webui.services.extra.extra import (
+                    _ah_read_columns, _ah_row)
+                _cols = _ah_read_columns(conn)
+                if _cols is None:
+                    _cols = ["TckrSymb", "RptDt", "TradAvrgPric",
+                             "FinInstrmQty", "NtlFinVol"]
                 _best: dict[tuple[str, str], tuple[tuple[float, float,
                                                         float, float],
                                                    tuple, dict]] = {}
@@ -2390,21 +2399,35 @@ class TickersService:
                         # (the market's preço médio ponderado)
                         a["qavg"] += (m["avg"] * m["qty"])
                         a["n"] += m["qty"]
-                _walk = {"by_date": by_date, "latest_rows":
+                # [1.0.0.66] ``latest`` rides the PAYLOAD (the warm
+                # badge reads it — never a fresh MAX that could
+                # disagree with the memoized table)
+                _walk = {"by_date": by_date, "latest": latest,
+                         "latest_rows":
                          {t: m for (d, t), (_rk, _rkey, m)
                           in _best.items() if d == latest}}
                 self._walk_memo_put("extra_after_hours", "after_hours",
                                     _walk, sig=_sig)
-            else:
-                # [1.0.0.65] THE COPY SYMMETRY (z.ai F6 — the options
-                # pane's .64 depth, here too): the hit path hands out
-                # DEEP copies of the memo's inner dicts, never shallow
-                # views a render could mutate into the memo.
-                _walk = {
-                    "by_date": {d: dict(m) for d, m in
-                                _walk["by_date"].items()},
-                    "latest_rows": {t: dict(m) for t, m in
-                                    _walk["latest_rows"].items()}}
+            # the payload's own latest — a pre-.66 memo (hot-reload
+            # belt) falls back to ONE MAX read, never a KeyError
+            latest = str(_walk.get("latest") or "")
+            if not latest:
+                mx = conn.execute(
+                    "SELECT MAX(substr(RptDt, 1, 10)) FROM after_hours"
+                ).fetchone()
+                latest = (mx[0] if mx else None) or ""
+                if not latest:
+                    return
+            out["session_br"] = _fmt_date(latest)
+            # [1.0.0.65] THE COPY SYMMETRY (z.ai F6 — the options
+            # pane's .64 depth, here too): the hit path hands out
+            # DEEP copies of the memo's inner dicts, never shallow
+            # views a render could mutate into the memo.
+            _walk = {
+                "by_date": {d: dict(m) for d, m in
+                            _walk["by_date"].items()},
+                "latest_rows": {t: dict(m) for t, m in
+                                _walk["latest_rows"].items()}}
             by_date = _walk["by_date"]
             latest_rows = _walk["latest_rows"]
             rows: list[dict[str, Any]] = []
@@ -3428,8 +3451,6 @@ class TickersService:
         if _walk is None:
             from webui.services.extra.extra import _norm_root
             from datetime import date as _date, timedelta as _td
-            floor = (_date.today() - _td(
-                days=self._PRECO_SPAN_DAYS)).isoformat()
             # ── the free-float weights (bridge ticker→CNPJ + FRE's
             # latest distribuicao_capital per CNPJ)
             weights: dict[str, float] = {}
@@ -3467,13 +3488,23 @@ class TickersService:
                         "   FROM distribuicao_capital d2"
                         "   WHERE d2.cnpj = dc.cnpj"
                         "    AND d2.data_referencia = t.mdr)"
+                        # [1.0.0.66] THE DETERMINISTIC TIE-BREAK (the
+                        # .65 review round): duplicate rows at
+                        # (cnpj, latest date, max versao) — possible,
+                        # the table is UNIQUE(id_documento) only —
+                        # resolved LAST-WINS in scan order, which can
+                        # differ between SQLite and PG. The ORDER pins
+                        # one winner everywhere; setdefault keeps the
+                        # first (lowest id) of the tied group.
+                        " ORDER BY dc.cnpj, dc.id_documento"
                     ).fetchall():
                         try:
                             pct = float(r["pct"])
                         except (TypeError, ValueError):
                             continue
                         if pct > 0:
-                            ff[str(r["cnpj"] or "").strip()] = pct
+                            ff.setdefault(
+                                str(r["cnpj"] or "").strip(), pct)
                 finally:
                     try:
                         f.close()
@@ -3483,10 +3514,9 @@ class TickersService:
                            tick2cnpj.items() if cnpj in ff}
             except Exception:
                 weights = {}
-            # ── the cotahist walk — one ORDER BY refdate pass, the
-            # main class per root resolved from the span's own Σ
-            # volume (a second tiny pass over the per-root map, never
-            # a per-ticker re-read)
+            # ── the cotahist walk — one pass, the main class per root
+            # resolved from the span's own Σ volume (a second tiny pass
+            # over the per-root map, never a per-ticker re-read)
             try:
                 from data_sources.b3.cotahist.catalog import connect \
                     as _cot_connect
@@ -3496,17 +3526,35 @@ class TickersService:
             if conn is None:
                 return None
             try:
+                # [1.0.0.66] THE FLOOR ANCHORS ON THE DATA'S OWN LAST
+                # DATE (the fib pane's own [v1.5] lesson — was
+                # date.today(): a stale cotahist silently shrank the
+                # window, and the seeded tests walked a time bomb —
+                # once the host clock passed the seeds + 850 days they
+                # flipped to the empty state). One cheap MAX read; the
+                # whole walk owns NO host-clock dependency now.
+                mx = conn.execute(
+                    "SELECT MAX(refdate) FROM cotahist").fetchone()
+                _last = (str(mx[0])[:10] if mx and mx[0] else "")
+                if not _last:
+                    return None
+                floor = (_date.fromisoformat(_last) - _td(
+                    days=self._PRECO_SPAN_DAYS)).isoformat()
                 # [1.0.0.65] both passes ITERATE the cursor (never
                 # .fetchall() — the span on a real DB is ~180k rows; the
-                # .64 openai P2-1 streaming lesson applied at birth)
+                # .64 openai P2-1 streaming lesson applied at birth).
+                # [1.0.0.66] BOTH ORDER BYs DROPPED (the .65 review
+                # round): neither pass reads the order — the volume map
+                # accumulates order-independently and the fold sorts
+                # its own dates in Python — so the ~180k-row sorts were
+                # pure dead weight on every cold walk.
                 vol_by_root: dict[str, dict[str, float]] = {}
                 for r in conn.execute(
                     "SELECT symbol, refdate, close, volume"
                     " FROM cotahist"
                     " WHERE market_type = 10 AND bdi_code = 2"
                     "   AND close IS NOT NULL AND close > 0"
-                    "   AND refdate >= ?"
-                    " ORDER BY refdate, symbol", (floor,)
+                    "   AND refdate >= ?", (floor,)
                 ):
                     sym = str(r[0] or "").strip().upper()
                     if not sym:
@@ -3529,8 +3577,7 @@ class TickersService:
                     " FROM cotahist"
                     " WHERE market_type = 10 AND bdi_code = 2"
                     "   AND close IS NOT NULL AND close > 0"
-                    "   AND refdate >= ?"
-                    " ORDER BY refdate, symbol", (floor,)
+                    "   AND refdate >= ?", (floor,)
                 ):
                     sym = str(r[0] or "").strip().upper()
                     d = str(r[1] or "")[:10]
@@ -3559,6 +3606,21 @@ class TickersService:
                 closes = [num[d] / den[d] for d in dates if den[d]]
                 dates = [d for d in dates if den[d]]
                 if len(dates) < 2:
+                    # [1.0.0.66] THE EMPTY STATE MEMOIZES (the .65
+                    # review round's finding): a cotahist that exists
+                    # but carries no weighted series (no FRE leg, fewer
+                    # than two pregões) used to return WITHOUT the put —
+                    # every render of the pane re-paid both full scans.
+                    # The explicit empty payload memoizes under the
+                    # same sig; the None contract the pane reads stays
+                    # (the guard below), the scans do not repeat.
+                    _walk = {"dates": [], "closes": [], "m20": [],
+                             "m200": [], "n": 0,
+                             "n_excluded": excluded,
+                             "first": None, "last": None,
+                             "empty": True}
+                    self._walk_memo_put("extra_preco", "cotahist",
+                                        _walk, sig=sig)
                     return None
                 # the M 20 / M 200 SMAs over the composite (None until
                 # each window fills — the client's spanGaps carries
@@ -3586,6 +3648,12 @@ class TickersService:
                     conn.close()
                 except Exception:
                     pass
+        # [1.0.0.66] the memoized EMPTY payload answers None (the
+        # pane's own honest empty names both sources) without the
+        # re-walk the .65 paid
+        if _walk is None or _walk.get("empty") \
+                or len(_walk.get("dates") or []) < 2:
+            return None
         return {"dates": list(_walk["dates"]),
                 "closes": list(_walk["closes"]),
                 "m20": list(_walk["m20"]),

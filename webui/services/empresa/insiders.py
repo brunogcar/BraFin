@@ -1095,6 +1095,21 @@ class InsiderService:
         if not tipos:
             return error_payload(tk, _vlmo_empty_msg(res))
 
+        # [1.0.0.66] SALDO INICIAL STAYS OUT (the user's ask: "Saldo
+        # Inicial shouldnt be part of table or charts") — the CVM's
+        # VLMO declares one opening-position row per insider; it is a
+        # POSITION, not a movement, and it read as the most-frequent
+        # "type" on every company page. Dropped from the roster BEFORE
+        # the KPIs, the table and both charts read it.
+        tipos = [r for r in tipos
+                 if str(r.get("Tipo_Movimentacao") or "").strip().upper()
+                 != "SALDO INICIAL"]
+        if not tipos:
+            return error_payload(
+                tk, "Sem movimentações de insiders (só declarações de "
+                "saldo inicial) — sincronize a fonte cvm-vlmo "
+                "(CVM — VLMO) para o histórico completo.")
+
         enriched: list[dict[str, Any]] = []
         for r in tipos:
             try:
@@ -1159,7 +1174,9 @@ class InsiderService:
                 "TODO o histórico sincronizado. Compras/vendas carregam "
                 "quantidade e volume; eventos de posição (posse, "
                 "desligamento, doação…) contam transações mas somam "
-                "R$ 0,00 — por isso a coluna Volume mostra \"—\"."
+                "R$ 0,00 — por isso a coluna Volume mostra \"—\". As "
+                "declarações de SALDO INICIAL ficam de fora (posição "
+                "de abertura, não movimentação)."
             ),
             note="VLMO, agregado por Tipo_Movimentacao (mesma paleta de "
                  "cores da tabela Movimentações).",

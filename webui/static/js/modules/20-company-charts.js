@@ -62,6 +62,13 @@ window.loadValSubtab = function(sub) {
       }
       panel._loaded = true;
       renderValSubtab(sub, panel, data);
+      // [1.0.0.66] the period pill bar rides FIRST in the pane — the
+      // historical panes carry no KPIs, the bar owns the top.
+      if (data.periods && data.periods.length) {
+        panel.insertAdjacentHTML(
+          'afterbegin',
+          histPeriodBarHtml(sub, data.periods, data.active_period));
+      }
     })
     .catch(function(err) {
       // [v2.0.9] The flight token guards the REJECTION path too
@@ -72,6 +79,35 @@ window.loadValSubtab = function(sub) {
       panel._loading = false;
       panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
     });
+};
+
+// [1.0.0.66] The period pill bar — "Período: 1A · 3A · 5A". Refetches
+// the sub server-side (the options maturity bar's own shape — the band
+// and the mediana re-window with the series). Only the three chart
+// subtabs carry periods in the payload; Visão Geral draws no bar.
+function histPeriodBarHtml(sub, periods, active) {
+  var h = '<div class="opt-mat-bar hist-period-bar" data-hist-sub="' +
+          esc(sub) + '">' +
+          '<span class="opt-mat-label">Período:</span>';
+  (periods || []).forEach(function(p) {
+    h += '<button type="button" class="prov-pill' +
+         (p === active ? ' active' : '') +
+         '" data-periodo="' + esc(p) + '" onclick="histPeriod(this)">' +
+         esc(p) + '</button>';
+  });
+  return h + '</div>';
+}
+
+window.histPeriod = function(btn) {
+  var bar = btn.closest('.hist-period-bar');
+  if (!bar) return;
+  var sub = bar.getAttribute('data-hist-sub');
+  var periodo = btn.getAttribute('data-periodo');
+  if (!sub || !periodo) return;
+  Array.prototype.forEach.call(bar.querySelectorAll('.prov-pill'), function(b) {
+    b.classList.toggle('active', b === btn);
+  });
+  loadHistSubtab(sub, periodo);
 };
 
 function renderValSubtab(sub, panel, data) {
@@ -107,21 +143,32 @@ function renderValSubtab(sub, panel, data) {
   mountValCharts(panel);
 }
 
-// ── [v1.24] Histórico tab — the company vs its OWN 5A history ─────────────
-// 4 lazy subtabs (Visão Geral / Valuation 5A / Rentabilidade e Crescimento /
+// ── [v1.24] Histórico tab — the company vs its OWN history ─────────────
+// 4 lazy subtabs (Visão Geral / Valuation / Rentabilidade e Crescimento /
 // Alavancagem e Risco) over the generic /sections/historical:<sub> endpoint.
 // Flat payloads ({kpis?, sections}) — the SAME generic renderer as
 // Valuation/Proventos/Opções (renderValSubtab: KPI cards + heatmap +
 // side-by-side chart grids via fin-charts-grid + the collapsed tables).
-window.loadHistSubtab = function(sub) {
+// [1.0.0.66] THE GLOBAL PERIOD SELECTOR (the user's ask: "add global
+// period selector for each page with 1A, 3A and 5A like
+// financeiro/trajetoria with Anual/Trimestral"): the three chart
+// subtabs' payloads ride ``periods`` + ``active_period`` — when present
+// ONE pill bar rides the pane's top and a click refetches the same
+// sub with ?periodo= (the options maturity grammar — the window is
+// server-side, the band and the series both re-window).
+window.loadHistSubtab = function(sub, periodo) {
   var panel = document.getElementById('tab-hist-' + sub);
-  if (!panel || panel._loaded || panel._loading) return;
+  // [1.0.0.66] a period pill click forces the refetch (the maturity
+  // pill grammar); the lazy first load keeps its own guards.
+  if (!panel || (panel._loaded && !periodo) || panel._loading) return;
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
   panel._loading = true;
   var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
-  fetch('/api/webui/company/' + encodeURIComponent(ticker) +
-        '/sections/historical:' + encodeURIComponent(sub) + '?_t=' + Date.now())
+  var url = '/api/webui/company/' + encodeURIComponent(ticker) +
+        '/sections/historical:' + encodeURIComponent(sub) + '?_t=' + Date.now();
+  if (periodo) url += '&periodo=' + encodeURIComponent(periodo);
+  fetch(url)
     .then(function(r) { return r.json(); })
     .then(function(data) {
       panel._loading = false;

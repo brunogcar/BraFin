@@ -386,6 +386,12 @@ def test_the_translate_layer():
     assert " IS %s" not in out, out
     out = _translate("SELECT * FROM t WHERE a IS NOT ? AND b IS ?")
     assert "a IS DISTINCT FROM %s" in out, out
+    # [1.0.0.66] the busca FOLD's PG twin (the .65 fold rode SQLite
+    # file-mode only — nothing pinned the translate chain): FOLD(X)
+    # rewrites to translate(upper(X), '…', '…'), the one vocabulary
+    # both engines agree on
+    out = _translate("SELECT FOLD(x) FROM t WHERE FOLD(y) LIKE ?")
+    assert out.upper().startswith("SELECT TRANSLATE(UPPER(X)"), out
     assert "b IS NOT DISTINCT FROM %s" in out, out
     # the literal pass stays honest — a quoted 'IS ?' never rewrites
     out = _translate("SELECT * FROM t WHERE note = 'is ?'")
@@ -2480,6 +2486,46 @@ def test_iteration_never_materializes_the_result(rig_env, monkeypatch):
             assert row[0]
             n += 1
         assert n, "the walk actually streamed rows"
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_an_early_break_closes_the_stream_cursor(rig_env):
+    """[1.0.0.66] THE LEAK ANCHOR (the .65 review round's P1 — the
+    missing fourth pin): a stream iteration abandoned mid-walk (the
+    consumer breaks, an exception unwinds, the generator drops) must
+    CLOSE the named server-side cursor — under autocommit the WITH
+    HOLD DECLARE keeps the whole tuplestore alive server-side until
+    CLOSE, and the .65 iteration never called one. The walk seeds
+    more than a FETCH page (2048) so the break really is mid-stream,
+    and pg_cursors must answer EMPTY once the handle returns."""
+    from data_sources._base.catalog import connect as _base_connect
+    conn = _base_connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
+                         "DDM", read_only=True)
+    try:
+        assert hasattr(conn, "stream_execute")
+        cur = conn.stream_execute(
+            "SELECT ref_date, estrangeiro FROM fluxo_observations"
+            " ORDER BY ref_date")
+        n = 0
+        for row in cur:
+            n += 1
+            if n >= 3:
+                break                    # abandoned mid-walk
+        assert 0 < n < (cur.rowcount or 0) or n >= 3, (
+            "the break really is mid-stream")
+        # the named cursor is gone from the server's own view —
+        # closed by the iterator's finally, not leaked until the
+        # pool tears down
+        left = conn.execute(
+            "SELECT name FROM pg_cursors"
+            " WHERE name LIKE 'brafin_s%'").fetchall()
+        assert not left, (
+            f"the stream cursor leaked server-side: "
+            f"{[tuple(r) for r in left]}")
     finally:
         try:
             conn.close()

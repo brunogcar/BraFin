@@ -6743,13 +6743,21 @@ def test_the_yearly_summary_rows_58(svc, monkeypatch):
     # [1.0.0.59] the SERIALIZED map the tab renders from (openai's
     # P2: the JS re-declared the 14 headers by hand — ONE map now) —
     # the shapes carry the 59 R$ family (realizado/taxas/ir rs2,
-    # compra/venda/aporte rs0; lucro/prov keep the bare n2)
-    from webui.services.carteira.portfolio_yearly import YRLY_SIGNED
+    # compra/venda/aporte rs0; lucro/prov keep the bare n2).
+    # [1.0.0.66] ``pct_pill`` joins the map (the % pill trio — %
+    # Total · % Lucro · % Prov wear the ticker-pill shape, green/
+    # red/yellow; the same one-flag grammar ``signed`` owns)
+    from webui.services.carteira.portfolio_yearly import (
+        YRLY_SIGNED, YRLY_PCT_PILL)
     assert rep["columns"] == [
         {"label": h, "key": k, "shape": s,
          "default_on": k not in YRLY_DEFAULT_HIDDEN,
-         "signed": k in YRLY_SIGNED}
+         "signed": k in YRLY_SIGNED,
+         "pct_pill": k in YRLY_PCT_PILL}
         for h, k, s in YRLY_COLUMNS]
+    # [1.0.0.66] the trio is exactly the three % columns — never a
+    # fourth flag drifting onto MAX/MIN
+    assert YRLY_PCT_PILL == {"pt", "pl", "pp"}
     assert {c["key"]: c["shape"] for c in rep["columns"]} == {
         "total": "rs2", "pt": "pct", "lucro": "n2", "pl": "pct",
         "prov": "rs2", "pp": "pct", "realizado": "rs2", "taxas": "rs2",

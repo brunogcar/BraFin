@@ -2923,20 +2923,20 @@ def test_valuation_band_charts(mocked):
     assert r["status"] == "ok"
     charts = [s for s in r["sections"] if s["type"] == "chart"]
     assert [c["title"] for c in charts] == \
-        ["P/L — 5A", "P/VPA — 5A", "EV/EBITDA — 5A", "Dividend Yield — 5A"]
+        ["P/L", "P/VPA", "EV/EBITDA", "Dividend Yield"]
     pl = charts[0]["chart_data"]
     assert pl["type"] == "line"
     assert pl["data"]["labels"] == ["2026-01", "2026-02", "2026-03"]
     ds = pl["data"]["datasets"]
     assert len(ds) == 4
-    assert ds[0]["label"] == "Faixa 5A (mín–máx)"
+    assert ds[0]["label"] == "Faixa (mín–máx)"
     assert ds[0]["data"] == [5.0, 5.0, 5.0]
     assert ds[0]["fill"] == "+1"
     assert not ds[0].get("hideLegend")
     assert ds[1]["label"] == "Faixa máx"
     assert ds[1]["data"] == [10.0, 10.0, 10.0]
     assert ds[1]["hideLegend"] is True      # the single-legend trick
-    assert ds[2]["label"] == "Mediana 5A"
+    assert ds[2]["label"] == "Mediana"
     assert ds[2]["data"] == [7.0, 7.0, 7.0]
     assert ds[2]["borderDash"] == [6, 4]
     assert ds[3]["label"] == "P/L"
@@ -2986,7 +2986,7 @@ def test_valuation_5a_bank_fence(mocked, database_root, _policy_memo_reset):
     # Dividend Yield (DY stays: a price/proventos read, not the EV family)
     charts = [s for s in r["sections"] if s["type"] == "chart"]
     assert [c["title"] for c in charts] == \
-        ["P/L — 5A", "P/VPA — 5A", "Dividend Yield — 5A"]
+        ["P/L", "P/VPA", "Dividend Yield"]
     # the Tendência table follows the SAME roster (3 rows, not 4 — the
     # EV/EBITDA history row is gone too)
     tr = r["sections"][-1]
@@ -2998,14 +2998,14 @@ def test_valuation_5a_bank_fence(mocked, database_root, _policy_memo_reset):
     assert note["title"] == "Política de avaliação — Banco"
     assert "não se aplicam a bancos" in note["description"]
     note_rows = {row[0]["text"]: row for row in note["rows"]}
-    assert note_rows["EV/EBITDA — 5A"][1] == "— Não aplicável"
+    assert note_rows["EV/EBITDA"][1] == "— Não aplicável"
     assert "não separa a dívida operacional" in \
-        note_rows["EV/EBITDA — 5A"][2]
+        note_rows["EV/EBITDA"][2]
     # the kept readings ride the note with their current values (the
     # same mocked build: P/L 10,00 — the legitimate bank reads named)
-    assert note_rows["P/L — 5A"][1] == "10,00"
-    assert note_rows["P/VPA — 5A"][1] == "10,00"
-    assert "Leitura legítima de banco" in note_rows["P/L — 5A"][2]
+    assert note_rows["P/L"][1] == "10,00"
+    assert note_rows["P/VPA"][1] == "10,00"
+    assert "Leitura legítima de banco" in note_rows["P/L"][2]
 
 
 def test_valuation_5a_corporate_is_byte_today(mocked, database_root,
@@ -3021,7 +3021,7 @@ def test_valuation_5a_corporate_is_byte_today(mocked, database_root,
     assert pol["fenced"] == [] and pol["question_set"] == []
     charts = [s for s in r["sections"] if s["type"] == "chart"]
     assert [c["title"] for c in charts] == \
-        ["P/L — 5A", "P/VPA — 5A", "EV/EBITDA — 5A", "Dividend Yield — 5A"]
+        ["P/L", "P/VPA", "EV/EBITDA", "Dividend Yield"]
     tr = r["sections"][-1]
     assert len(tr["rows"]) == 4
     assert "EV/EBITDA" in [row[0]["text"] for row in tr["rows"]]
@@ -3041,7 +3041,7 @@ def test_valuation_5a_unknown_ticker_fail_open(mocked, database_root,
     assert r["issuer_policy"]["class"] == "corporate"
     assert r["issuer_policy"]["source"] == "fail-open:unknown"
     titles = [s["title"] for s in r["sections"] if s["type"] == "chart"]
-    assert "EV/EBITDA — 5A" in titles and len(titles) == 4
+    assert "EV/EBITDA" in titles and len(titles) == 4
     assert not [s for s in r["sections"]
                 if "Política de avaliação" in (s.get("title") or "")]
 
@@ -3063,12 +3063,12 @@ def test_the_cached_bank_5a_payload_carries_the_fence(
     first = svc.valuation("ITUB4")
     assert first["issuer_policy"]["class"] == "bank"
     titles = [s["title"] for s in first["sections"] if s["type"] == "chart"]
-    assert "EV/EBITDA — 5A" not in titles
+    assert "EV/EBITDA" not in titles
     second = svc.valuation("ITUB4")          # the cache HIT
     assert "cache_note" in second           # ⚡ pré-calculado
     titles2 = [s["title"] for s in second["sections"]
                if s["type"] == "chart"]
-    assert "EV/EBITDA — 5A" not in titles2
+    assert "EV/EBITDA" not in titles2
     assert second["issuer_policy"]["class"] == "bank"
 
 
@@ -3082,7 +3082,9 @@ def test_valuation_5a_fence_wiring():
     src = (Path(__file__).resolve().parents[2]
            / "webui/services/empresa/historical.py").read_text(encoding="utf-8")
     assert "from webui.services.empresa.issuer_policy import" in src
-    assert "historical_valuation_v4" in src
+    # [1.0.0.66] the namespace carries the period suffix now (the
+    # payload-cache key owns the selected window)
+    assert "historical_valuation_v5_" in src
     assert "fenced_labels" in src
     # ONE vocabulary home — issuer_policy.py owns the key/label sets
     assert "BANK_FENCED_KEYS" not in src
@@ -3098,8 +3100,8 @@ def test_profitability_carries_roa(mocked):
     assert r["status"] == "ok"
     charts = [s for s in r["sections"] if s["type"] == "chart"]
     titles = [c["title"] for c in charts]
-    assert titles.index("ROA — 5A") == titles.index("ROIC — 5A") + 1
-    roa = next(c for c in charts if c["title"] == "ROA — 5A")
+    assert titles.index("ROA") == titles.index("ROIC") + 1
+    roa = next(c for c in charts if c["title"] == "ROA")
     assert roa["chart_data"]["options"]["tooltipUnit"] == "%"
     ds = roa["chart_data"]["data"]["datasets"]
     assert ds[3]["label"] == "ROA"

@@ -223,7 +223,28 @@ def _log_build_err(ticker: str, metric: str, e: BaseException) -> None:
 
 
 class HistoricalService:
-    """The Histórico tab's 4 subtab payloads (one lazy endpoint each)."""
+    """The Histórico tab's 4 subtab payloads (one lazy endpoint each).
+
+    [1.0.0.66] THE GLOBAL PERIOD SELECTOR — the three chart subtabs
+    (Valuation · Rentabilidade e Crescimento · Alavancagem e Risco)
+    answer a ``periodo`` window (1A · 3A · 5A, the trajetória page's
+    Anual/Trimestral grammar): the monthly series, the band and the
+    mediana all window to it, and the payload rides ``periods`` +
+    ``active_period`` so the client draws ONE pill bar per page. The
+    chart names lose the hardcoded "— 5A" suffix (the user's ask) —
+    the selector owns the window now.
+    """
+
+    # the selector's own vocabulary (order = the pill bar's order)
+    _PERIODS: tuple[str, ...] = ("1A", "3A", "5A")
+    _PERIOD_MONTHS: dict[str, int] = {"1A": 12, "3A": 36, "5A": 60}
+
+    @classmethod
+    def _norm_period(cls, periodo: Any) -> str:
+        """1A/3A/5A — anything else reads the 5A default (never a
+        broken window from a hand-typed URL)."""
+        p = str(periodo or "").strip().upper()
+        return p if p in cls._PERIOD_MONTHS else "5A"
 
     def __init__(self) -> None:
         # ticker → (monotonic_time, {metric → payload}) — ONE build feeds
@@ -744,14 +765,23 @@ class HistoricalService:
         except Exception:
             return ""
 
-    def _band_chart(self, name: str, entry: dict) -> dict[str, Any] | None:
-        """One metric's 5A line chart: monthly series + the 5A mín–máx
-        band + the mediana line. None when there is no series.
+    def _band_chart(self, name: str, entry: dict,
+                    periodo: str = "5A") -> dict[str, Any] | None:
+        """One metric's line chart: the period-window monthly series +
+        its mín–máx band + the mediana line. None when there is no
+        series.
 
         Datasets: [faixa_mín (fill '+1' → the máx line, hidden from the
         legend), faixa_máx (hidden), mediana (dashed amber), the metric
         (teal)]. `hideLegend` is honored by renderValChart (v1.24) — the
         two band datasets collapse into ONE legend entry.
+        [1.0.0.66] THE WINDOW (the user's period selector): the series
+        and the band both read the selected window — 5A keeps the
+        engine's own quartiles (the band today's payload rides), 1A/3A
+        compute min/mediana/max over the windowed month-end values with
+        the metric's own positivity rule (compute_quartiles' grammar).
+        The title loses the "— 5A" suffix (the selector names the
+        window now).
         """
         label = _METRICS_BY_NAME[name][1]
         unit = _METRICS_BY_NAME[name][2]
@@ -765,6 +795,10 @@ class HistoricalService:
             return None
         monthly = self._month_end(entry.get("series") or [],
                                   _spec.ratio_key)
+        # [1.0.0.66] the window slice — the LAST N month-end points
+        # (a short history keeps everything it owns; never padded).
+        months = self._PERIOD_MONTHS[periodo]
+        monthly = monthly[-months:]
         if len(monthly) < 2:
             return None
         sc = 100.0 if unit == "pct" else 1.0
@@ -778,11 +812,24 @@ class HistoricalService:
 
         datasets: list[dict[str, Any]] = []
         q = entry.get("quartiles") or {}
+        if periodo != "5A":
+            # [1.0.0.66] the window's own band — the same positivity
+            # rule the engine's compute_quartiles rides (a growth/beta
+            # metric keeps its negatives; the rest reads the >0 leg).
+            _neg = bool(getattr(_spec, "allow_negative", False))
+            _wv = sorted(v for _d, v in monthly
+                         if v is not None and (v > 0 or _neg))
+            if _wv:
+                _n = len(_wv)
+                _mid = _wv[min(int(round(50 / 100 * (_n - 1))), _n - 1)]
+                q = {"min": _wv[0], "median": _mid, "max": _wv[-1]}
+            else:
+                q = {}
         if q.get("min") is not None and q.get("max") is not None:
             qmin = round(q["min"] * sc, 4)
             qmax = round(q["max"] * sc, 4)
             datasets.append({
-                "label": "Faixa 5A (mín–máx)", "data": [qmin] * len(labels),
+                "label": "Faixa (mín–máx)", "data": [qmin] * len(labels),
                 "backgroundColor": "rgba(13,148,136,0.10)",
                 "borderColor": "rgba(13,148,136,0.18)", "borderWidth": 0,
                 "pointRadius": 0, "fill": "+1", "hideLegend": False,
@@ -794,7 +841,7 @@ class HistoricalService:
             })
             if q.get("median") is not None:
                 datasets.append({
-                    "label": "Mediana 5A",
+                    "label": "Mediana",
                     "data": [round(q["median"] * sc, 4)] * len(labels),
                     "borderColor": "#f59e0b", "borderDash": [6, 4],
                     "borderWidth": 1.5, "pointRadius": 0, "fill": False,
@@ -816,22 +863,26 @@ class HistoricalService:
         # "where's the data?"; the note answers).
         _gap = any(v is None for v in vals)
         return {
-            "type": "chart", "title": f"{label} — 5A",
-            "description": "Mensal. Faixa sombreada = mín–máx dos últimos "
-                           "5 anos; linha tracejada = mediana."
+            # [1.0.0.66] no "— 5A" suffix — the period selector owns
+            # the window (the user's ask: "remove from chart names 5A")
+            "type": "chart", "title": label,
+            "description": ("Mensal. Faixa sombreada = mín–máx da "
+                           f"janela de {periodo}; linha tracejada = "
+                           "mediana."
                            + (" Meses sem leitura válida ficam em branco "
                               "(a linha quebra — sem dado, não sem "
-                              "movimento)." if _gap else ""),
+                              "movimento)." if _gap else "")),
             "chart_data": chart_data,
         }
 
     def _charts(self, data: dict[str, Any],
-                names: list[str]) -> list[dict[str, Any]]:
+                names: list[str],
+                periodo: str = "5A") -> list[dict[str, Any]]:
         """Chart sections for the given metrics (missing series drop
         out gracefully — an empty roster renders 'Sem dados')."""
         out: list[dict[str, Any]] = []
         for n in names:
-            sec = self._band_chart(n, data.get(n) or {})
+            sec = self._band_chart(n, data.get(n) or {}, periodo)
             if sec:
                 out.append(sec)
         return out
@@ -883,8 +934,8 @@ class HistoricalService:
 
     # ── subtab 2: Valuation 5A ──────────────────────────────────────────
 
-    def valuation(self, ticker: str) -> dict[str, Any]:
-        """P/L | P/VPA | EV/EBITDA | Div Yield 5A + the trend subset.
+    def valuation(self, ticker: str, periodo: str = "5A") -> dict[str, Any]:
+        """P/L | P/VPA | EV/EBITDA | Div Yield charts + the trend subset.
 
         [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
         [WebUI v2.0.4] Namespace bumped (historical_valuation_v1 → _v2):
@@ -894,10 +945,16 @@ class HistoricalService:
         bank row would keep serving the EV/EBITDA chart + Tendência row
         the fence drops (and a corporate row lacks the issuer_policy
         provenance field the gate adds).
+        [1.0.0.66] Bumped (_v4 → _v5) + THE PERIOD SUFFIX (the user's
+        global period selector): the namespace carries the window so a
+        1A/3A/5A switch never serves another window's cached payload;
+        the chart titles drop the "— 5A" suffix (the selector names
+        the window).
         """
+        periodo = self._norm_period(periodo)
         return self._cached_payload(
-            "historical_valuation_v4", ticker,
-            lambda: self._build_valuation(ticker))
+            f"historical_valuation_v5_{periodo}", ticker,
+            lambda: self._build_valuation(ticker, periodo))
 
     # ── [1.0.0.19] THE ISSUER-POLICY GATE (the Valuation 5A fence) ──
     # The issuer-policy round (webui/services/empresa/issuer_policy.py) fenced
@@ -943,7 +1000,7 @@ class HistoricalService:
             unit = _METRICS_BY_NAME[name][2]
             cur, _spec = self._current_of(name, data.get(name) or {})
             rows.append([
-                {"text": f"{label} — 5A",
+                {"text": label,
                  "tooltip": "Leitura legítima para a classe do emissor "
                             "— a série histórica fica."},
                 self._fmt(cur, "pct" if unit == "pct" else "num"),
@@ -957,7 +1014,7 @@ class HistoricalService:
                         if f.get("label") == label),
                        "não se aplica à classe do emissor")
             rows.append([
-                {"text": f"{label} — 5A", "tooltip": why},
+                {"text": label, "tooltip": why},
                 "— Não aplicável", why,
             ])
         return {
@@ -968,7 +1025,8 @@ class HistoricalService:
             "rows": rows,
         }
 
-    def _build_valuation(self, ticker: str) -> dict[str, Any]:
+    def _build_valuation(self, ticker: str,
+                         periodo: str = "5A") -> dict[str, Any]:
         """The valuation build (charts + trend table).
 
         [1.0.0.19] THE BANK FENCE — a bank's valuation history reads
@@ -993,7 +1051,7 @@ class HistoricalService:
         roster = ([n for n in _VALUATION_CHARTS
                    if _METRICS_BY_NAME[n][1] not in fence]
                   if fence else _VALUATION_CHARTS)
-        sections = self._charts(data, roster)
+        sections = self._charts(data, roster, periodo)
         if not sections:
             return {"ticker": tk, "_error":
                     "sem séries históricas de valuation "
@@ -1001,43 +1059,54 @@ class HistoricalService:
         sections.append(self._trend_section(data, roster))
         if fence:
             sections.insert(0, self._fence_note_section(data, pol, fence))
+        # [1.0.0.66] the selector's own keys (the client draws ONE
+        # pill bar per page from them — the trajetória grammar)
         return {"ticker": tk, "status": "ok", "sections": sections,
-                "issuer_policy": pol}
+                "issuer_policy": pol,
+                "periods": list(self._PERIODS),
+                "active_period": periodo}
 
     # ── subtab 3: Rentabilidade e Crescimento ───────────────────────────
 
-    def profitability(self, ticker: str) -> dict[str, Any]:
-        """ROE | ROIC | ROA | margens | crescimento 5A + the trend subset.
+    def profitability(self, ticker: str, periodo: str = "5A") -> dict[str, Any]:
+        """ROE | ROIC | ROA | margens | crescimento charts + the trend
+        subset.
 
         [v1.28.10] ROA joins right after ROIC — its own band chart + the
         trend table row (the user's ask).
         [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
         [WebUI v2.0.4] Namespace bumped (historical_profitability_v1 →
         _v2): the Tendência table's Atual column gained its ladder chips.
+        [1.0.0.66] Bumped (_v3 → _v4) + THE PERIOD SUFFIX (the user's
+        global period selector — see valuation).
         """
+        periodo = self._norm_period(periodo)
         return self._cached_payload(
-            "historical_profitability_v3", ticker,
-            lambda: self._build_profitability(ticker))
+            f"historical_profitability_v4_{periodo}", ticker,
+            lambda: self._build_profitability(ticker, periodo))
 
-    def _build_profitability(self, ticker: str) -> dict[str, Any]:
+    def _build_profitability(self, ticker: str,
+                             periodo: str = "5A") -> dict[str, Any]:
         """The profitability build (charts + trend table)."""
         tk = ticker.upper()
         try:
             data = self._build(tk)
         except Exception as e:
             return {"ticker": tk, "_error": str(e)}
-        sections = self._charts(data, _PROFIT_CHARTS)
+        sections = self._charts(data, _PROFIT_CHARTS, periodo)
         if not sections:
             return {"ticker": tk, "_error":
                     "sem séries históricas de rentabilidade para "
                     f"{tk} (sincronize DFP/ITR/FRE)"}
         sections.append(self._trend_section(data, _PROFIT_CHARTS))
-        return {"ticker": tk, "status": "ok", "sections": sections}
+        return {"ticker": tk, "status": "ok", "sections": sections,
+                "periods": list(self._PERIODS),
+                "active_period": periodo}
 
     # ── subtab 4: Alavancagem e Risco ───────────────────────────────────
 
-    def leverage(self, ticker: str) -> dict[str, Any]:
-        """Alavancagem + risco 5A charts + trend + Avançado table.
+    def leverage(self, ticker: str, periodo: str = "5A") -> dict[str, Any]:
+        """Alavancagem + risco charts + trend + Avançado table.
 
         [WebUI v2.0.3] Payload-cached (webui_payloads — see overview).
         [WebUI v2.0.4] Namespace bumped (historical_leverage_v1 → _v2):
@@ -1046,19 +1115,23 @@ class HistoricalService:
         Dívida/PL · Cobertura Juros · COE · Beta gained the leverage
         family chips (the fundamentos round — the leftover-family note
         retired).
+        [1.0.0.66] Bumped (_v4 → _v5) + THE PERIOD SUFFIX (the user's
+        global period selector — see valuation).
         """
+        periodo = self._norm_period(periodo)
         return self._cached_payload(
-            "historical_leverage_v4", ticker,
-            lambda: self._build_leverage(ticker))
+            f"historical_leverage_v5_{periodo}", ticker,
+            lambda: self._build_leverage(ticker, periodo))
 
-    def _build_leverage(self, ticker: str) -> dict[str, Any]:
+    def _build_leverage(self, ticker: str,
+                        periodo: str = "5A") -> dict[str, Any]:
         """The leverage build (charts + trend + advanced table)."""
         tk = ticker.upper()
         try:
             data = self._build(tk)
         except Exception as e:
             return {"ticker": tk, "_error": str(e)}
-        sections = self._charts(data, _LEVERAGE_CHARTS)
+        sections = self._charts(data, _LEVERAGE_CHARTS, periodo)
         trend = self._trend_section(data, _LEVERAGE_CHARTS)
         if not sections:
             # No series at all — the trend table + advanced still render.
@@ -1072,7 +1145,9 @@ class HistoricalService:
             return {"ticker": tk, "_error":
                     "sem dados de alavancagem/risco para "
                     f"{tk} (sincronize DFP/ITR + COTAHIST)"}
-        return {"ticker": tk, "status": "ok", "sections": sections}
+        return {"ticker": tk, "status": "ok", "sections": sections,
+                "periods": list(self._PERIODS),
+                "active_period": periodo}
 
     def _advanced_section(self, ticker: str) -> dict[str, Any] | None:
         """WACC / DuPont ROE / Altman Z — point-in-time (today), the

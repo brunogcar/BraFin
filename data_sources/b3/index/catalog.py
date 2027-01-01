@@ -5,7 +5,7 @@ URL: https://sistemaswebb3-listados.b3.com.br/indexProxy/indexCall/GetPortfolioD
 Payload: {"language":"en-us","pageNumber":1,"pageSize":200,"index":"IBOV","segment":"1"}
 
 Indices update quarterly (4 times/year) but the API always returns the
-CURRENT composition. This catalog stores ALL available indices (27) but
+CURRENT composition. This catalog stores ALL available indices (26) but
 only 6 are marked active for sync (IBOV, SMLL, BDRX, IFIX, IDIV, ITAG). More can be activated by setting
 active=1 in INDEX_CATALOG.
 

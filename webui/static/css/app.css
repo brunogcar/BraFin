@@ -3525,6 +3525,33 @@ td[title], .kpi-card[title] { cursor: help; }
    tables"); the amber attention color moved out. */
 .val-zero { color: var(--color-text); font-weight: 600; }
 
+/* [1.0.0.66] THE RESUMO'S % PILL COLUMNS — the user's ask ("like the
+   ticker color scheme, but just with red if negative and green if
+   positive and yellow in case its 0"): % Total · % Lucro · % Prov wear
+   the .v-pill shape (border + font + translucent tint of the SAME
+   hue — the tkPillHtml grammar) instead of a bare font color. The
+   zero case is YELLOW here (the user's explicit ask — the .val-zero
+   default-text rule above is the money columns' own, this is the %
+   pill trio's). MAX/MIN stay neutral (the .59 read stands). */
+.v-pill.pct-pos {
+  border-color: var(--color-success, #22c55e);
+  color: var(--color-success, #22c55e);
+  background: color-mix(in srgb, var(--color-success, #22c55e) 10%,
+              transparent);
+}
+.v-pill.pct-neg {
+  border-color: var(--color-danger, #ef4444);
+  color: var(--color-danger, #ef4444);
+  background: color-mix(in srgb, var(--color-danger, #ef4444) 10%,
+              transparent);
+}
+.v-pill.pct-zero {
+  border-color: var(--color-warning, #b45309);
+  color: var(--color-warning, #b45309);
+  background: color-mix(in srgb, var(--color-warning, #b45309) 12%,
+              transparent);
+}
+
 /* [1.0.0.45] THE HEATMAP'S FOUR BOXES — the user's ask ("we split
    into 4 sets of columns, but make it each its own box, because
    right now its all continuous and not really good looking"): each
@@ -5227,6 +5254,20 @@ tr.liq-thin td {
 .cart-name {
   max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* [1.0.0.66] THE ALOCAÇÃO'S PAPÉIS-POR-ÍNDICE CELL — the user's ask
+   ("make it display all the tickers, if needed break new line"): the
+   old cell wore .cart-name (max-width 220px + nowrap + ellipsis) and
+   TRUNCATED the list. One inline-block chip per ticker wraps at the
+   commas — every ticker visible, the line breaks where it must. */
+td.cart-idx-tickers {
+  max-width: none; overflow: visible; white-space: normal;
+  text-overflow: clip; vertical-align: top;
+}
+.cart-idx-tk {
+  display: inline-block; margin: 0 6px 2px 0;
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+}
+.cart-idx-tk:last-child { margin-right: 0; }
 .cart-sector {
   color: var(--color-text-sec); font-size: 11.5px;
   max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

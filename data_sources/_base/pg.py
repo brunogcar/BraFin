@@ -84,6 +84,7 @@ import sqlite3
 import threading
 import time
 import weakref
+from itertools import count as _it_count
 from pathlib import Path
 from typing import Any
 
@@ -1276,7 +1277,13 @@ class PGCursor:
 
     # the FETCH FORWARD page (rows per round trip on iteration)
     _FETCH_BATCH = 2048
-    _STREAM_SEQ = 0
+    # [1.0.0.66] the stream-name counter rides itertools.count — its
+    # __next__ is a single C-level call (thread-safe under the GIL);
+    # the .65 ``_STREAM_SEQ += 1`` was a read-modify-write two threads
+    # could race into one name (harmless — cursor names are
+    # per-session and the pool lends one handle per borrower — but
+    # the counter closes the question by construction).
+    _STREAM_COUNTER = _it_count(1)
 
     def __init__(self, conn):
         self._conn = conn
@@ -1297,12 +1304,22 @@ class PGCursor:
         # client-side one, so iteration FETCHes pages instead of
         # materializing the result (openai P2-1 on the .64 reviews).
         if stream:
-            PGCursor._STREAM_SEQ += 1
             self._cur = self._conn._pg.cursor(
-                name=f"brafin_s{PGCursor._STREAM_SEQ}",
+                name=f"brafin_s{next(PGCursor._STREAM_COUNTER)}",
                 withhold=True)
             self._stream = True
-        sql = sql or ""  # (the PRAGMA/write guards read it below)
+        elif self._stream:
+            # [1.0.0.66] a plain execute after a stream one RETURNS
+            # to the unnamed client-side cursor (the .65 kept the
+            # named leg silently — a reused cursor re-DECLARed
+            # server-side for a caller that asked for plain execute;
+            # same rows, wrong leg).
+            try:
+                self._cur.close()
+            except Exception:
+                pass
+            self._cur = self._conn._pg.cursor()
+            self._stream = False
         # [1.0.0.43] openai's P2-2: a cursor is REUSABLE — the stale
         # PRAGMA answer (``self._pre``) survived into the NEXT
         # execute, so fetchone/fetchall kept answering the PRAGMA's
@@ -1403,7 +1420,16 @@ class PGCursor:
         if self._pre is not None:
             cols, rows = self._pre_rows()
             return PGRow(cols, rows[0]) if rows else None
-        row = self._cur.fetchone()
+        try:
+            row = self._cur.fetchone()
+        except Exception as e:
+            # [1.0.0.66] the fetch surface joins execute's own
+            # sqlite-twin belt (the .65 stream leg moved the whole
+            # result transfer out of execute's cover — a server drop
+            # mid-walk escaped as a raw psycopg class past every
+            # ``except sqlite3.Error`` ladder)
+            self._conn._evict_if_broken()
+            raise _to_sqlite_error(e) from e
         if row is None:
             return None
         return PGRow(self._cols(), row)
@@ -1413,17 +1439,31 @@ class PGCursor:
     def fetchmany(self, size: int = 0):
         if self._pre is not None:
             cols, rows = self._pre_rows()
-            return [PGRow(cols, r) for r in rows]
+            # [1.0.0.66] the PRAGMA leg honors ``size`` (the .65
+            # answered every pre-parsed row regardless — a DBAPI
+            # deviation, harmless for tiny PRAGMA answers, a trap
+            # for any future caller)
+            n = size or self._FETCH_BATCH
+            return [PGRow(cols, r) for r in rows[:n]]
         size = size or self._FETCH_BATCH
-        return [PGRow(self._cols(), r)
-                for r in self._cur.fetchmany(size)]
+        try:
+            page = self._cur.fetchmany(size)
+        except Exception as e:
+            self._conn._evict_if_broken()
+            raise _to_sqlite_error(e) from e
+        return [PGRow(self._cols(), r) for r in page]
 
     def fetchall(self):
         if self._pre is not None:
             cols, rows = self._pre_rows()
             return [PGRow(cols, r) for r in rows]
+        try:
+            page = self._cur.fetchall()
+        except Exception as e:
+            self._conn._evict_if_broken()
+            raise _to_sqlite_error(e) from e
         cols = self._cols()
-        return [PGRow(cols, r) for r in self._cur.fetchall()]
+        return [PGRow(cols, r) for r in page]
 
     def close(self):
         try:
@@ -1450,14 +1490,37 @@ class PGCursor:
             for r in rows:
                 yield PGRow(cols, r)
             return
-        cols = self._cols()
-        while True:
-            page = self._cur.fetchmany(self._FETCH_BATCH)
-            if not page:
-                return
+        # [1.0.0.66] THE STREAM CURSOR'S OWN FINALLY (the .65 review
+        # round's P1 — the leak): under autocommit a WITH HOLD
+        # cursor's DECLARE commits immediately and the server keeps
+        # the cursor's WHOLE tuplestore alive until CLOSE — and the
+        # .65 iteration never closed one. An early break (the
+        # consumer stops), an exception in the walk body, even a GC
+        # drop of the abandoned generator fires GeneratorExit HERE:
+        # the finally closes the named cursor and the server's
+        # materialization goes with it. The plain client-side leg
+        # needs no close (the libpq result is already client-owned)
+        # but rides the same belt — harmless, and one grammar.
+        try:
             cols = self._cols()
-            for r in page:
-                yield PGRow(cols, r)
+            while True:
+                try:
+                    page = self._cur.fetchmany(self._FETCH_BATCH)
+                except Exception as e:
+                    # the FETCH pages join the sqlite-twin belt too
+                    self._conn._evict_if_broken()
+                    raise _to_sqlite_error(e) from e
+                if not page:
+                    return
+                for r in page:
+                    yield PGRow(cols, r)
+        finally:
+            if self._stream:
+                try:
+                    self._cur.close()
+                except Exception:
+                    pass
+                self._stream = False
 
     @property
     def description(self):

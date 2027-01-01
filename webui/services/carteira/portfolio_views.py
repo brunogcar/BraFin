@@ -58,6 +58,62 @@ def _pct_br(v: float | None) -> str | None:
     return fmt_num(v * 100.0, decimals=1) + "%" if v is not None else None
 
 
+# [1.0.0.66] THE INDEX-MEMBERSHIP MEMO — the .65 review round's
+# efficiency finding (the acknowledged-but-unexecuted candidate): the
+# Alocação's per-index read called rank_history SIX times per render
+# (one fresh connection + the FULL 120-day (ticker, snap_date) pull
+# each), while the rows read only the LAST TWO snapshots' members.
+# The memo caches exactly that per index, keyed on the index DB's own
+# (mtime, size) — a sync rewrites the file and busts the key by
+# construction, so a warm render pays ZERO index queries. A not-ok
+# read (never-synced, window-empty) memoizes under the same stamp —
+# the file's identity owns the answer, not the render count.
+_IDX_MEMBERSHIP_MEMO: dict[str, tuple[
+    tuple[int, int], bool, list[str], frozenset[str], frozenset[str]]] = {}
+
+
+def _idx_membership(code: str) -> tuple[bool, list[str],
+                                        frozenset[str], frozenset[str]]:
+    """One index's (ok, dates, last-snapshot members, previous-snapshot
+    members) — the exact read the Alocação's rows + changes columns
+    own, memoized on index.db's (mtime, size)."""
+    try:
+        from data_sources.b3.index.catalog import db_path as _idx_db
+        st = _idx_db().stat()
+        sig = (st.st_mtime_ns, st.st_size)
+    except Exception:
+        sig = None
+    hit = _IDX_MEMBERSHIP_MEMO.get(code)
+    if hit is not None and hit[0] == sig:
+        return hit[1], hit[2], hit[3], hit[4]
+    from data_sources.b3.index.query_engine import rank_history
+    hist = rank_history(code, days=120)
+    if hist.get("status") != "ok":
+        # only a STAMPED file memoizes (a missing/unreadable DB stays
+        # uncached — the connect fails fast, the next render retries)
+        if sig is not None:
+            _IDX_MEMBERSHIP_MEMO[code] = (
+                sig, False, [], frozenset(), frozenset())
+        return False, [], frozenset(), frozenset()
+    dates = list(hist.get("dates") or [])
+    rows = hist.get("rows") or []
+    members: set[str] = set()
+    prev: set[str] = set()
+    if dates:
+        for row in rows:
+            if row.get("snap_date") == dates[-1]:
+                members.add(str(row.get("ticker") or ""))
+        if len(dates) >= 2:
+            for row in rows:
+                if row.get("snap_date") == dates[-2]:
+                    prev.add(str(row.get("ticker") or ""))
+    out = (True, dates, frozenset(members), frozenset(prev))
+    if sig is not None:
+        # the returned sets are frozen — the memo's own stay immutable
+        _IDX_MEMBERSHIP_MEMO[code] = (sig, *out)
+    return out
+
+
 # ── allocation & concentration (roadmap 6) ───────────────────────────────────
 
 def allocation_report(scope: str) -> dict[str, Any]:
@@ -511,28 +567,16 @@ def allocation_report(scope: str) -> dict[str, Any]:
                        "BDRX": "BDRX (BDRs)", "IFIX": "IFIX (FIIs)",
                        "IDIV": "IDIV (dividendos)",
                        "ITAG": "ITAG (tag along)"}
-        from data_sources.b3.index.query_engine import rank_history
         idx_data: dict[str, dict] = {}
         for code in ACTIVE_INDICES:
-            hist = rank_history(code, days=120)
-            if hist.get("status") != "ok":
+            ok, dates, members, prev_members = _idx_membership(code)
+            if not ok:
                 idx_data[code] = {
                     "label": _IDX_LABELS.get(code, code), "ok": False,
                     "members": set(), "prev_members": set(),
                     "tickers": [], "value": None, "pct": None,
                     "entered": [], "left": [], "snap": None}
                 continue
-            dates = hist.get("dates") or []
-            rows = hist.get("rows") or []
-            members: set[str] = set()
-            for row in rows:
-                if dates and row.get("snap_date") == dates[-1]:
-                    members.add(str(row.get("ticker") or ""))
-            prev_members: set[str] = set()
-            if len(dates) >= 2:
-                for row in rows:
-                    if row.get("snap_date") == dates[-2]:
-                        prev_members.add(str(row.get("ticker") or ""))
             in_idx = {tk: values[tk] for tk in values
                       if tk in members and values[tk] > 0}
             idx_value = math.fsum(in_idx.values())
@@ -582,9 +626,9 @@ def allocation_report(scope: str) -> dict[str, Any]:
                      "changes": ([("+" + t) for t in d["entered"]]
                                  + [("-" + t) for t in d["left"]])}
                     for d in idx_data.values()],
-                "shared": {"tickers": sorted(shared),
-                           "value_br": _brl(math.fsum(shared.values()))}
-                if shared else None,
+                "shared": ({"tickers": sorted(shared),
+                            "value_br": _brl(math.fsum(shared.values()))}
+                           if len(ok_data) >= 2 else None),
                 "unindexed": ({"tickers": sorted(unindexed),
                                "value_br": _brl(
                                    math.fsum(unindexed.values())),

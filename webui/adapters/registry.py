@@ -384,7 +384,7 @@ def _register_builtins() -> None:
     register("historical:overview", _bind(HistoricalService, "overview"),
              family="historical", label="Histórico — Visão Geral")
     register("historical:valuation", _bind(HistoricalService, "valuation"),
-             family="historical", label="Histórico — Valuation 5A")
+             family="historical", label="Histórico — Valuation")
     register("historical:profitability",
              _bind(HistoricalService, "profitability"),
              family="historical", label="Histórico — Rentabilidade e Crescimento")

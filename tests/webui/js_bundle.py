@@ -133,7 +133,7 @@ for _p, _tag in zip(JS_MODULES, _JS_TAGS):
 # _finMedPolls + finMediansPoll (10-flight-charts.js — the pane-wide
 # fetch budget + the medians poller) and cmpMedPoll
 # (30-ticker-tools.js — the comparison column's own poll) join.
-EXPECTED_TOP_NAMES = 570  # [1.0.0.57] 563 + the resumo family's 7
+EXPECTED_TOP_NAMES = 572  # [1.0.0.66] 570 + the histórico period-bar pair (histPeriodBarHtml + histPeriod)
 # (loadResumo · renderResumo · renderYrlyExportPop · exportYrlyImage
 # · wireYrlyTools · _yrlyGen · _yrlyToolsWired — the 📋 Resumo tab)
 assert len(_NAME_HOME) == EXPECTED_TOP_NAMES, (

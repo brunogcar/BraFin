@@ -308,12 +308,16 @@ def aggregate_by_empresa(dividends: list[dict]) -> list[dict]:
     return sorted(by.values(), key=lambda r: -r["total_value"])
 
 
-def aggregate_by_day(dividends: list[dict]) -> list[dict]:
+def aggregate_by_day(dividends: list[dict], top: int = 3) -> list[dict]:
     """Aggregate the agenda per payment date — the "quando cai?" view.
 
     One row per payment_date (rows without one are skipped): event count,
-    summed value, BDR event count + value, and the day's top-3 payers by
+    summed value, BDR event count + value, and the day's top-N payers by
     value (the Data cell tooltip). Sorted by date ASC.
+    [1.0.0.66] ``top`` owns the payers cut (the WebUI calendar rides 6 —
+    the user's ask; the skill dashboard keeps its historical 3) and the
+    day's Dividendos / JPC value sums join the row (``div_value`` /
+    ``jpc_value`` — the calendar's own two columns).
     """
     by: dict[str, dict] = {}
     for d in dividends:
@@ -323,6 +327,7 @@ def aggregate_by_day(dividends: list[dict]) -> list[dict]:
         row = by.setdefault(day, {
             "date": day, "events": 0, "value": 0.0,
             "bdr_events": 0, "bdr_value": 0.0, "payers": [],
+            "div_value": 0.0, "jpc_value": 0.0,
         })
         row["events"] += 1
         v = _val(d)
@@ -332,7 +337,16 @@ def aggregate_by_day(dividends: list[dict]) -> list[dict]:
             if is_bdr(d.get("ticker", "")):
                 row["bdr_events"] += 1
                 row["bdr_value"] += v
+            # the day's per-type sums — the same JCP vocabulary the
+            # webui calendar's _is_jcp rides (the DDM labels JCP as
+            # "JCP", "JRS" or "JRS CAP PROPRIO"; everything else that
+            # names itself a dividend sums into div_value).
+            _tipo = str(d.get("tipo") or "").strip().upper()
+            if _tipo in ("JCP", "JRS", "JRS CAP PROPRIO"):
+                row["jpc_value"] += v
+            elif _tipo == "DIVIDENDO":
+                row["div_value"] += v
     for row in by.values():
         row["payers"].sort(key=lambda p: -p[1])
-        del row["payers"][3:]  # top-3 only
+        del row["payers"][max(top, 0):]  # the top-N only
     return [by[d] for d in sorted(by)]

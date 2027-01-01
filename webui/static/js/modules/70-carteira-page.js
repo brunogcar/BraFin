@@ -7559,13 +7559,29 @@ function renderResumo(j) {
       }
       return '';
     };
+    // [1.0.0.66] THE % PILL — the user's ask ("instead of color scheme
+    // just to color the font, i want it to be like the ticker color
+    // scheme, but just with red if negative and green if positive and
+    // yellow in case its 0"): % Total · % Lucro · % Prov wear the
+    // .v-pill shape (border + font + translucent tint of the same
+    // hue — the tkPillHtml grammar). The payload's own pct_pill flag
+    // owns it (the same one-flag grammar ``signed`` owns); MAX/MIN
+    // stay neutral (the .59 read stands for them).
     var td = function(c, r, bold) {
       var raw = r[c.key + '_raw'];
       var br = r[c.key + '_br'];
-      var body = (raw == null || br == null || br === '—')
-        ? '—' : (clsFor(c, raw)
-          ? '<span class="' + clsFor(c, raw) + '">' + br + '</span>'
-          : br);
+      var body;
+      if (raw == null || br == null || br === '—') {
+        body = '—';
+      } else if (c.pct_pill) {
+        body = '<span class="v-pill ' +
+          (raw > 0 ? 'pct-pos' : (raw < 0 ? 'pct-neg' : 'pct-zero')) +
+          '">' + br + '</span>';
+      } else if (clsFor(c, raw)) {
+        body = '<span class="' + clsFor(c, raw) + '">' + br + '</span>';
+      } else {
+        body = br;
+      }
       return '<td class="num">' + (bold ? '<b>' + body + '</b>' : body) +
         '</td>';
     };
@@ -7940,7 +7956,11 @@ function exportYrlyImage(fmt) {
       var x = pad + labW;
       for (var c2 = 1; c2 < cols && c2 < cells.length; c2 += 1) {
         var tdNode = cells[c2];
-        var span = tdNode.querySelector('.val-pos, .val-neg, .val-zero');
+        // [1.0.0.66] the % pill trio joins the palette read — the
+        // pill's own computed color rides the PNG (the .56 font-color
+        // parity rule: the export paints what the table paints).
+        var span = tdNode.querySelector('.val-pos, .val-neg, .val-zero,' +
+                                       ' .pct-pos, .pct-neg, .pct-zero');
         ctx.fillStyle = span ? getComputedStyle(span).color : fg;
         ctx.font = (r === trs.length - 1)
           ? '700 13px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
@@ -8182,7 +8202,7 @@ function loadAlloc() {
       // "am I really diversified?"): how much of the book rides each
       // index, the shared holdings and the membership changes.
       (j.indices ? pill('idx', '🗺️ Índices',
-        'Quanto do livro anda em cada índice (IBOV/SMLL), os compartilhados e as mudanças de composição') : '') +
+        'Quanto do livro anda em cada índice ativo, os compartilhados e as mudanças de composição') : '') +
       '</div></div>';
     // the panes — only the ACTIVE one gets its content (a hidden
     // canvas can't size itself; the switch re-renders through
@@ -8321,9 +8341,12 @@ function loadAlloc() {
       }).length;
       var ih = '<div class="cart-sec-head"><h3>🗺️ Exposição por índice</h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Índice</th><th>Papéis do livro</th>' +
+        '<th>Índice</th><th>Papéis por índice</th>' +
         '<th class="th-num">Valor</th><th class="th-num">% do livro</th>' +
-        '<th>Mudanças de composição</th></tr></thead><tbody>' +
+        // [1.0.0.66] the user's ask: "Mudanças de composição column
+        // header is aligned left, i want it aligned right" — the
+        // th-num grammar the numeric columns own.
+        '<th class="th-num">Mudanças de composição</th></tr></thead><tbody>' +
         (j.indices.rows || []).map(function(r) {
           if (r.disponivel === false) {
             return '<tr><td class="cart-name">' + valEsc(r.index) + '</td>' +
@@ -8332,7 +8355,16 @@ function loadAlloc() {
               '</td></tr>';
           }
           return '<tr><td class="cart-name">' + valEsc(r.index) + '</td>' +
-            '<td class="cart-name">' + valEsc(r.tickers_br) + '</td>' +
+            // [1.0.0.66] the user's ask: "make it display all the
+            // tickers, if needed break new line" — the old cell wore
+            // .cart-name (max-width 220px + nowrap + ellipsis), which
+            // TRUNCATED the list. One inline-block chip per ticker
+            // wraps at the commas — every ticker visible, the line
+            // breaks where it must.
+            '<td class="cart-idx-tickers">' +
+              String(r.tickers_br || '—').split(/,\s*/).map(function(t) {
+                return '<span class="cart-idx-tk">' + valEsc(t) + '</span>';
+              }).join('') + '</td>' +
             '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
             '<td class="val-val">' + (r.pct_br ? valNumHtml(r.pct_br) : '—') + '</td>' +
             '<td class="cart-name">' +

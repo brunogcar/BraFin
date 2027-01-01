@@ -38,7 +38,8 @@
 8. **The files pane owns**: every changed file with a what-changed line +
    the full commit message behind a copy button.
 9. **The prompt pane owns**: the raw next-round LLM review prompt behind a
-   copy button (the same prompt that ships in-app on 🤖 Revisão LLM).
+   copy button (this page is the prompt's only home — the app tab
+   retired in 1.0.0.65).
 
 ## How to build a release page (the recipe)
 

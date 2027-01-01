@@ -324,7 +324,8 @@ def company_sections(ticker: Ticker, key: str,
                      period: str = Query("annual"),
                      periods: int = Query(10),
                      maturity: str = Query(""),
-                     view: str = Query("main")):
+                     view: str = Query("main"),
+                     periodo: str = Query("5A")):
     """[v1.7] Generic subtab endpoint — dispatches ANY registered adapter.
 
     Key format "<family>:<sub>" (e.g. valuation:overview,
@@ -366,8 +367,15 @@ def company_sections(ticker: Ticker, key: str,
         return PlainTextResponse(
             f"Subtab '{key}' não encontrada.", status_code=404
         )
+    # [1.0.0.66] ``periodo`` joins the passthrough (the user's global
+    # period selector on the Histórico chart subtabs — 1A/3A/5A, the
+    # trajetória page's Anual/Trimestral grammar). Only the historical
+    # adapters accept it (the registry filters by param name — every
+    # other adapter never sees it). Kept distinct from financials'
+    # ``period`` (annual/quarterly demonstrações) on purpose: two
+    # vocabularies, two params, no accidental crosstalk.
     data = dispatch(key, ticker.upper(), period=period, periods=periods,
-                    maturity=maturity, view=view)
+                    maturity=maturity, view=view, periodo=periodo)
     return JSONResponse(data)
 
 

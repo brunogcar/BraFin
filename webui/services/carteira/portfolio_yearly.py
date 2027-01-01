@@ -205,6 +205,21 @@ YRLY_SIGNED: frozenset[str] = frozenset({
     "total", "lucro", "prov", "realizado", "ir", "aporte",
 })
 
+# [1.0.0.66] THE % PILL PALETTE — the user's ask ("the % columns —
+# we removed the coloring to font red if negative and green if
+# positive, but i want to add back but a bit different: like the
+# ticker color scheme, but just with red if negative and green if
+# positive and yellow in case its 0"): % Total · % Lucro · % Prov
+# wear the ticker-pill shape (border + font + translucent tint of
+# the SAME hue) — green positive, red negative, YELLOW at zero.
+# MAX/MIN stay neutral (the .59 read stands for them). One
+# declarative flag rides the payload — the table's pill, the PNG
+# painter and the exports all read it, the same one-flag grammar
+# ``signed`` owns.
+YRLY_PCT_PILL: frozenset[str] = frozenset({
+    "pt", "pl", "pp",
+})
+
 
 # ── the sheet's own number shapes ───────────────────────────────────────
 
@@ -1025,9 +1040,18 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
     # land in — the note now discloses the unallocated legs instead
     # of staying silent).
     if carried_any:
+        # [1.0.0.66] A TRAILING DARK TAIL BREAKS THE CLOSURE TOO (the
+        # .65 review round's finding): a LIT year whose December run
+        # went dark carries both the tail's realized legs and the dark
+        # run's unrealized move OUT of the lit months' sum — the
+        # "volta a fechar" promise overclaimed exactly there (the lit
+        # months read R$ 200 under a R$ 400 year row). Tailed years
+        # stay OUT of the closure list; the tail note below names them
+        # and their legs.
         _closure_years = [
             str(y) for y, d in by_year.items()
-            if d.get("total", {}).get("lucro_raw") is not None]
+            if d.get("total", {}).get("lucro_raw") is not None
+            and abs(float(d.get("carry_tail") or 0.0)) <= 1e-9]
         notes.append(
             "Meses sem cotação na borda: o realizado deles entra no "
             "LUCRO do primeiro mês aceso seguinte (a coluna Realizado "
@@ -1105,7 +1129,8 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         "columns": [
             {"label": h, "key": k, "shape": s,
              "default_on": k not in YRLY_DEFAULT_HIDDEN,
-             "signed": k in YRLY_SIGNED}
+             "signed": k in YRLY_SIGNED,
+             "pct_pill": k in YRLY_PCT_PILL}
             for h, k, s in YRLY_COLUMNS],
         "all": {"rows": all_rows, "total": all_total},
         "by_year": by_year,

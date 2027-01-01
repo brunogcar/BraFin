@@ -1,4 +1,75 @@
-"""core/version.py — [1.0.0.65] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.66] THE ONE VERSION STAMP.
+
+[1.0.0.66] THE EIGHT-ASK + THE COMMIT-REVIEW ROUND — the user's own
+eight asks (the Evolução reorder: "move chart Evolução — % por Faixa
+to before table Distribuição por data"; the Calendário's type
+columns: "after BDRs add columns with data for Dividendos and JPC"
++ "principais pagadores — make it display up to 6, atm its up to 3";
+the Curvas' BR dates: "make charts legends display datas in the BR
+format dd/mm/aa"; the Resumo's % trio back as PILLS: "like the
+ticker color scheme, but just with red if negative and green if
+positive and yellow in case its 0"; the insiders' Por Tipo: "Saldo
+Inicial shouldnt be part of table or charts"; the company Extra's
+stock futures: "it doesnt even display stock future tab, as it
+doesnt recognize petr4 has it"; the Histórico's selector: "rename
+Valuation 5A to just Valuation · remove from chart names 5A · add
+global period selector for each page with 1A, 3A and 5A like
+financeiro/trajetoria with Anual/Trimestral"; and the Alocação:
+"Mudanças de composição header aligned right · rename Papéis do
+livro to Papéis por índice · display all the tickers, if needed
+break new line"), PLUS the .65 commit's own four-partner review
+executed (the standing ask: "general bug hunt and improvements and
+efficiency while you check the code for other things"):
+
+  · THE STREAM CURSOR'S OWN FINALLY (the review's P1 — an abandoned
+    stream iteration NEVER closed the named server-side cursor: under
+    autocommit the WITH HOLD DECLARE keeps its whole tuplestore
+    alive server-side until CLOSE, so an early break, a walk-body
+    exception or a GC-dropped generator leaked one per event): the
+    iterator's finally closes it on every exit path, the fetch
+    surface joins execute's sqlite-twin error belt, a plain execute
+    after a stream one returns to the unnamed cursor, and the
+    missing early-break anchor + the FOLD translate pin land in
+    test_pg_external;
+  · THE AFTER-HOURS MEMO-FIRST RESTRUCTURE (the one pane the .65
+    round left on the .64 race shape — the MAX read ran before the
+    memo lookup and the stamp, so a mid-window sync stored a stale
+    "latest" under the post-sync stamp and every warm render paid
+    the aggregate scan): the stamp is captured FIRST, the MAX rides
+    the miss branch only, the payload owns its ``latest`` — a warm
+    render pays ZERO source queries;
+  · THE ALOCAÇÃO'S SHARED GATE (two partners landed it): ``if
+    shared`` collapsed "<2 indexes answered" and "every index
+    answered with no overlap" into the same None — the JS's 'nenhum'
+    branch was dead code and a fully-answered book read "fonte sem
+    resposta". The gate is the ANSWERED COUNT now; the six
+    rank_history calls also ride ONE (mtime, size)-keyed membership
+    memo — a warm render pays ZERO index queries;
+  · THE LIT-YEAR-WITH-TAIL CLOSURE (a lit year whose December run
+    went dark kept promising "volta a fechar com a linha do ano"
+    over an R$ 200 gap): tailed years stay OUT of the closure list,
+    the tail note owns their legs;
+  · THE COMPANY EXTRA'S FUTURES VERDICT reads the derivatives
+    chapter (the .65 review of the .23 read's own blind spot — the
+    capability scan kept reading the equities half alone): the probe
+    fences the root like the pane's own walk, a missing chapter
+    keeps the equities verdict (a vintage DB never regresses);
+  · THE COMPOSITE'S OWN POLISH: the empty state memoizes (no more
+    two full scans per render on a cotahist without the CVM leg),
+    the floor anchors on the DATA's last date (no host-clock
+    dependency — the seeded tests walked a time bomb), both
+    ORDER BYs drop (the passes accumulate order-independently),
+    the FRE query gains its deterministic tie-break, and the 💵
+    piggyback retires (the .65 pin's own words: "answered only by
+    the pane's payload");
+  · THE HOUSEKEEPING: the dead nav_tabs render leg (no template has
+    rendered the WebUI 2.0 top bar — every page paid the compute +
+    a double ui.tabs read), the retired /review route answering
+    honest HTML (was raw JSON on an HTML bookmark), the stale
+    "IBOV/SMLL" tooltip, the release-page template's false
+    "ships in-app on 🤖 Revisão LLM" claims, SPINOFF.md's mangled
+    b3 row, the orphaned nav.main_aria key, and the index catalog's
+    count drift (26 entries · 6 active);
 
 [1.0.0.65] THE COMPOSITE + THE THREE-REVIEWS-EXECUTED ROUND — the
 user's own asks (the 🤖 Revisão LLM tab retired: "it has nothing to
@@ -654,4 +725,4 @@ the commands split into THREE blocks each with its own copy button
 (install+run · git · tests), plus the review prompt block.
 """
 
-__version__ = "1.0.0.65"
+__version__ = "1.0.0.66"

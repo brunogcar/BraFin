@@ -1124,7 +1124,7 @@ class DividendosService:
             return error_payload(
                 "", "Sem proventos desta classe na agenda atual — troque "
                 "a classe acima ou sincronize a fonte ddm-dividends.")
-        days = _by_day(scoped)
+        days = _by_day(scoped, top=6)
         if not days:
             return error_payload(
                 "", "Sem datas de pagamento na agenda — sincronize a "
@@ -1303,19 +1303,27 @@ class DividendosService:
                  "tooltip": f"Maiores pagadores do dia: {tip}."},
                 _int(d["events"]),
                 _int(d["bdr_events"]),
+                # [1.0.0.66] the per-type DPA sums (the user's ask:
+                # "after BDRs add columns with data for Dividendos and
+                # JPC") — the same R$/ação basis the Valor columns
+                # ride, painted with the same DPA chips.
+                _dpa_cell(d.get("div_value")),
+                _dpa_cell(d.get("jpc_value")),
                 _dpa_cell(d["value"]),
                 _dpa_cell(d["bdr_value"]),
                 payers_cell,
             ])
         tbl = table_section(
             "Calendário de Pagamentos",
-            ["Data", "Eventos", "BDRs", "Valor Total (R$/ação)",
+            ["Data", "Eventos", "BDRs", "Dividendos (R$/ação)",
+             "JPC (R$/ação)", "Valor Total (R$/ação)",
              "Valor BDR (R$/ação)", "Principais Pagadores"],
             rows,
             description=(
                 "Um dia por linha (" + classe_label + "): eventos, "
-                "quantos são BDRs, o valor total e os principais pagadores "
-                "(o ⓘ da data carrega o top-3 do dia). Os valores são "
+                "quantos são BDRs, a soma por tipo — Dividendos e "
+                "JPC — o valor total e os principais pagadores "
+                "(o ⓘ da data carrega o top-6 do dia). Os valores são "
                 "SOMAS DE VALORES POR AÇÃO (DPA somado entre eventos do "
                 "dia), não caixa. Mais recentes primeiro; clique no "
                 "cabeçalho para ordenar."

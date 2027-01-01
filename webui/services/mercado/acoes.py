@@ -789,7 +789,6 @@ class AcoesService:
             ),
         )
         tbl["sortable"] = True
-        sections.append(tbl)
 
         if n >= 2:
             # [v2.0.9] The user's replacement ask: the old ABSOLUTE-counts
@@ -862,5 +861,11 @@ class AcoesService:
             # % do Total twin above.
             sec["chart_height"] = 375
             sections.append(sec)
+
+        # [1.0.0.66] THE REORDER (the user's ask): the Evolução —
+        # % por Faixa chart now rides BEFORE the Distribuição por
+        # data table — the two evolução charts answer "what moved"
+        # back to back, and the per-snapshot numbers close the page.
+        sections.append(tbl)
 
         return {"status": "ok", "kpis": kpis, "sections": sections}

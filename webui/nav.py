@@ -10,7 +10,7 @@ switching and their ``sortUIElements`` reorders tabs from the
 Every main tab's id, href, icon and i18n key lives HERE, once. The
 renderers can never drift apart:
 
-  - ``base.html`` renders the tab bar from ``nav_tabs()``;
+  - ``base.html`` renders the ☰ drawer from ``drawer_tabs()`` (the WebUI 2.0 top tab bar is gone — ``nav_tabs()`` stays as the settings/contract surface);
   - ``webui/services/settings.py`` SCHEMA's ``ui.tabs`` default rides
     ``default_tab_ids()`` (the setting and the bar share ONE source);
   - ``routes/pages.py``'s ``_ctx`` resolves the configured order and
