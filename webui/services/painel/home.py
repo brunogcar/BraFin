@@ -5050,9 +5050,12 @@ class HomeService:
         return card
 
     # [1.0.0.63] the stale-quote clock: a held ticker whose last close
-    # lags the book's newest pregão by more than this many calendar
-    # days (~5 pregões) is stale — the same class the Resumo's
-    # staleness gate darkens.
+    # lags the book's newest pregão by more than this many CALENDAR
+    # days (~5 pregões — a CORRIDO-day approximation, not a session
+    # count: openai P3-6 on the .64 reviews — a holiday-heavy week
+    # stretches the calendar read; the card's label now says "dias
+    # corridos", exactly what the code compares) is stale — the same
+    # class the Resumo's staleness gate darkens.
     _QUOTE_STALE_DAYS = 7
 
     @staticmethod
@@ -5066,12 +5069,18 @@ class HomeService:
         names them BEFORE any year answers a fabricated number."""
         card: dict[str, Any] = {
             "key": "quote_stale", "title": "🕰️ Cotações atrasadas",
-            "subtitle": "Último fechamento > ~5 pregões atrás",
+            # [1.0.0.65] THE HONEST CALENDAR LABEL (openai P3-6 on
+            # the .64 reviews: the threshold is CALENDAR days, not
+            # pregões — a holiday-heavy week can stretch "7 dias
+            # corridos" to fewer than five sessions; the label says
+            # what the code actually compares, "dias corridos")
+            "subtitle": "Último fechamento > 7 dias corridos",
             "href": "/webui/carteira",
             "empty": "Todos os papéis mantidos carregam fechamento "
-                     "recente — nenhum atraso de ~5 pregões ou mais "
-                     "(a leitura compara o último fechamento de cada "
-                     "papel com o pregão mais novo do book).",
+                     "recente — nenhum atraso de 7 dias corridos "
+                     "(≈5 pregões; a leitura compara o último "
+                     "fechamento de cada papel com o pregão mais novo "
+                     "do book).",
             "tooltip": "Cada papel MANTIDO: o último fechamento à vista "
                        "no cotahist contra o pregão mais novo entre os "
                        "papéis mantidos — quem atrasa mais de ~5 "

@@ -924,6 +924,91 @@ def test_v2114_allocation_long_only_book_reads_as_before(svc):
         ["Patrimônio long", "Exposição short", "HHI"]
 
 
+# ── 6c. [1.0.0.65] The 🥧 Alocação's index rows — EVERY active index ──────────
+
+def test_allocation_indices_cover_every_active_index_65(svc, monkeypatch):
+    """[1.0.0.65] THE USER'S ASK ("as we added new index …/idiv,
+    tickers on out portifolio should list the ones included in this
+    new index also from DRX IFIX IDIV … as well, not just ibov and
+    small. all indexes we add here should include into the alocacao"):
+    the rows ride ACTIVE_INDICES — every index the b3-index catalog
+    activates (IBOV · SMLL · BDRX · IFIX · IDIV · ITAG today), a book
+    member in TWO of them paints both rows and the shared note, a
+    member of NONE lands in "fora dos índices", and an index the
+    source cannot answer degrades to "fonte sem resposta" with the
+    unindexed read PENDING (the v2.2.0.3 honesty rule, kept: a
+    not-ok index must not shove its members into the unindexed
+    set)."""
+    _, aid = _seed(svc)
+    _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+        date="2026-01-05")            # rides IBOV + IDIV
+    _tx(svc, aid, ticker="VALE3", quantity=50, price=20.0,
+        date="2026-01-06")             # rides IBOV + ITAG
+    _tx(svc, aid, ticker="ZZZZ3", quantity=10, price=5.0,
+        date="2026-01-07")             # member of NO index
+    svc._test_quotes.update({"PETR4": 10.0, "VALE3": 20.0,
+                             "ZZZZ3": 5.0})
+    for tk in ("PETR4", "VALE3", "ZZZZ3"):
+        svc._test_refdates[tk] = "2026-11-21"
+    svc._quotes = None
+    svc._quotes_seen = set()
+
+    members = {"IBOV": {"PETR4", "VALE3"}, "SMLL": set(),
+               "BDRX": set(), "IFIX": set(),
+               "IDIV": {"PETR4"}, "ITAG": {"VALE3"}}
+
+    def _fake_rank_history(code, days=120):
+        if code not in members or members[code] is None:
+            return {"status": "not_found"}
+        tks = sorted(members[code])
+        # the previous snapshot does NOT carry VALE3 (she ENTERED the
+        # index between the two snapshots — the changes column) and
+        # always names at least one non-held name (an empty previous
+        # snapshot reads as "no change data", the rank_history rule)
+        prev = sorted(set(tks) - {"VALE3"}) + ["OUTR4"]
+        return {"status": "ok",
+                "dates": ["2026-11-20", "2026-12-20"],
+                "rows": (
+                    [{"ticker": t, "snap_date": "2026-11-20"}
+                     for t in prev]
+                    + [{"ticker": t, "snap_date": "2026-12-20"}
+                       for t in tks])}
+
+    monkeypatch.setattr(
+        "data_sources.b3.index.query_engine.rank_history",
+        _fake_rank_history)
+    from webui.services.carteira.portfolio_views import allocation_report
+    rep = allocation_report("all")
+    assert rep["indices"] is not None
+    rows = rep["indices"]["rows"]
+    # EVERY index the catalog activates owns a row, in catalog order
+    assert [r["index"] for r in rows] == [
+        "Ibovespa", "SMLL (small caps)", "BDRX (BDRs)", "IFIX (FIIs)",
+        "IDIV (dividendos)", "ITAG (tag along)"]
+    by_label = {r["index"]: r for r in rows}
+    # the book's members paint their OWN rows (ZZZZ3 rides none)
+    assert by_label["Ibovespa"]["tickers_br"] == "PETR4, VALE3"
+    assert by_label["IDIV (dividendos)"]["tickers_br"] == "PETR4"
+    assert by_label["SMLL (small caps)"]["tickers_br"] == "—"
+    # PETR4 (IBOV+IDIV) and VALE3 (IBOV+ITAG) are the shared names;
+    # ZZZZ3 is the unindexed rest — everything answered, so the
+    # unindexed split runs
+    assert rep["indices"]["shared"]["tickers"] == ["PETR4", "VALE3"]
+    assert rep["indices"]["unindexed"]["tickers"] == ["ZZZZ3"]
+    # VALE3 entering ITAG between the snapshots rides the changes
+    assert "+VALE3" in by_label["ITAG (tag along)"]["changes"]
+    # one index going silent: no 0,0% row, unindexed goes PENDING
+    # (a not-ok index must not shove its members "fora dos índices"),
+    # and the shared read keeps answering (two indexes still OK)
+    members["ITAG"] = None
+    rep2 = allocation_report("all")
+    itag2 = next(r for r in rep2["indices"]["rows"]
+                 if r["index"] == "ITAG (tag along)")
+    assert itag2["disponivel"] is False and itag2["pct_br"] is None
+    assert rep2["indices"]["unindexed"] is None
+    assert rep2["indices"]["shared"]["tickers"] == ["PETR4"]
+
+
 # ── 7. Boot meta backfill + the header fallback (v1.22.4) ────────────────────
 
 def test_backfill_targets_incomplete_meta(tmp_path, monkeypatch):

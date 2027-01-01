@@ -318,6 +318,11 @@ INVENTORY: dict[str, set[str]] = {
                                          # [1.0.0.31] the quote map's
                                          # generation stamp (P2-7)
                                          "webui.services.carteira.portfolio",
+                                         # [1.0.0.65] the 💵 Preço
+                                         # composite's own series read
+                                         # (cotahist closes × FRE free
+                                         # float)
+                                         "webui.services.mercado.tickers",
                                          "webui.services.extra.extra",
                                          # [1.0.0.29] the baselines
                                          # shelf's cotahist stamp (the
@@ -350,7 +355,10 @@ INVENTORY: dict[str, set[str]] = {
         # public bdrx_tickers; proventos' own per-ticker dividends
         # ensure (sync) stays the sync engine's legitimate consumer.
         "webui.services.empresa.proventos"},
-    "data_sources.b3.index.catalog": {"webui.services.mercado.indexes"},
+    # [1.0.0.65] the Alocação's ALL-INDEXES round — every index the
+    # catalog activates feeds the index-exposure rows now
+    "data_sources.b3.index.catalog": {"webui.services.mercado.indexes",
+                                       "webui.services.carteira.portfolio_views"},
     "data_sources.b3.index.query_engine": {"webui.services.painel.home",
                                             "webui.services.mercado.indexes",
                                             "webui.services.carteira.portfolio_views",
@@ -384,6 +392,9 @@ INVENTORY: dict[str, set[str]] = {
     # [v2.1.9] home's consumer left with the demonstrações cards (the
     # restored proventos pair reads through ProventosService only).
     "data_sources.cvm._bridge": {"webui.services.empresa.proventos"},
+    # [1.0.0.65] the 💵 Preço composite's ticker→CNPJ leg (the
+    # bridge's ticker_map answers the free float's own join).
+    "data_sources.cvm.bridge.catalog": {"webui.services.mercado.tickers"},
     # [v2.2.1.6] financials joined — the Trajetória Anual price fill
     # reads bridge.db's ticker_map through cvm_db_path (the sibling
     # ticker resolution — same cd_cvm/CNPJ, the rename's old symbol).
@@ -391,7 +402,11 @@ INVENTORY: dict[str, set[str]] = {
                              "webui.services.tools.comparison",
                              "webui.services.empresa.financials",
                              "webui.services.empresa.proventos",
-                             "webui.services.tools.screener"},
+                             "webui.services.tools.screener",
+                             # [1.0.0.65] the 💵 Preço composite's
+                             # free-float leg (connect_fre +
+                             # bridge/fre db paths for the signature)
+                             "webui.services.mercado.tickers"},
     "data_sources.cvm.cgvn": {"webui.services.empresa.governance"},
     "data_sources.cvm.fre.query_engine": {"webui.services.empresa.shareholders"},
     "data_sources.cvm.ipe": {"webui.services.empresa.ipe"},

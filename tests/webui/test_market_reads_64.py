@@ -300,26 +300,28 @@ class TestTheWalkMemoPreReadStamp:
         _seed_options()
         TS = tmod.TickersService
         real_sig = TS._src_walk_signature
-        seq = {"n": 0}
+        seq: dict = {}
 
         def flipping(*args, **kwargs):
-            # accepts BOTH call shapes — the class-level access
-            # (unbound, from _walk_memo_get) and the instance-level
-            # access (bound, from the pane's own capture)
+            # [1.0.0.65] the .65 render asks the DERIVATIVES stamp
+            # THREE times around the walk: the counts memo's own
+            # signature (1), the pane's pre-walk capture (2 — the
+            # memo's own get short-circuits on a missing entry, no
+            # sig call there) — the flip starts at the call AFTER the
+            # capture (3+ = the walk's later lookups), so the pane
+            # still captures the real stamp and every LATER call
+            # answers the POST-sync stamp (a sync landed mid-walk —
+            # the .63's put would recompute the stamp HERE and cache
+            # it over pre-sync data).
             which = args[-1]
-            seq["n"] += 1
-            # the pane's pre-walk capture (#1 — the memo's own get
-            # short-circuits on a missing entry, no sig call) answers
-            # the real stamp; every LATER call answers the POST-sync
-            # stamp (a sync landed mid-walk — the .63's put would
-            # recompute the stamp HERE and cache it over pre-sync
-            # data)
-            if seq["n"] > 1:
+            seq[which] = seq.get(which, 0) + 1
+            if seq[which] > 2:
                 return real_sig(which) + ("post-sync",)
             return real_sig(which)
 
         monkeypatch.setattr(TS, "_src_walk_signature", flipping)
         TS._walk_memos.clear()
+        TS._SRC_COUNTS_MEMO.clear()
         out = TS().extra_section(sub="options")
         assert out["status"] == "ok"
         assert out["rows"], "the walk ran (the flip is not an error)"

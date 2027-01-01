@@ -406,6 +406,30 @@ FAMILIES: tuple[Family, ...] = (
         extra={"note": "o capítulo BDI 'Empréstimos de ativos', não uma "
                       "categoria de catálogo"},
     ),
+    # ── [1.0.0.65] THE MARKET COMPOSITE — the free-float price pane ───
+    Family(
+        key="preco", label="💵 Preço",
+        ctgy_values=(), ctgy_like=None,
+        home="🏷️ Tickers > 💵 Preço — o composto de mercado ponderado "
+             "por free float (as sub-abas 4 · 12 · 52 semanas)",
+        page="market", sub="ticker:preco", ticker_sub="preco",
+        fence="mercado inteiro — sem escopo de ticker (o composto agrega "
+              "a principal classe de TODAS as companhias, ponderada "
+              "pelo free float de cada uma — nunca uma ficha)",
+        reader="TickersService._extra_preco_rows (cotahist.db closes × "
+               "bridge.db ticker→CNPJ × fre.db pct_total_circulacao, "
+               "memoizado no selo das três fontes)",
+        source="cotahist.db (fechamentos à vista, lote padrão) + "
+               "bridge.db (ticker_map) + fre.db (distribuicao_capital)",
+        empty="Sem séries para compor — o composto precisa do cotahist "
+              "(B3) e do cvm-fre + cvm-bridge (CVM) sincronizados.",
+        status="shipped",
+        extra={"ticker_label": "💵 Preço",
+               "nobadge": True,
+               "note": "o composto free-float do mercado, não uma "
+                       "categoria de catálogo — as sub-abas 4/12/52 "
+                       "semanas espelham os Swings da página de preço"},
+    ),
     # ── THE FX/FORWARD + DI FUTURES FAMILIES — the market-wide
     #    derivatives area (never a company page) ───────────────────────
     Family(
@@ -569,7 +593,8 @@ def ticker_extra_sub_meta() -> dict[str, dict]:
         # a catalog sub carries no marker (it reads instruments.db, and
         # its ctgy/sgmt predicates ARE the pane's WHERE).
         src = {"termo": "derivatives", "after_hours": "after_hours",
-               "options": "options", "lending": "lending"}.get(f.ticker_sub)
+               "options": "options", "lending": "lending",
+               "preco": "preco"}.get(f.ticker_sub)
         # the pane's OWN label — the family's label is the registry's
         # display name (the options pane is "🎛️ Opções" even though the
         # family is "Opções (ações)").
@@ -583,6 +608,11 @@ def ticker_extra_sub_meta() -> dict[str, dict]:
                    "sgmt": None if src else f.sgmt_like}
         if src:
             m["src"] = src
+        # [1.0.0.65] the no-badge marker rides the registry too (the
+        # 💵 preco pill's count is the pane's own answer, never a
+        # fake 0 — the no-drift pin reads the FULL meta shape)
+        if f.extra.get("nobadge"):
+            m["nobadge"] = True
         metas[f.ticker_sub] = m
     return metas
 

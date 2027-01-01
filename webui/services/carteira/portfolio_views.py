@@ -474,10 +474,10 @@ def allocation_report(scope: str) -> dict[str, Any]:
 
     # [v2.2.0.2] B3 INDEX EXPOSURE (roadmap, registered v2.1.15.9 —
     # "am I really diversified?"): how much of the book rides each
-    # index (IBOV/SMLL), the holdings SHARED across indices, the
-    # unindexed rest, and the membership changes between the two most
-    # recent snapshots (rank_history carries them). Long-value based —
-    # the same base the donuts wear.
+    # index, the holdings SHARED across indices, the unindexed rest,
+    # and the membership changes between the two most recent
+    # snapshots (rank_history carries them). Long-value based — the
+    # same base the donuts wear.
     # [v2.2.0.3] openai F1/F3 + minimax #2 + mistral F2 — HONEST
     # degradation: rank_history returns {"status": "not_found"} (no
     # exception) when the index DB has nothing inside the 120-day
@@ -489,18 +489,38 @@ def allocation_report(scope: str) -> dict[str, Any]:
     # holdings never join the unindexed set. Percentages ride the
     # COMPLETE long book only (a missing quote shrinks the base — the
     # old partial read overstate index exposure as "% do livro").
+    # [1.0.0.65] EVERY INDEX THE CATALOG ACTIVATES (the user's ask:
+    # "tickers on out portifolio should list the ones included in
+    # this new index also from DRX IFIX IDIV … as well, not just ibov
+    # and small. all indexes we add here should include into the
+    # alocacao") — the hard-coded IBOV/SMLL pair is gone: the rows
+    # ride data_sources.b3.index.catalog.ACTIVE_INDICES (today
+    # IBOV · SMLL · BDRX · IFIX · IDIV · ITAG), so activating the
+    # next index in the catalog feeds THIS table with no per-page
+    # edit. The shared read widens to "in MAIS DE UM índice" and the
+    # unindexed split still requires EVERY index to have answered
+    # (the v2.2.0.3 honesty rule — an index the source cannot answer
+    # must not shove its members into "fora dos índices").
     indices_read: dict[str, Any] | None = None
     try:
+        from data_sources.b3.index.catalog import ACTIVE_INDICES
+        # the rows' own display labels (the catalog's names are the
+        # registry's display strings — these are the table's short,
+        # user-facing ones; an unknown future code rides its own code)
+        _IDX_LABELS = {"IBOV": "Ibovespa", "SMLL": "SMLL (small caps)",
+                       "BDRX": "BDRX (BDRs)", "IFIX": "IFIX (FIIs)",
+                       "IDIV": "IDIV (dividendos)",
+                       "ITAG": "ITAG (tag along)"}
         from data_sources.b3.index.query_engine import rank_history
         idx_data: dict[str, dict] = {}
-        for code, label in (("IBOV", "Ibovespa"),
-                            ("SMLL", "SMLL (small caps)")):
+        for code in ACTIVE_INDICES:
             hist = rank_history(code, days=120)
             if hist.get("status") != "ok":
-                idx_data[code] = {"label": label, "ok": False,
-                                  "members": set(), "prev_members": set(),
-                                  "tickers": [], "value": None, "pct": None,
-                                  "entered": [], "left": [], "snap": None}
+                idx_data[code] = {
+                    "label": _IDX_LABELS.get(code, code), "ok": False,
+                    "members": set(), "prev_members": set(),
+                    "tickers": [], "value": None, "pct": None,
+                    "entered": [], "left": [], "snap": None}
                 continue
             dates = hist.get("dates") or []
             rows = hist.get("rows") or []
@@ -517,7 +537,7 @@ def allocation_report(scope: str) -> dict[str, Any]:
                       if tk in members and values[tk] > 0}
             idx_value = math.fsum(in_idx.values())
             idx_data[code] = {
-                "label": label, "ok": True,
+                "label": _IDX_LABELS.get(code, code), "ok": True,
                 "members": members,
                 "prev_members": prev_members,
                 "tickers": sorted(in_idx),
@@ -531,16 +551,23 @@ def allocation_report(scope: str) -> dict[str, Any]:
                 "snap": dates[-1] if dates else None,
             }
         if idx_data:
-            both_ok = all(d.get("ok") for d in idx_data.values())
+            ok_data = {k: d for k, d in idx_data.items() if d.get("ok")}
+            all_ok = bool(ok_data) and len(ok_data) == len(idx_data)
             shared: dict[str, float] = {}
             unindexed: dict[str, float] = {}
-            if both_ok:
-                both = (idx_data.get("IBOV", {}).get("members", set())
-                        & idx_data.get("SMLL", {}).get("members", set()))
-                shared = {tk: values[tk] for tk in values
-                          if tk in both and values[tk] > 0}
-                any_idx = (idx_data.get("IBOV", {}).get("members", set())
-                           | idx_data.get("SMLL", {}).get("members", set()))
+            if len(ok_data) >= 2:
+                # in MORE THAN ONE of the answered indexes (IBOV∩SMLL
+                # was the .02 pair; any pair rides now)
+                counts: dict[str, int] = {}
+                for d in ok_data.values():
+                    for tk in d["members"]:
+                        counts[tk] = counts.get(tk, 0) + 1
+                shared = {tk: values[tk] for tk, n in counts.items()
+                          if n > 1 and values.get(tk, 0) > 0}
+            if all_ok:
+                any_idx: set[str] = set()
+                for d in ok_data.values():
+                    any_idx |= d["members"]
                 unindexed = {tk: values[tk] for tk in values
                              if tk not in any_idx and values[tk] > 0}
             indices_read = {
@@ -557,14 +584,14 @@ def allocation_report(scope: str) -> dict[str, Any]:
                     for d in idx_data.values()],
                 "shared": {"tickers": sorted(shared),
                            "value_br": _brl(math.fsum(shared.values()))}
-                if both_ok else None,
+                if shared else None,
                 "unindexed": ({"tickers": sorted(unindexed),
                                "value_br": _brl(
                                    math.fsum(unindexed.values())),
                                "pct_br": _pct_br(
                                    math.fsum(unindexed.values()) / total_long
                                ) if total_long > 1e-9 else None}
-                              if both_ok else None),
+                              if all_ok and unindexed else None),
                 "partial_base": not complete,
             }
     except Exception:

@@ -495,6 +495,29 @@ _UNACCENT_FROM = ("áàâãäéèêëíìîïóòôõöúùûüçÁÀÂÃÄÉÈ�
 _UNACCENT_TO = ("aaaaaeeeeiiiiooooouuuucAAAAAEEEEIIIIOOOOO"
                 "UUUUC")
 
+# [1.0.0.65] the busca FOLD's own translate sets — the UPPERCASE
+# precomposed accents only (the rewrite wraps upper(…) first, so the
+# lowercase leg never reaches the translate); every letter here has a
+# canonical NFD decomposition (base + combining mark), matching the
+# Python fold's own strip. Œ/Æ/Ø/ß and kin stay OUT — no canonical
+# decomposition, both engines answer them verbatim, consistent. The
+# TO set is DERIVED from the FROM set (NFD → strip the combining
+# marks) — equal lengths by construction, the same vocabulary the
+# Python fold owns.
+_FOLD_FROM = ("ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝŠŽ"
+              "ĀĂĄĆĈĊČĎĒĔĖĘĚĜĞĠĢĤĨĪĬĮİĴĶĹĻĽŃŅŇ"
+              "ŌŎŐŔŖŘŜŞŠŤŨŪŬŮŰŴŶŹŻ")
+
+
+def _fold_char(ch: str) -> str:
+    import unicodedata
+    nfd = unicodedata.normalize("NFD", ch)
+    return "".join(c for c in nfd
+                   if not unicodedata.combining(c)).upper()
+
+
+_FOLD_TO = "".join(_fold_char(c) for c in _FOLD_FROM)
+
 
 def _rewrite_placeholders(s: str, has_params: bool,
                           named: bool = False) -> str:
@@ -656,6 +679,24 @@ def _translate(sql: str, has_params: bool = True,
                 f"'{_UNACCENT_TO}')")
 
     out = _rewrite_fn_calls(out, 'unaccent', _rw_unaccent)
+    # 1c · FOLD(X) → translate(upper(X), accents, plain)
+    #     ([1.0.0.65] the busca's own fold — the .64 reviews' openai
+    #     P2-3/claude P2/z.ai F3: SQLite's UPPER only folds ASCII, so
+    #     an accented query matched on one engine and missed on the
+    #     other; the SQLite leg registers a Python FOLD (the same
+    #     NFD/combining-strip/upper vocabulary), and THIS rewrite
+    #     answers the same shape server-side: PostgreSQL's own
+    #     Unicode upper folds case, and the translate chain maps the
+    #     precomposed accents the Python NFD pass strips. The from/to
+    #     sets cover only the PRECOMPOSED letters NFD decomposes (Œ
+    #     and its ligature kin have no canonical decomposition and
+    #     stay out — both engines keep answering them verbatim, so
+    #     the two stay CONSISTENT, the layer's own contract).
+    def _rw_fold(inner: str) -> str:
+        return (f"translate(upper({inner}), '{_FOLD_FROM}', "
+                f"'{_FOLD_TO}')")
+
+    out = _rewrite_fn_calls(out, 'fold', _rw_fold)
     # 3 · the date('now', …) family → now() arithmetic (the four
     #     observed shapes). [1.0.0.46] the WHOLE family rides the
     #     literal-aware call walker now — the 45 passes ran plain
@@ -1214,7 +1255,28 @@ def _table_info_from_ddl(ddl: str) -> list[tuple]:
 
 class PGCursor:
     """The DBAPI cursor subset the engines use (execute/fetchone/
-    fetchall/rowcount + the context-manager shape)."""
+    fetchall/rowcount + the context-manager shape).
+
+    [1.0.0.65] STREAMING — ``stream_execute`` (the .64 openai P2-1
+    finding: ``__iter__`` answered ``iter(self.fetchall())``, so the
+    date-batched options/lending walks materialized the WHOLE result
+    set in the client — the .64 batched walk's memory bound was real
+    only on SQLite). Two legs:
+
+    · ``__iter__`` fetches in BATCHES (fetchmany) for every cursor —
+      a plain client-side execute still transfers the result into
+      libpq's own memory, but the Python heap never holds the whole
+      list of PGRow wrappers at once;
+    · ``stream_execute`` runs the read through a NAMED server-side
+      cursor (DECLARE … WITH HOLD — safe under the layer's
+      autocommit discipline), so the server streams FETCH pages and
+      the CLIENT memory is bounded by the batch, not the table —
+      the shape the 10M-row derivatives walks need.
+    """
+
+    # the FETCH FORWARD page (rows per round trip on iteration)
+    _FETCH_BATCH = 2048
+    _STREAM_SEQ = 0
 
     def __init__(self, conn):
         self._conn = conn
@@ -1225,9 +1287,22 @@ class PGCursor:
         self._pre: tuple[list[str], list[tuple]] | None = None
         # [1.0.0.44] the sqlite-spelled column names (see execute)
         self._names: list[str] | None = None
+        # [1.0.0.65] the named server-side cursor leg (stream=True)
+        self._stream = False
 
-    def execute(self, sql: str, params=()):
+    def execute(self, sql: str, params=(), stream: bool = False):
         sql = sql or ""
+        # [1.0.0.65] THE STREAM LEG — a named server-side cursor
+        # (DECLARE … WITH HOLD, safe under autocommit) instead of the
+        # client-side one, so iteration FETCHes pages instead of
+        # materializing the result (openai P2-1 on the .64 reviews).
+        if stream:
+            PGCursor._STREAM_SEQ += 1
+            self._cur = self._conn._pg.cursor(
+                name=f"brafin_s{PGCursor._STREAM_SEQ}",
+                withhold=True)
+            self._stream = True
+        sql = sql or ""  # (the PRAGMA/write guards read it below)
         # [1.0.0.43] openai's P2-2: a cursor is REUSABLE — the stale
         # PRAGMA answer (``self._pre``) survived into the NEXT
         # execute, so fetchone/fetchall kept answering the PRAGMA's
@@ -1333,6 +1408,16 @@ class PGCursor:
             return None
         return PGRow(self._cols(), row)
 
+    # [1.0.0.65] THE BATCHED FETCH PAGE — the streaming iteration
+    # primitive (never a full fetchall)
+    def fetchmany(self, size: int = 0):
+        if self._pre is not None:
+            cols, rows = self._pre_rows()
+            return [PGRow(cols, r) for r in rows]
+        size = size or self._FETCH_BATCH
+        return [PGRow(self._cols(), r)
+                for r in self._cur.fetchmany(size)]
+
     def fetchall(self):
         if self._pre is not None:
             cols, rows = self._pre_rows()
@@ -1348,9 +1433,31 @@ class PGCursor:
 
     # the sqlite3.Cursor surface the engines may also ride:
     # direct iteration (`for r in conn.execute(...)`) and
-    # .description reads
+    # .description reads.
+    # [1.0.0.65] THE BATCHED ITERATOR (openai P2-1 on the .64
+    # reviews: this was ``iter(self.fetchall())`` — the whole result
+    # set of PGRow wrappers materialized in the Python heap before
+    # the first row reached the caller; the date-batched walks
+    # folded dates one pregão at a time and the bound never reached
+    # them). Iteration now pages through fetchmany — for a STREAM
+    # cursor (the named server-side leg) the pages FETCH from the
+    # server and the client heap is bounded by the page; for a plain
+    # client-side cursor the libpq result still transfers whole (the
+    # wire's own contract) but the Python heap stays page-sized.
     def __iter__(self):
-        return iter(self.fetchall())
+        if self._pre is not None:
+            cols, rows = self._pre_rows()
+            for r in rows:
+                yield PGRow(cols, r)
+            return
+        cols = self._cols()
+        while True:
+            page = self._cur.fetchmany(self._FETCH_BATCH)
+            if not page:
+                return
+            cols = self._cols()
+            for r in page:
+                yield PGRow(cols, r)
 
     @property
     def description(self):
@@ -1424,6 +1531,23 @@ class PGConnection:
     def execute(self, sql: str, params=()):
         cur = PGCursor(self)
         cur.execute(sql, params)
+        return cur
+
+    def stream_execute(self, sql: str, params=()):
+        """[1.0.0.65] THE STREAMING READ DOOR — the same shape as
+        ``execute`` but through a NAMED server-side cursor (DECLARE
+        … WITH HOLD), so iteration FETCHes pages and the client heap
+        never holds the whole result (openai P2-1 on the .64
+        reviews: the date-batched options walk iterated
+        ``conn.execute(...)`` expecting lazy rows — SQLite answered
+        lazy, the external adapter answered a materialized list, and
+        the .64 memory bound was real only on SQLite).
+
+        Engine-agnostic callers probe with ``hasattr(conn,
+        "stream_execute")`` and fall to plain ``execute`` on the
+        SQLite twin — never a forked read."""
+        cur = PGCursor(self)
+        cur.execute(sql, params, stream=True)
         return cur
 
     def cursor(self):

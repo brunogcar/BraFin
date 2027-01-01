@@ -544,6 +544,26 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
     wealth = [e + (_balance_at(d) if _balance_at else 0.0)
               for e, d in zip(equity, dates)]
 
+    # [1.0.0.65] THE RUN-START INDEX (openai's efficiency note on
+    # the .64 reviews: the run-start guard walked the ladder BACKWARD
+    # from every edge — the same long-held position re-walked its own
+    # history at every month/annual edge; one forward pass per
+    # ladder answers every edge's run start by index, the same
+    # answer the while-walk computed — the zero rows reset the start,
+    # the non-zero rows inherit it).
+    _run_starts: dict[str, list[int]] = {}
+
+    def _run_start_index(key: str, lad) -> list[int]:
+        arr = _run_starts.get(key)
+        if arr is None:
+            arr = [0] * len(lad)
+            for i in range(1, len(lad)):
+                arr[i] = (arr[i - 1]
+                          if abs(float(lad[i - 1]["run_qty"])) > 1e-9
+                          else i)
+            _run_starts[key] = arr
+        return arr
+
     def _unrl_at(t: str, incl: bool,
                  fb_end: str | None = None,
                  dark_out: set[str] | None = None,
@@ -627,11 +647,11 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             # year booked +R$200 it never held. The run start (the
             # walk the .63 anchor choice owns, hoisted here) gates
             # every close-at/before-the-edge read below.
-            _k = il - 1
-            while (_k > 0
-                   and abs(float(lad[_k - 1]["run_qty"])) > 1e-9):
-                _k -= 1
-            _run_start = str(lad_dates[_k])[:10]
+            # [1.0.0.65] the backward while-walk became the ONE
+            # forward pass per ladder (_run_start_index — openai's
+            # efficiency note: the same answer, no per-edge re-walk).
+            _run_start = str(lad_dates[
+                _run_start_index(key, lad)[il - 1]])[:10]
             dts = price_dates.get(tk)
             if not dts:
                 if dark_out is not None:
@@ -953,9 +973,20 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
                 carried_any = True
             mrows.append(row)
             carry = 0.0
+        # [1.0.0.65] THE TRAILING-DARK CARRY (openai P3-4 + claude's
+        # dark December — RAN by both reviews: a dark run at the END
+        # of the year (a December sale with no fresh close) added its
+        # realized to the carry and the loop ENDED with it pending —
+        # no later lit month existed to land it, carried_any never
+        # fired, and the reconciliation note said nothing). The
+        # honest disclosure: the legs stay visible in their own
+        # months' Realizado column and in the year's own row — only
+        # the MONTHLY Lucro telescoping has nowhere to put them.
+        dark_tail = carry
         ytot = _period_row("Total", f"{y}-01-01", f"{y}-12-31",
                            y == last_year)
-        by_year[str(y)] = {"rows": mrows, "total": ytot}
+        by_year[str(y)] = {"rows": mrows, "total": ytot,
+                           "carry_tail": dark_tail}
 
     notes: list[str] = []
     if no_prices:
@@ -984,12 +1015,41 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
     # dark months' realized legs ride the next lit month's Lucro — the
     # months telescope again, and the note says WHERE the legs landed
     # (the row's own Realizado column keeps its month's legs).
+    # [1.0.0.65] THE CLOSURE CLAUSE GUARDS THE DARK YEAR (z.ai F4: the
+    # closure promise "volta a fechar com a linha do ano" overclaimed
+    # when the year's own Total row reads '—' — a dark year-edge book
+    # carried a landing while the year row itself answered nothing to
+    # close against; the closure clause rides ONLY a lit year row
+    # now) and THE TRAILING-DARK CARRY NAMES ITSELF (openai P3-4: a
+    # December dark run's realized legs had no later lit month to
+    # land in — the note now discloses the unallocated legs instead
+    # of staying silent).
     if carried_any:
+        _closure_years = [
+            str(y) for y, d in by_year.items()
+            if d.get("total", {}).get("lucro_raw") is not None]
         notes.append(
             "Meses sem cotação na borda: o realizado deles entra no "
             "LUCRO do primeiro mês aceso seguinte (a coluna Realizado "
-            "continua mostrando o próprio mês) — a soma dos meses acesos "
-            "volta a fechar com a linha do ano.")
+            "continua mostrando o próprio mês)"
+            + (" — a soma dos meses acesos volta a fechar com a "
+               "linha do ano ("
+               + " · ".join(sorted(_closure_years)) + ")."
+               if _closure_years else
+               " — os anos com borda escura ('—' no Lucro do ano) não "
+               "têm fechamento a comparar.") )
+    _tails = [(str(y), d["carry_tail"]) for y, d in
+              sorted(by_year.items())
+              if abs(float(d.get("carry_tail") or 0.0)) > 1e-9]
+    if _tails:
+        notes.append(
+            "Realizado sem mês aceso para recebê-lo: "
+            + " · ".join(f"{y}: {_FMTS['rs2'](v)}" for y, v in
+                         _tails)
+            + " — o fim do ano caiu dentro da janela sem cotação "
+            "(o realizado continua visível na coluna Realizado do "
+            "próprio mês e na linha do ano; apenas a telescopagem "
+            "mensal do Lucro não tem onde aterrissar).")
     notes.append(
         "Lucro = realizado + variação não realizada, bruto de taxas; "
         "Total = Lucro + Proventos − Taxas (a própria conta da "

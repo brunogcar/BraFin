@@ -452,7 +452,14 @@ def test_darf_attention_flags(svc):
     aid = acc()
     # a >20k swing month forces a DARF; pick months whose vencimento
     # (last business day of the NEXT month) is always in the past.
-    today = _d.today()
+    # [1.0.0.65] THE PRODUCT'S OWN CLOCK (claude P2/openai CI/z.ai
+    # F5 — the three reviews' shared finding, RAN at the UTC new
+    # year: the test seeded from the HOST date while the service
+    # reads the Brasília seam, so any runner east of Brasília at a
+    # month boundary went red — the .59/_br_today class, back again).
+    # The seed now anchors on the service's own date.
+    from webui.services.carteira.ir_helper import _br_today
+    today = _br_today()
     overdue = (today.replace(day=1) - _td(days=45)).strftime("%Y-%m")
     _ir_tx(svc, aid, quantity=2000, price=10.0, date=f"{overdue}-01")
     _ir_tx(svc, aid, ticker="PETR4", type="sell", quantity=2000,

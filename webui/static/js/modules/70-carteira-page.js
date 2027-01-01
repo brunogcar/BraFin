@@ -8346,13 +8346,20 @@ function loadAlloc() {
             '</td></tr>';
         }).join('') + '</tbody></table></div>' +
         '<ul class="cart-notes-list">' +
-          '<li>ℹ️ Os papéis que estão em MAIS DE UM índice ' +
+          // [1.0.0.65] the ALL-INDEXES round (the user's ask: "all
+        // indexes we add here should include into the alocacao"):
+        // shared needs TWO indexes answering — fewer than that and
+        // the honest read is "sem leitura", never "nenhum" (a not-ok
+        // index cannot prove nothing is shared)
+        '<li>ℹ️ Os papéis que estão em MAIS DE UM índice ' +
           'contam em ambos — ' +
-          (j.indices.shared && j.indices.shared.tickers.length
-            ? 'compartilhados: <b>' +
-              j.indices.shared.tickers.map(function(t) { return valEsc(t); })
-                .join(', ') + '</b> (' + valEsc(j.indices.shared.value_br || 'R$ 0,00') + ')'
-            : 'nenhum') +
+          (j.indices.shared == null
+            ? 'sem leitura (exige dois índices respondendo)'
+            : (j.indices.shared.tickers.length
+              ? 'compartilhados: <b>' +
+                j.indices.shared.tickers.map(function(t) { return valEsc(t); })
+                  .join(', ') + '</b> (' + valEsc(j.indices.shared.value_br || 'R$ 0,00') + ')'
+              : 'nenhum')) +
           '.</li>' +
           (j.indices.unindexed && j.indices.unindexed.tickers.length
             ? '<li>⚠️ Fora dos índices: <b>' +

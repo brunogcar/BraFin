@@ -45,16 +45,20 @@ class TestV2209TickerTab:
         # with no equality pin): the default IS DRAWER_TAB_IDS now
         assert "return list(DRAWER_TAB_IDS)" in src
         from webui.nav import DRAWER_TAB_IDS, default_tab_ids
-        # [1.0.0.45] "review" joined the default drawer (the 🤖 Revisão
-        # LLM tab — the user's ask); drawer_tabs APPENDS it even to a
-        # stored ui.tabs that predates it
+        # [1.0.0.65] THE 🤖 REVIEW TAB IS RETIRED (the user's rule: a
+        # development-review surface "has nothing to do with project"
+        # — the default drawer is the six product pages again, and a
+        # stored ui.tabs naming "review" drops silently instead of
+        # rendering a dead link)
         assert default_tab_ids() == ["dashboard", "ticker", "tools",
-                                     "carteira", "mercado", "macro",
-                                     "review"]
+                                     "carteira", "mercado", "macro"]
         assert default_tab_ids() == list(DRAWER_TAB_IDS)
         from webui.nav import drawer_tabs
-        assert drawer_tabs("dashboard", ["dashboard", "ticker"])[-1][
-            "id"] == "review"
+        assert all(t["id"] != "review"
+                   for t in drawer_tabs("dashboard", None))
+        assert [t["id"] for t in drawer_tabs(
+            "dashboard", ["dashboard", "ticker", "review"])] == [
+            "dashboard", "ticker"]
         # the families + the resolver ([v2.2.1.0] "extra" joined —
         # the non-common instruments family)
         assert 'TICKER_FAMILIES: list[str] = ["acoes", "bdr", "etf", ' \
@@ -509,8 +513,12 @@ class TestV22010TickerListingPins:
         assert '"ctgy_colors"' in src
         assert '"sgmt_colors"' in src
         # [1.0.0.64] the case-insensitive WHERE (openai P2) — the
-        # ISIN probe rides UPPER on both sides of the LIKE now
-        assert "UPPER(ISIN) LIKE UPPER(?) ESCAPE" in src
+        # ISIN probe rode UPPER on both sides of the LIKE; [1.0.0.65]
+        # the FOLD replaces the pair (the accent hole: UPPER is
+        # ASCII-only on SQLite — the pattern folds in Python, the
+        # column rides FOLD(col))
+        assert "FOLD(ISIN) LIKE ? ESCAPE" in src
+        assert "_register_fold(conn)" in src
         assert "companyLinkable" in self.JS
         assert "vocabPill" in self.JS
         assert "ticker-isin-cell" in self.CSS

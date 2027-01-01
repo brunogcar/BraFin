@@ -162,6 +162,13 @@ rankings/listing, instruments.db for the search). #}
          then the 🤝 Empréstimos pane (lending.db, the BDI chapter). #}
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'options' else '' }}" data-extra-sub="options" href="/webui/ticker/extra?sub=options">🎛️ Opções</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'lending' else '' }}" data-extra-sub="lending" href="/webui/ticker/extra?sub=lending">🤝 Empréstimos</a>
+      {# [1.0.0.65] 💵 PREÇO — the free-float MARKET COMPOSITE (the
+         user's ask: "add new subtab - Preço - add emote as well … you
+         will average by Free float, composite from …/TPIS3/preco/
+         fibonacci from all the companies"): the pane's own 4/12/52
+         semanas sub-subtabs (?sub=preco:4 · :12 · :52 — the pill
+         stays lit on every window, the after-hours deep-link rule). #}
+      <a class="subtab-btn{{ ' active' if (ticker_extra_sub or '').startswith('preco') else '' }}" data-extra-sub="preco" href="/webui/ticker/extra?sub=preco">💵 Preço</a>
     </nav>
     <div id="ticker-extra-body" data-sub="{{ ticker_extra_sub or 'stock_futures' }}">
       {% include "partials/_pane_loading.html" %}

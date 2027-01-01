@@ -71,11 +71,13 @@ TABS: list[dict[str, str]] = [
     # now mirrors: ⚙️ Configurações -> 🛠️ Global.
     {"id": "settings", "href": "/webui/settings",
      "icon": "🛠️", "key": "nav.settings"},
-    # [1.0.0.45] 🤖 Revisão LLM — the prompt the frontier models review
-    # the release commit with (the user's ask: a tab with the prompt
-    # to LLMs review, reachable from the drawer on every page).
-    {"id": "review", "href": "/webui/review",
-     "icon": "🤖", "key": "nav.review"},
+    # [1.0.0.65] THE 🤖 REVISÃO LLM TAB IS RETIRED (the user's own
+    # rule: "it has nothing to do with project, its about the review
+    # for the development, shouldnt be there" — a development-time
+    # artifact had shipped inside the product's own navigation; the
+    # review prompt lives in the RELEASE PAGE outside the app now,
+    # and NO development-surface tab joins the drawer again unless
+    # the user asks for one by name).
 ]
 
 _TABS_BY_ID: dict[str, dict[str, str]] = {t["id"]: t for t in TABS}
@@ -96,7 +98,6 @@ _TABS_BY_ID: dict[str, dict[str, str]] = {t["id"]: t for t in TABS}
 # them all.
 DRAWER_TAB_IDS: list[str] = [
     "dashboard", "ticker", "tools", "carteira", "mercado", "macro",
-    "review",
 ]
 
 
@@ -118,10 +119,12 @@ def drawer_tabs(active_tab: str,
     ids = [i for i in (configured or []) if i in _TABS_BY_ID]
     if not ids:
         ids = list(DRAWER_TAB_IDS)
-    # [1.0.0.45] the NEW tab ships to every drawer — a stored ui.tabs
-    # from before this round could not have hidden it on purpose
-    if "review" not in ids:
-        ids.append("review")
+    # [1.0.0.65] the .45 forced-append is retired with the tab itself:
+    # a stored ``ui.tabs`` that still names "review" drops silently
+    # above (``review`` is no longer in ``_TABS_BY_ID`` — a retired
+    # page must never render a dead link), and no successor tab gets
+    # an append-all rule again (the .45 pattern bypassed the user's
+    # own visibility choice — the user's rule this round retires).
     out: list[dict] = []
     for tid in ids:
         t = dict(_TABS_BY_ID[tid])

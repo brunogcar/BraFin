@@ -2411,3 +2411,106 @@ def test_the_walk_survives_a_locked_schema_and_names_it_53(rig_env):
             cur.execute(f'DROP SCHEMA IF EXISTS "{locked}" CASCADE')
             cur.execute(f'DROP OWNED BY "{role}"')
             cur.execute(f'DROP ROLE IF EXISTS "{role}"')
+
+
+# ── [1.0.0.65] the STREAMING READ LEG (openai P2-1 on the .64 reviews:
+#    __iter__ answered iter(self.fetchall()), so the date-batched walks
+#    materialized the WHOLE history on the external adapter — the .64
+#    memory bound was real only on SQLite) ──────────────────────────────
+
+def test_stream_execute_answers_execute_row_for_row(rig_env):
+    """The named server-side cursor (DECLARE … WITH HOLD, safe under
+    the layer's autocommit) answers EXACTLY what the plain execute
+    answers — same rows, same order, same sqlite-spelled column
+    names — over the rig's own CamelCase table."""
+    from data_sources._base.catalog import connect as _base_connect
+    conn = _base_connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
+                         "DDM", read_only=True)
+    try:
+        assert hasattr(conn, "stream_execute"), (
+            "the external adapter must own the stream door")
+        plain = conn.execute(
+            "SELECT ref_date, estrangeiro FROM fluxo_observations"
+            " ORDER BY ref_date").fetchall()
+        streamed = list(conn.stream_execute(
+            "SELECT ref_date, estrangeiro FROM fluxo_observations"
+            " ORDER BY ref_date"))
+        assert streamed, "the rig's fluxo table answers rows"
+        assert len(streamed) == len(plain)
+        assert [tuple(r) for r in streamed] == [tuple(r) for r in plain]
+        # the sqlite-spelled column names ride the stream leg too
+        assert streamed[0].keys() == plain[0].keys()
+        # fetchone/fetchall still answer on a stream cursor
+        c2 = conn.stream_execute(
+            "SELECT ref_date FROM fluxo_observations ORDER BY ref_date")
+        one = c2.fetchone()
+        assert one is not None and "ref_date" in one.keys()
+        c2.close()
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_iteration_never_materializes_the_result(rig_env, monkeypatch):
+    """THE MEMORY CONTRACT — iterating a cursor never calls
+    fetchall() (the .64 shape: ``iter(self.fetchall())`` built the
+    whole list of PGRow wrappers before the caller saw row one; the
+    .64 openai P2-1 review measured the options walk materializing
+    ~10M row identities on a real table). A patched fetchall that
+    RAISES proves the iteration path pages through fetchmany."""
+    from data_sources._base.pg import PGCursor
+    from data_sources._base.catalog import connect as _base_connect
+    conn = _base_connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
+                         "DDM", read_only=True)
+    try:
+        cur = conn.stream_execute(
+            "SELECT ref_date, estrangeiro FROM fluxo_observations"
+            " ORDER BY ref_date")
+
+        def _no_fetchall(*a, **k):
+            raise AssertionError(
+                "iteration must page through fetchmany, never "
+                "materialize via fetchall")
+
+        monkeypatch.setattr(PGCursor, "fetchall", _no_fetchall)
+        n = 0
+        for row in cur:
+            assert row[0]
+            n += 1
+        assert n, "the walk actually streamed rows"
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def test_the_batched_iterator_pages_plain_cursors_too(rig_env,
+                                                     monkeypatch):
+    """A PLAIN execute's iteration pages through fetchmany as well —
+    the Python heap never holds the whole PGRow list even on the
+    client-side cursor leg (the libpq result still transfers whole,
+    but the wrapper list was the heap driver)."""
+    from data_sources._base.pg import PGCursor
+    from data_sources._base.catalog import connect as _base_connect
+    conn = _base_connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
+                         "DDM", read_only=True)
+    try:
+        cur = conn.execute(
+            "SELECT ref_date, estrangeiro FROM fluxo_observations"
+            " ORDER BY ref_date")
+
+        def _no_fetchall(*a, **k):
+            raise AssertionError(
+                "the plain-cursor iterator must page too")
+
+        monkeypatch.setattr(PGCursor, "fetchall", _no_fetchall)
+        rows = [tuple(r) for r in cur]
+        assert rows
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass

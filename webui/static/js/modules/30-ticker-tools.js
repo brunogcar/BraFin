@@ -764,7 +764,10 @@ var _TK_EXTRA_LABELS = { stock_futures: '📈 Stock Future',
                          options: '🎛️ Opções',
                          // [1.0.0.8] THE LENDING SUB — the BDI
                          // 'Empréstimos de ativos' chapter (lending.db).
-                         lending: '🤝 Empréstimos' };
+                         lending: '🤝 Empréstimos',
+                         // [1.0.0.65] 💵 PREÇO — the free-float
+                         // market composite (cotahist × CVM FRE).
+                         preco: '💵 Preço' };
 var _TK_EXTRA_NAMES = { stock_futures: 'stock futures',
                         receipts: 'recibos (receipts)',
                         rights: 'direitos de subscrição (rights)',
@@ -773,7 +776,8 @@ var _TK_EXTRA_NAMES = { stock_futures: 'stock futures',
                         termo: 'contrato a termo (EQUITY FORWARD)',
                         after_hours: 'negócio pós-pregão (after hours)',
                         options: 'opções (EQUITY CALL/PUT)',
-                        lending: 'empréstimo de ativos (securities lending)' };
+                        lending: 'empréstimo de ativos (securities lending)',
+                        preco: 'composto de preço do mercado (free float)' };
 
 // [v2.2.1.4] THE SOURCE-DB RENDERER — the Extra family's source-database
 // subs (🧮 Termo · derivatives.db EQUITY FORWARD open positions, 🌙 After
@@ -930,6 +934,69 @@ function tkExtraSrcRender(data, body, rows) {
       '<p class="fin-source-note">' + valEsc(data.src_note || '') +
       ' · as últimas sessões pós-pregão sincronizadas do papel</p>';
     body.innerHTML = paperForm + ph;
+    return;
+  }
+  // [1.0.0.65] 💵 PREÇO — THE COMPOSITE PANE'S OWN BODY (the
+  // 4/12/52-week sub-subtab pills + the reads table + the chart
+  // card): the user's spec — "we for now will do to each preço
+  // (cotação), low and high (for the period), media 20 (price) and
+  // media 200 (price)" — one card (Cotação · LOW/HIGH do período ·
+  // M 20 · M 200 over the free-float composite), the pills riding
+  // the ?sub=preco:N deep link (the delegated [data-preco-win]
+  // listener in initTickerExtra owns the no-reload navigation; the
+  // 💵 pill stays lit on every window — the after-hours deep-link
+  // rule).
+  if (data.sub === 'preco') {
+    var pWin = data.window || 4;
+    var pPills = [4, 12, 52].map(function(w) {
+      return '<a class="subtab-btn' + (w === pWin ? ' active' : '') +
+        '" data-preco-win="' + w + '"' +
+        ' href="/webui/ticker/extra?sub=preco:' + w + '"' +
+        ' title="A janela de ' + w + ' semanas do composto">' +
+        w + ' semanas</a>';
+    }).join('');
+    var pHead =
+      '<div class="cart-sec-head"><h3>💵 Preço — o composto do ' +
+      'mercado ' + (data.session_br
+        ? '<span class="muted">(pregão ' + valEsc(data.session_br) +
+          ')</span>' : '') + '</h3></div>' +
+      '<nav class="subtab-nav" style="margin:0 0 14px"' +
+      ' aria-label="Janela em semanas">' + pPills + '</nav>';
+    if (!rows.length || !rows[0] || !rows[0].label) {
+      body.innerHTML = pHead + '<div class="cart-empty"><h3>' +
+        valEsc(data.empty_note || 'Sem séries para compor o composto') +
+        '</h3><p>Sincronize as fontes na página ' +
+        '<a href="/webui/sync">Sincronização</a> — o composto precisa ' +
+        'do cotahist (B3) e do cvm-fre + cvm-bridge (CVM).</p></div>';
+      return;
+    }
+    var pCards = '';
+    (data.charts || []).forEach(function(cc, i) {
+      if (!cc || !cc.chart) return;
+      pCards += '<div class="chart-section fin-chart-card">' +
+        '<div class="chart-header"><div class="reg-title">' +
+        valEsc(cc.title || '') + '</div></div>' +
+        (cc.note ? '<div class="val-desc">' + valEsc(cc.note) + '</div>' : '') +
+        '<div class="chart-container" style="height:340px">' +
+        '<canvas id="tk-preco-chart-' + i + '"></canvas></div></div>';
+    });
+    var pStats = '<div class="cart-table-wrap">' +
+      '<table class="val-table cart-table"><tbody>' +
+      rows.map(function(r) {
+        return '<tr><td class="cart-name"' +
+          (r.tip ? ' title="' + valEsc(r.tip) + '"' : '') + '>' +
+          valEsc(r.label) + '</td><td class="val-val">' +
+          valEsc(r.value) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    body.innerHTML = pHead + pCards + pStats +
+      (data.span_note
+        ? '<p class="fin-source-note">' + valEsc(data.span_note) + '</p>' : '') +
+      (data.src_note
+        ? '<p class="fin-source-note">' + valEsc(data.src_note) + '</p>' : '');
+    (data.charts || []).forEach(function(cc, i) {
+      var el = document.getElementById('tk-preco-chart-' + i);
+      if (el && cc && cc.chart) renderValChart(el, cc.chart);
+    });
     return;
   }
   if (!rows.length) {
@@ -1142,6 +1209,11 @@ function tkExtraSrcRender(data, body, rows) {
   // one auto-fit grid row (the company page's own fin-charts-grid
   // idiom — equal columns on the desktop, one stacked column on the
   // phone); a single card keeps the full-width .62 shape.
+  // [1.0.0.65] z.ai F7's nit — the .63 line read "the .62
+  // single-card contract (data.chart) stays the first card": the
+  // else-if below means it is the FALLBACK when no data.charts ride
+  // (a pane never mixes the two); the comment now says what the
+  // code does.
   var _chList = [];
   if (data.charts && data.charts.length) {
     for (var ci = 0; ci < data.charts.length; ci += 1) {
@@ -1216,7 +1288,8 @@ function tkExtraRender(data) {
   // same gate. [1.0.0.10] 🎛️ Opções (derivatives.db aggregated per
   // underlying) joins too.
   if (data.sub === 'termo' || data.sub === 'after_hours' ||
-      data.sub === 'options' || data.sub === 'lending') {
+      data.sub === 'options' || data.sub === 'lending' ||
+      data.sub === 'preco') {
     tkExtraSrcRender(data, body, rows);
     return;
   }
@@ -1480,7 +1553,14 @@ function loadTickerExtra(sub) {
   // the papel beside it when the deep link carries one.
   var _bits = want.split(':');
   var _lbl = _TK_EXTRA_LABELS[_bits[0]] || '';
-  if (_bits[1]) _lbl += ' — ' + _bits[1].toUpperCase();
+  // [1.0.0.65] 💵 Preço's own suffix names the WINDOW (4/12/52
+  // semanas — the after-hours deep link names the papel; the two
+  // read differently beside the label)
+  if (_bits[1]) {
+    _lbl += (_bits[0] === 'preco'
+      ? ' · ' + _bits[1] + ' semanas'
+      : ' — ' + _bits[1].toUpperCase());
+  }
   body.innerHTML = '<span class="loading">⏳ Carregando ' +
     valEsc(_lbl) + '…</span>';
   fetch('/api/webui/ticker/section/extra?sub=' + encodeURIComponent(want) +
@@ -1574,6 +1654,33 @@ function initTickerExtra() {
         });
     }
     loadTickerExtra('after_hours:' + tk);
+  });
+  // [1.0.0.65] 💵 PREÇO'S OWN SUB-SUBTAB — the 4/12/52-week window
+  // pills (?sub=preco:N — the delegated door the pane's body node
+  // owns, the submit listener's own pattern: the body SURVIVES every
+  // pane re-render, so ONE listener answers every window pill click
+  // with the pill-click no-reload navigation: pushState + the pane's
+  // own loader, the 💵 pill staying lit on every window).
+  body.addEventListener('click', function(e) {
+    var a = e.target && e.target.closest
+      ? e.target.closest('a[data-preco-win]') : null;
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1)
+      return;
+    e.preventDefault();
+    var w = a.getAttribute('data-preco-win') || '4';
+    try {
+      history.pushState({ webuiNav: 'self' }, '',
+        '/webui/ticker/extra?sub=preco:' + encodeURIComponent(w));
+    } catch (err) { /* noop */ }
+    var pnav2 = document.getElementById('ticker-extra-subs');
+    if (pnav2) {
+      Array.prototype.forEach.call(
+        pnav2.querySelectorAll('a[data-extra-sub]'), function(b) {
+          b.classList.toggle('active',
+            b.getAttribute('data-extra-sub') === 'preco');
+        });
+    }
+    loadTickerExtra('preco:' + w);
   });
   loadTickerExtra(body.getAttribute('data-sub') || 'stock_futures');
 }

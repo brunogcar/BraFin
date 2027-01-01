@@ -1,4 +1,51 @@
-"""core/version.py — [1.0.0.63] THE ONE VERSION STAMP.
+"""core/version.py — [1.0.0.65] THE ONE VERSION STAMP.
+
+[1.0.0.65] THE COMPOSITE + THE THREE-REVIEWS-EXECUTED ROUND — the
+user's own asks (the 🤖 Revisão LLM tab retired: "it has nothing to
+do with project, its about the review for the development, shouldnt
+be there"; the Alocação's index rows riding EVERY index the catalog
+activates — "all indexes we add here should include into the
+alocacao"; and 💵 Preço, the free-float MARKET COMPOSITE — "you
+will average by Free float, composite from …/TPIS3/preco/fibonacci
+from all the companies … to each preço (cotação), low and high (for
+the period), media 20 (price) and media 200 (price)" — with the
+4/12/52-week sub-subtabs), plus the executed findings of the .64
+reviews (claude · openai · z.ai):
+
+  · THE PG STREAMING LEG (openai P2-1 — PGCursor.__iter__ answered
+    iter(fetchall()), so the .64 date-batched walks' memory bound
+    was real only on SQLite): the batched iterator pages through
+    fetchmany and the new stream_execute door rides a NAMED
+    server-side cursor (DECLARE … WITH HOLD, autocommit-safe) —
+    FETCH pages server→client, the options/lending/termo/after-hours
+    walks all ride it through the engine-agnostic _walk_cursor;
+  · THE MEMO-FIRST RESTRUCTURE (openai P2-2 — the MAX(substr(RptDt))
+    read ran BEFORE the memo lookup, so every warm render paid a
+    full scan and a mid-window sync could store the walk's stale
+    "latest" under the post-sync stamp): the options and lending
+    panes answer the memo first, the latest rides the payload, and a
+    warm hit pays ZERO source queries;
+  · THE BUSCA FOLD (openai P2-3 · claude P2 · z.ai F3 — all three
+    RAN it: 'petró' over 'PETRÓBRAS' matched on PostgreSQL and
+    missed on SQLite, UPPER is ASCII-only there): ONE fold
+    vocabulary on both engines — the pattern folds in Python, the
+    column rides FOLD(col) (a registered Python function on
+    SQLite, the translate(upper(…)) chain on the external adapter);
+  · THE DERIVATIVES RptDt INDEX (z.ai F2) + the ensure_schema repair
+    leg that lands it on EXISTING databases (the old branch
+    returned before the index block — an "indexes" entry only ever
+    landed on a fresh DB);
+  · THE SRC-COUNTS MEMO (z.ai F1 — ~5 aggregate scans per render on
+    the ~10M-row derivatives table, cold or warm), the termo/
+    after-hours/lending deep-copy symmetry (z.ai F6), the host-
+    clock lint gate (claude's "ship differently": ban date.today()
+    in tests — the two UTC-new-year reds fixed at their seam), the
+    Resumo's trailing-dark carry note (openai P3-4) + the guarded
+    closure clause (z.ai F4), the honest calendar-day stale-quote
+    label (openai P3-6), the options Asst-conflict quarantine
+    (openai P3-5 — plus the latent rank-tie crash it surfaced: the
+    raw-row compare raised TypeError on SQLite), and the run-start
+    index precompute (openai's efficiency note);
 
 [1.0.0.63] THE SLICE-ANCHOR + THE FOUR-CHART ROUND — the user's own
 log (``[webui] _trades_latest failed: unhashable type: 'slice'`` —
@@ -607,4 +654,4 @@ the commands split into THREE blocks each with its own copy button
 (install+run · git · tests), plus the review prompt block.
 """
 
-__version__ = "1.0.0.64"
+__version__ = "1.0.0.65"

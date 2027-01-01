@@ -694,7 +694,13 @@ def test_5a_average_labels_the_event_bearing_years():
     from webui.services.empresa.proventos import ProventosService
     import time as _t
     svc = ProventosService()
-    year = date.today().year + 1
+    # [1.0.0.65] THE PRODUCT'S OWN CLOCK (claude P2/openai CI/z.ai
+    # F5 — the shared finding of the .64 reviews: the seed rode the
+    # HOST year while the 5A labeling reads the Brasília seam, so a
+    # UTC runner at the new year split the two by three hours and
+    # the test went red for a date the service had not reached yet).
+    from webui.services.empresa.proventos import _today as _prov_today
+    year = _prov_today().year + 1
     events = [_prov_event(f"{y}-06-01", f"{y}-06-30", 1.0)
               for y in (year - 3, year - 2, year - 1)]
     svc._events_cache[_ev_key("TEST9")] = (_t.monotonic(), events)

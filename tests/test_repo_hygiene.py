@@ -406,3 +406,87 @@ def test_run_ps1_has_no_param_block():
         encoding="utf-8")
     assert "shimbin" in wf and "python3.cmd" in wf, (
         "the noisy-interpreter CI leg must exist")
+
+
+# ── [1.0.0.65] the HOST-CLOCK lint gate (claude's "ship differently"
+#    on the .64 reviews: "ban date.today() in tests with a lint rule,
+#    since this class has now come back several times") ─────────────────
+
+# The class it kills: a test seeds from the HOST clock while the
+# service reads the Brasília seam — any runner east of Brasília at a
+# date boundary goes red (the .36 round retired 13 of them; the .64
+# reviews RAN the next two reds at the UTC new year and the .65 round
+# fixed both — test_carteira_ir's DARF seed and test_empresa_proventos'
+# 5A year). The AST reads CODE only (a mention inside a comment or a
+# docstring is not a call); the allowlist is the audited migration
+# set — the remaining same-day/frozen-clock reads that compare no
+# cross-boundary date. A NEW file adding the pattern fails here; an
+# allowlisted file that drops its last host-clock call SHOULD leave
+# this list (the gate only shrinks).
+_HOST_CLOCK_ALLOWLIST = {
+    # the frozen-clock harness itself (reads the host date BY DESIGN —
+    # it is the leg that proves the shifted runs)
+    "tests/webui/test_clock_shift_harness.py",
+    # same-day cache keys and frozen-window reads — the service reads
+    # the same host clock the seed writes, no BRT/host compare
+    "tests/data_sources/cvm/vlmo/test_vlmo.py",
+    "tests/webui/test_carteira.py",
+    "tests/webui/test_carteira_operacoes.py",
+    "tests/webui/test_empresa_proventos.py",
+    "tests/webui/test_empresa_valuation.py",
+    "tests/webui/test_insiders.py",
+    # the port fallback's own mirror (brazil_now() is None → the host
+    # date — the production fallback, replicated for the assert)
+    "tests/webui/test_painel.py",
+}
+
+
+def _host_clock_calls(path: Path) -> list[int]:
+    """Line numbers of every ``date.today()`` / ``datetime.today()``
+    CALL in the file's code — AST-parsed, so comments and docstrings
+    never count (the raw-text grep's false positives)."""
+    import ast
+    try:
+        tree = ast.parse(
+            path.read_text(encoding="utf-8"), filename=str(path))
+    except SyntaxError:
+        return []
+    hits: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        name = ""
+        if isinstance(f, ast.Attribute):
+            if isinstance(f.value, ast.Name):
+                name = f"{f.value.id}.{f.attr}"
+            elif isinstance(f.value, ast.Attribute):
+                name = f"{f.value.attr}.{f.attr}"
+        if name in ("date.today", "datetime.today"):
+            hits.append(node.lineno)
+    return sorted(hits)
+
+
+def test_no_new_host_clock_reads_in_tests():
+    """THE HOST-CLOCK GATE — every ``date.today()``/``datetime.today()``
+    call in tests/ lives in the audited allowlist (a fresh host-clock
+    read must ride the product's own clock — ``_br_today()`` /
+    ``_today()`` — or freeze one)."""
+    offenders: dict[str, list[int]] = {}
+    for p in sorted((REPO / "tests").rglob("*.py")):
+        rel = str(p.relative_to(REPO)).replace("\\", "/")
+        lines = _host_clock_calls(p)
+        if lines and rel not in _HOST_CLOCK_ALLOWLIST:
+            offenders[rel] = lines
+    assert not offenders, (
+        "new host-clock reads in tests (seed from the product's own "
+        "clock — the Brasília seam — or freeze one; this class went "
+        "red on a UTC runner at the new year twice now): "
+        + "; ".join(f"{f}:{ls}" for f, ls in offenders.items()))
+    # the allowlist only shrinks: an entry with no host-clock call
+    # left is dead weight the gate should not carry
+    stale = [f for f in _HOST_CLOCK_ALLOWLIST
+             if not _host_clock_calls(Path(REPO / f))]
+    assert not stale, (
+        "allowlist entries with no host-clock call left — retire "
+        f"them: {stale}")

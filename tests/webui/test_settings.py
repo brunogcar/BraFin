@@ -260,10 +260,12 @@ def test_a_markerless_reordered_tab_list_rides_verbatim(tmp_path, monkeypatch):
     # the markerless store — exactly what an agent-era file carries
     _write_settings_file(tmp_path, {"ui.tabs": dragged})
     svc._loaded_mtime = None
-    # [1.0.0.45] the new 🤖 review tab rides the merge the same way
-    # the drawer append does — the user's drag order survives, the
-    # new key joins at the end
-    assert svc.get("ui.tabs") == dragged + ["review"]
+    # [1.0.0.65] THE 🤖 REVIEW TAB IS RETIRED — the permutation merge
+    # appends nothing new anymore (the .45 append came from the
+    # drawer's forced-add rule, gone with the tab): the user's drag
+    # order rides verbatim, and a later store that still names
+    # "review" drops at RENDER (nav.drawer_tabs), not here
+    assert svc.get("ui.tabs") == dragged
 
     # and the untouched copy of the retired default upgrades, as ever
     _write_settings_file(tmp_path, {"ui.tabs": old_default})

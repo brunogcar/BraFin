@@ -227,7 +227,15 @@ B3_TABLES = {
         "table":      "derivatives",
         "pk":         None,
         "description": "Derivatives open interest: futures and options positions, daily variation",
-        "indexes":    ["TckrSymb", "ISIN", "Asst"],
+        # [1.0.0.65] RptDt JOINS the index set (z.ai F2 on the .64
+        # reviews: derivatives was the ONLY large source table without
+        # one, while the .64 date-batched options walk ORDERs BY RptDt
+        # and the badge/MAX reads scan it — a ~10M-row table sorted on
+        # every cold walk, both engines). ensure_schema's .65 repair
+        # leg creates it on EXISTING databases at the next sync, and
+        # the external push copies the index server-side (the import's
+        # own sqlite_master index walk).
+        "indexes":    ["TckrSymb", "ISIN", "Asst", "RptDt"],
     },
     # [1.0.0.8] THE BDI EXPANSION — three BDI-only tables (no legacy CSV
     # file ever existed for them; the bdi_only flag routes sync() past
@@ -559,6 +567,22 @@ def ensure_schema(conn, table_name: str, columns: list[str]):
         # Also ensure _ingested_at exists
         if "_ingested_at" not in existing_cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN _ingested_at TEXT")
+        # [1.0.0.65] THE EXISTING TABLE'S OWN INDEX REPAIR (z.ai F2
+        # on the .64 reviews — the .64 date-batched walks ORDER BY
+        # RptDt, and derivatives was the only large table without an
+        # RptDt index): the old branch returned BEFORE the index
+        # block, so an "indexes" entry only ever landed on a FRESH
+        # database — the user's existing derivatives.db could never
+        # gain one. CREATE INDEX IF NOT EXISTS is idempotent and
+        # one-shot (the first creation sorts the table once; every
+        # later sync answers it in microseconds) — and the external
+        # push copies the index DDL server-side on its next run (the
+        # import's own sqlite_master index walk).
+        for idx_col in B3_TABLES[table_name].get("indexes", []):
+            if idx_col in existing_cols or idx_col in columns:
+                conn.execute(
+                    f"CREATE INDEX IF NOT EXISTS "
+                    f"idx_{table}_{idx_col} ON {table}({idx_col})")
         conn.commit()
         return
 

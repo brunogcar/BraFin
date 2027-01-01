@@ -246,6 +246,42 @@ def _like_escape(q: str) -> str:
              .replace("_", "\\_"))
 
 
+def _fold_text(s: str) -> str:
+    """[1.0.0.65] THE BUSCA'S OWN FOLD (openai P2-3 + claude P2 + z.ai
+    F3 on the .64 reviews, all three RAN the divergence: with
+    CrpnNm='PETRÓBRAS' seeded, q='petró' answered 1 row on PostgreSQL
+    and 0 on SQLite — SQLite's UPPER only folds ASCII). ONE fold
+    vocabulary on BOTH engines now: NFD → strip the combining marks →
+    upper ('PETRÓBRAS' and 'petró' both read 'PETROBRAS', so BOTH
+    directions the reviews probed match — accented q over unaccented
+    data, unaccented q over accented data). The SQL column side rides
+    FOLD(col): a registered Python function on SQLite (the CAD
+    engine's own unaccent pattern) and a translate(upper(…)) chain on
+    the external PostgreSQL adapter (pg._translate's own pass)."""
+    import unicodedata as _ud
+    try:
+        nfd = _ud.normalize("NFD", str(s or ""))
+        return "".join(
+            c for c in nfd if not _ud.combining(c)).upper()
+    except Exception:
+        return str(s or "").upper()
+
+
+def _register_fold(conn) -> None:
+    """Register the SQLite FOLD function on a busca connection (the
+    external adapter's create_function is a no-op — its SQL layer
+    translates FOLD(x) itself, pg._translate's own pass). The
+    deterministic flag is best-effort (older sqlite3 builds ignore
+    it)."""
+    try:
+        conn.create_function("FOLD", 1, _fold_text,
+                              deterministic=True)
+    except TypeError:
+        conn.create_function("FOLD", 1, _fold_text)
+    except Exception:
+        pass
+
+
 class TickersService:
     """🏷️ Ticker page — 4 category sections + the instruments search."""
 
@@ -563,6 +599,20 @@ class TickersService:
                     "src": "options"},
         "lending": {"label": "🤝 Empréstimos", "ctgy": None, "sgmt": None,
                     "src": "lending"},
+        # [1.0.0.65] 💵 PREÇO — THE MARKET COMPOSITE (the user's ask:
+        # "add new subtab - Preço - add emote as well … you will
+        # average by Free float, composite from …/TPIS3/preco/
+        # fibonacci from all the companies"): one free-float-weighted
+        # price series built from EVERY listed company's main class
+        # (cotahist closes), the fibonacci pane's own 4/12/52-week
+        # sub-subtabs reading Cotação + LOW/HIGH (período) + M 20 +
+        # M 200. "nobadge": the pill count is answered ONLY by the
+        # pane's own payload (the companies in the composite) — the
+        # count is not a cheap catalog read, so the other pills'
+        # renders leave it empty instead of painting a fake 0 (the
+        # v2.2.1.11 "pills paint 0" class).
+        "preco": {"label": "💵 Preço", "ctgy": None, "sgmt": None,
+                  "src": "preco", "nobadge": True},
     }
 
     def _extra_catalog_counts(self, conn: Any) -> dict[str, int]:
@@ -906,11 +956,25 @@ class TickersService:
         base, _sep, paper = sub.partition(":")
         sub_id, meta = _resolve_sub(base, self._EXTRA_SUBS)
         paper = paper.strip().upper()[:12]
-        # [1.0.0.19] the counts bar carries the resolved sub's own key
+        # [1.0.0.65] 💵 PREÇO'S OWN SUFFIX — the 4/12/52-week sub-sub
+        # (?sub=preco:4 · preco:12 · preco:52): the same partition the
+        # 🌙 after-hours per-paper deep link rides (the base stays the
+        # payload's "sub"; the pane reads the window). An invalid or
+        # missing window reads 4 (the first sub-subtab).
+        win = 4
+        if sub_id == "preco" and paper.isdigit() and int(paper) in (4, 12, 52):
+            win = int(paper)
+        # [1.0.0.65] the counts bar carries the resolved sub's own key
         # too (a registry-only sub the local table has not met still
-        # paints its own pill — the never-raise contract).
-        _counts0: dict[str, Any] = {k: 0 for k in self._EXTRA_SUBS}
+        # paints its own pill — the never-raise contract). The 💵 preco
+        # sub is "nobadge" — its count is the composite's own company
+        # count, answered only by the pane's payload (never a fake 0).
+        _counts0: dict[str, Any] = {
+            k: 0 for k in self._EXTRA_SUBS
+            if not self._EXTRA_SUBS[k].get("nobadge")}
         _counts0.setdefault(sub_id, 0)
+        if self._EXTRA_SUBS.get(sub_id, {}).get("nobadge"):
+            _counts0.pop(sub_id, None)
         out: dict[str, Any] = {"status": "ok", "sub": sub_id,
                                "label": meta["label"], "rows": [],
                                "total": 0, "companies": 0, "shown": 0,
@@ -974,6 +1038,11 @@ class TickersService:
                     # the lent quantity + the financial balance).
                     self._extra_lending_rows(out, name_by_root,
                                              mains_by_root)
+                elif meta["src"] == "preco":
+                    # [1.0.0.65] 💵 Preço — the free-float market
+                    # composite (cotahist closes × CVM FRE free float,
+                    # the 4/12/52-week sub-subtabs).
+                    self._extra_preco_rows(out, win)
                 elif paper and meta["src"] == "after_hours":
                     # [1.0.0.19] THE PER-PAPER READ — the "depois do
                     # pregão" reading of ONE paper (the :PAPER deep
@@ -990,12 +1059,18 @@ class TickersService:
                     out["total"] = out["shown"] = len(out["rows"])
                     out["companies"] = 1 if out["rows"] else 0
                 else:
-                    out["total"] = out["counts"].get(sub_id, 0) or len(
-                        out["rows"])
-                    out["shown"] = len(out["rows"])
-                    out["companies"] = len(
-                        {(r.get("name") or r.get("ticker"))
-                         for r in out["rows"]})
+                    # [1.0.0.65] the 💵 preco pane owns its own header
+                    # numbers (the composite's COMPANY count, set by
+                    # the builder — its "rows" are the reads table,
+                    # not instrument rows, so the generic registro/
+                    # empresa counts would answer 7/1 instead of n/n)
+                    if meta["src"] != "preco":
+                        out["total"] = out["counts"].get(
+                            sub_id, 0) or len(out["rows"])
+                        out["shown"] = len(out["rows"])
+                        out["companies"] = len(
+                            {(r.get("name") or r.get("ticker"))
+                             for r in out["rows"]})
                 out["quoted"] = out["shown"]
                 return out
             finally:
@@ -1314,6 +1389,23 @@ class TickersService:
             return _api_connect(which, read_only=True)
         except Exception:
             return None
+
+    @staticmethod
+    def _walk_cursor(conn: Any, sql: str, params=()):
+        """[1.0.0.65] THE ENGINE-AGNOSTIC STREAM DOOR (openai P2-1 on
+        the .64 reviews: the date-batched walks iterate a whole
+        history, and iterating ``conn.execute(...)`` was lazy on
+        SQLite but a MATERIALIZED LIST on the external PostgreSQL
+        adapter — the .64 memory bound was real only in file mode).
+        The external adapter's ``stream_execute`` rides a NAMED
+        server-side cursor (FETCH pages); the SQLite twin answers the
+        plain execute (its rows are already lazy). Params ride only
+        when a caller passes them — the sqlite3 twin accepts the
+        empty tuple for a placeholder-free SQL."""
+        se = getattr(conn, "stream_execute", None)
+        if se is not None:
+            return se(sql, params or ()) if params else se(sql)
+        return conn.execute(sql, params) if params else conn.execute(sql)
 
     # [v2.2.1.5] THE SHARED MAP BUILDERS (openai 3.1 — the early
     # source-DB block re-inlined a third copy of the name/mains logic;
@@ -1660,13 +1752,36 @@ class TickersService:
         except Exception:
             return {}
 
+    # [1.0.0.65] THE SRC-COUNTS MEMO (z.ai F1 on the .64 reviews:
+    # _extra_src_counts runs on EVERY render — the termo MAX +
+    # DISTINCT, the options MAX + COUNT DISTINCT, the after_hours MAX
+    # + DISTINCT, the lending MAX + COUNT: ~5 aggregate scans over a
+    # real ~10M-row derivatives table, cold or warm, with no index
+    # help on the substr() keys; it was the dominant warm-path cost
+    # once the .63/.64 walks themselves memoized). The whole counts
+    # dict memoizes on the THREE source signatures — a sync on any of
+    # them busts it; the signatures themselves ride the file-stat +
+    # 3s server-stamp memos, so a warm render pays stat() and nothing
+    # else.
+    _SRC_COUNTS_MEMO: dict[str, Any] = {}
+
     @classmethod
     def _extra_src_counts(cls) -> dict[str, int]:
         """The termo/after_hours pill counts — the latest session's
         DISTINCT symbols in each source DB (0 on a missing/locked DB —
-        the same fail-open 0 every other Extra count answers)."""
-        # [1.0.0.10] options + lending join the badge set (their own
-        # DBs answer their counts — the same fail-open 0 contract).
+        the same fail-open 0 every other Extra count answers).
+
+        [1.0.0.10] options + lending join the badge set (their own
+        DBs answer their counts — the same fail-open 0 contract).
+        [1.0.0.65] MEMOIZED on the three sources' combined signature
+        — a warm render answers from memory, a sync on any source
+        busts it (the counts follow the newest pregão)."""
+        sig = (cls._src_walk_signature("derivatives"),
+               cls._src_walk_signature("after_hours"),
+               cls._src_walk_signature("lending"))
+        hit = cls._SRC_COUNTS_MEMO.get("counts")
+        if hit is not None and cls._SRC_COUNTS_MEMO.get("sig") == sig:
+            return dict(hit)
         counts: dict[str, int] = {"termo": 0, "after_hours": 0,
                                   "options": 0, "lending": 0}
         # termo — EQUITY FORWARD open positions
@@ -1797,6 +1912,14 @@ class TickersService:
                     conn.close()
                 except Exception:
                     pass
+        # [1.0.0.65] the 💵 preco badge rides ALONG when the composite
+        # walk is already memoized (its count is the composite's own
+        # company count — never a re-walk for a badge; the pane itself
+        # owns the miss)
+        _pre = cls._walk_memos.get("extra_preco")
+        if _pre and _pre.get("payload"):
+            counts["preco"] = _pre["payload"].get("n") or 0
+        cls._SRC_COUNTS_MEMO = {"sig": sig, "counts": dict(counts)}
         return counts
 
     def _extra_termo_rows(self, out: dict[str, Any],
@@ -1952,13 +2075,13 @@ class TickersService:
                     ev: dict[tuple[str, str],
                              tuple[tuple[float, float, float],
                                    tuple[float, float, float]]] = {}
-                    for r2 in conn.execute(
+                    for r2 in self._walk_cursor(conn,
                         "SELECT RptDt, TckrSymb, OpnIntrst, CurQty,"
                         " FwdPric"
                         " FROM derivatives"
                         " WHERE SgmtNm = 'EQUITY FORWARD'"
                         " OR SgmtNm = 'FORWARD'"
-                    ).fetchall():
+                    ):
                         d2 = str(r2[0] or "")[:10]
                         sym2 = str(r2[1] or "").strip().upper()
                         if not (d2 and sym2 and _is_termo_symbol(sym2)):
@@ -1990,8 +2113,20 @@ class TickersService:
                     self._walk_memo_put("extra_termo", "derivatives",
                                         _walk, sig=_sig)
                 else:
-                    _walk = {"by_date": _walk["by_date"],
-                             "by_date_cls": _walk["by_date_cls"]}
+                    # [1.0.0.65] THE COPY SYMMETRY (z.ai F6 on the .64
+                    # reviews — options got the deep copy in .64; the
+                    # termo/after-hours hit paths still handed out
+                    # shallow views of the memo's inner dicts, the
+                    # "raw payload" law honored only by options): the
+                    # hit path copies the SAME depth now (the render
+                    # is read-only today; the contract says it stays
+                    # that way).
+                    _walk = {
+                        "by_date": {d: dict(m) for d, m in
+                                    _walk["by_date"].items()},
+                        "by_date_cls": {
+                            d: {c: dict(v) for c, v in m.items()}
+                            for d, m in _walk["by_date_cls"].items()}}
                 by_date = _walk["by_date"]
                 by_date_cls = _walk["by_date_cls"]
                 dts = sorted(by_date)
@@ -2205,10 +2340,13 @@ class TickersService:
                 _best: dict[tuple[str, str], tuple[tuple[float, float,
                                                         float, float],
                                                    tuple, dict]] = {}
-                for r in conn.execute(
+                # [1.0.0.65] the walk rides the STREAM door (the
+                # engine-agnostic cursor — the .64 openai P2-1 class:
+                # this read was an explicit .fetchall())
+                for r in self._walk_cursor(conn,
                     "SELECT " + ", ".join(_cols) +
                     " FROM after_hours"
-                ).fetchall():
+                ):
                     t = str(r[0] or "").strip().upper()
                     root = _norm_root(t)
                     rest = t[len(root):] if root else ""
@@ -2258,8 +2396,15 @@ class TickersService:
                 self._walk_memo_put("extra_after_hours", "after_hours",
                                     _walk, sig=_sig)
             else:
-                _walk = {"by_date": dict(_walk["by_date"]),
-                         "latest_rows": dict(_walk["latest_rows"])}
+                # [1.0.0.65] THE COPY SYMMETRY (z.ai F6 — the options
+                # pane's .64 depth, here too): the hit path hands out
+                # DEEP copies of the memo's inner dicts, never shallow
+                # views a render could mutate into the memo.
+                _walk = {
+                    "by_date": {d: dict(m) for d, m in
+                                _walk["by_date"].items()},
+                    "latest_rows": {t: dict(m) for t, m in
+                                    _walk["latest_rows"].items()}}
             by_date = _walk["by_date"]
             latest_rows = _walk["latest_rows"]
             rows: list[dict[str, Any]] = []
@@ -2497,27 +2642,30 @@ class TickersService:
             out["db_missing"] = True
             return
         try:
-            mx = conn.execute(
-                "SELECT MAX(substr(RptDt, 1, 10)) FROM derivatives"
-                " WHERE SgmtNm = 'EQUITY CALL' OR SgmtNm = 'EQUITY PUT'"
-            ).fetchone()
-            latest = (mx[0] if mx else None) or ""
-            if not latest:
-                return
-            out["session_br"] = _fmt_date(latest)
-            # [1.0.0.63] THE STAMP-KEYED WALK MEMO — the .62 reviews'
-            # perf pair (claude P2: ~4.5s/render on a 40k-row table —
-            # every render re-read every session's every row; z.ai
-            # measured 2.71s at fresh depth and linear growth): the
-            # O(history) walk runs ONCE per derivatives stamp, the
-            # memo answers every render after (the table's rows are
-            # assembled per-request from the memo's raw aggregates —
-            # the name/vocab maps still join live).
+            # [1.0.0.65] THE MEMO ANSWERS FIRST (openai P2-2 on the
+            # .64 reviews — RAN the sequence: the MAX(substr(RptDt))
+            # query ran BEFORE the memo lookup, so every WARM render
+            # paid one full derivatives scan AND a sync committing
+            # between the two could store the walk under the
+            # post-sync stamp while its "latest" still read the
+            # pre-sync pregão — the memoized table could then MISS
+            # the new session's rows forever). The walk's latest now
+            # rides the payload: a warm hit answers ZERO source
+            # queries, and the miss branch reads latest AFTER the
+            # signature capture — no race window left.
             _walk = self._walk_memo_get("extra_options", "derivatives")
             if _walk is None:
                 # [1.0.0.64] the PRE-READ stamp (the walk-memo put's
                 # own race fix — z.ai P2-1/openai P2)
                 _sig = self._src_walk_signature("derivatives")
+                mx = conn.execute(
+                    "SELECT MAX(substr(RptDt, 1, 10)) FROM derivatives"
+                    " WHERE SgmtNm = 'EQUITY CALL'"
+                    " OR SgmtNm = 'EQUITY PUT'"
+                ).fetchone()
+                latest = (mx[0] if mx else None) or ""
+                if not latest:
+                    return
                 # [1.0.0.62 → 1.0.0.63] THE ONE DEDUPED WALK — the
                 # source table has NO primary key (the termo pane's
                 # own class: a duplicate (symbol, session) row
@@ -2547,6 +2695,17 @@ class TickersService:
                 best: dict[tuple[str, str],
                            tuple[tuple[float, float, float, float],
                                  tuple[Any, ...]]] = {}
+                # [1.0.0.65] THE ASST-CONFLICT QUARANTINE (openai
+                # P3-5 on the .64 reviews: the dedup identity is
+                # (date, symbol) and its final tie-break compared
+                # the raw row as strings — two duplicates with equal
+                # numeric rank but DISAGREEING Asst answered
+                # whichever underlying won a string comparison:
+                # deterministic, but not a decision about the DATA.
+                # An equal-rank Asst conflict now QUARANTINES the
+                # identity (out of the table AND the chart Σ) and
+                # the note names it — never a silent assignment).
+                asst_conflicts: set[tuple[str, str]] = set()
                 # the per-underlying aggregates — Asst carries the
                 # underlying root (PETR serves PETR4D271 +
                 # PETR4A271…); TtlPos is the open interest per series.
@@ -2562,12 +2721,15 @@ class TickersService:
                 def _fold_date(d: str, winners: dict) -> None:
                     """One date's deduped winners → the two
                     aggregates (never holding more than this one
-                    date's rank rows)."""
+                    date's rank rows). The .65 quarantined identities
+                    (an Asst conflict) never ride either aggregate."""
                     m = by_date.setdefault(
                         d, {"call_s": 0.0, "put_s": 0.0,
                             "call_oi": 0.0, "put_oi": 0.0})
                     if d != latest:
                         for (_dd, _sym), (_rk, r) in winners.items():
+                            if (_dd, _sym) in asst_conflicts:
+                                continue
                             if (str(r[3] or "").strip().upper()
                                     == "EQUITY CALL"):
                                 m["call_s"] += 1
@@ -2579,6 +2741,8 @@ class TickersService:
                                                 or 0.0)
                         return
                     for (_dd, _sym), (_rk, r) in winners.items():
+                        if (_dd, _sym) in asst_conflicts:
+                            continue
                         asst = str(r[1] or "").strip().upper()
                         if not asst:
                             continue
@@ -2593,8 +2757,7 @@ class TickersService:
                             m["put_oi"] += ttl
                         a = agg.setdefault(asst, {
                             "series": 0, "call_oi": 0.0,
-                            "put_oi": 0.0, "covd": 0.0, "uncvd": 0.0,
-                            "samples": 0})
+                            "put_oi": 0.0, "covd": 0.0, "uncvd": 0.0})
                         a["series"] += 1
                         if is_call:
                             a["call_oi"] += ttl
@@ -2604,7 +2767,10 @@ class TickersService:
                         a["uncvd"] += (_br_float(r[6]) or 0.0)
 
                 cur_d: str | None = None
-                for r in conn.execute(
+                # [1.0.0.65] the walk rides the STREAM door (the
+                # engine-agnostic cursor — FETCH pages on the
+                # external PostgreSQL, lazy rows on SQLite)
+                for r in self._walk_cursor(conn,
                     "SELECT substr(RptDt, 1, 10), Asst, TckrSymb,"
                     " SgmtNm, TtlPos, CvrdQty, UcvrdQty"
                     " FROM derivatives"
@@ -2632,13 +2798,28 @@ class TickersService:
                     rkey = tuple(("" if x is None else str(x))
                                  for x in r)
                     cur = best.get((d, sym))
+                    if (cur is not None and rank == cur[0]
+                            and str(r[1] or "").strip().upper()
+                            != str(cur[1][1] or "").strip().upper()):
+                        # [1.0.0.65] the equal-rank ASST CONFLICT —
+                        # quarantine (never the string-compare pick)
+                        asst_conflicts.add((d, sym))
+                        continue
                     if cur is None or (rank, rkey) > (cur[0], cur[1]):
-                        best[(d, sym)] = (rank, r)
+                        # [1.0.0.65] the stored winner rides the
+                        # STRING tuple (the rank-tie compare needs a
+                        # tuple on both sides — the .64 stored the
+                        # raw row, and a rank tie over SQLite raised
+                        # TypeError before the tie-break ever ran:
+                        # Row does not compare with tuple; the fold
+                        # reads indexes, which both shapes answer)
+                        best[(d, sym)] = (rank, rkey)
                 if cur_d is not None:
                     _fold_date(cur_d, best)
                     best = {}
                 _walk = {"latest": latest, "agg": agg,
-                         "by_date": by_date}
+                         "by_date": by_date,
+                         "asst_conflicts": sorted(asst_conflicts)}
                 self._walk_memo_put("extra_options", "derivatives",
                                     _walk, sig=_sig)
             else:
@@ -2651,10 +2832,31 @@ class TickersService:
                          "agg": {k: dict(v) for k, v in
                                  _walk["agg"].items()},
                          "by_date": {d: dict(m) for d, m in
-                                     _walk["by_date"].items()}}
+                                     _walk["by_date"].items()},
+                         "asst_conflicts": list(
+                             _walk.get("asst_conflicts") or [])}
             agg = _walk["agg"]
             by_date = _walk["by_date"]
             latest = _walk["latest"]
+            # [1.0.0.65] the session header reads the walk's own
+            # latest (the memo-first restructure) — a warm hit answers
+            # it with zero source queries
+            out["session_br"] = _fmt_date(latest)
+            # [1.0.0.65] THE ASST-CONFLICT DISCLOSURE (openai P3-5):
+            # the quarantined identities name themselves in the pane's
+            # own source note — a conflicted series never silently
+            # rode a string-compare winner
+            _conf = _walk.get("asst_conflicts") or []
+            if _conf:
+                _names = ", ".join(
+                    f"{s} ({d})" for d, s in _conf[:8])
+                out["src_note"] = (out.get("src_note", "")
+                    + " ⚠️ Séries em quarentena (duplicadas com rank "
+                    "igual e ativo-objeto DIVERGENTE — ficam fora da "
+                    "tabela e do Σ): " + _names
+                    + ("…" if len(_conf) > 8 else ""))
+                out["asst_conflicts"] = [f"{s} ({d})"
+                                         for d, s in _conf]
             rows: list[dict[str, Any]] = []
             for asst, a in agg.items():
                 root = _norm_root(asst) or asst
@@ -2849,14 +3051,27 @@ class TickersService:
             out["db_missing"] = True
             return
         try:
-            mx = conn.execute(
-                "SELECT MAX(substr(RptDt, 1, 10)) FROM"
-                " lending_open_positions"
-            ).fetchone()
-            latest = (mx[0] if mx else None) or ""
-            if not latest:
-                return
-            out["session_br"] = _fmt_date(latest)
+            # [1.0.0.65] THE MEMO ANSWERS FIRST (openai P2-2 on the
+            # .64 reviews — the lending twin of the options pane's
+            # fix: the MAX(substr(RptDt)) query ran BEFORE the memo
+            # lookup, so every warm render paid a full lending scan
+            # and a mid-window sync could store the walk's stale
+            # "latest" under the post-sync stamp). The walk's latest
+            # rides the payload (it always did — the .64 payload
+            # shape keeps it); the miss branch reads latest AFTER the
+            # signature capture.
+            _walk = self._walk_memo_get("extra_lending", "lending")
+            if _walk is None:
+                # [1.0.0.64] the PRE-READ stamp (the walk-memo put's
+                # own race fix — z.ai P2-1/openai P2)
+                _sig = self._src_walk_signature("lending")
+                mx = conn.execute(
+                    "SELECT MAX(substr(RptDt, 1, 10)) FROM"
+                    " lending_open_positions"
+                ).fetchone()
+                latest = (mx[0] if mx else None) or ""
+                if not latest:
+                    return
             # [1.0.0.11] THE SHARED TOTAL-ROW RESOLUTION — the combined
             # review's P2-6: this market-wide pane kept whichever Total
             # row the query happened to process LAST (last-wins) while the
@@ -2893,19 +3108,20 @@ class TickersService:
             # memo payload too (openai P2's second leg — it re-read
             # loan_balances on every render; a warm hit now answers
             # ZERO historical scans).
-            _walk = self._walk_memo_get("extra_lending", "lending")
+            # [1.0.0.65] the lookup itself moved ABOVE (the memo-first
+            # restructure) — the miss branch's walk body follows.
             if _walk is None:
-                # [1.0.0.64] the PRE-READ stamp (the walk-memo put's
-                # own race fix — z.ai P2-1/openai P2)
-                _sig = self._src_walk_signature("lending")
                 by_dt_tk: dict[tuple[str, str], list[dict]] = {}
                 names: dict[str, str] = {}
-                for r in conn.execute(
+                # [1.0.0.65] the walk rides the STREAM door (the
+                # .64 openai P2-1 twin — this read was an explicit
+                # .fetchall() on the external adapter)
+                for r in self._walk_cursor(conn,
                     "SELECT substr(RptDt, 1, 10), TckrSymb, Company,"
                     " Market, StockBalance, AvgPric, Balance"
                     " FROM lending_open_positions"
                     " ORDER BY TckrSymb",
-                ).fetchall():
+                ):
                     d = str(r[0] or "")[:10]
                     tk = str(r[1] or "").strip().upper()
                     if not (d and tk):
@@ -2945,12 +3161,15 @@ class TickersService:
                 # series (BTBLoanBalance, same lending db, same stamp)
                 taxa_day: dict[str, list[float]] = {}
                 try:
+                    # [1.0.0.65] ITERATED, not fetchall'd (the .64
+                    # openai P2-1 streaming lesson — the taxa walk
+                    # materialized its whole history)
                     for r in conn.execute(
                         "SELECT substr(RptDt, 1, 10), DnrAvrgRate"
                         " FROM loan_balances"
                         " WHERE DnrAvrgRate IS NOT NULL"
                         " AND TRIM(DnrAvrgRate) != ''"
-                    ).fetchall():
+                    ):
                         d = str(r[0] or "")[:10]
                         t = _br_float(r[1])
                         if d and t is not None:
@@ -2963,15 +3182,22 @@ class TickersService:
                 self._walk_memo_put("extra_lending", "lending", _walk,
                                     sig=_sig)
             else:
-                _walk = {"per_tk": _walk["per_tk"],
-                         "qtys_by_date": _walk["qtys_by_date"],
-                         "mkt_day": _walk["mkt_day"],
-                         "latest": _walk["latest"],
-                         "names": _walk["names"],
-                         "taxa_day": _walk["taxa_day"]}
+                # [1.0.0.65] THE COPY SYMMETRY (z.ai F6 — the .64
+                # options depth, here too): the hit path hands out a
+                # DEEP copy of the memo payload (per_tk carries lists
+                # of raw-row dicts — the comprehension ladder the
+                # options pane rides would be three nested levels;
+                # deepcopy keeps one honest line, and the payload is
+                # the latest session only, a few hundred tickers).
+                from copy import deepcopy as _dp
+                _walk = _dp(_walk)
             per_tk = _walk["per_tk"]
             qtys_by_date = _walk["qtys_by_date"]
             mkt_day = _walk["mkt_day"]
+            # [1.0.0.65] the session header reads the walk's own
+            # latest (the memo-first restructure) — a warm hit
+            # answers it with zero source queries
+            out["session_br"] = _fmt_date(_walk["latest"])
             rows: list[dict[str, Any]] = []
             for tk, d in per_tk.items():
                 # [1.0.0.13] the shared normalizer (a padded/NFD
@@ -3075,6 +3301,458 @@ class TickersService:
                 conn.close()
             except Exception:
                 pass
+
+    # ── [1.0.0.65] 💵 Preço — the free-float MARKET COMPOSITE ───────────
+    # The user's spec: "you will average by Free float, composite from
+    # /webui/company/TPIS3/preco/fibonacci from all the companies. we
+    # for now will do to each preço (cotação), low and high (for the
+    # period), media 20 (price) and media 200 (price)" — ONE series
+    # for the whole market: every listed company's price series
+    # weighted by its CVM FRE free float. The three sub-subtabs
+    # (4 · 12 · 52 semanas) mirror the fibonacci pane's own Swing
+    # windows (30/90/365 calendar days).
+    _PRECO_WINDOWS: dict[int, int] = {4: 30, 12: 90, 52: 365}
+    # the base composite spans the WIDEST window's needs: 365 visible
+    # days + 365 more for the LOW/HIGH trailing lookback + ~290 for
+    # the M 200 warmup (200 pregões) — 850 days covers every window
+    # with margin; a cotahist younger than that degrades honestly
+    # (fewer points, M 200 null until 200 sessions).
+    _PRECO_SPAN_DAYS = 850
+
+    @staticmethod
+    def _preco_file_stamp(path) -> tuple:
+        """(resolved path, wal-mtime, size) for ANY db file — the
+        generic twin of _src_file_stamp (which only knows the b3 api
+        catalog's own sources)."""
+        import os as _os
+        from pathlib import Path as _Path
+        try:
+            from data_sources._base.catalog import wal_aware_mtime_ns
+            mtime = wal_aware_mtime_ns(path)
+        except Exception:
+            try:
+                mtime = _os.path.getmtime(path)
+            except Exception:
+                mtime = None
+        try:
+            size = _os.path.getsize(path)
+        except Exception:
+            size = None
+        return (str(_Path(path).resolve()), mtime, size)
+
+    @classmethod
+    def _preco_walk_signature(cls) -> tuple:
+        """The composite pane's own THREE-source stamp (cotahist ·
+        bridge · fre) — a sync on ANY of the three busts the memo
+        (the .64 openai P2-2 lesson applied at birth: the signature
+        is captured BEFORE the first source read, so a mid-walk sync
+        can never cache the pre-sync composite under the post-sync
+        stamp). External mode adds each source's own server stamp
+        (MAX(synced_at)) — the same leg every walk signature rides;
+        a source without the table answers "" (best-effort)."""
+        import os as _os
+        from data_sources.b3.cotahist.catalog import db_path as _cot_path
+        from data_sources.cvm._db import bridge_db_path, fre_db_path
+        sig: list = [cls._preco_file_stamp(_cot_path()),
+                     cls._preco_file_stamp(bridge_db_path()),
+                     cls._preco_file_stamp(fre_db_path())]
+        if _os.environ.get(
+                "WEBUI_DB_SOURCE", "").strip().lower() != "external":
+            return tuple(sig)
+        # the external-mode server stamps (each source's own
+        # sync_state; cotahist keys by YEAR — MAX(synced_at) still
+        # answers the newest stamp any year carries)
+        try:
+            from data_sources.b3.cotahist.catalog import \
+                connect as _cot_connect
+            from data_sources.cvm._db import connect_fre as _fre_conn
+            from data_sources.cvm.bridge.catalog import \
+                connect as _bridge_conn
+            for _open in (_cot_connect, _bridge_conn, _fre_conn):
+                try:
+                    c = _open(read_only=True)
+                except Exception:
+                    sig.append((None,))
+                    continue
+                try:
+                    row = c.execute(
+                        "SELECT MAX(synced_at) AS m FROM sync_state"
+                    ).fetchone()
+                    sig.append((str(row["m"])
+                                if row is not None and row["m"]
+                                is not None else "",))
+                except Exception:
+                    # the bridge rides sync_log (no sync_state) — the
+                    # freshest synced_at it carries answers the same
+                    # question
+                    try:
+                        row = c.execute(
+                            "SELECT MAX(synced_at) AS m FROM sync_log"
+                        ).fetchone()
+                        sig.append((str(row["m"])
+                                    if row is not None and row["m"]
+                                    is not None else "",))
+                    except Exception:
+                        sig.append(("",))
+                finally:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return tuple(sig)
+
+    def _preco_walk(self) -> dict[str, Any] | None:
+        """THE COMPOSITE BASE WALK — one pass over the last ~850 days
+        of cotahist (lote padrão equities: market_type=10, bdi_code=2
+        — the same share universe the rankings ride), ONE main class
+        per company root (the class with the highest Σ financial
+        volume in the span — PETR4 over PETR3), each weighted by its
+        CVM FRE free float (the latest pct_total_circulacao per CNPJ,
+        the highest versao per data_referencia — the engine's own
+        amendment rule; ticker→CNPJ via the bridge).
+
+        The composite at each pregão: Σ(ff_i × close_i) ÷ Σ(ff_i)
+        over the companies that TRADED that day (the user's "average
+        by Free float" — a price index, not a market-cap one). The
+        walk memoizes under "extra_preco" on the three-source stamp;
+        the M 20 / M 200 SMAs ride the payload (the whole span, not
+        just the visible window). None on no usable data.
+        """
+        sig = self._preco_walk_signature()
+        _walk = None
+        m = type(self)._walk_memos.get("extra_preco")
+        if m and m.get("sig") == sig:
+            _walk = m.get("payload")
+        if _walk is None:
+            from webui.services.extra.extra import _norm_root
+            from datetime import date as _date, timedelta as _td
+            floor = (_date.today() - _td(
+                days=self._PRECO_SPAN_DAYS)).isoformat()
+            # ── the free-float weights (bridge ticker→CNPJ + FRE's
+            # latest distribuicao_capital per CNPJ)
+            weights: dict[str, float] = {}
+            try:
+                from data_sources.cvm._db import connect_fre
+                from data_sources.cvm.bridge.catalog import connect \
+                    as _bridge_connect
+                b = _bridge_connect(read_only=True)
+                try:
+                    tick2cnpj = {
+                        str(r["ticker"] or "").strip().upper():
+                            str(r["cnpj"] or "").strip()
+                        for r in b.execute(
+                            "SELECT ticker, cnpj FROM ticker_map"
+                            " WHERE cnpj IS NOT NULL"
+                            " AND TRIM(cnpj) != ''"
+                        ).fetchall()}
+                finally:
+                    try:
+                        b.close()
+                    except Exception:
+                        pass
+                f = connect_fre(read_only=True)
+                try:
+                    ff: dict[str, float] = {}
+                    for r in f.execute(
+                        "SELECT dc.cnpj AS cnpj,"
+                        " dc.pct_total_circulacao AS pct"
+                        " FROM distribuicao_capital dc"
+                        " JOIN (SELECT cnpj, MAX(data_referencia) AS mdr"
+                        "   FROM distribuicao_capital GROUP BY cnpj) t"
+                        "   ON t.cnpj = dc.cnpj"
+                        "  AND t.mdr = dc.data_referencia"
+                        " WHERE dc.versao = (SELECT MAX(d2.versao)"
+                        "   FROM distribuicao_capital d2"
+                        "   WHERE d2.cnpj = dc.cnpj"
+                        "    AND d2.data_referencia = t.mdr)"
+                    ).fetchall():
+                        try:
+                            pct = float(r["pct"])
+                        except (TypeError, ValueError):
+                            continue
+                        if pct > 0:
+                            ff[str(r["cnpj"] or "").strip()] = pct
+                finally:
+                    try:
+                        f.close()
+                    except Exception:
+                        pass
+                weights = {tk: ff[cnpj] for tk, cnpj in
+                           tick2cnpj.items() if cnpj in ff}
+            except Exception:
+                weights = {}
+            # ── the cotahist walk — one ORDER BY refdate pass, the
+            # main class per root resolved from the span's own Σ
+            # volume (a second tiny pass over the per-root map, never
+            # a per-ticker re-read)
+            try:
+                from data_sources.b3.cotahist.catalog import connect \
+                    as _cot_connect
+                conn = _cot_connect(read_only=True)
+            except Exception:
+                conn = None
+            if conn is None:
+                return None
+            try:
+                # [1.0.0.65] both passes ITERATE the cursor (never
+                # .fetchall() — the span on a real DB is ~180k rows; the
+                # .64 openai P2-1 streaming lesson applied at birth)
+                vol_by_root: dict[str, dict[str, float]] = {}
+                for r in conn.execute(
+                    "SELECT symbol, refdate, close, volume"
+                    " FROM cotahist"
+                    " WHERE market_type = 10 AND bdi_code = 2"
+                    "   AND close IS NOT NULL AND close > 0"
+                    "   AND refdate >= ?"
+                    " ORDER BY refdate, symbol", (floor,)
+                ):
+                    sym = str(r[0] or "").strip().upper()
+                    if not sym:
+                        continue
+                    root = _norm_root(sym) or sym
+                    m2 = vol_by_root.setdefault(root, {})
+                    m2[sym] = m2.get(sym, 0.0) + (float(r[3] or 0.0))
+                main_by_root = {
+                    root: max(m2, key=lambda s: (m2[s], s))
+                    for root, m2 in vol_by_root.items() if m2}
+                # the composite fold — Σ(ff×close) ÷ Σ(ff) per pregão
+                # over the WEIGHTED mains (a company without free
+                # float cannot ride: its weight would be arbitrary)
+                num: dict[str, float] = {}
+                den: dict[str, float] = {}
+                excluded = 0
+                main_seen: set[str] = set()
+                for r in conn.execute(
+                    "SELECT symbol, refdate, close"
+                    " FROM cotahist"
+                    " WHERE market_type = 10 AND bdi_code = 2"
+                    "   AND close IS NOT NULL AND close > 0"
+                    "   AND refdate >= ?"
+                    " ORDER BY refdate, symbol", (floor,)
+                ):
+                    sym = str(r[0] or "").strip().upper()
+                    d = str(r[1] or "")[:10]
+                    if not (sym and d):
+                        continue
+                    root = _norm_root(sym) or sym
+                    if main_by_root.get(root) != sym:
+                        continue
+                    w = weights.get(sym)
+                    if not w:
+                        continue
+                    main_seen.add(sym)
+                    close = float(r[2])
+                    num[d] = num.get(d, 0.0) + w * close
+                    den[d] = den.get(d, 0.0) + w
+                # companies WITH a series but WITHOUT free float stay
+                # OUT of the composite (counted + disclosed — the
+                # honest "what the composite misses" read); the n is
+                # the companies that actually RODE (a bridged class
+                # that never became a main counts nowhere)
+                for root, m2 in vol_by_root.items():
+                    main = main_by_root.get(root)
+                    if main and main not in weights:
+                        excluded += 1
+                dates = sorted(num)
+                closes = [num[d] / den[d] for d in dates if den[d]]
+                dates = [d for d in dates if den[d]]
+                if len(dates) < 2:
+                    return None
+                # the M 20 / M 200 SMAs over the composite (None until
+                # each window fills — the client's spanGaps carries
+                # the warmup honestly)
+                def _sma(vals: list[float], n: int) -> list[float | None]:
+                    out_s: list[float | None] = []
+                    run = 0.0
+                    for i, v in enumerate(vals):
+                        run += v
+                        if i >= n:
+                            run -= vals[i - n]
+                        out_s.append(run / n if i >= n - 1 else None)
+                    return out_s
+
+                _walk = {"dates": dates, "closes": closes,
+                         "m20": _sma(closes, 20),
+                         "m200": _sma(closes, 200),
+                         "n": len(main_seen),
+                         "n_excluded": excluded,
+                         "first": dates[0], "last": dates[-1]}
+                self._walk_memo_put("extra_preco", "cotahist", _walk,
+                                    sig=sig)
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        return {"dates": list(_walk["dates"]),
+                "closes": list(_walk["closes"]),
+                "m20": list(_walk["m20"]),
+                "m200": list(_walk["m200"]),
+                "n": _walk["n"], "n_excluded": _walk["n_excluded"],
+                "first": _walk["first"], "last": _walk["last"]}
+
+    def _extra_preco_rows(self, out: dict[str, Any],
+                          win: int = 4) -> None:
+        """💵 Preço — the pane's own payload: the composite chart card
+        (Cotação · LOW/HIGH do período · M 20 · M 200) + the reads
+        table + the 4/12/52-week sub-subtab the client paints. The
+        chart window is the sub-subtab's own window (30/90/365
+        calendar days — the fibonacci Swing idiom); each visible
+        point's LOW/HIGH looks BACK the same window over the FULL
+        composite (the rollExt rule the company evolution charts
+        own)."""
+        from datetime import date as _date, timedelta as _td
+        lb = self._PRECO_WINDOWS.get(win, 30)
+        out["src_note"] = (
+            "Fonte cotahist.db (fechamentos à vista, lote padrão) × "
+            "bridge.db + fre.db (CVM — o free float da última "
+            "distribuição de capital declarada) — o composto pondera "
+            "o fechamento da PRINCIPAL classe de cada companhia (a "
+            "mais negociada do recorte) pelo seu free float.")
+        walk = self._preco_walk()
+        if walk is None:
+            out["db_missing"] = True
+            out["empty_note"] = (
+                "Sem séries para compor — sincronize as fontes "
+                "cotahist (B3) e cvm-fre + cvm-bridge (CVM) na página "
+                "Sincronização; o composto precisa das duas.")
+            out["rows"] = []
+            out["window"] = win
+            return
+        dates: list[str] = walk["dates"]
+        closes: list[float] = walk["closes"]
+        m20: list[float | None] = walk["m20"]
+        m200: list[float | None] = walk["m200"]
+        last_date = _date.fromisoformat(dates[-1])
+        vis_floor = (last_date - _td(days=lb)).isoformat()
+        vis = [i for i, d in enumerate(dates) if d >= vis_floor]
+        if len(vis) < 2:
+            out["empty_note"] = (
+                "Histórico curto demais para a janela de "
+                f"{win} semanas — sincronize mais pregões do "
+                "cotahist.")
+            out["rows"] = []
+            out["window"] = win
+            return
+        # the trailing LOW/HIGH over the full composite (each point
+        # looks back lb calendar days — never just the visible slice:
+        # a fresh point's channel reads the history before it)
+        lows: list[float] = []
+        highs: list[float] = []
+        for i in vis:
+            lim = (_date.fromisoformat(dates[i])
+                   - _td(days=lb)).isoformat()
+            j = i
+            mn, mx = closes[i], closes[i]
+            while j >= 0 and dates[j] >= lim:
+                if closes[j] < mn:
+                    mn = closes[j]
+                if closes[j] > mx:
+                    mx = closes[j]
+                j -= 1
+            lows.append(mn)
+            highs.append(mx)
+        vis_dates = [dates[i] for i in vis]
+        vis_closes = [round(closes[i], 2) for i in vis]
+        vis_m20 = [None if m20[i] is None else round(m20[i], 2)
+                   for i in vis]
+        vis_m200 = [None if m200[i] is None else round(m200[i], 2)
+                    for i in vis]
+        lo_i = max(range(len(lows)), key=lambda k: (lows[k], -k))
+        hi_i = max(range(len(highs)), key=lambda k: (highs[k], -k))
+        # the chart card (one card — the side-by-side grid is for 2+)
+        out["charts"] = [{
+            "title": (f"Preço — mercado composto por free float · "
+                      f"{win} semanas"),
+            "note": (
+                "O composto do mercado: o fechamento de cada "
+                "companhia ponderado pelo seu free float (CVM FRE), "
+                f"um ponto por pregão — a janela de {win} semanas "
+                "com o canal LOW/HIGH do período (mín/máx do "
+                f"composto nos {lb} dias corridos terminando em cada "
+                "ponto — a mesma regra dos gráficos de evolução da "
+                "página de preço da empresa) e as médias móveis "
+                "M 20 e M 200 sobre a série COMPOSTA."),
+            "chart": {
+                "type": "line",
+                "data": {"labels": vis_dates, "datasets": [
+                    {"label": "Cotação", "type": "line",
+                     "data": vis_closes, "borderColor": "#334155",
+                     "borderWidth": 2.5, "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True, "order": 0},
+                    {"label": f"LOW {win} sem.", "type": "line",
+                     "data": [round(v, 2) for v in lows],
+                     "borderColor": "#dc2626", "borderDash": [7, 4],
+                     "borderWidth": 1.5, "pointRadius": 0,
+                     "tension": 0, "spanGaps": True, "order": 1},
+                    {"label": f"HIGH {win} sem.", "type": "line",
+                     "data": [round(v, 2) for v in highs],
+                     "borderColor": "#16a34a", "borderDash": [7, 4],
+                     "borderWidth": 1.5, "pointRadius": 0,
+                     "tension": 0, "spanGaps": True, "order": 2},
+                    {"label": "M 20", "type": "line",
+                     "data": vis_m20, "borderColor": "#f5c211",
+                     "borderWidth": 1.8, "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True, "order": 3},
+                    {"label": "M 200", "type": "line",
+                     "data": vis_m200, "borderColor": "#3b82f6",
+                     "borderWidth": 1.8, "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True, "order": 4},
+                ]},
+                "options": {"scales": {"y": {"title": {
+                    "display": True, "text": "R$"}}},
+                    "tooltipUnit": " R$"},
+            }}]
+        # the reads table — the pane's own one-page answer
+        cur = vis_closes[-1]
+        rows: list[dict[str, Any]] = [
+            {"label": "Cotação (composto)", "value": _brl2(cur),
+             "tip": f"O composto free-float no último pregão "
+                    f"({vis_dates[-1]})"},
+            {"label": f"LOW {win} semanas",
+             "value": _brl2(lows[lo_i]),
+             "tip": f"A mínima do composto na janela "
+                    f"({vis_dates[lo_i]})"},
+            {"label": f"HIGH {win} semanas",
+             "value": _brl2(highs[hi_i]),
+             "tip": f"A máxima do composto na janela "
+                    f"({vis_dates[hi_i]})"},
+            {"label": "M 20 (composto)",
+             "value": (_brl2(vis_m20[-1])
+                       if vis_m20[-1] is not None else "—"),
+             "tip": "A média móvel de 20 pregões sobre a série "
+                    "composta ('—' até 20 pregões)"},
+            {"label": "M 200 (composto)",
+             "value": (_brl2(vis_m200[-1])
+                       if vis_m200[-1] is not None else "—"),
+             "tip": "A média móvel de 200 pregões sobre a série "
+                    "composta ('—' até 200 pregões — sincronize mais "
+                    "histórico)"},
+            {"label": "Companhias no composto", "value": str(walk["n"]),
+             "tip": "Companhias com free float declarado (CVM FRE) e "
+                    "série de fechamentos no recorte — a principal "
+                    "classe de cada uma (a mais negociada)"},
+            {"label": "Sem free float (fora do composto)",
+             "value": str(walk["n_excluded"]),
+             "tip": "Companhias com série mas SEM free float "
+                    "declarado no FRE — ficam de fora (um peso "
+                    "arbitrário seria pior)"},
+        ]
+        out["rows"] = rows
+        out["window"] = win
+        out["counts"] = dict(out.get("counts") or {})
+        out["counts"]["preco"] = walk["n"]
+        out["total"] = walk["n"]
+        out["companies"] = walk["n"]
+        out["shown"] = walk["n"]
+        out["session_br"] = _fmt_date(walk["last"])
+        out["span_note"] = (
+            f"Composto de {walk['first']} a {walk['last']} "
+            f"({len(dates)} pregões no recorte de ~"
+            f"{self._PRECO_SPAN_DAYS // 365} anos; a janela visível é "
+            f"a dos últimos {lb} dias corridos).")
     # ── the 🔍 Busca dropdowns ──────────────────────────────────────────────
     def filters(self) -> dict[str, Any]:
         """The three search dropdowns' options — SELECT DISTINCT of the
@@ -3214,29 +3892,29 @@ class TickersService:
             where: list[str] = []
             params: list[Any] = []
             if q:
-                like = f"%{_like_escape(q)}%"
-                # [1.0.0.64] THE CASE-INSENSITIVE WHERE (openai P2 —
-                # the .63 RANK compares UPPER(…) on both sides but the
-                # WHERE still rode the bare ``col LIKE ?``: SQLite's
-                # LIKE is ASCII-case-insensitive while PostgreSQL's is
-                # case-SENSITIVE, so a lowercase q ("equity",
-                # "petr4") matched on one engine and MISSED the same
-                # uppercase vocabulary on the other — the rank's own
-                # UPPER never helped, the row was already excluded
-                # by the WHERE). Both sides ride UPPER now, the same
-                # escape the ESCAPE token owns.
-                conds = ["UPPER(TckrSymb) LIKE UPPER(?)"
-                         " ESCAPE '\\'"]
+                # [1.0.0.65] THE FOLD replaces the UPPER pair (the .64
+                # fix closed the ASCII-case hole; the accent hole
+                # stayed — openai P2-3/claude P2/z.ai F3 all RAN it:
+                # SQLite's UPPER is ASCII-only, so 'petró' missed
+                # 'PETRÓBRAS' on one engine and matched on the other).
+                # The pattern folds ONCE in Python (_fold_text — the
+                # same vocabulary the column side answers); the column
+                # rides FOLD(col) — the registered Python function on
+                # SQLite, the translate(upper(…)) chain on the
+                # external PostgreSQL (pg._translate's own pass).
+                # Case AND accents fold together on both engines,
+                # both sides (so 'petro' finds 'PETRÓBRAS' too).
+                _register_fold(conn)
+                like = f"%{_fold_text(_like_escape(q))}%"
+                conds = ["FOLD(TckrSymb) LIKE ? ESCAPE '\\'"]
                 params.append(like)
                 if "CrpnNm" in select_cols:
-                    conds.append("UPPER(CrpnNm) LIKE UPPER(?)"
-                                 " ESCAPE '\\'")
+                    conds.append("FOLD(CrpnNm) LIKE ? ESCAPE '\\'")
                     params.append(like)
                 # [v2.2.0.10] the ISIN twin — a q probes ISIN too (when
                 # the column rides the synced schema).
                 if "ISIN" in select_cols:
-                    conds.append("UPPER(ISIN) LIKE UPPER(?)"
-                                 " ESCAPE '\\'")
+                    conds.append("FOLD(ISIN) LIKE ? ESCAPE '\\'")
                     params.append(like)
                 # [1.0.0.62] THE VOCABULARY TWIN — a q probes the three
                 # vocabulary columns too (PRAGMA-gated like ISIN): the
@@ -3250,8 +3928,7 @@ class TickersService:
                 for _vcol in ("MktNm", "SctyCtgyNm", "SgmtNm"):
                     if _vcol in select_cols:
                         conds.append(
-                            f"UPPER({_vcol}) LIKE UPPER(?)"
-                            " ESCAPE '\\'")
+                            f"FOLD({_vcol}) LIKE ? ESCAPE '\\'")
                         params.append(like)
                 where.append("(" + " OR ".join(conds) + ")")
             for col, val in (("MktNm", mkt), ("SctyCtgyNm", ctgy),
@@ -3277,20 +3954,23 @@ class TickersService:
             # keeps the plain alphabetical order.
             where_params = list(params)
             if q:
-                ql = _like_escape(q)
+                ql = _fold_text(_like_escape(q))
                 rank_terms: list[str] = []
                 rank_params: list[Any] = []
-                rank_terms.append("UPPER(TckrSymb) = UPPER(?)")
-                rank_params.append(q)
+                # [1.0.0.65] the rank rides the SAME fold the WHERE
+                # owns (an accented q ranks its accented ticker first
+                # — a bare UPPER would have ranked nothing)
+                rank_terms.append("FOLD(TckrSymb) = ?")
+                rank_params.append(_fold_text(q))
                 rank_terms.append(
-                    "UPPER(TckrSymb) LIKE UPPER(?) ESCAPE '\\'")
-                rank_params.append(_like_escape(q) + "%")
+                    "FOLD(TckrSymb) LIKE ? ESCAPE '\\'")
+                rank_params.append(_fold_text(_like_escape(q)) + "%")
                 _txt = []
                 if "CrpnNm" in select_cols:
-                    _txt.append("UPPER(CrpnNm) LIKE UPPER(?) ESCAPE '\\'")
+                    _txt.append("FOLD(CrpnNm) LIKE ? ESCAPE '\\'")
                     rank_params.append("%" + ql + "%")
                 if "ISIN" in select_cols:
-                    _txt.append("UPPER(ISIN) LIKE UPPER(?) ESCAPE '\\'")
+                    _txt.append("FOLD(ISIN) LIKE ? ESCAPE '\\'")
                     rank_params.append("%" + ql + "%")
                 if _txt:
                     rank_terms.append("(" + " OR ".join(_txt) + ")")

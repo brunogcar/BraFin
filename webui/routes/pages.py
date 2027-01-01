@@ -859,16 +859,18 @@ def sync_page(request: Request):
 
 
 @router.get("/review", response_class=HTMLResponse)
-def review_page(request: Request):
-    """[1.0.0.45] 🤖 Revisão LLM — the review prompt the frontier
-    models audit each release commit with (the user's ask: "also
-    include tab with prompt to LLMs review"). The prompt is a static
-    page artifact: copy it raw, hand the model the repo/commit, paste
-    the verdict back."""
-    return templates.TemplateResponse(
-        request, "pages/review.html",
-        _ctx(request, active_tab="review"),
-    )
+def review_page_gone(request: Request):
+    """[1.0.0.65] THE 🤖 REVISÃO LLM PAGE IS RETIRED (the user's
+    rule: a development-review surface "has nothing to do with
+    project … remove and never add tabs like that unless i tell you
+    to"). The route answers an honest 404 now — a retired page must
+    never render, and a bookmark must not follow a redirect chain
+    into a dead drawer entry (the nav entry is gone with it)."""
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=404, content={
+        "error": "A página 🤖 Revisão LLM saiu do produto "
+                 "(1.0.0.65) — o prompt de revisão vive na página "
+                 "de release, fora do app."})
 
 
 @router.get("/settings", response_class=HTMLResponse)
