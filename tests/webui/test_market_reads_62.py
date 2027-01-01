@@ -98,12 +98,24 @@ class TestTheCommaRealOrderKey:
         """The SQL the ranking rides: a comma value reads the
         dot-as-thousands → comma-as-decimal normalization BEFORE the
         CAST (the bare CAST that crashed PostgreSQL is gone from
-        every ranking site)."""
+        every ranking site). [1.0.0.64] the v3 grammar rides the
+        TRIMMED column and validates the grouping before the same
+        normalization — the comma branch still never CASTs a raw
+        comma value."""
         from webui.services.extra.extra import _num_ord
         expr = _num_ord("NtlFinVol", "t")
         assert "LIKE '%,%'" in expr
-        assert "REPLACE(REPLACE(t.NtlFinVol, '.', ''), ',', '.')" in expr
+        # the comma branch's value — dots stripped, comma → dot, on
+        # the trimmed column (never the raw comma form)
+        assert ("REPLACE(REPLACE(TRIM(t.NtlFinVol), '.', ''),"
+                " ',', '.')") in expr
         assert expr.count("CAST") == 2
+        # [1.0.0.64] the grouping grammar — the trimmed base, the
+        # ≤15-digit cap (z.ai P3: the float8 overflow raise) and the
+        # LIKE enumeration that pins dot-groups of exactly 3
+        assert "TRIM(t.NtlFinVol)" in expr
+        assert "LTRIM(" in expr and "LENGTH(" in expr
+        assert "LIKE '_.___,'" in expr or "LIKE '_.___,%'" in expr
 
     def test_the_comma_ranking_values_survive_the_read(self):
         """The user's own log values ("11,25" · "2,81" · "15,34" ·

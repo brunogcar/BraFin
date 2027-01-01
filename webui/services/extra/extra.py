@@ -557,16 +557,27 @@ def _market_read_error(where: str, e: BaseException, ctx: str = "") -> None:
     print(f"[webui] {where} failed{tail}: {e!r}", file=_sys.stderr)
 
 
+# [1.0.0.64] THE RANKING DIGIT CAP — B3's ranking columns (NtlFinVol
+# · LastPric · TradQty · OpnIntrst) never approach 15 digits, and a
+# 15-digit integer stays exact in a double (2^53 ≈ 9.0e15): anything
+# longer answers NULL BEFORE the CAST (z.ai's P3 on the 63 reviews —
+# SQLite's CAST read "9"×309 as +inf while PostgreSQL RAISED "out of
+# range for type double precision", and one such cell killed the whole
+# chunk-read on the shared-db — the exact blast radius this family of
+# guards exists to close, one level deeper).
+_NUM_ORD_MAX_DIGITS = 15
+
+
 def _num_ord(col: str, alias: str = "t") -> str:
-    """[1.0.0.62 → 1.0.0.63] THE COMMA-SAFE SQL ORDER KEY — the shared
-    ORDER BY expression the trades/derivatives ranking tie-breaks ride
-    (the user's shared-db log: ``invalid input syntax for type real:
-    "11,25"`` — PostgreSQL's CAST rejects a PT-BR comma decimal, and
-    the whole chunk-read died on ONE comma value, taking the "com
-    negócio" counts of every Extra tab to a silent zero; SQLite's
-    CAST never raises but parses only the prefix before the comma —
-    "11,25" read 11.0, a mis-sorted tie-break). A value WITH a comma
-    reads dot-as-thousands first ("1.234,56" → 1234.56 — the B3
+    """[1.0.0.62 → 1.0.0.63 → 1.0.0.64] THE COMMA-SAFE SQL ORDER KEY —
+    the shared ORDER BY expression the trades/derivatives ranking
+    tie-breaks ride (the user's shared-db log: ``invalid input syntax
+    for type real: "11,25"`` — PostgreSQL's CAST rejects a PT-BR comma
+    decimal, and the whole chunk-read died on ONE comma value, taking
+    the "com negócio" counts of every Extra tab to a silent zero;
+    SQLite's CAST never raises but parses only the prefix before the
+    comma — "11,25" read 11.0, a mis-sorted tie-break). A value WITH a
+    comma reads dot-as-thousands first ("1.234,56" → 1234.56 — the B3
     PT-BR shape); a comma-free value keeps the plain cast (integers
     and dot-decimals parse unchanged — "1.234" reads 1.234, the
     documented volumes-can-carry-3-decimals contract, pinned).
@@ -578,40 +589,87 @@ def _num_ord(col: str, alias: str = "t") -> str:
     number (prefix parse / 0.0: a garbage row could WIN a ranking)
     and PostgreSQL raises (one dirty cell killed the whole chunk —
     the same blast radius the comma fix closed, one level deeper).
-    The guard is a portable SHAPE TEST, one expression both engines:
-    strip the dots, require ≥1 char, require only digits (LTRIM with
-    a digit charset answers '' exactly when it is all-digits), and
-    cap the dot count at one (LENGTH of the dotless form ≥ LENGTH
-    of the candidate − 1). A malformed shape answers NULL on BOTH
-    engines — never a raise, never an invented number — and sorts
-    last (the sites ride ``DESC NULLS LAST``; PostgreSQL's own DESC
-    default is NULLS FIRST, SQLite's NULLS LAST — the explicit token
-    makes the two engines agree, and the .60 DESC-rewrite pass's
-    NULLS-lookahead leaves the explicit token untouched).
-    UNSIGNED by contract: the four ranking columns (NtlFinVol ·
-    LastPric · TradQty · OpnIntrst) are unsigned B3 exports — a
-    leading ``-`` fails the digit test and answers NULL."""
-    c = f"{alias}.{col}"
+    The guard is a portable SHAPE TEST, one expression both engines.
+    A malformed shape answers NULL on BOTH engines — never a raise,
+    never an invented number — and sorts last (the sites ride
+    ``DESC NULLS LAST``; PostgreSQL's own DESC default is NULLS
+    FIRST, SQLite's NULLS LAST — the explicit token makes the two
+    engines agree, and the .60 DESC-rewrite pass's NULLS-lookahead
+    leaves the explicit token untouched).
+    UNSIGNED by contract: the four ranking columns are unsigned B3
+    exports — a leading ``-`` fails the digit test and answers NULL.
 
-    def _guard(cand: str) -> str:
-        # the candidate must be ≥1 digit, all digits, with at most
-        # one dot — LTRIM(charset) = '' is the portable all-chars-
-        # in-set test (SQLite and PostgreSQL both take the 2-arg
-        # form); LENGTH/REPLACE exist on both engines too.
-        digits = f"REPLACE({cand}, '.', '')"
-        return (f"LENGTH({digits}) > 0"
-                f" AND LTRIM({digits}, '0123456789') = ''"
-                f" AND LENGTH({digits}) >= LENGTH({cand}) - 1")
-
-    comma_cand = f"REPLACE(REPLACE({c}, '.', ''), ',', '.')"
+    [1.0.0.64] THE GROUPING GRAMMAR (openai P2 · deepseek P2-2/P3-3 ·
+    z.ai P3 — three reviews again, one class deeper): the .63 guard
+    validated the NORMALIZED candidate, so a misplaced thousands
+    separator still slipped through as a plausible number —
+    ``"1.2.3,45"`` read 123.45, ``"12.34,56"`` read 1234.56, a
+    padded ``" 11,25"`` read NULL, and the US shape ``"1,234.56"``
+    read 1.23456 on both engines. The v3 grammar validates the
+    ORIGINAL representation, TRIMMED, before any normalization:
+      · COMMA VALUES — exactly ONE comma, no dot after it, ≥1 digit
+        on each side, and the integer part is either dot-free digits
+        or a CORRECTLY GROUPED ``d{1,3}(.d{3})+`` (the grouping rides
+        an explicit LIKE enumeration — with the dot COUNT pinned to
+        the pattern's own group count, every dot lands on a pattern
+        dot and each ``_`` can only match a digit);
+      · COMMA-FREE — pure digits, or the pinned one-dot decimal
+        ("1.234" → 1.234), or a correctly grouped dot-thousands
+        integer ("1.234.567" → 1234567 — deepseek's P3-2: the .63
+        read NULL and a large-volume row silently lost its ranking);
+      · every shape under the ≤15-digit cap (z.ai's P3 — the float8
+        overflow raise, one guard earlier);
+    so the malformed zoo answers NULL on BOTH engines — ``"-"``,
+    ``"n/d"``, ``"abc,1"``, ``"11,25,00"``, ``"1.2.3,45"``,
+    ``"12.34,56"``, ``"1.23,45"``, ``"1,234.56"``, ``"1.234,"``,
+    ``",5"``, ``"9"×309`` — while ``"11,25"`` → 11.25,
+    ``"1.234,56"`` → 1234.56, ``"2.981.442,75"`` → 2981442.75,
+    ``" 7,68 "`` → 7.68 and ``"1.234.567"`` → 1234567."""
+    c = f"TRIM({alias}.{col})"
+    nd = f"REPLACE({c}, '.', '')"
+    dg = f"REPLACE({nd}, ',', '')"
+    ndots = f"(LENGTH({c}) - LENGTH({nd}))"
+    # the content test — every char is a digit, a dot or the one
+    # comma; at least one digit; and never more digits than a double
+    # can carry exactly (the overflow raise, answered one guard early)
+    base = (f"LENGTH({dg}) > 0"
+            f" AND LENGTH({dg}) <= {_NUM_ORD_MAX_DIGITS}"
+            f" AND LTRIM({dg}, '0123456789') = ''")
+    # the grouping enumeration — head of 1-3 digits then k dot-groups
+    # of EXACTLY 3 digits (k rides the digit cap: 3 + 4×3 = 15). The
+    # dot-count conjunct pins every candidate dot onto a pattern dot,
+    # so the pattern's ``_`` fills can only ever match a digit.
+    def _shapes(k: int, tail: str) -> str:
+        alts = " OR ".join(
+            f"{c} LIKE '{'_' * f}{'.___' * k}{tail}'"
+            for f in (1, 2, 3))
+        return f"({ndots} = {k} AND ({alts}))"
+    grp = " OR ".join(_shapes(k, ",%") for k in range(1, 5))
+    grp_plain = " OR ".join(_shapes(k, "") for k in range(1, 5))
+    # the comma branch: ONE comma, all dots before it, an integer part
+    # on both sides (never ",5", never "1.234,"), and the integer part
+    # dot-free or correctly grouped
+    comma_ok = (f"LENGTH(REPLACE({c}, ',', '')) = LENGTH({c}) - 1"
+                f" AND {c} NOT LIKE '%,%.%'"
+                f" AND {c} NOT LIKE '%,'"
+                f" AND {c} NOT LIKE ',%'"
+                f" AND ({ndots} = 0 OR {grp})")
+    # the comma-free branch: a dot-free integer, the pinned one-dot
+    # decimal ("1.234" → 1.234), or a correctly grouped dot-thousands
+    # integer (dots removed before the cast — the grouped value is an
+    # INTEGER, never "1.234.567" through a dot-decimal CAST)
+    plain_ok = f"({ndots} = 0 OR {ndots} = 1 OR {grp_plain})"
+    plain_val = (f"CASE WHEN {ndots} >= 2 THEN REPLACE({c}, '.', '')"
+                 f" ELSE {c} END")
+    comma_val = f"REPLACE({nd}, ',', '.')"
     return (
         f"(CASE WHEN {c} IS NULL OR {c} = '' THEN NULL"
         f" WHEN {c} LIKE '%,%' THEN"
-        f" CASE WHEN {_guard(comma_cand)} THEN"
-        f" CAST({comma_cand} AS DOUBLE PRECISION)"
+        f" CASE WHEN {base} AND {comma_ok} THEN"
+        f" CAST({comma_val} AS DOUBLE PRECISION)"
         f" ELSE NULL END"
-        f" ELSE CASE WHEN {_guard(c)} THEN"
-        f" CAST({c} AS DOUBLE PRECISION)"
+        f" ELSE CASE WHEN {base} AND {plain_ok} THEN"
+        f" CAST({plain_val} AS DOUBLE PRECISION)"
         f" ELSE NULL END END)"
     )
 

@@ -508,7 +508,9 @@ class TestV22010TickerListingPins:
         assert '"mkt_colors"' in src
         assert '"ctgy_colors"' in src
         assert '"sgmt_colors"' in src
-        assert "ISIN LIKE ? ESCAPE" in src
+        # [1.0.0.64] the case-insensitive WHERE (openai P2) — the
+        # ISIN probe rides UPPER on both sides of the LIKE now
+        assert "UPPER(ISIN) LIKE UPPER(?) ESCAPE" in src
         assert "companyLinkable" in self.JS
         assert "vocabPill" in self.JS
         assert "ticker-isin-cell" in self.CSS

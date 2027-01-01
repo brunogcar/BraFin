@@ -1136,6 +1136,12 @@ function tkExtraSrcRender(data, body, rows) {
   // stays the first card; and the sub whitelist is GONE — any src
   // sub that ships a payload chart paints it (the 🌙 after-hours
   // evolution joins termo/options/lending).
+  // [1.0.0.64] THE SIDE-BY-SIDE GRID (the user's ask: "make charts
+  // side by side" — termo's Ações × Cotação × PM beside Evolução do
+  // termo, the options pane's two the same): two or more cards share
+  // one auto-fit grid row (the company page's own fin-charts-grid
+  // idiom — equal columns on the desktop, one stacked column on the
+  // phone); a single card keeps the full-width .62 shape.
   var _chList = [];
   if (data.charts && data.charts.length) {
     for (var ci = 0; ci < data.charts.length; ci += 1) {
@@ -1148,7 +1154,9 @@ function tkExtraSrcRender(data, body, rows) {
                   note: data.chart_note, chart: data.chart});
   }
   if (_chList.length) {
-    var cards = '';
+    var sideBySide = _chList.length >= 2;
+    var cards = sideBySide
+      ? '<div class="tk-extra-charts-grid">' : '';
     for (var cj = 0; cj < _chList.length; cj += 1) {
       var cc = _chList[cj];
       cards += '<div class="chart-section fin-chart-card">' +
@@ -1162,6 +1170,7 @@ function tkExtraSrcRender(data, body, rows) {
         '<canvas id="tk-extra-src-chart-' + cj + '"></canvas>' +
         '</div></div>';
     }
+    if (sideBySide) cards += '</div>';
     h = cards + h;
   }
   body.innerHTML = h;

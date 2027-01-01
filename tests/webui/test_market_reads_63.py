@@ -311,21 +311,56 @@ class TestEveryNavSubHasItsPane:
 
     def test_every_sub_has_a_pane_and_a_pill(self):
         from webui.nav import MERCADO_FAMILIES
+        import re
         tpl = (Path(__file__).resolve().parents[2] / "webui"
                / "templates" / "pages" / "mercado.html").read_text(
                    encoding="utf-8")
+        # [1.0.0.64] openai P3 — THE FIRST-SUB EXCEPTION IS EARNED
+        # PER FAMILY, never assumed: the audit found EVERY family's
+        # first sub owns a pill (curvas' prefixada rides the bare
+        # family URL — the .63 skip let someone DELETE it silently;
+        # focus' overview rides the mercado ROOT — the default
+        # family). The pill is pinned inside its own family panel.
+        blocks: dict[str, str] = {}
         for fam in MERCADO_FAMILIES:
+            m = re.search(
+                rf'id="family-{re.escape(fam["id"])}".*?'
+                rf'(?=\nid="family-|\Z)', tpl, re.S)
+            assert m, f"family {fam['id']} has no panel block"
+            blocks[fam["id"]] = m.group(0)
+        for fi, fam in enumerate(MERCADO_FAMILIES):
+            blk = blocks[fam["id"]]
             for i, sub in enumerate(fam["subs"]):
                 pane = f'tab-{fam["id"]}-{sub["id"]}'
                 assert f'id="{pane}"' in tpl, (
                     f"nav sub {fam['id']}:{sub['id']} has no pane div "
                     f"({pane}) — the .62 ITAG class (nav wired, "
                     f"template not)")
+                # the pill anchor — pinned INSIDE the family's own
+                # panel (data-nav-sub ids repeat across families;
+                # the block scopes the assertion to this family)
+                assert f'data-nav-sub="{sub["id"]}"' in blk, (
+                    f"nav sub {fam['id']}:{sub['id']} has no pill "
+                    f"anchor in its family panel — the tab never "
+                    f"displays")
                 if i == 0:
-                    continue   # the first sub rides the bare family URL
+                    # the first sub's pill opens the family landing:
+                    # the mercado ROOT for focus (the default family),
+                    # the BARE family URL for most, or the canonical
+                    # sub href (dividendos' B3) — one of the three
+                    # known shapes must ride the family's own panel
+                    bare = f'/webui/mercado/{fam["slug"]}'
+                    canonical = f'{bare}/{sub["slug"]}'
+                    shapes = [f'href="{bare}"', f'href="{canonical}"']
+                    if fi == 0:
+                        shapes.append('href="/webui/mercado"')
+                    assert any(s in blk for s in shapes), (
+                        f"family {fam['id']}'s first sub pill has no "
+                        f"landing href ({' · '.join(shapes)})")
+                    continue
                 href = (f'/webui/mercado/{fam["slug"]}'
                         f'/{sub["slug"]}')
-                assert f'href="{href}"' in tpl, (
+                assert f'href="{href}"' in blk, (
                     f"nav sub {fam['id']}:{sub['id']} has no pill "
                     f"({href}) — the tab never displays")
 
@@ -498,12 +533,19 @@ class TestTheTermoMarketCharts:
         # CONTRATOS AS BARS (the user's ask) — the .62 area is gone
         assert dm["Contratos (Σ qtd)"]["type"] == "bar"
         assert dm["Contratos (Σ qtd)"]["data"] == [10.0, 12.0, 15.0]
+        # [1.0.0.64] VALOR AS A LINE (the user's ask: "contratos is
+        # bar, valor is line") — the .63 left it inheriting the bar
+        assert dm["Valor (R$)"]["type"] == "line"
         assert dm["Valor (R$)"]["data"] == [
             260000.0, 312500.0, 385000.0]
         # THE AÇÕES × COTAÇÃO × PM MARKET TWIN
         charts = out["charts"]
-        assert charts[0]["chart"] == ch
-        m = charts[1]["chart"]
+        # [1.0.0.64] THE ORDER SWAP (the user's ask: "side by side
+        # in this order") — Ações × Cotação × PM is the FIRST card
+        # now, the Evolução twin second
+        assert charts[1]["chart"] == ch
+        m = charts[0]["chart"]
+        assert "Ações" in charts[0]["title"]
         assert m["data"]["labels"] == [
             "2026-11-26", "2026-11-27", "2026-11-28"]
         tm = {d["label"]: d for d in m["data"]["datasets"]}

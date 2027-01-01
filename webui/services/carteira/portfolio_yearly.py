@@ -618,6 +618,20 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             q = float(r["run_qty"])
             if abs(q) <= 1e-9:
                 continue
+            # [1.0.0.64] THE RUN START (openai P2 — the
+            # pre-acquisition mark): the edge must never be priced
+            # by a close that PREDATES the current holding run. A
+            # Dec-31 buy whose last pre-edge close is Dec-30 (two
+            # days — inside any freshness gate) used to open the
+            # new year at a price the position never owned: the
+            # year booked +R$200 it never held. The run start (the
+            # walk the .63 anchor choice owns, hoisted here) gates
+            # every close-at/before-the-edge read below.
+            _k = il - 1
+            while (_k > 0
+                   and abs(float(lad[_k - 1]["run_qty"])) > 1e-9):
+                _k -= 1
+            _run_start = str(lad_dates[_k])[:10]
             dts = price_dates.get(tk)
             if not dts:
                 if dark_out is not None:
@@ -627,9 +641,11 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             ic = ((_bs.bisect_right if incl else _bs.bisect_left)
                   (dts, t)) - 1
             tt = t[:10]
-            if (ic >= 0 and _days_between(str(dts[ic])[:10], tt)
+            if (ic >= 0 and str(dts[ic])[:10] >= _run_start
+                    and _days_between(str(dts[ic])[:10], tt)
                     <= _MAX_STALE_DAYS):
-                # a FRESH close at/before the edge — the anchor
+                # a FRESH close at/before the edge, POST-ACQUISITION —
+                # the anchor
                 close_i = price_closes[tk][ic]
                 tot += q * (close_i - float(r["run_pm"]))
                 valor += q * close_i
@@ -668,11 +684,9 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             # run that predates the year over a series whose closes
             # all went STALE answers '—' (book G: the gap's move
             # belongs to no year — never a fabricated 0,00).
-            _k = il - 1
-            while (_k > 0
-                   and abs(float(lad[_k - 1]["run_qty"])) > 1e-9):
-                _k -= 1
-            if str(lad_dates[_k])[:10] >= (t[:4] + "-01-01"):
+            # [1.0.0.64] the .64 run-start leg rides the hoisted
+            # _run_start (the same walk, once).
+            if _run_start >= (t[:4] + "-01-01"):
                 # the run began inside the edge's own year — the
                 # opening is marked AT COST (everything in the
                 # period is knowable: the realized legs + the end
@@ -681,11 +695,16 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
                 valor += q * float(r["run_pm"])
                 custo += q * float(r["run_pm"])
                 continue
-            if ic >= 0:
+            if (ic >= 0 and str(dts[ic])[:10] >= _run_start):
                 # the run predates the year and the series carries
                 # (only) STALE closes before the edge — the gap book:
                 # '—' (claude's .63 re-verify; the move belongs to no
-                # year, and the .60 GAPP4 pin re-pinned with it)
+                # year, and the .60 GAPP4 pin re-pinned with it).
+                # [1.0.0.64] a close that PREDATES the run does not
+                # count as a stale prior mark (the market priced the
+                # stock before the position owned it — openai's P2):
+                # only a post-acquisition stale close darkens the
+                # edge; otherwise the first-close fallback owns it.
                 if dark_out is not None:
                     dark_out.add(tk)
                 poisoned = True
@@ -756,8 +775,18 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         return tot
 
     def _period_row(label: str, start: str, end: str,
-                    current: bool) -> dict[str, Any]:
-        """One row of the sheet — every column read over [start, end]."""
+                    current: bool, carried: float = 0.0) -> dict[str, Any]:
+        """One row of the sheet — every column read over [start, end].
+        [1.0.0.64] ``carried`` — the DARK-MONTH REALIZED CARRY
+        (deepseek P3-1 on the 63 reviews): the realized legs of the
+        poisoned months since the last lit one ride the next LIT
+        month's Lucro/Total (their own month answers '—' — a row
+        without both edges cannot carry a number — but its legs
+        still happened; before, they landed in no month and the
+        months' sum diverged from the year's row). The Realizado
+        column keeps each row's OWN legs (the column still sums to
+        the year; the carried legs ride Lucro/Total only).
+        """
         lo = _bs.bisect_left(dates, start)
         hi = _bs.bisect_right(dates, end)
         span = dates[lo:hi]
@@ -824,7 +853,7 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             v for k, v in darf_by_month.items()
             if start[:7] <= k <= end[:7]))
         lucro = (None if (un_start is None or un_end is None)
-                 else realized + (un_end[0] - un_start[0]))
+                 else realized + (un_end[0] - un_start[0]) + carried)
         total = (None if lucro is None else lucro + prov - taxas)
         # [1.0.0.60] the new columns' own reads — Valor rides the END
         # edge's walk (a dark end edge answers '—', the same honesty
@@ -882,6 +911,9 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         return row
 
     # ── the 'Todos os anos' view (ALL.pdf): one row per ANO + Total
+    # [1.0.0.64] the carry flag rides the walk (the by_year loop's
+    # own disclosure)
+    carried_any = False
     all_rows = [
         _period_row(str(y), f"{y}-01-01", f"{y}-12-31", y == last_year)
         for y in years]
@@ -891,12 +923,36 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
     # ── the per-year view (YEAR.pdf): Jan..Dez + Total ─────────────
     by_year: dict[str, dict[str, Any]] = {}
     for y in years:
-        mrows = []
+        # [1.0.0.64] THE DARK-MONTH REALIZED CARRY (deepseek P3-1 —
+        # the .63 "months telescope by construction" claim failed
+        # when a SALE fell inside the dark window: buy Jan-10, sell
+        # Fev-1, first close Abr-1 — the year read 200 while the lit
+        # months read 150; the Fev realized leg landed in no month).
+        # The poisoned months' realized now carries forward into the
+        # next lit month's Lucro (the row is recomputed with the
+        # carried legs; a trailing dark run falls off the end — the
+        # year's own Total row already owns every leg). The ALL view
+        # (year rows) keeps its '—' honesty — the carry is a MONTH
+        # view device, disclosed in the note when it fires.
+        mrows: list[dict[str, Any]] = []
+        carry = 0.0
         for m in range(1, 13):
             ms = f"{y}-{m:02d}"
             me = f"{y}-{m:02d}-31"
-            mrows.append(_period_row(
-                _MONTHS[m - 1], f"{ms}-01", me, ms == today[:7]))
+            cur = ms == today[:7]
+            row = _period_row(
+                _MONTHS[m - 1], f"{ms}-01", me, cur)
+            if row["lucro_raw"] is None:
+                carry += float(row["realizado_raw"] or 0.0)
+                mrows.append(row)
+                continue
+            if carry:
+                row = _period_row(
+                    _MONTHS[m - 1], f"{ms}-01", me, cur,
+                    carried=carry)
+                carried_any = True
+            mrows.append(row)
+            carry = 0.0
         ytot = _period_row("Total", f"{y}-01-01", f"{y}-12-31",
                            y == last_year)
         by_year[str(y)] = {"rows": mrows, "total": ytot}
@@ -924,6 +980,16 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
             "cotação o ganho volta a ser medido. Quando a primeira "
             "cotação cai em mês posterior ao da primeira posição, a "
             "soma dos meses pode divergir da linha do ano.")
+    # [1.0.0.64] THE CARRY DISCLOSURE (deepseek P3-1's own tail): the
+    # dark months' realized legs ride the next lit month's Lucro — the
+    # months telescope again, and the note says WHERE the legs landed
+    # (the row's own Realizado column keeps its month's legs).
+    if carried_any:
+        notes.append(
+            "Meses sem cotação na borda: o realizado deles entra no "
+            "LUCRO do primeiro mês aceso seguinte (a coluna Realizado "
+            "continua mostrando o próprio mês) — a soma dos meses acesos "
+            "volta a fechar com a linha do ano.")
     notes.append(
         "Lucro = realizado + variação não realizada, bruto de taxas; "
         "Total = Lucro + Proventos − Taxas (a própria conta da "

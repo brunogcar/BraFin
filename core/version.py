@@ -607,4 +607,4 @@ the commands split into THREE blocks each with its own copy button
 (install+run · git · tests), plus the review prompt block.
 """
 
-__version__ = "1.0.0.63"
+__version__ = "1.0.0.64"

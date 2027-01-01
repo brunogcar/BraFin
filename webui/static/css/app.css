@@ -2502,6 +2502,21 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 .fin-charts-grid .chart-section { padding: var(--space-3) var(--space-4); }
 .fin-charts-grid .chart-container { height: 250px; }
 
+/* [1.0.0.64] THE TICKER-EXTRA SIDE-BY-SIDE GRID (the user's ask:
+   "make charts side by side" — termo's Ações × Cotação × PM beside
+   Evolução do termo, the options pane's two the same): the same
+   auto-fit idiom the company page's fin-charts-grid owns (equal
+   columns on the desktop, one stacked column on the phone), with the
+   extra panes' own taller canvases (340px, the single-card height
+   the .63 round shipped — the cards shrink in WIDTH, not in height). */
+.tk-extra-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.tk-extra-charts-grid .chart-section { margin-bottom: 0; }
+
 /* [1.0.0.21] THE CHART + TABLE COLUMN GRID (the user's 🤝 Empréstimos
    layout: "move table Empréstimos de ativos (posições em aberto) to
    below chart Empréstimos × Cotação and make side by side with

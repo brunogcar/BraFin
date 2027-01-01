@@ -5087,31 +5087,64 @@ class HomeService:
             from datetime import date as _date, timedelta as _td
             # one batched read — the last 400 days of closes for every
             # held ticker (a window that cannot miss a stale lag)
+            # [1.0.0.64] THE DEGRADED STATE (openai P2 · z.ai P3-3):
+            # the .63 answered the healthy "all fresh" empty card when
+            # the READ itself failed (an unreadable cotahist answered
+            # series = {} and the card said "todos os papéis carregam
+            # fechamento recente" — a false health signal, the exact
+            # opposite of the card's job). A read that fails, answers
+            # non-ok, or returns no series at all now flags EVERY
+            # held ticker dark — the card lights up, never lies.
+            series: dict[str, dict] = {}
             try:
                 from data_sources.b3.cotahist.query_engine import \
                     daily_closes
                 res = daily_closes(
                     held, (_date.today() - _td(days=400)).isoformat())
-                series = (res.get("symbols") or {})
+                if isinstance(res, dict) and res.get("status") == "ok":
+                    series = (res.get("symbols") or {}) or {}
             except Exception:
                 series = {}
             if not series:
+                card["items"] = [
+                    {"flag": "🕳️", "code": tk,
+                     "value_br": "sem fechamento",
+                     "due_br": ("cotahist sem pregões para os papéis "
+                                "mantidos (leitura indisponível ou "
+                                "vazia)"),
+                     "sort": (-10 ** 9, tk)}
+                    for tk in held]
+                card["items"].sort(key=lambda x: x["sort"])
+                del card["items"][10:]
                 return card
             newest = max(
                 (max(d for d in m) for m in series.values()
                  if m), default="")
             if not newest:
+                card["items"] = [
+                    {"flag": "🕳️", "code": tk,
+                     "value_br": "sem fechamento",
+                     "due_br": "nenhum pregão recente no cotahist",
+                     "sort": (-10 ** 9, tk)}
+                    for tk in held]
+                card["items"].sort(key=lambda x: x["sort"])
+                del card["items"][10:]
                 return card
             items: list[dict[str, Any]] = []
             for tk in held:
                 m = series.get(tk) or {}
                 if not m:
-                    # no close AT ALL in the window — the darkest read
+                    # no close AT ALL in the window — the darkest read.
+                    # [1.0.0.64] THE NO-CLOSE SORT LEG (z.ai P3-3b):
+                    # the .63 keyed it (1, tk) — the darkest ticker
+                    # sorted AFTER every lagging one, and the 10-item
+                    # cap could truncate it out of the card; the
+                    # darkest reads lead now.
                     items.append({
                         "flag": "🕳️", "code": tk,
                         "value_br": "sem fechamento",
                         "due_br": "nenhum pregão recente no cotahist",
-                        "sort": (1, tk),
+                        "sort": (-10 ** 9, tk),
                     })
                     continue
                 last = max(m)

@@ -1440,6 +1440,9 @@ class TickersService:
     # file twin owns the story). A missing db answers its zero-stamp
     # (never memoized under a healthy signature — the walk retries).
     _walk_memos: dict[str, dict] = {}
+    # [1.0.0.64] the per-source server-stamp TTL window (z.ai P3-4 —
+    # the _INSTR_STAMP_MEMO twin, keyed by source)
+    _SRC_STAMP_MEMO: dict[str, tuple[float, str]] = {}
 
     @staticmethod
     def _src_file_stamp(which: str) -> tuple:
@@ -1466,18 +1469,29 @@ class TickersService:
         """[1.0.0.63] The newest synced_at the SOURCE's own sync_state
         carries, in external mode (the _instruments_server_stamp twin,
         scoped to the source — never a global generation counter).
-        Best-effort "" — the file twin owns the local-file story."""
+        Best-effort "" — the file twin owns the local-file story.
+        [1.0.0.64] THE 3s WINDOW (z.ai P3-4): the .53 instruments
+        twin rides one; the pane renders now pay their maps sig +
+        walk sig round trips through THIS memo — one trip per window
+        per source, never one per call."""
+        import time as _time
+        now = _time.monotonic()
+        hit = TickersService._SRC_STAMP_MEMO.get(which)
+        if hit and now - hit[0] < 3.0:
+            return hit[1]
         try:
             conn = _instruments_connect(which, read_only=True)
             try:
                 row = conn.execute(
                     "SELECT MAX(synced_at) AS m FROM sync_state"
                 ).fetchone()
-                return str(row["m"] if row is not None else "")
+                stamp = str(row["m"] if row is not None else "")
             finally:
                 conn.close()
         except Exception:
-            return ""
+            stamp = ""
+        TickersService._SRC_STAMP_MEMO[which] = (now, stamp)
+        return stamp
 
     @classmethod
     def _src_walk_signature(cls, which: str) -> tuple:
@@ -1505,13 +1519,26 @@ class TickersService:
         return m.get("payload")
 
     @classmethod
-    def _walk_memo_put(cls, key: str, which: str, payload) -> None:
-        """Store a successful walk under the source's CURRENT stamp
-        (a failed walk never memoizes — the next render retries),
-        pruned to the same 8-pane cap the maps memo's own prune
-        rides."""
+    def _walk_memo_put(cls, key: str, which: str, payload,
+                       sig: tuple | None = None) -> None:
+        """Store a successful walk (a failed walk never memoizes — the
+        next render retries), pruned to the same 8-pane cap the maps
+        memo's own prune rides.
+        [1.0.0.64] THE PRE-READ STAMP (z.ai P2-1 · openai P2 — both
+        reviews proved it end-to-end): the .63 put computed the
+        stamp AFTER the walk, so a sync committing MID-walk cached
+        the PRE-sync payload under the POST-sync stamp — every later
+        render served the stale walk until the NEXT sync (the window
+        is the walk itself, exactly when "Sincronizar tudo" runs).
+        The panes now capture ``sig = _src_walk_signature(which)``
+        BEFORE the walk's read and pass it here: a mid-walk sync
+        leaves the memo keyed to the PRE-walk stamp, the next
+        render's lookup misses, and the walk re-runs — the maps
+        memo's own established pattern (_extra_maps_snapshot)."""
+        if sig is None:
+            sig = cls._src_walk_signature(which)
         cls._walk_memos[key] = {
-            "sig": cls._src_walk_signature(which), "payload": payload}
+            "sig": sig, "payload": payload}
         if len(cls._walk_memos) > 8:
             cls._walk_memos = dict(
                 list(cls._walk_memos.items())[-8:])
@@ -1914,6 +1941,10 @@ class TickersService:
             try:
                 _walk = self._walk_memo_get("extra_termo", "derivatives")
                 if _walk is None:
+                    # [1.0.0.64] the PRE-READ stamp (z.ai P2-1/openai
+                    # P2 — the walk-memo put's own race fix): captured
+                    # BEFORE the walk's read, passed into the put
+                    _sig = self._src_walk_signature("derivatives")
                     # [v2.2.1.12] openai 6 — the chart dedup rides the
                     # ONE shared (OI, qtd, valor) helpers too (the old
                     # third copy could pick a different winner on a
@@ -1957,7 +1988,7 @@ class TickersService:
                     _walk = {"by_date": by_date,
                              "by_date_cls": by_date_cls}
                     self._walk_memo_put("extra_termo", "derivatives",
-                                        _walk)
+                                        _walk, sig=_sig)
                 else:
                     _walk = {"by_date": _walk["by_date"],
                              "by_date_cls": _walk["by_date_cls"]}
@@ -1978,7 +2009,10 @@ class TickersService:
                             # Contratos shape — semi-transparent yellow
                             # behind the value line, the 1.0.0.13
                             # draw-order contract: order 4 paints
-                            # behind).
+                            # behind). [1.0.0.64] the VALOR rides as a
+                            # LINE now too (the user's ask: "contratos
+                            # is bar, valor is line" — the .63 left it
+                            # inheriting the chart's bar type).
                             {"label": "Contratos (Σ qtd)",
                              "type": "bar",
                              "data": [round(by_date[d2]["oi"], 0)
@@ -1987,6 +2021,7 @@ class TickersService:
                              "backgroundColor": "#e8c33a8c",
                              "yAxisID": "y", "order": 4},
                             {"label": "Valor (R$)",
+                             "type": "line",
                              "data": [round(by_date[d2]["val"], 2)
                                       for d2 in dts],
                              "borderColor": "#15803d", "borderWidth": 2,
@@ -2000,8 +2035,9 @@ class TickersService:
                         "A posição a termo de TODO o mercado por pregão "
                         "sincronizado — Σ contratos em aberto (COLUNAS "
                         "amarelas, eixo esq.) e Σ valor financeiro em R$ "
-                        "(eixo dir.), as classes deduplicadas por "
-                        "pregão (o maior (contratos, qtd, valor) de cada "
+                        "(LINHA verde, eixo dir.), as classes "
+                        "deduplicadas por pregão "
+                        "(o maior (contratos, qtd, valor) de cada "
                         "(símbolo, pregão)).")
                     # [1.0.0.63] CHART 2 — Ações × Cotação × PM, the
                     # company chart A's market twin: Ações = the Σ of
@@ -2061,10 +2097,15 @@ class TickersService:
                                     "spanGaps": True, "yAxisID": "y1",
                                     "order": 0,
                                 })
+                            # [1.0.0.64] THE ORDER SWAP (the user's
+                            # ask: "make Ações × Cotação × PM — mercado
+                            # and Evolução do termo — mercado (Σ das
+                            # classes) charts side by side in this
+                            # order") — Ações × Cotação × PM FIRST, the
+                            # Evolução twin second (the client renders
+                            # the list side by side now, the first card
+                            # on the left)
                             out["charts"] = [
-                                {"title": out["chart_title"],
-                                 "note": out["chart_note"],
-                                 "chart": out["chart"]},
                                 {"title": ("Ações × Cotação × PM — "
                                            "mercado"),
                                  "note": (
@@ -2082,6 +2123,9 @@ class TickersService:
                                  "chart": {"type": "line",
                                            "data": {"labels": dts,
                                                     "datasets": ds2}}},
+                                {"title": out["chart_title"],
+                                 "note": out["chart_note"],
+                                 "chart": out["chart"]},
                             ]
                     except Exception:
                         out.pop("charts", None)
@@ -2155,8 +2199,12 @@ class TickersService:
             _walk = self._walk_memo_get("extra_after_hours",
                                         "after_hours")
             if _walk is None:
-                _best: dict[tuple[str, str], tuple[tuple[float, float],
-                                                   dict]] = {}
+                # [1.0.0.64] the PRE-READ stamp (the walk-memo put's
+                # own race fix — z.ai P2-1/openai P2)
+                _sig = self._src_walk_signature("after_hours")
+                _best: dict[tuple[str, str], tuple[tuple[float, float,
+                                                        float, float],
+                                                   tuple, dict]] = {}
                 for r in conn.execute(
                     "SELECT " + ", ".join(_cols) +
                     " FROM after_hours"
@@ -2176,12 +2224,24 @@ class TickersService:
                     # (ticker, session) wins (the largest financial
                     # volume, TradQty as the tie-break — the badge,
                     # the table and the chart read the same set).
-                    _rk = (m["vol"] or 0.0, m["qty"] or 0.0)
+                    # [1.0.0.64] THE FULL-RANK TIE-BREAK (z.ai P3-2:
+                    # the options pane got it in .63, this twin kept
+                    # the weak (vol, qty) rank — two rows sharing it
+                    # resolved by arbitrary scan order, and a re-sync
+                    # could flip the displayed price): the last/avg
+                    # prices join the rank and the raw row's own
+                    # string tuple is the final compare — the winner
+                    # is deterministic regardless of scan order.
+                    _rk = (m["vol"] or 0.0, m["qty"] or 0.0,
+                           m["last"] or 0.0, m["avg"] or 0.0)
+                    _rkey = tuple("" if x is None else str(x)
+                                  for x in r)
                     cur = _best.get((d, t))
-                    if cur is None or _rk > cur[0]:
-                        _best[(d, t)] = (_rk, m)
+                    if (cur is None
+                            or (_rk, _rkey) > (cur[0], cur[1])):
+                        _best[(d, t)] = (_rk, _rkey, m)
                 by_date: dict[str, dict[str, float]] = {}
-                for (d, _t), (_rk, m) in _best.items():
+                for (d, _t), (_rk, _rkey, m) in _best.items():
                     a = by_date.setdefault(
                         d, {"qty": 0.0, "vol": 0.0, "qavg": 0.0,
                             "n": 0})
@@ -2193,10 +2253,10 @@ class TickersService:
                         a["qavg"] += (m["avg"] * m["qty"])
                         a["n"] += m["qty"]
                 _walk = {"by_date": by_date, "latest_rows":
-                         {t: m for (d, t), (_rk, m) in _best.items()
-                          if d == latest}}
+                         {t: m for (d, t), (_rk, _rkey, m)
+                          in _best.items() if d == latest}}
                 self._walk_memo_put("extra_after_hours", "after_hours",
-                                    _walk)
+                                    _walk, sig=_sig)
             else:
                 _walk = {"by_date": dict(_walk["by_date"]),
                          "latest_rows": dict(_walk["latest_rows"])}
@@ -2455,6 +2515,9 @@ class TickersService:
             # the name/vocab maps still join live).
             _walk = self._walk_memo_get("extra_options", "derivatives")
             if _walk is None:
+                # [1.0.0.64] the PRE-READ stamp (the walk-memo put's
+                # own race fix — z.ai P2-1/openai P2)
+                _sig = self._src_walk_signature("derivatives")
                 # [1.0.0.62 → 1.0.0.63] THE ONE DEDUPED WALK — the
                 # source table has NO primary key (the termo pane's
                 # own class: a duplicate (symbol, session) row
@@ -2472,32 +2535,18 @@ class TickersService:
                 # raw row's own string tuple is the final compare —
                 # the winner is deterministic regardless of the
                 # table's scan order.
+                # [1.0.0.64] THE DATE-BATCHED WALK (openai P2 — the
+                # cold walk materialized the WHOLE history: the
+                # fetchall list + the best dict + the aggregates, at
+                # 250 pregões × ~39.5k series ≈ 10M row identities
+                # in Python): the read rides ONE cursor ORDER BY the
+                # date and folds ONE DATE'S winners at a time — same-
+                # date duplicates stay contiguous (the rank's own
+                # winner is untouched), and the peak drops from the
+                # whole history to one pregão's rows.
                 best: dict[tuple[str, str],
                            tuple[tuple[float, float, float, float],
                                  tuple[Any, ...]]] = {}
-                for r in conn.execute(
-                    "SELECT substr(RptDt, 1, 10), Asst, TckrSymb,"
-                    " SgmtNm, TtlPos, CvrdQty, UcvrdQty"
-                    " FROM derivatives"
-                    " WHERE (SgmtNm = 'EQUITY CALL'"
-                    "  OR SgmtNm = 'EQUITY PUT')"
-                    " AND Asst IS NOT NULL AND TRIM(Asst) != ''"
-                ).fetchall():
-                    d = str(r[0] or "")[:10]
-                    sym = str(r[2] or "").strip().upper()
-                    if not (d and sym):
-                        continue
-                    cvrd = _br_float(r[5]) or 0.0
-                    uncvrd = _br_float(r[6]) or 0.0
-                    rank = (_br_float(r[4]) or 0.0,
-                            cvrd + uncvrd, cvrd, uncvrd)
-                    # the final compare — the raw row as strings (a
-                    # fixed, order-independent key; None rides "")
-                    rkey = tuple(("" if x is None else str(x))
-                                 for x in r)
-                    cur = best.get((d, sym))
-                    if cur is None or (rank, rkey) > (cur[0], cur[1]):
-                        best[(d, sym)] = (rank, r)
                 # the per-underlying aggregates — Asst carries the
                 # underlying root (PETR serves PETR4D271 +
                 # PETR4A271…); TtlPos is the open interest per series.
@@ -2509,41 +2558,98 @@ class TickersService:
                 # market-evolution precedent, the company evolucao
                 # chart's own idiom).
                 by_date: dict[str, dict[str, float]] = {}
-                for (d, _sym), (_rk, r) in best.items():
-                    asst = str(r[1] or "").strip().upper()
-                    if not asst:
-                        continue
-                    is_call = (str(r[3] or "").strip().upper()
-                               == "EQUITY CALL")
-                    ttl = _br_float(r[4]) or 0.0
+
+                def _fold_date(d: str, winners: dict) -> None:
+                    """One date's deduped winners → the two
+                    aggregates (never holding more than this one
+                    date's rank rows)."""
                     m = by_date.setdefault(
                         d, {"call_s": 0.0, "put_s": 0.0,
                             "call_oi": 0.0, "put_oi": 0.0})
-                    if is_call:
-                        m["call_s"] += 1
-                        m["call_oi"] += ttl
-                    else:
-                        m["put_s"] += 1
-                        m["put_oi"] += ttl
                     if d != latest:
+                        for (_dd, _sym), (_rk, r) in winners.items():
+                            if (str(r[3] or "").strip().upper()
+                                    == "EQUITY CALL"):
+                                m["call_s"] += 1
+                                m["call_oi"] += (_br_float(r[4])
+                                                 or 0.0)
+                            else:
+                                m["put_s"] += 1
+                                m["put_oi"] += (_br_float(r[4])
+                                                or 0.0)
+                        return
+                    for (_dd, _sym), (_rk, r) in winners.items():
+                        asst = str(r[1] or "").strip().upper()
+                        if not asst:
+                            continue
+                        is_call = (str(r[3] or "").strip().upper()
+                                   == "EQUITY CALL")
+                        ttl = _br_float(r[4]) or 0.0
+                        if is_call:
+                            m["call_s"] += 1
+                            m["call_oi"] += ttl
+                        else:
+                            m["put_s"] += 1
+                            m["put_oi"] += ttl
+                        a = agg.setdefault(asst, {
+                            "series": 0, "call_oi": 0.0,
+                            "put_oi": 0.0, "covd": 0.0, "uncvd": 0.0,
+                            "samples": 0})
+                        a["series"] += 1
+                        if is_call:
+                            a["call_oi"] += ttl
+                        else:
+                            a["put_oi"] += ttl
+                        a["covd"] += (_br_float(r[5]) or 0.0)
+                        a["uncvd"] += (_br_float(r[6]) or 0.0)
+
+                cur_d: str | None = None
+                for r in conn.execute(
+                    "SELECT substr(RptDt, 1, 10), Asst, TckrSymb,"
+                    " SgmtNm, TtlPos, CvrdQty, UcvrdQty"
+                    " FROM derivatives"
+                    " WHERE (SgmtNm = 'EQUITY CALL'"
+                    "  OR SgmtNm = 'EQUITY PUT')"
+                    " AND Asst IS NOT NULL AND TRIM(Asst) != ''"
+                    " ORDER BY RptDt"
+                ):
+                    d = str(r[0] or "")[:10]
+                    sym = str(r[2] or "").strip().upper()
+                    if not (d and sym):
                         continue
-                    a = agg.setdefault(asst, {
-                        "series": 0, "call_oi": 0.0, "put_oi": 0.0,
-                        "covd": 0.0, "uncvd": 0.0, "samples": 0})
-                    a["series"] += 1
-                    if is_call:
-                        a["call_oi"] += ttl
-                    else:
-                        a["put_oi"] += ttl
-                    a["covd"] += (_br_float(r[5]) or 0.0)
-                    a["uncvd"] += (_br_float(r[6]) or 0.0)
+                    if cur_d is None:
+                        cur_d = d
+                    elif d != cur_d:
+                        _fold_date(cur_d, best)
+                        best = {}
+                        cur_d = d
+                    cvrd = _br_float(r[5]) or 0.0
+                    uncvrd = _br_float(r[6]) or 0.0
+                    rank = (_br_float(r[4]) or 0.0,
+                            cvrd + uncvrd, cvrd, uncvrd)
+                    # the final compare — the raw row as strings (a
+                    # fixed, order-independent key; None rides "")
+                    rkey = tuple(("" if x is None else str(x))
+                                 for x in r)
+                    cur = best.get((d, sym))
+                    if cur is None or (rank, rkey) > (cur[0], cur[1]):
+                        best[(d, sym)] = (rank, r)
+                if cur_d is not None:
+                    _fold_date(cur_d, best)
+                    best = {}
                 _walk = {"latest": latest, "agg": agg,
                          "by_date": by_date}
                 self._walk_memo_put("extra_options", "derivatives",
-                                    _walk)
+                                    _walk, sig=_sig)
             else:
+                # [1.0.0.64] THE COPY SYMMETRY (z.ai P2-1's tail): the
+                # hit path deep-copied by_date's inner dicts but only
+                # shallow-copied agg — both copy the same depth now
+                # (the render is read-only today; the contract says it
+                # stays that way).
                 _walk = {"latest": _walk["latest"],
-                         "agg": dict(_walk["agg"]),
+                         "agg": {k: dict(v) for k, v in
+                                 _walk["agg"].items()},
                          "by_date": {d: dict(m) for d, m in
                                      _walk["by_date"].items()}}
             agg = _walk["agg"]
@@ -2651,11 +2757,24 @@ class TickersService:
                     "data": {"labels": dts, "datasets": [
                         {"label": "Razão (C/P)", "type": "bar",
                          "data": ratios,
+                         # [1.0.0.64] THE COMPANY'S OWN COUNT-COMPARE
+                         # (openai P3: the .63 twin keyed the RULE on
+                         # the ratio VALUE — a no-puts session read
+                         # None and painted RED, "below 1", while the
+                         # company page it was copied from compares
+                         # the COUNTS and paints it green): the color
+                         # now rides call_s vs put_s exactly like the
+                         # company chart — calls > puts → verde,
+                         # iguais → amarela, calls < puts → vermelha.
                          "backgroundColor": [
-                             (_COLOR_RATIO_G if r is not None and r > 1
-                              else _COLOR_RATIO_Y if r is not None
-                              and r == 1 else _COLOR_RATIO_R)
-                             for r in ratios],
+                             (_COLOR_RATIO_G
+                              if by_date[d2]["call_s"]
+                              > by_date[d2]["put_s"]
+                              else _COLOR_RATIO_Y
+                              if by_date[d2]["call_s"]
+                              == by_date[d2]["put_s"]
+                              else _COLOR_RATIO_R)
+                             for d2 in dts],
                          "yAxisID": "y", "order": 5, "borderWidth": 0},
                         {"label": "Diff contratos (C−P)", "type": "line",
                          "data": [round(by_date[d2]["call_oi"]
@@ -2684,11 +2803,13 @@ class TickersService:
                     {"title": "Razão Call/Put — mercado",
                      "note": (
                          "Uma coluna por pregão na COR DA REGRA (verde "
-                         "> 1, amarela = 1, vermelha < 1 — nº de "
-                         "séries calls ÷ puts, eixo esq.) e a "
-                         "diferença de contratos em aberto (Σ calls − "
-                         "Σ puts, eixo dir.) — a leitura de sentimento "
-                         "do mercado de opções inteiro."),
+                         "com mais séries calls que puts, amarela "
+                         "empatada, vermelha com mais puts — a mesma "
+                         "comparação de contagens da página da "
+                         "empresa, eixo esq.) e a diferença de "
+                         "contratos em aberto (Σ calls − Σ puts, eixo "
+                         "dir.) — a leitura de sentimento do mercado "
+                         "de opções inteiro."),
                      "chart": chart_b},
                 ]
         except Exception as e:
@@ -2757,25 +2878,6 @@ class TickersService:
             # pregão retained — one (date, ticker) resolution per
             # point, the same _resolve_lending_total rule, never a
             # components+Total double sum.
-            by_dt_tk: dict[tuple[str, str], list[dict]] = {}
-            names: dict[str, str] = {}
-            for r in conn.execute(
-                "SELECT substr(RptDt, 1, 10), TckrSymb, Company,"
-                " Market, StockBalance, AvgPric, Balance"
-                " FROM lending_open_positions"
-                " ORDER BY TckrSymb",
-            ).fetchall():
-                d = str(r[0] or "")[:10]
-                tk = str(r[1] or "").strip().upper()
-                if not (d and tk):
-                    continue
-                qty = _br_float(r[4]) or 0.0
-                avg = _br_float(r[5])
-                val = _br_float(r[6]) or 0.0
-                by_dt_tk.setdefault((d, tk), []).append(
-                    {"market": str(r[3] or "").strip(), "qty": qty,
-                     "avg": avg, "val": val})
-                names.setdefault(tk, str(r[2] or "").strip())
             # the per-(date, ticker) resolved totals
             # [1.0.0.63] THE WALK MEMO — openai P3/z.ai's bench: the
             # all-history walk re-read every lending row per render;
@@ -2783,8 +2885,19 @@ class TickersService:
             # per-ticker resolved quantities keep their OWN bucket
             # (qtys_by_date) — the MEDIAN the user's chart asked for
             # needs the cross-section, not the Σ.
+            # [1.0.0.64] THE DEAD PRE-SCAN RETIRED (openai P2: the
+            # .63 left a full-table scan + grouping BEFORE the memo
+            # lookup — its results were shadowed by the miss branch's
+            # own re-scan, so a WARM hit still paid one full history
+            # read per render); the DnrAvrgRate taxa walk joins the
+            # memo payload too (openai P2's second leg — it re-read
+            # loan_balances on every render; a warm hit now answers
+            # ZERO historical scans).
             _walk = self._walk_memo_get("extra_lending", "lending")
             if _walk is None:
+                # [1.0.0.64] the PRE-READ stamp (the walk-memo put's
+                # own race fix — z.ai P2-1/openai P2)
+                _sig = self._src_walk_signature("lending")
                 by_dt_tk: dict[tuple[str, str], list[dict]] = {}
                 names: dict[str, str] = {}
                 for r in conn.execute(
@@ -2828,16 +2941,34 @@ class TickersService:
                     m["qty"] += qty
                     m["val"] += val
                     qtys_by_date.setdefault(d, []).append(qty)
+                # the donor-rate aggregates — the chart's right-axis
+                # series (BTBLoanBalance, same lending db, same stamp)
+                taxa_day: dict[str, list[float]] = {}
+                try:
+                    for r in conn.execute(
+                        "SELECT substr(RptDt, 1, 10), DnrAvrgRate"
+                        " FROM loan_balances"
+                        " WHERE DnrAvrgRate IS NOT NULL"
+                        " AND TRIM(DnrAvrgRate) != ''"
+                    ).fetchall():
+                        d = str(r[0] or "")[:10]
+                        t = _br_float(r[1])
+                        if d and t is not None:
+                            taxa_day.setdefault(d, []).append(t)
+                except Exception:
+                    taxa_day = {}
                 _walk = {"per_tk": per_tk, "qtys_by_date": qtys_by_date,
                          "mkt_day": mkt_day, "latest": latest,
-                         "names": names}
-                self._walk_memo_put("extra_lending", "lending", _walk)
+                         "names": names, "taxa_day": taxa_day}
+                self._walk_memo_put("extra_lending", "lending", _walk,
+                                    sig=_sig)
             else:
                 _walk = {"per_tk": _walk["per_tk"],
                          "qtys_by_date": _walk["qtys_by_date"],
                          "mkt_day": _walk["mkt_day"],
                          "latest": _walk["latest"],
-                         "names": _walk["names"]}
+                         "names": _walk["names"],
+                         "taxa_day": _walk["taxa_day"]}
             per_tk = _walk["per_tk"]
             qtys_by_date = _walk["qtys_by_date"]
             mkt_day = _walk["mkt_day"]
@@ -2879,24 +3010,17 @@ class TickersService:
             # Σ replaced by the MEDIANA COMPOSTA (the cross-section
             # median across tickers of each pregão's resolved lent
             # quantity — the honest market center a few PETR/VALE
-            # giants pull the Σ away from), drawn as the company
-            # chart's own gray bars; the TAXA DOADOR (MÉD.) stays the
-            # way it was (dashed, the right axis).
+            # giants pull the Σ away from; an EVEN cross-section
+            # answers the mean of the two middle tickers,
+            # statistics.median's own convention, pinned), drawn as
+            # the company chart's own gray bars.
+            # [1.0.0.64] THE TAXA RIDES AS A LINE (the user's ask:
+            # "taxa is a line not bar" — the .63 left it inheriting
+            # the chart's bar type) and the taxa walk itself now
+            # rides the MEMO payload (openai P2 — no per-render
+            # loan_balances read on a warm hit).
             try:
-                taxa_day: dict[str, list[float]] = {}
-                try:
-                    for r in conn.execute(
-                        "SELECT substr(RptDt, 1, 10), DnrAvrgRate"
-                        " FROM loan_balances"
-                        " WHERE DnrAvrgRate IS NOT NULL"
-                        " AND TRIM(DnrAvrgRate) != ''"
-                    ).fetchall():
-                        d = str(r[0] or "")[:10]
-                        t = _br_float(r[1])
-                        if d and t is not None:
-                            taxa_day.setdefault(d, []).append(t)
-                except Exception:
-                    taxa_day = {}
+                taxa_day = _walk["taxa_day"]
                 dts = sorted(qtys_by_date)
                 if len(dts) >= 2:
                     import statistics as _stats
@@ -2917,6 +3041,7 @@ class TickersService:
                              "borderWidth": 1, "yAxisID": "y",
                              "order": 4},
                             {"label": "Taxa doador (méd.) %",
+                             "type": "line",
                              "data": taxa_series,
                              "borderColor": "#16a34a",
                              "borderDash": [4, 3], "pointRadius": 0,
@@ -2933,11 +3058,12 @@ class TickersService:
                         "(barras cinzas, eixo esq. — a mediana, não o "
                         "Σ: um punhado de gigantes PETR/VALE arrasta o "
                         "Σ para longe do centro do mercado) e a taxa "
-                        "doador (méd.) % (eixo dir., a média simples "
-                        "das DnrAvrgRate do dia — BTBLoanBalance, a "
-                        "série pede a fonte 'b3-api-lending-balance'). "
-                        "Cada (ticker, pregão) resolvido pela linha "
-                        "TOTAL do BDI (a mesma regra da tabela).")
+                        "doador (méd.) % (LINHA verde tracejada, eixo "
+                        "dir., a média simples das DnrAvrgRate do dia "
+                        "— BTBLoanBalance, a série pede a fonte "
+                        "'b3-api-lending-balance'). Cada (ticker, "
+                        "pregão) resolvido pela linha TOTAL do BDI (a "
+                        "mesma regra da tabela).")
             except Exception:
                 out.pop("chart", None)
         except Exception as e:
@@ -3089,15 +3215,28 @@ class TickersService:
             params: list[Any] = []
             if q:
                 like = f"%{_like_escape(q)}%"
-                conds = ["TckrSymb LIKE ? ESCAPE '\\'"]
+                # [1.0.0.64] THE CASE-INSENSITIVE WHERE (openai P2 —
+                # the .63 RANK compares UPPER(…) on both sides but the
+                # WHERE still rode the bare ``col LIKE ?``: SQLite's
+                # LIKE is ASCII-case-insensitive while PostgreSQL's is
+                # case-SENSITIVE, so a lowercase q ("equity",
+                # "petr4") matched on one engine and MISSED the same
+                # uppercase vocabulary on the other — the rank's own
+                # UPPER never helped, the row was already excluded
+                # by the WHERE). Both sides ride UPPER now, the same
+                # escape the ESCAPE token owns.
+                conds = ["UPPER(TckrSymb) LIKE UPPER(?)"
+                         " ESCAPE '\\'"]
                 params.append(like)
                 if "CrpnNm" in select_cols:
-                    conds.append("CrpnNm LIKE ? ESCAPE '\\'")
+                    conds.append("UPPER(CrpnNm) LIKE UPPER(?)"
+                                 " ESCAPE '\\'")
                     params.append(like)
                 # [v2.2.0.10] the ISIN twin — a q probes ISIN too (when
                 # the column rides the synced schema).
                 if "ISIN" in select_cols:
-                    conds.append("ISIN LIKE ? ESCAPE '\\'")
+                    conds.append("UPPER(ISIN) LIKE UPPER(?)"
+                                 " ESCAPE '\\'")
                     params.append(like)
                 # [1.0.0.62] THE VOCABULARY TWIN — a q probes the three
                 # vocabulary columns too (PRAGMA-gated like ISIN): the
@@ -3110,7 +3249,9 @@ class TickersService:
                 # free-text q widens.
                 for _vcol in ("MktNm", "SctyCtgyNm", "SgmtNm"):
                     if _vcol in select_cols:
-                        conds.append(f"{_vcol} LIKE ? ESCAPE '\\'")
+                        conds.append(
+                            f"UPPER({_vcol}) LIKE UPPER(?)"
+                            " ESCAPE '\\'")
                         params.append(like)
                 where.append("(" + " OR ".join(conds) + ")")
             for col, val in (("MktNm", mkt), ("SctyCtgyNm", ctgy),
