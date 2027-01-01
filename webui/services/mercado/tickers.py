@@ -257,12 +257,20 @@ def _fold_text(s: str) -> str:
     data, unaccented q over accented data). The SQL column side rides
     FOLD(col): a registered Python function on SQLite (the CAD
     engine's own unaccent pattern) and a translate(upper(…)) chain on
-    the external PostgreSQL adapter (pg._translate's own pass)."""
+    the external PostgreSQL adapter (pg._translate's own pass).
+    [1.0.0.67] THE BOUNDARY (z.ai's F5 + mistral's F-10 + openai's
+    P3, the .65/.66 deferred finding adjudicated SHIP): a character
+    uppers ONLY when its upper does not EXPAND — 'ß' stays 'ß'
+    (str.upper() would grow it to 'SS' while PostgreSQL's upper
+    keeps it, and the two engines would answer different folds)."""
     import unicodedata as _ud
     try:
         nfd = _ud.normalize("NFD", str(s or ""))
+        stripped = "".join(
+            c for c in nfd if not _ud.combining(c))
         return "".join(
-            c for c in nfd if not _ud.combining(c)).upper()
+            c.upper() if len(c.upper()) == 1 else c
+            for c in stripped)
     except Exception:
         return str(s or "").upper()
 
@@ -2399,6 +2407,22 @@ class TickersService:
                         # (the market's preço médio ponderado)
                         a["qavg"] += (m["avg"] * m["qty"])
                         a["n"] += m["qty"]
+                # [1.0.0.67] THE WALK'S OWN LATEST (openai's P2 on the
+                # .66 — the two-read race): the .66 filtered
+                # latest_rows by the MAX(RptDt) read BEFORE the stream
+                # walk, so a sync committing between the two served a
+                # MIXED payload — badge on the old session while the
+                # walk's rows carried the new one. The latest rides
+                # the WALK'S OWN ROWS now (the newest session the
+                # fenced stream actually saw): badge, table and chart
+                # answer ONE view by construction, whichever side of
+                # the commit the walk landed on. The memo put keeps
+                # the PRE-walk stamp (the .64 semantics — a mid-walk
+                # sync self-heals on the next render's miss).
+                _latest_seen = max(
+                    (d for (d, _t) in _best), default="")
+                if _latest_seen:
+                    latest = _latest_seen
                 # [1.0.0.66] ``latest`` rides the PAYLOAD (the warm
                 # badge reads it — never a fresh MAX that could
                 # disagree with the memoized table)
@@ -3332,11 +3356,22 @@ class TickersService:
     # period), media 20 (price) and media 200 (price)" — ONE series
     # for the whole market: every listed company's price series
     # weighted by its CVM FRE free float. The three sub-subtabs
-    # (4 · 12 · 52 semanas) mirror the fibonacci pane's own Swing
-    # windows (30/90/365 calendar days).
-    _PRECO_WINDOWS: dict[int, int] = {4: 30, 12: 90, 52: 365}
-    # the base composite spans the WIDEST window's needs: 365 visible
-    # days + 365 more for the LOW/HIGH trailing lookback + ~290 for
+    # (4 · 12 · 52 semanas) read EXACT weeks now:
+    # [1.0.0.67] 28/84/364 calendar days (deepseek's P3-3 + openai's
+    # P3 on the .65/.66 reviews — the .65 borrowed the fibonacci
+    # pane's 30/90/365, which is 4.29/12.86/52.14 weeks: the label
+    # said "semanas" and the window answered something else).
+    _PRECO_WINDOWS: dict[int, int] = {4: 28, 12: 84, 52: 364}
+    # [1.0.0.67] THE MISSING-PRINT CARRY (claude's P1 on the .65,
+    # reproduced by the review — one VALE3 session without a print
+    # stepped the composite 23.67 → 11.0 → 23.67, because the day's
+    # divisor dropped the name ENTIRELY): a printless main keeps its
+    # last close + frozen weight for up to this many pregões (the
+    # index practice — the divisor may not drop a name just because
+    # it did not print), then falls out until it prints again.
+    _CARRY_SESSIONS = 10
+    # the base composite spans the WIDEST window's needs: 364 visible
+    # days + 364 more for the LOW/HIGH trailing lookback + ~290 for
     # the M 200 warmup (200 pregões) — 850 days covers every window
     # with margin; a cotahist younger than that degrades honestly
     # (fewer points, M 200 null until 200 sessions).
@@ -3454,6 +3489,7 @@ class TickersService:
             # ── the free-float weights (bridge ticker→CNPJ + FRE's
             # latest distribuicao_capital per CNPJ)
             weights: dict[str, float] = {}
+            tick2cnpj: dict[str, str] = {}
             try:
                 from data_sources.cvm._db import connect_fre
                 from data_sources.cvm.bridge.catalog import connect \
@@ -3533,8 +3569,20 @@ class TickersService:
                 # once the host clock passed the seeds + 850 days they
                 # flipped to the empty state). One cheap MAX read; the
                 # whole walk owns NO host-clock dependency now.
+                # [1.0.0.67] THE FLOOR READS THE COMPOSITE'S OWN
+                # UNIVERSE (openai's F6 + z.ai's F6 + mistral's note):
+                # the bare MAX(refdate) let a newer FII/ETF/BDR/
+                # fractional row anchor the floor past the last
+                # ELIGIBLE equity session (openai's probe: one
+                # market_type=11 leg at 2026-03-20 ate 18 days of
+                # headroom; a partial sync with only non-equity tail
+                # could empty the whole span). The exact predicate the
+                # two scans ride — nothing else anchors the window.
                 mx = conn.execute(
-                    "SELECT MAX(refdate) FROM cotahist").fetchone()
+                    "SELECT MAX(refdate) FROM cotahist"
+                    " WHERE market_type = 10 AND bdi_code = 2"
+                    "   AND close IS NOT NULL AND close > 0"
+                ).fetchone()
                 _last = (str(mx[0])[:10] if mx and mx[0] else "")
                 if not _last:
                     return None
@@ -3563,15 +3611,60 @@ class TickersService:
                     m2 = vol_by_root.setdefault(root, {})
                     m2[sym] = m2.get(sym, 0.0) + (float(r[3] or 0.0))
                 main_by_root = {
-                    root: max(m2, key=lambda s: (m2[s], s))
+                    root: max(m2, key=lambda s: (round(m2[s], 2), s))
                     for root, m2 in vol_by_root.items() if m2}
+                # [1.0.0.67] THE RANKING'S OWN PRECISION (openai's
+                # order-independence P3): the Σ volumes accumulate in
+                # unordered scan order, so two engines can differ in
+                # the last float bits — a near-tie between a root's
+                # classes could flip the winner. The key rounds to the
+                # CENTAVO (the volume's own data precision) before it
+                # ranks, and the symbol string owns the tie — the
+                # main-class choice is engine-independent by
+                # construction now. (The per-date num/den sums keep
+                # their float noise: at ~1e-13 relative it never
+                # moves a rendered centavo — the same reviews'
+                # "most results round identically" read.)
+                #
+                # [1.0.0.67] THE CNPJ COLLAPSE (z.ai's F7, ran with
+                # hand math on the .66): a root-changing rename (the
+                # VIVR3→VIVT3 class) rode TWO mains — the company's
+                # free float weighed TWICE (40+40 against the field's
+                # 20 — composite 18.40 over the honest 17.00) and "n"
+                # read 3 for 2 companies. One root per CNPJ now: the
+                # root whose main owns the highest Σ volume keeps
+                # the seat; the rename's old root drops. Roots the
+                # bridge cannot name stay (no CNPJ — nothing to
+                # collapse against).
+                _root_cnpj = {root: tick2cnpj[m]
+                              for root, m in main_by_root.items()
+                              if m in tick2cnpj and tick2cnpj[m]}
+                _best_root: dict[str, str] = {}
+                for _root, _cnpj in _root_cnpj.items():
+                    _vol = (vol_by_root.get(_root) or {}).get(
+                        main_by_root[_root], 0.0)
+                    _cur = _best_root.get(_cnpj)
+                    if _cur is None or _vol > (
+                            vol_by_root.get(_cur) or {}).get(
+                                main_by_root.get(_cur, ""), -1.0):
+                        _best_root[_cnpj] = _root
+                for _root, _cnpj in _root_cnpj.items():
+                    if _best_root.get(_cnpj) != _root:
+                        del main_by_root[_root]
                 # the composite fold — Σ(ff×close) ÷ Σ(ff) per pregão
                 # over the WEIGHTED mains (a company without free
-                # float cannot ride: its weight would be arbitrary)
-                num: dict[str, float] = {}
-                den: dict[str, float] = {}
+                # float cannot ride: its weight would be arbitrary).
+                # [1.0.0.67] TWO-STAGE FOLD: the .66 streamed the rows
+                # straight into num/den — but the carry needs each
+                # main's own series (a printless day reads the
+                # symbol's LAST close), and the .66 dropped the ORDER
+                # BY, so the rows arrive in arbitrary order and a
+                # streaming carry is impossible. The mains' own
+                # prints collect first (~350 symbols × ~850 pregões);
+                # the fold walks the union calendar.
                 excluded = 0
                 main_seen: set[str] = set()
+                closes_by_sym: dict[str, dict[str, float]] = {}
                 for r in conn.execute(
                     "SELECT symbol, refdate, close"
                     " FROM cotahist"
@@ -3586,13 +3679,62 @@ class TickersService:
                     root = _norm_root(sym) or sym
                     if main_by_root.get(root) != sym:
                         continue
-                    w = weights.get(sym)
-                    if not w:
+                    if not weights.get(sym):
                         continue
                     main_seen.add(sym)
-                    close = float(r[2])
-                    num[d] = num.get(d, 0.0) + w * close
-                    den[d] = den.get(d, 0.0) + w
+                    closes_by_sym.setdefault(sym, {})[d] = float(r[2])
+                # [1.0.0.67] THE SPLIT QUARANTINE (claude's P2 on the
+                # .65 — the composite rides UNADJUSTED closes, and a
+                # split in a high-float name steps the whole series
+                # down; there is no adjustment-factor source in the
+                # tree): a main whose own series moves ≥2× between
+                # CONSECUTIVE pregões (the same desdobramento
+                # heuristic the índices pane owns — a legal lote
+                # padrão session cannot move that much) stays OUT of
+                # the composite for the whole span, named in the
+                # pane's note. Honest over fake-adjusted: one fewer
+                # company beats a fabricated crash in the window.
+                all_dates = sorted({d for m2d in closes_by_sym.values()
+                                    for d in m2d})
+                _d_idx = {d: i for i, d in enumerate(all_dates)}
+                quarantined: list[str] = []
+                for sym in sorted(closes_by_sym):
+                    _pts = sorted((_d_idx[d], c) for d, c in
+                                  closes_by_sym[sym].items())
+                    for (_i1, c1), (_i2, c2) in zip(_pts, _pts[1:]):
+                        if _i2 - _i1 == 1 and (
+                                c2 >= 2.0 * c1 or c1 >= 2.0 * c2):
+                            quarantined.append(sym)
+                            break
+                for sym in quarantined:
+                    closes_by_sym.pop(sym, None)
+                    main_seen.discard(sym)
+                # [1.0.0.67] THE CARRY FOLD (claude's P1, reproduced:
+                # one missing print stepped the composite to the
+                # survivor's own price): each pregão divides by the
+                # weights of the names that printed OR whose last
+                # close is fresh enough to carry — frozen weight, the
+                # index practice. After _CARRY_SESSIONS printless
+                # pregões the name falls out until it prints again.
+                last_close: dict[str, float] = {}
+                last_idx: dict[str, int] = {}
+                num: dict[str, float] = {}
+                den: dict[str, float] = {}
+                _carry = self._CARRY_SESSIONS
+                for _i, _d in enumerate(all_dates):
+                    for sym, m2d in closes_by_sym.items():
+                        c = m2d.get(_d)
+                        if c is None:
+                            _li = last_idx.get(sym)
+                            if _li is None or _i - _li > _carry:
+                                continue
+                            c = last_close[sym]
+                        else:
+                            last_close[sym] = c
+                            last_idx[sym] = _i
+                        w = weights[sym]
+                        num[_d] = num.get(_d, 0.0) + w * c
+                        den[_d] = den.get(_d, 0.0) + w
                 # companies WITH a series but WITHOUT free float stay
                 # OUT of the composite (counted + disclosed — the
                 # honest "what the composite misses" read); the n is
@@ -3617,6 +3759,7 @@ class TickersService:
                     _walk = {"dates": [], "closes": [], "m20": [],
                              "m200": [], "n": 0,
                              "n_excluded": excluded,
+                             "quarantined": [],
                              "first": None, "last": None,
                              "empty": True}
                     self._walk_memo_put("extra_preco", "cotahist",
@@ -3638,8 +3781,14 @@ class TickersService:
                 _walk = {"dates": dates, "closes": closes,
                          "m20": _sma(closes, 20),
                          "m200": _sma(closes, 200),
-                         "n": len(main_seen),
+                         # [1.0.0.67] n counts COMPANIES (z.ai's F7): a
+                         # distinct-CNPJ read over the ridden mains — the
+                         # collapse above already guarantees one main
+                         # per company, this is the belt to the braces.
+                         "n": len({tick2cnpj.get(m) or m
+                                    for m in main_seen}),
                          "n_excluded": excluded,
+                         "quarantined": quarantined,
                          "first": dates[0], "last": dates[-1]}
                 self._walk_memo_put("extra_preco", "cotahist", _walk,
                                     sig=sig)
@@ -3659,6 +3808,7 @@ class TickersService:
                 "m20": list(_walk["m20"]),
                 "m200": list(_walk["m200"]),
                 "n": _walk["n"], "n_excluded": _walk["n_excluded"],
+                "quarantined": list(_walk.get("quarantined") or []),
                 "first": _walk["first"], "last": _walk["last"]}
 
     def _extra_preco_rows(self, out: dict[str, Any],
@@ -3666,19 +3816,22 @@ class TickersService:
         """💵 Preço — the pane's own payload: the composite chart card
         (Cotação · LOW/HIGH do período · M 20 · M 200) + the reads
         table + the 4/12/52-week sub-subtab the client paints. The
-        chart window is the sub-subtab's own window (30/90/365
-        calendar days — the fibonacci Swing idiom); each visible
+        chart window is the sub-subtab's own window (28/84/364
+        calendar days — EXACT weeks, the .67 correction); each visible
         point's LOW/HIGH looks BACK the same window over the FULL
         composite (the rollExt rule the company evolution charts
         own)."""
         from datetime import date as _date, timedelta as _td
-        lb = self._PRECO_WINDOWS.get(win, 30)
+        lb = self._PRECO_WINDOWS.get(win, 28)
         out["src_note"] = (
             "Fonte cotahist.db (fechamentos à vista, lote padrão) × "
             "bridge.db + fre.db (CVM — o free float da última "
             "distribuição de capital declarada) — o composto pondera "
             "o fechamento da PRINCIPAL classe de cada companhia (a "
-            "mais negociada do recorte) pelo seu free float.")
+            "mais negociada do recorte) pelo seu free float. Os pesos "
+            "são os ATUAIS — a última distribuição declarada — "
+            "aplicados a todo o histórico (não é um índice histórico "
+            "com rebalanceamentos por data).")
         walk = self._preco_walk()
         if walk is None:
             out["db_missing"] = True
@@ -3728,7 +3881,17 @@ class TickersService:
                    for i in vis]
         vis_m200 = [None if m200[i] is None else round(m200[i], 2)
                     for i in vis]
-        lo_i = max(range(len(lows)), key=lambda k: (lows[k], -k))
+        # [1.0.0.67] THE LOW CARD READS THE LOW (mistral's F-1 +
+        # openai's P2 + claude's P2, all three on the .65/.66
+        # reviews, RAN by every reviewer): the .65 shipped
+        # ``max(range(len(lows)), ...)`` — the LARGEST of the
+        # window's rolling minima (the floor of the best window), so
+        # on any falling or V-shaped series the LOW card answered
+        # the HIGH card's own number ("R$ 23,67" over an honest
+        # R$ 23,33). The pin missed it: its seed is a RISING series,
+        # where the largest rolling-min happens to be the honest low.
+        # min(), the HIGH's own tie-break mirrored (earliest hit).
+        lo_i = min(range(len(lows)), key=lambda k: (lows[k], k))
         hi_i = max(range(len(highs)), key=lambda k: (highs[k], -k))
         # the chart card (one card — the side-by-side grid is for 2+)
         out["charts"] = [{
@@ -3742,7 +3905,11 @@ class TickersService:
                 f"composto nos {lb} dias corridos terminando em cada "
                 "ponto — a mesma regra dos gráficos de evolução da "
                 "página de preço da empresa) e as médias móveis "
-                "M 20 e M 200 sobre a série COMPOSTA."),
+                "M 20 e M 200 sobre a série COMPOSTA. Peso = free "
+                "float ATUAL aplicado a todo o histórico; companhia "
+                "sem pregão no dia carrega o último fechamento por "
+                "até 10 pregões (a prática dos índices — a divisão "
+                "nunca fica só com quem printou)."),
             "chart": {
                 "type": "line",
                 "data": {"labels": vis_dates, "datasets": [
@@ -3808,6 +3975,18 @@ class TickersService:
                     "declarado no FRE — ficam de fora (um peso "
                     "arbitrário seria pior)"},
         ]
+        # [1.0.0.67] THE SPLIT QUARANTINE'S own row — the honest
+        # "who is missing and why" read (only when someone is).
+        if walk.get("quarantined"):
+            rows.append({
+                "label": "Desdobramento no recorte (fora)",
+                "value": str(len(walk["quarantined"])),
+                "tip": ("Companhias com salto ≥2× entre pregões "
+                        "seguintes no recorte (desdobramento/inplit — "
+                        "o cotahist é à vista, sem fator de ajuste): "
+                        + ", ".join(walk["quarantined"])
+                        + " — fora do composto enquanto o evento "
+                          "estiver no recorte.")})
         out["rows"] = rows
         out["window"] = win
         out["counts"] = dict(out.get("counts") or {})

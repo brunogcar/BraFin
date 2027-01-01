@@ -133,7 +133,8 @@ class TestThePrecoComposite:
         sessions then 11.0, VALE3 (ff 40) reads 30.0 flat → the
         composite reads (20×10+40×30)/60 = 23,33 for the first 10
         sessions and (20×11+40×30)/60 = 23,67 after; the 4-week
-        window (30 days) sees every session; LOW 4 sem. = 23,33,
+        window ([1.0.0.67] 28 days — EXACT weeks) sees 29 of the 30
+        sessions; LOW 4 sem. = 23,33,
         HIGH 4 sem. = 23,67; the M 20 first paints 23,50 at session
         20 (mean of the first 20) and reads 23,67 at the end (the
         last 20 are all high-era); the M 200 stays '—' (30 sessions
@@ -151,22 +152,26 @@ class TestThePrecoComposite:
         assert [d["label"] for d in dss] == [
             "Cotação", "LOW 4 sem.", "HIGH 4 sem.", "M 20", "M 200"]
         labels = ch["chart"]["data"]["labels"]
-        assert labels[0] == "2026-02-01" and labels[-1] == "2026-03-02"
+        # [1.0.0.67] the 28-day window: the seed's first session
+        # (2026-02-01) falls OUT — the window opens 2026-02-02
+        assert labels[0] == "2026-02-02" and labels[-1] == "2026-03-02"
+        assert len(labels) == 29
         closes = dss[0]["data"]
         assert closes[0] == _approx(23.33)      # (20×10+40×30)/60
-        assert closes[9] == _approx(23.33)
-        assert closes[10] == _approx(23.67)    # (20×11+40×30)/60
+        assert closes[8] == _approx(23.33)
+        assert closes[9] == _approx(23.67)     # (20×11+40×30)/60
         assert closes[-1] == _approx(23.67)
-        # the LOW/HIGH channel — trailing 30-day min/max at each
+        # the LOW/HIGH channel — trailing 28-day min/max at each
         # point (every point's lookback covers the whole seed)
         assert dss[1]["data"][-1] == _approx(23.33)
         assert dss[2]["data"][-1] == _approx(23.67)
         assert dss[1]["data"][0] == _approx(23.33)
-        # the M 20 — 19 Nones then 23,50 at the first paint, 23,67 at
-        # the end (the last 20 sessions are all high-era)
+        # the M 20 — 18 Nones (the seed's first session is outside
+        # the window) then 23,50 at the first paint, 23,67 at the
+        # end (the last 20 sessions are all high-era)
         m20 = dss[3]["data"]
-        assert m20[:19] == [None] * 19
-        assert m20[19] == _approx(23.50)
+        assert m20[:18] == [None] * 18
+        assert m20[18] == _approx(23.50)
         assert m20[-1] == _approx(23.67)
         # the M 200 never fills — all None, the table reads '—'
         assert dss[4]["data"] == [None] * len(labels)
@@ -198,12 +203,13 @@ class TestThePrecoComposite:
         assert self._render("preco:9")["window"] == 4
         assert self._render("preco")["window"] == 4
         # the 52-week window is WIDER than the 4-week one (more
-        # labels — the seed spans 30 days, all visible in both)
+        # labels — the seed spans 30 days; the 4-week window = 28
+        # days shows 29 of them, the 52-week shows all)
         n4 = len(self._render("preco:4")["charts"][0]["chart"][
             "data"]["labels"])
         n52 = len(self._render("preco:52")["charts"][0]["chart"][
             "data"]["labels"])
-        assert n52 >= n4 == 30
+        assert n52 >= n4 == 29
 
     def test_the_nobadge_contract_no_fake_zero_on_other_panes(
             self, tmp_path):
@@ -274,8 +280,10 @@ class TestThePrecoComposite:
             "data"]
         # the new pregão reads (20×12+40×30)/60 = 24,00
         assert closes3[-1] == _approx(24.0)
+        # [1.0.0.67] the 28-day window SLIDES: the new pregão enters,
+        # the seed's oldest session falls out — the count stays
         assert len(closes3) == len(first["charts"][0]["chart"][
-            "data"]["datasets"][0]["data"]) + 1
+            "data"]["datasets"][0]["data"])
 
     def test_the_52_week_lookback_reads_history_before_the_window(
             self, tmp_path):
@@ -366,6 +374,14 @@ _ACCENT_ROWS = [
     # accented data must reach BOTH, not just the one PG served)
     ("ITUB4", "ITAÚ UNIBANCO", "SPOT", "SHARE",
      "OPÇÕES DE AÇÕES", "BRITUBACNOR0"),
+    # [1.0.0.67] the fold's own BOUNDARY (z.ai's F5 + mistral's
+    # F-10 + openai's P3): Ÿ decomposes canonically (the .65 set
+    # forgot it); ß cannot ride a 1:1 translate (Python's upper
+    # EXPANDS it) and now rides verbatim on both engines
+    ("YZZZ3", "ŸŸŸ CAPITAL", "SPOT", "SHARE",
+     "SHARE", "BRYZZZACNOR0"),
+    ("SZZZ4", "ßß HOLDING", "SPOT", "SHARE",
+     "SHARE", "BRSZZZACNOR0"),
 ]
 
 
@@ -431,6 +447,33 @@ class TestTheBuscaAccentFold:
         from webui.services.mercado.tickers import TickersService
         out = TickersService().search(q="petró")
         assert out["rows"][0]["TckrSymb"] == "PETR4"
+
+    def test_the_boundary_y_diaeresis_folds_on_both_sides(
+            self, tmp_path):
+        """[1.0.0.67] Ÿ has a canonical decomposition (Y + U+0308)
+        and belongs INSIDE the curated set: q='ÿ' (or plain 'y')
+        finds 'ŸŸŸ CAPITAL' — the .65's set omission made SQLite
+        fold it and PostgreSQL miss (z.ai's F5, RAN with an
+        ASCII-leak-free probe on the real PG)."""
+        self._seed(tmp_path)
+        from webui.services.mercado.tickers import TickersService
+        out = TickersService().search(q="ÿ")
+        assert [r["TckrSymb"] for r in out["rows"]] == ["YZZZ3"]
+        out = TickersService().search(q="y")
+        assert [r["TckrSymb"] for r in out["rows"]] == ["YZZZ3"]
+
+    def test_the_boundary_sharp_s_stays_verbatim(self, tmp_path):
+        """[1.0.0.67] ß rides VERBATIM on both engines: the Python
+        fold uppers only when the upper does not expand (str.upper
+        would grow 'ß'→'SS' while PostgreSQL's upper keeps it — the
+        engines would answer different folds). q='ß' finds the row;
+        'ss' honestly finds nothing."""
+        self._seed(tmp_path)
+        from webui.services.mercado.tickers import TickersService
+        out = TickersService().search(q="ß")
+        assert [r["TckrSymb"] for r in out["rows"]] == ["SZZZ4"]
+        out = TickersService().search(q="ss")
+        assert out["rows"] == []
 
 
 @pytest.mark.full
@@ -498,6 +541,16 @@ class TestTheBuscaAccentFoldOnPostgres:
         assert self._search("itaú") == ["ITUB4"]
         assert set(self._search("opcoes")) == {"PETR4", "ITUB4"}
         assert set(self._search("OPÇÕES")) == {"PETR4", "ITUB4"}
+
+    def test_the_boundary_folds_identically_over_postgres(self, rig_env):
+        """[1.0.0.67] The boundary's own cross-engine pin: Ÿ folds
+        (the .66 set lacked it — q='ÿ' missed here while SQLite
+        matched) and ß stays verbatim (q='ss' finds nothing on EITHER
+        engine — no one-sided expansion)."""
+        assert self._search("ÿ") == ["YZZZ3"]
+        assert self._search("y") == ["YZZZ3"]
+        assert self._search("ß") == ["SZZZ4"]
+        assert self._search("ss") == []
 
 
 # ══════════════════════════════════════════════════════════════════════

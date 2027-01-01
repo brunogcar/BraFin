@@ -78,12 +78,18 @@ def _br_date(iso: Any) -> str:
     """[1.0.0.66] The synced-curve dates in the BR format the user
     asked for ("make charts legends display datas in the BR format
     dd/mm/aa — atm its aaaa/mm/dd"): "2027-01-15" → "15/01/27".
-    Anything not an ISO date rides verbatim (never a broken legend)."""
+    Anything not an ISO date rides verbatim (never a broken legend).
+    [1.0.0.67] REAL ISO VALIDATION (openai's P3 on the .66): the
+    .66 checked only that the first part had four characters, so a
+    malformed "2026-99-99" became "99/99/26" — the verbatim promise
+    now holds: a date.fromisoformat failure answers the ORIGINAL
+    string untouched."""
     s = str(iso or "")
-    parts = s[:10].split("-")
-    if len(parts) == 3 and len(parts[0]) == 4:
-        return f"{parts[2]}/{parts[1]}/{parts[0][2:]}"
-    return s
+    try:
+        from datetime import date as _date
+        return _date.fromisoformat(s[:10]).strftime("%d/%m/%y")
+    except Exception:
+        return s
 
 
 class CurvasService:

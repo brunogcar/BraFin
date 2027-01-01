@@ -2797,7 +2797,15 @@ class TestCarteiraViewUrls:
               "proventos-visao": "proventos:visao",
               "proventos-eventos": "proventos:eventos",
               "proventos-previsao": "proventos:previsao",
-              "proventos-sustentabilidade": "proventos:sust"}
+              "proventos-sustentabilidade": "proventos:sust",
+              # [1.0.0.67] the Alocação's own panes (the user's ask:
+              # "add urls for 🏭 Por setor · 🎯 Por ativo · 💧
+              # Liquidez / prazo de saída · 🗺️ Índices") — the dash
+              # slugs arm st.allocTab before the first render.
+              "alocacao-setor": "alloc:setor",
+              "alocacao-ativo": "alloc:ativo",
+              "alocacao-liquidez": "alloc:liq",
+              "alocacao-indices": "alloc:idx"}
 
     def test_the_slug_map_covers_every_view_id(self):
         """The route's map ↔ app.js's CART_VIEW_IDS must never drift (the

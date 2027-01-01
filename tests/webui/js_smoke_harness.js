@@ -246,9 +246,15 @@ function mask(src) {
 // ── 2. the named-function extractor (brace matched, masked scan) ───────────
 function extract(src, msk) {
   const out = {};
-  const re = /function\s+([A-Za-z_$][\w$]*)\s*\(/g;
+  // [1.0.0.67] window.NAME = function (…) joins the extraction —
+  // the loaders (loadHistSubtab, histPeriod, histRetry …) are
+  // exported that way, and no gate had ever DRIVEN one (z.ai's F1
+  // on the .66: the period bar was wired into the wrong loader and
+  // shipped green).
+  const re = /function\s+([A-Za-z_$][\w$]*)\s*\(|window\.([A-Za-z_$][\w$]*)\s*=\s*function\s*\(/g;
   let m;
   while ((m = re.exec(msk))) {
+    const name = m[1] || m[2];
     let p = m.index + m[0].length;
     let depth = 1;
     while (p < msk.length && depth > 0) {
@@ -266,7 +272,7 @@ function extract(src, msk) {
       else if (msk[q] === '}') d -= 1;
       q += 1;
     }
-    out[m[1]] = {
+    out[name] = {
       params: params ? params.split(',').map((s) => s.trim()) : [],
       body: src.slice(b + 1, q - 1), // the body, WITHOUT the outer braces
     };
@@ -658,6 +664,109 @@ const CHART_RUNS = [
 for (const [fnName, args] of CHART_RUNS) {
   runs.push(runRenderer(chartFns, fixtures, fnName, args));
 }
+
+// ── [1.0.0.67] THE LOADER RUNS (z.ai's ship-it-differently on the
+// .66 reviews: "extend the JS smoke harness beyond renderers to the
+// boot loaders — loadHistSubtab with a stubbed fetch, asserting the
+// pane's DOM contract: sections render, and any new affordance the
+// round introduced actually paints"). The .66's P1 (F1) shipped a
+// period bar wired into the WRONG loader — every python pin green,
+// the bar never rendered, because no gate ever DROVE a loader. ──────
+function makeHistPanel() {
+  const rec = { adj: [], html: '' };
+  const panel = makeElement();
+  panel.getAttribute = (n) => (n === 'data-ticker' ? 'PETR4' : null);
+  panel.insertAdjacentHTML = (pos, html) => {
+    rec.adj.push([pos, String(html)]);
+  };
+  Object.defineProperty(panel, 'innerHTML', {
+    get: () => rec.html,
+    set: (v) => { rec.html = String(v); },
+    configurable: true,
+  });
+  return { panel, rec };
+}
+
+function runHistLoader(fnName, args, payload, opts) {
+  const { panel, rec } = makeHistPanel();
+  if (opts && opts.preloaded) rec.html = opts.preloaded;
+  const doc = { getElementById: (id) =>
+    (id === 'tab-hist-valuation' ? panel : null) };
+  // a SYNCHRONOUS thenable — the .then chain completes inside the
+  // call, so the run observes the painted pane without an event
+  // loop: each .then invokes its callback NOW and hands back the
+  // callback's own thenable (or a fresh one), the catch tail no-ops
+  const syncThen = (value) => ({
+    then: function (cb) {
+      const next = cb(value);
+      return (next && typeof next.then === 'function')
+        ? next : syncThen(next);
+    },
+    catch: function () { return syncThen(value); },
+  });
+  const fx = Object.assign({}, fixtures, {
+    document: doc,
+    fetch: function () {
+      return syncThen({ json: () => syncThen(payload) });
+    },
+    // the real bar builder's CONTRACT (class + data-hist-sub + one
+    // pill per period, the active one marked) — a fixture twin, so
+    // the run asserts the loader's OWN wiring, never the builder's
+    // formatting
+    histPeriodBarHtml: function (sub, periods, active) {
+      return '<div class="opt-mat-bar hist-period-bar" data-hist-sub="'
+        + sub + '">'
+        + (periods || []).map(function (p) {
+            return '<button class="prov-pill'
+              + (p === active ? ' active' : '')
+              + '" data-periodo="' + p + '">' + p + '</button>';
+          }).join('') + '</div>';
+    },
+  });
+  const run = runRenderer(chartFns, fx, fnName, args);
+  const bar = rec.adj.filter((e) => /hist-period-bar/.test(e[1]));
+  run.checks = {
+    // the pane ends with the period bar riding FIRST, carrying the
+    // payload's own periods and active pick (the .66's F1: the bar
+    // landed in the valuation loader and never rendered at all)
+    barPaintedFirst: bar.length > 0 && bar[0][0] === 'afterbegin'
+      && /data-hist-sub="valuation"/.test(bar[0][1])
+      && /data-periodo="1A"/.test(bar[0][1])
+      && /data-periodo="5A"/.test(bar[0][1]),
+    loaded: panel._loaded === true,
+  };
+  return run;
+}
+
+runs.push(runHistLoader(
+  'loadHistSubtab', ["'valuation'", "undefined"], {
+    status: 'ok', kpis: [], sections: [],
+    periods: ['1A', '3A', '5A'], active_period: '5A',
+  }, {}));
+
+// _histFail's own run — the failed PERIOD refetch restores the last
+// good render (bar included) + a retry line, never a stranded error
+(function () {
+  const { panel, rec } = makeHistPanel();
+  panel._lastGood = '<div class="opt-mat-bar hist-period-bar"'
+    + ' data-hist-sub="valuation">old</div>';
+  // the panel rides through the fixtures dict (the arg expr resolves
+  // it by name — runRenderer evaluates the args inside the scope)
+  fixtures.HIST_FAIL_PANEL = panel;
+  const run = runRenderer(chartFns, fixtures, '_histFail',
+    ['HIST_FAIL_PANEL', "'valuation'", "'1A'",
+     "'Erro: fonte fora do ar'"]);
+  run.checks = {
+    // the last good render (bar included) is back + the retry line
+    // rides its top (openai's P2 on the .66: the wiped pane stranded
+    // the error with no route back)
+    restoredWithRetry:
+      /hist-period-bar/.test(rec.html || '')
+      && /Tentar novamente/.test((rec.adj[0] || ['', ''])[1] || ''),
+    lastGoodCleared: panel._lastGood === null,
+  };
+  runs.push(run);
+})();
 
 // ── [1.0.0.54] THE HARNESS'S OWN SELF-TEST ────────────────────────────────
 // z.ai's ship-it-differently on the 53 reviews: "ship grammar fixes

@@ -298,8 +298,16 @@ class IndexesService:
         tbl["sortable"] = True
 
         # Table 2 — cross-index presence (NEW vs the static).
+        # [1.0.0.67] THE TICKER CELL (the user's ask: "Presença em
+        # índices — ticker column color scheme the tickers"): the
+        # column rides the {tk, href} shape the generic renderer
+        # paints as the tkPill (the ending's hue) + the link to the
+        # company page — the same vocabulary every ticker surface
+        # owns.
         cross_rows = [
-            [p["ticker"], p["company"], str(len(p["indexes"])),
+            [{"tk": p["ticker"],
+              "href": f"/webui/company/{p['ticker']}"},
+             p["company"], str(len(p["indexes"])),
              " + ".join(p["indexes"]),
              f"{_fmt_pct(p['best'][0])} ({p['best'][1]})"]
             for p in multi

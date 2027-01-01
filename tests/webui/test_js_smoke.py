@@ -92,6 +92,17 @@ GOLDEN_RUNS = [
     # FLAT walk (the one the renderer owns again).
     ["renderValSubtab", "'overview',PANEL,VAL_FLAT",
      ["PageGrids", "mountValCharts", "valSectionsHtml"]],
+    # [1.0.0.67] THE LOADER RUNS join the ledger (z.ai's one-thing on
+    # the .66 reviews: the harness now DRIVES the boot loaders — the
+    # .66's F1 shipped a period bar wired into the wrong loader and
+    # every python pin stayed green). loadHistSubtab runs over a
+    # synchronous-thenable fetch stub; its free names are the
+    # renderer chain it rides. _histFail runs over the recording
+    # panel; ``esc`` is its only free name.
+    ["loadHistSubtab", "'valuation',undefined",
+     ["renderValSubtab"]],
+    ["_histFail", "HIST_FAIL_PANEL,'valuation','1A','Erro: fonte fora do ar'",
+     ["esc"]],
 ]
 
 
@@ -517,3 +528,37 @@ def test_the_dead_branch_detector_owns_the_for_cond_and_the_do_while_57(
         "the do { … } while (false) twin stays clean too", flagged)
     # the live idiom keeps its 56 spare
     assert not any("while (1)" in f for f in flagged), flagged
+
+
+def test_the_loader_runs_paint_the_panes_dom_contract_67():
+    """[1.0.0.67] THE LOADER-SURFACE PINS (z.ai's one-thing on the
+    .66 reviews, executed: "extend the JS smoke harness beyond
+    renderers to the boot loaders — assert any new affordance the
+    round introduced actually paints"). The .66's P1 (F1) shipped the
+    1A/3A/5A period bar wired into the WRONG loader — every python
+    pin green, nothing to click. The harness now drives the REAL
+    loadHistSubtab over a fetch stub: the bar must paint FIRST, with
+    the payload's own periods. And the failed period refetch must
+    RESTORE the last good render + a retry line (openai's P2 — the
+    .66 wiped the pane, destroyed the bar, and stranded the error
+    with _loaded true and no route back)."""
+    data = _run_harness()
+    by_fn = {}
+    for r in data["runs"]:
+        by_fn.setdefault(r["fn"], []).append(r)
+    loader = by_fn.get("loadHistSubtab")
+    assert loader, "the loader run is missing from the harness"
+    checks = loader[0].get("checks") or {}
+    assert checks.get("barPaintedFirst") is True, (
+        "the period bar never painted through loadHistSubtab — the "
+        "affordance is wired somewhere that never runs (the .66's "
+        "F1 class)", loader[0])
+    assert checks.get("loaded") is True, loader[0]
+    fail = by_fn.get("_histFail")
+    assert fail, "the _histFail run is missing from the harness"
+    fchecks = fail[0].get("checks") or {}
+    assert fchecks.get("restoredWithRetry") is True, (
+        "a failed period refetch must restore the last good render "
+        "(bar included) + a retry line, never a stranded error",
+        fail[0])
+    assert fchecks.get("lastGoodCleared") is True, fail[0]

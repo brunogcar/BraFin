@@ -173,10 +173,12 @@ def _seed_calendario(root: Path) -> None:
 
 def test_calendar_answers_the_type_columns_and_six_payers(
         tmp_path, monkeypatch):
-    """The Calendário de Pagamentos table: the Dividendos and JPC
-    columns ride right after BDRs (the per-type DPA sums — 2,31 in
-    Dividendos, 0,30 in JCP on the seeded day), and the Principais
-    Pagadores cell carries SIX payers (the .65 cap was three)."""
+    """The Calendário de Pagamentos table ([1.0.0.67] the user's own
+    reorder): Valor Total · Valor BDR first, then the QUANTITY columns
+    (Dividendos 10 · JPC 1), then the per-type DPA sums (2,31 · 0,30)
+    — and the Principais Pagadores cell carries SIX DISTINCT payers
+    (the .66's per-event pairs let PETR4's two same-day events
+    occupy two of the six slots)."""
     with _seed_calendario(tmp_path):
         from webui.services.mercado.dividendos import DividendosService
         # the TODAS class rides both legs (the B3 natives + the AAPL34
@@ -185,28 +187,46 @@ def test_calendar_answers_the_type_columns_and_six_payers(
         assert rep["status"] == "ok", rep
         tbl = next(s for s in rep["sections"]
                    if s.get("title") == "Calendário de Pagamentos")
-        # the columns: Data · Eventos · BDRs · Dividendos · JPC ·
-        # Valor Total · Valor BDR · Principais Pagadores
+        # the columns: Data · Eventos · BDRs · Valor Total · Valor
+        # BDR · Dividendos · JPC · Dividendos (R$/ação) · JPC
+        # (R$/ação) · Principais Pagadores
         assert tbl["columns"] == [
-            "Data", "Eventos", "BDRs", "Dividendos (R$/ação)",
-            "JPC (R$/ação)", "Valor Total (R$/ação)",
-            "Valor BDR (R$/ação)", "Principais Pagadores"], (
+            "Data", "Eventos", "BDRs", "Valor Total (R$/ação)",
+            "Valor BDR (R$/ação)", "Dividendos", "JPC",
+            "Dividendos (R$/ação)", "JPC (R$/ação)",
+            "Principais Pagadores"], (
             tbl["columns"])
         row = tbl["rows"][0]                 # newest first = the day
         # 11 events (10 Dividendos + 1 JCP), 1 of them the BDR
         assert row[1] == "11" and row[2] == "1", row[:3]
+        # [1.0.0.67] the QUANTITIES: 10 Dividendos events, 1 JPC
+        assert row[5] == "10" and row[6] == "1", row[5:7]
         # the per-type sums: Dividendos 2,31 (PETR4 1,45 + ITUB4 0,10
         # + AAPL34 0,40 + the five payers 0,35 + PETR7 0,01), JPC 0,30
-        assert "2,31" in str(row[3]), row[3]
-        assert "0,30" in str(row[4]), row[4]
-        # the payers cell carries the top-6 by value (PETR4 0,90
-        # first), the 0,01 PETR7 stays out
-        payers = row[7]["payers"]
+        assert "2,31" in str(row[7]), row[7]
+        assert "0,30" in str(row[8]), row[8]
+        # the payers cell carries the top-6 by SUMMED value — ONE
+        # slot per ticker (PETR4's two events sum to 1,45 and own one
+        # seat, not two), the 0,01 PETR7 stays out
+        payers = row[9]["payers"]
         assert len(payers) == 6, [p["tk"] for p in payers]
         assert payers[0]["tk"] == "PETR4"
         assert all(p["tk"] != "PETR7" for p in payers)
         # the description tells the top-6 (was top-3)
         assert "top-6" in tbl["description"]
+
+        # [1.0.0.67] THE BDR COLUMNS READ THE WHOLE AGENDA (the
+        # user's report: the default b3 class answered dead zeros —
+        # "valor BDR (R$/ação) display just 0,000000"): the same day
+        # carries the same BDR count/value on the FILTERED class,
+        # the classe pick scopes only the native story
+        rep_b3 = DividendosService().calendario(classe="b3")
+        assert rep_b3["status"] == "ok", rep_b3
+        tbl_b3 = next(s for s in rep_b3["sections"]
+                      if s.get("title") == "Calendário de Pagamentos")
+        row_b3 = tbl_b3["rows"][0]
+        assert row_b3[2] == "1", row_b3[2]
+        assert "0,40" in str(row_b3[4]), row_b3[4]
 
 
 

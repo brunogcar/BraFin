@@ -258,7 +258,11 @@ def _evolution_chart(title: str, datasets: list[dict[str, Any]],
                 "y": y_scale,
             },
             "plugins": {
-                "legend": {"display": True, "position": "bottom"},
+                # [1.0.0.67] THE LEGEND RIDES THE TOP (the user's ask:
+                # "legend is under the chart, move to the top like
+                # Evolução — % por Faixa") — the % por Faixa twin's
+                # own position.
+                "legend": {"display": True, "position": "top"},
             },
             "tooltipUnit": tooltip_unit,
         },
@@ -697,6 +701,9 @@ class AcoesService:
             # section's chart_height rides to the renderer as the
             # .chart-container inline height (px).
             sections[-1]["chart_height"] = 375
+            # [1.0.0.67] the global period bar's own leg (the same
+            # flag the % por Faixa twin carries — ONE bar, both charts)
+            sections[-1]["range_global"] = True
         else:
             # <2 snapshots: no one-column chart — the table + note carry it.
             pass
@@ -857,6 +864,11 @@ class AcoesService:
                 ),
             )
             sec["price_range_selector"] = True   # client-side range bar
+            # [1.0.0.67] THE GLOBAL PERIOD BAR (the user's ask: "make
+            # period selection global as well for those charts"): the
+            # two evolução charts share ONE bar — one click slices
+            # both (the per-card bars are gone on this page).
+            sec["range_global"] = True
             # [v2.0.10] +50% height (250px → 375px) — same ask as the
             # % do Total twin above.
             sec["chart_height"] = 375

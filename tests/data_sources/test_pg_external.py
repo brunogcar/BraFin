@@ -386,13 +386,20 @@ def test_the_translate_layer():
     assert " IS %s" not in out, out
     out = _translate("SELECT * FROM t WHERE a IS NOT ? AND b IS ?")
     assert "a IS DISTINCT FROM %s" in out, out
+    # [1.0.0.67] the twin asserts sit TOGETHER again (z.ai's F2a +
+    # openai's #1 + mistral's F-2, all three reviewers): the .66
+    # pasted the FOLD block BETWEEN this block's own assignment and
+    # its second assert — ``out`` was reassigned to the FOLD query's
+    # translation, the orphaned assert checked the WRONG string,
+    # and the pin failed deterministically on every pgserver-capable
+    # box (the release gate's own red leg)
+    assert "b IS NOT DISTINCT FROM %s" in out, out
     # [1.0.0.66] the busca FOLD's PG twin (the .65 fold rode SQLite
     # file-mode only — nothing pinned the translate chain): FOLD(X)
     # rewrites to translate(upper(X), '…', '…'), the one vocabulary
     # both engines agree on
     out = _translate("SELECT FOLD(x) FROM t WHERE FOLD(y) LIKE ?")
     assert out.upper().startswith("SELECT TRANSLATE(UPPER(X)"), out
-    assert "b IS NOT DISTINCT FROM %s" in out, out
     # the literal pass stays honest — a quoted 'IS ?' never rewrites
     out = _translate("SELECT * FROM t WHERE note = 'is ?'")
     assert "'is ?'" in out and "DISTINCT" not in out, out
@@ -2499,9 +2506,25 @@ def test_an_early_break_closes_the_stream_cursor(rig_env):
     consumer breaks, an exception unwinds, the generator drops) must
     CLOSE the named server-side cursor — under autocommit the WITH
     HOLD DECLARE keeps the whole tuplestore alive server-side until
-    CLOSE, and the .65 iteration never called one. The walk seeds
-    more than a FETCH page (2048) so the break really is mid-stream,
-    and pg_cursors must answer EMPTY once the handle returns."""
+    CLOSE, and the .65 iteration never called one.
+    [1.0.0.67] THE ANCHOR'S OWN SEED (z.ai's F2b + openai's #2 +
+    mistral's F-3): the .66 read the shared rig's fluxo table, which
+    carries exactly 2 rows — the loop EXHAUSTED at n=2 (the n>=3
+    break never fired), a named cursor's rowcount is -1 (psycopg
+    cannot know the count before exhaustion), and the sanity assert
+    died BEFORE the pg_cursors check — the leak anchor never ran
+    its own assertion, on a tier the ship machine cannot run. The
+    anchor seeds its OWN >2048 rows (one FETCH page) through
+    psycopg directly and cleans up after itself."""
+    import psycopg
+    from data_sources._base.pg import schema_for
+    _tbl = (f'"{schema_for(Path(rig_env["root"]) / "ddm" / "fluxo.db")}"'
+            ".fluxo_observations")
+    with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+        pg.execute(
+            f"INSERT INTO {_tbl}"
+            " SELECT 'zz-anchor-' || g, 1.0, 1.0, 1.0, 1.0, 1.0, 'x'"
+            " FROM generate_series(1, 2100) AS g")
     from data_sources._base.catalog import connect as _base_connect
     conn = _base_connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
                          "DDM", read_only=True)
@@ -2509,14 +2532,13 @@ def test_an_early_break_closes_the_stream_cursor(rig_env):
         assert hasattr(conn, "stream_execute")
         cur = conn.stream_execute(
             "SELECT ref_date, estrangeiro FROM fluxo_observations"
-            " ORDER BY ref_date")
+            " WHERE ref_date LIKE 'zz-anchor-%'")
         n = 0
         for row in cur:
             n += 1
             if n >= 3:
                 break                    # abandoned mid-walk
-        assert 0 < n < (cur.rowcount or 0) or n >= 3, (
-            "the break really is mid-stream")
+        assert n == 3, "the break really is mid-stream"
         # the named cursor is gone from the server's own view —
         # closed by the iterator's finally, not leaked until the
         # pool tears down
@@ -2526,6 +2548,73 @@ def test_an_early_break_closes_the_stream_cursor(rig_env):
         assert not left, (
             f"the stream cursor leaked server-side: "
             f"{[tuple(r) for r in left]}")
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        with psycopg.connect(rig_env["url"], autocommit=True) as pg:
+            pg.execute(f"DELETE FROM {_tbl}"
+                       " WHERE ref_date LIKE 'zz-anchor-%'")
+
+
+def test_every_stream_exit_closes_the_named_cursor(rig_env):
+    """[1.0.0.67] THE REMAINING DOORS (mistral's F-4 + deepseek's
+    P2-1/P3-4 + openai's P2 + z.ai's F3 — four reviewers, one
+    class): the .66's finally owned ONLY the iteration exits. A
+    fetchall() on a stream cursor, a second execute(stream=True) on
+    the same cursor, a never-iterated stream dropped to GC, and a
+    completed stream followed by a plain execute on the SAME cursor
+    all leaked the named WITH HOLD tuplestore (or raised on the
+    closed leg). Every door closes now — this pin walks each one
+    and asks the server's own pg_cursors view."""
+    import gc
+    from data_sources._base.catalog import connect as _base_connect
+    conn = _base_connect(Path(rig_env["root"]) / "ddm" / "fluxo.db",
+                         "DDM", read_only=True)
+
+    def _open_streams():
+        return [tuple(r)[0] for r in conn.execute(
+            "SELECT name FROM pg_cursors"
+            " WHERE name LIKE 'brafin_s%'").fetchall()]
+
+    try:
+        assert hasattr(conn, "stream_execute")
+        _sql = "SELECT ref_date FROM fluxo_observations"
+        # door 1 — a fetchall() CONSUMES the stream: the named leg
+        # closes with it (the .66 kept it alive until pool teardown)
+        conn.stream_execute(_sql).fetchall()
+        assert not _open_streams(), \
+            "fetchall() left the named cursor open"
+        # door 2 — a SECOND stream on the same cursor closes the
+        # first's named leg before the new DECLARE (the .66 replaced
+        # self._cur without closing — one tuplestore per re-execute)
+        cur = conn.cursor()
+        cur.execute(_sql, stream=True)
+        cur.execute(_sql, stream=True)
+        assert len(_open_streams()) == 1, \
+            "the re-execute leaked the first named leg"
+        cur.fetchall()
+        assert not _open_streams()
+        # door 3 — a never-iterated stream dropped to GC closes on
+        # collection (psycopg 3 does not close named cursors itself)
+        cur = conn.stream_execute(_sql)
+        assert _open_streams(), "the never-iterated leg is open"
+        del cur
+        gc.collect()
+        assert not _open_streams(), \
+            "a GC-dropped stream cursor leaked server-side"
+        # door 4 — a completed stream followed by a PLAIN execute on
+        # the SAME cursor lands on the re-armed unnamed leg (the .66
+        # left the closed named one armed and raised
+        # 'cursor "brafin_sN" does not exist')
+        cur = conn.cursor()
+        cur.execute(_sql, stream=True)
+        for _ in cur:
+            pass
+        cur.execute("SELECT COUNT(*) FROM fluxo_observations")
+        assert cur.fetchone()[0] >= 2
+        assert not _open_streams()
     finally:
         try:
             conn.close()

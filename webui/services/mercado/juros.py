@@ -233,6 +233,13 @@ def _month_chart(title: str, datasets: list[dict[str, Any]],
     }
     sec = chart_section(title, cd, description=description)
     sec["price_range_selector"] = True   # client-side range bar
+    # [1.0.0.67] THE GLOBAL PERIOD BAR (the user's ask: "make perior
+    # selector global for those 3 charts outside the charts for them
+    # all, to change them all when selected — Tudo · 20A · 10A · 5A ·
+    # 1A · 6M · 3M · 1M"): every juros overview chart carries the
+    # flag — ONE bar rides the first card, one click slices all
+    # three.
+    sec["range_global"] = True
     return sec
 
 
@@ -353,6 +360,24 @@ class JurosService:
             m = {o["ref_date"]: o.get(field) for o in s["observations"]}
             return [m.get(d) for d in all_ym]
 
+        # [1.0.0.67] the annual chart's own legs — every year the
+        # family owns (ASC), and each rate's year-mean walk
+        _all_years: list[str] = sorted({
+            str(o["ref_date"])[:4]
+            for s in series for o in s["observations"]})
+
+        def _by_year_avg(s: dict[str, Any]) -> list[Any]:
+            vals: dict[str, list[float]] = {}
+            for o in s["observations"]:
+                v = o.get("month_value")
+                if v is not None:
+                    vals.setdefault(
+                        str(o["ref_date"])[:4], []).append(float(v))
+            return [
+                round(sum(vals[y]) / len(vals[y]), 2)
+                if y in vals else None
+                for y in _all_years]
+
         sections: list[dict[str, Any]] = [
             _month_chart(
                 "Taxa mensal — Selic vs Meta Selic vs CDI",
@@ -391,6 +416,32 @@ class JurosService:
                     "a leitura de nível que suaviza os movimentos do "
                     "Copom. No estático este gráfico era a última aba "
                     "(Comparativo); aqui é a visão de chegada."
+                ),
+            ),
+            # [1.0.0.67] THE THIRD CHART, SIDE BY SIDE (the user's
+            # ask: "add a 3rd chart side by side with anual data"):
+            # one line per taxa, one point per ANO — the year's own
+            # arithmetic mean of its monthly rates (a year without a
+            # single observation stays out, never a fabricated
+            # point). Annual YYYY labels; the shared period bar
+            # slices them with the year-prefix rule.
+            _month_chart(
+                "Média anual — Selic vs Meta Selic vs CDI",
+                [
+                    _line_ds(_BY_SLUG[s["slug"]][0],
+                             _by_year_avg(s),
+                             _BY_SLUG[s["slug"]][2])
+                    for s in series
+                ],
+                _all_years, y_title="% a.a. (média do ano)",
+                description=(
+                    "A média de cada ANO — um ponto por ano, a taxa "
+                    "anual média de cada índice (a média aritmética "
+                    "dos meses do ano; um ano sem nenhuma leitura fica "
+                    "fora). A leitura de regime: o ano do Copom em "
+                    "um relance, sem alternar subabas. A barra de "
+                    "período é a MESMA dos dois gráficos mensais — "
+                    "um clique filtra os três."
                 ),
             ),
         ]

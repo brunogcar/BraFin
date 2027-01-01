@@ -438,13 +438,34 @@ _HOST_CLOCK_ALLOWLIST = {
     # the port fallback's own mirror (brazil_now() is None → the host
     # date — the production fallback, replicated for the assert)
     "tests/webui/test_painel.py",
+    # [1.0.0.67] THE now()-CLASS MIRRORS (mistral's F-8 — the
+    # vocabulary grew to datetime.now/utcnow and these files own
+    # by-design reads, each named):
+    # · the shift harness's own target (reads the host date BY
+    #   DESIGN — it is the leg that proves the shifted runs) — the
+    #   conftest twin the original entry documented
+    "tests/conftest.py",
+    # · same-clock stamp mirrors: the seed writes the synced_at /
+    #   freshness stamps with the SAME clock the product's own writer
+    #   uses — the read mirrors the write, no BRT/host compare
+    "tests/data_sources/b3/api/test_dividends_bulk.py",
+    "tests/webui/test_sync_registry.py",
+    "tests/webui/test_empresa_fundamentos.py",
+    "tests/webui/test_mercado.py",
 }
 
 
 def _host_clock_calls(path: Path) -> list[int]:
-    """Line numbers of every ``date.today()`` / ``datetime.today()``
-    CALL in the file's code — AST-parsed, so comments and docstrings
-    never count (the raw-text grep's false positives)."""
+    """Line numbers of every host-clock CALL in the file's code —
+    AST-parsed, so comments and docstrings never count (the raw-text
+    grep's false positives).
+    [1.0.0.67] THE VOCABULARY GREW (mistral's F-8 on the .65/.66
+    reviews): ``date.today()``/``datetime.today()`` were the only
+    banned spells — ``datetime.now()``/``utcnow()`` (and any
+    ``X.now()``/``X.utcnow()`` attribute twin) escaped the walk
+    entirely. The naive-now class is the SAME class (a UTC runner at
+    the new-year boundary flips a date-shaped now read), so the gate
+    owns all of them now."""
     import ast
     try:
         tree = ast.parse(
@@ -462,7 +483,9 @@ def _host_clock_calls(path: Path) -> list[int]:
                 name = f"{f.value.id}.{f.attr}"
             elif isinstance(f.value, ast.Attribute):
                 name = f"{f.value.attr}.{f.attr}"
-        if name in ("date.today", "datetime.today"):
+        if name in ("date.today", "datetime.today",
+                    "datetime.now", "datetime.utcnow",
+                    "date.now", "date.utcnow"):
             hits.append(node.lineno)
     return sorted(hits)
 

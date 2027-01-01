@@ -142,12 +142,44 @@ def _row_in_root(tk_sym: str, und: str, asst: str, root: str) -> bool:
 
 def _root_sig() -> str:
     """The memo's data-root signature ("" when the root can't resolve —
-    the same _caps_sig contract routes/pages.py owns)."""
+    the same _caps_sig contract routes/pages.py owns).
+    [1.0.0.67] THE SOURCES' OWN FINGERPRINTS JOIN THE KEY (openai's
+    P2 on the .66): the key was the data-root STRING alone, so a
+    same-process sync NEVER busted the memo — a newly available
+    stock-future tab stayed hidden for the rest of the 5-minute TTL.
+    The verdicts' own source files (instruments — the derivatives
+    chapter rides inside it — · derivatives · after_hours) join with
+    their (WAL-aware mtime, size) stamps: a sync rewrites the file
+    and busts the key by construction, the same signal every walk
+    signature in the tree already rides."""
     try:
         from data_sources._base.catalog import resolve_data_root
-        return str(resolve_data_root()[0])
+        out = [str(resolve_data_root()[0])]
     except Exception:
         return ""
+    try:
+        import os as _os
+        from data_sources.b3.api.catalog import db_path
+        try:
+            from data_sources._base.catalog import wal_aware_mtime_ns
+        except Exception:
+            wal_aware_mtime_ns = None
+        for _src in ("instruments", "derivatives", "after_hours"):
+            try:
+                _p = db_path(_src)
+                if wal_aware_mtime_ns is not None:
+                    try:
+                        _m = wal_aware_mtime_ns(_p)
+                    except Exception:
+                        _m = _os.path.getmtime(_p)
+                else:
+                    _m = _os.path.getmtime(_p)
+                out.append(f"{_src}:{_m}:{_os.path.getsize(_p)}")
+            except Exception:
+                out.append(f"{_src}:-")
+    except Exception:
+        pass
+    return "|".join(out)
 
 
 def _one(db: str, sql: str, params: tuple) -> bool | None:

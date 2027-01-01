@@ -34,6 +34,14 @@
 var CART_VIEW_IDS = { posicoes: 'positions', transacoes: 'txs', caixa: 'caixa',
                        proventos: 'proventos', agenda: 'agenda', eventos: 'events',
                        evolucao: 'perf', alocacao: 'alloc',
+                       // [1.0.0.67] the Alocação's own panes (the
+                       // user's ask — the URL contract the conta views
+                       // own): each slug opens the alloc view with its
+                       // pane armed (readView arms st.allocTab).
+                       'alocacao-setor': 'alloc',
+                       'alocacao-ativo': 'alloc',
+                       'alocacao-liquidez': 'alloc',
+                       'alocacao-indices': 'alloc',
                        resumo: 'resumo',
                        // [v2.2.2.2] the 🕵️ Insiders tab (the user's
                        // ask: the insiders actions related to the

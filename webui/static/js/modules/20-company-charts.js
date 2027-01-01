@@ -64,11 +64,12 @@ window.loadValSubtab = function(sub) {
       renderValSubtab(sub, panel, data);
       // [1.0.0.66] the period pill bar rides FIRST in the pane — the
       // historical panes carry no KPIs, the bar owns the top.
-      if (data.periods && data.periods.length) {
-        panel.insertAdjacentHTML(
-          'afterbegin',
-          histPeriodBarHtml(sub, data.periods, data.active_period));
-      }
+      // [1.0.0.67] RETIRED FROM HERE (z.ai's F1 — the .66 round's
+      // P1): this is the VALUATION loader — its endpoints
+      // (valuation:<sub>) never carry ``periods`` in the payload, so
+      // this gate could never open and the bar could never render.
+      // The insertion now lives in the loader that actually serves
+      // the Histórico panes: loadHistSubtab, below.
     })
     .catch(function(err) {
       // [v2.0.9] The flight token guards the REJECTION path too
@@ -104,9 +105,12 @@ window.histPeriod = function(btn) {
   var sub = bar.getAttribute('data-hist-sub');
   var periodo = btn.getAttribute('data-periodo');
   if (!sub || !periodo) return;
-  Array.prototype.forEach.call(bar.querySelectorAll('.prov-pill'), function(b) {
-    b.classList.toggle('active', b === btn);
-  });
+  // [1.0.0.67] THE PREMATURE TOGGLE IS GONE (z.ai's F8): the .66
+  // pill fired its active-class toggle BEFORE the flight, and the
+  // _loading guard could silently drop the fetch — the bar claimed a
+  // window the pane never rendered. The active pill paints only when
+  // the fetch COMMITS: the re-rendered bar reads the payload's own
+  // active_period, the one honest source.
   loadHistSubtab(sub, periodo);
 };
 
@@ -164,6 +168,19 @@ window.loadHistSubtab = function(sub, periodo) {
   var ticker = panel.getAttribute('data-ticker');
   if (!ticker) return;
   panel._loading = true;
+  // [1.0.0.67] A PERIOD REFETCH KEEPS THE LAST GOOD RENDER ALIVE
+  // (openai's P2: the .66 shape wiped the pane with the error,
+  // destroyed the bar with it, and left _loaded stranded true — the
+  // lazy loader refused the retry, the pane was stuck on the error
+  // with no route back). The stash restores the previous render (bar
+  // included) on failure; a retry line rides its top.
+  if (periodo && panel._loaded) {
+    panel._lastGood = panel.innerHTML;
+    panel.insertAdjacentHTML(
+      'afterbegin',
+      '<div class="loading">⏳ Recarregando ' + esc(periodo) +
+      '…</div>');
+  }
   var gen = (panel._gen = (panel._gen || 0) + 1);   // [v2.0.8] this flight's token
   var url = '/api/webui/company/' + encodeURIComponent(ticker) +
         '/sections/historical:' + encodeURIComponent(sub) + '?_t=' + Date.now();
@@ -181,11 +198,23 @@ window.loadHistSubtab = function(sub, periodo) {
       // refused — the external review round's finding).
       if (gen !== (panel._gen || 0)) return;
       if (data && data._error) {
-        panel.innerHTML = '<div class="error">Erro: ' + esc(data._error) + '</div>';
+        _histFail(panel, sub, periodo, 'Erro: ' + esc(data._error));
         return;
       }
       panel._loaded = true;
+      panel._lastGood = null;
       renderValSubtab(sub, panel, data);
+      // [1.0.0.67] THE BAR LIVES HERE (z.ai's F1 — the .66 round's
+      // P1): this loader serves the Histórico panes, and only the
+      // historical:* payloads carry ``periods``. The bar rides
+      // FIRST (the panes carry no KPIs above it) and paints the
+      // payload's own active_period — the window the server
+      // actually served, never a client-side guess.
+      if (data.periods && data.periods.length) {
+        panel.insertAdjacentHTML(
+          'afterbegin',
+          histPeriodBarHtml(sub, data.periods, data.active_period));
+      }
     })
     .catch(function(err) {
       // [v2.0.9] The flight token guards the REJECTION path too
@@ -194,8 +223,30 @@ window.loadHistSubtab = function(sub, periodo) {
       // the newer render and re-freeze the pane state).
       if (gen !== (panel._gen || 0)) return;
       panel._loading = false;
-      panel.innerHTML = '<div class="error">Erro: ' + esc(err.message) + '</div>';
+      _histFail(panel, sub, periodo, 'Erro: ' + esc(err.message));
     });
+};
+
+// [1.0.0.67] The failed-flight landing: a PERIOD refetch restores
+// the last good render + a retry line (the bar survives, the lazy
+// loader stays armed); a failed FIRST load keeps the honest full
+// error with its own retry (the .66 shape offered no route back).
+function _histFail(panel, sub, periodo, msg) {
+  var retry = ' — <button type="button" class="prov-pill" ' +
+      'onclick="histRetry(\'' + esc(sub) + '\'' +
+      (periodo ? ', \'' + esc(periodo) + '\'' : '') +
+      ')">Tentar novamente</button>';
+  if (periodo && panel._lastGood) {
+    panel.innerHTML = panel._lastGood;
+    panel._lastGood = null;
+    panel.insertAdjacentHTML('afterbegin',
+      '<div class="error">' + msg + retry + '</div>');
+    return;
+  }
+  panel.innerHTML = '<div class="error">' + msg + retry + '</div>';
+}
+window.histRetry = function(sub, periodo) {
+  loadHistSubtab(sub, periodo || undefined);
 };
 
 // ── [v1.26] Governança tab (CGVN) — score/práticas ──────────────────────
@@ -1981,6 +2032,9 @@ function valSectionsHtml(sections, panel) {
   var html = '';
   var chartBuf = [];
   var cfgs = panel._valChartCfgs = panel._valChartCfgs || {};
+  // [1.0.0.67] the global range bar's once-per-render state (the
+  // first range_global card paints the page's shared bar)
+  var globBarDone = false;
   // [1.0.0.21] ONE chart card (the config stashed on the panel, the
   // canvas indexed) — the unit both the side-by-side fin-charts-grid
   // and the chart+table column below compose.
@@ -2008,7 +2062,20 @@ function valSectionsHtml(sections, panel) {
          '><div class="chart-header">' +
          '<div class="reg-title"' + tipAttr + '>' + valEsc(sec.title || '') + tipMark + '</div></div>';
     if (sec.description) h += '<div class="val-desc">' + valEsc(sec.description) + '</div>';
-    if (sec.price_range_selector) h += valRangeBarHtml(sec.range_default);
+    // [1.0.0.67] THE GLOBAL RANGE FAMILY (the user's ask for
+    // Evolução/Juros: "make period selection global for those
+    // charts"): a section carrying ``range_global`` renders NO
+    // per-card bar — ONE shared bar rides the FIRST global card and
+    // a click slices every global-participating canvas on the page.
+    // Unmarked charts keep their own bar, untouched.
+    if (sec.range_global) {
+      if (!globBarDone) {
+        h += valRangeBarHtml(sec.range_default, true);
+        globBarDone = true;
+      }
+    } else if (sec.price_range_selector) {
+      h += valRangeBarHtml(sec.range_default);
+    }
     // [v2.1.9] the índices drift chart's COMPANY SELECTOR (the user's
     // ask: "add a box to select which companies i want from each index
     // to show on the Evolução diária do rank") — every member rides
@@ -2035,7 +2102,9 @@ function valSectionsHtml(sections, panel) {
     var hstyle = (sec.chart_height && isFinite(sec.chart_height))
       ? ' style="height:' + parseInt(sec.chart_height, 10) + 'px"' : '';
     return h + '<div class="chart-container"' + hstyle + '><canvas data-val-chart="' + idx + '"' +
-      (sec.price_range_selector ? ' data-val-range="1"' : '') +
+      (sec.price_range_selector || sec.range_global
+        ? ' data-val-range="1"' : '') +
+      (sec.range_global ? ' data-range-g="1"' : '') +
       '></canvas></div></div>';
   }
   function flushCharts() {
@@ -2201,16 +2270,22 @@ document.addEventListener('click', function(ev) {
 // [v2.2.0.3] the server can name the DEFAULT range (the fluxo chart
 // boots at 1M — the user's ask): the matching button lands .active and
 // the mount applies the same slice a click would.
-function valRangeBarHtml(def) {
+function valRangeBarHtml(def, isGlobal) {
   // [v2.2.0.10] THE 20A CHIP — the macro windows went 20y (the SGS
   // ODATA backfill carries it), so the bar's own longest named slice
   // follows (Tudo stays the full window — on a 20y series the pair
   // reads the same today, but the named chip stays honest as the
   // window grows or shrinks per series).
+  // [1.0.0.67] THE GLOBAL BAR (the user's ask for Evolução/Juros:
+  // "make period selection global for those charts"): ``isGlobal``
+  // marks a bar that slices EVERY global-participating canvas on the
+  // page — the page's charts share ONE period, one click, never one
+  // bar per card.
   var ranges = [['all', 'Tudo'], ['20y', '20A'], ['10y', '10A'],
                 ['5y', '5A'], ['1y', '1A'],
                 ['6m', '6M'], ['3m', '3M'], ['1m', '1M']];
-  var h = '<div class="val-range-bar">';
+  var h = '<div class="val-range-bar"' +
+         (isGlobal ? ' data-range-global="1"' : '') + '>';
   ranges.forEach(function(r) {
     var on = (def && def === r[0]) || (!def && r[0] === 'all');
     h += '<button type="button" class="range-btn' + (on ? ' active' : '') +
@@ -2474,6 +2549,9 @@ function _valRangeSlice(full, range) {
   // month from the window.
   var _firstLbl = String(full.labels[0] || '');
   if (/^\d{4}-\d{2}$/.test(_firstLbl)) iso = iso.slice(0, 7);
+  // [1.0.0.67] ANNUAL YYYY labels (the Juros page's annual chart):
+  // the same prefix rule — "2024" must not lose to "2024-01-01".
+  else if (/^\d{4}$/.test(_firstLbl)) iso = iso.slice(0, 4);
   // [v2.0.10] Direction-aware (the external review's 1.5): the
   // horizontal composition charts reverse their labels (NEWEST
   // first), so "find the first label ≥ cutoff" always matched index 0
@@ -2505,12 +2583,8 @@ function _valRangeSlice(full, range) {
   return { start: start, end: end };
 }
 
-window.valChartRange = function(btn) {
-  var card = btn.closest('.chart-section');
-  if (!card) return;
-  var cv = card.querySelector('canvas');
+function _valApplyRange(cv, range) {
   if (!cv || !cv._chart || !cv._valFull) return;
-  var range = btn.getAttribute('data-range');
   var full = cv._valFull;
   var se = _valRangeSlice(full, range);
   var start = se ? se.start : 0;
@@ -2521,8 +2595,37 @@ window.valChartRange = function(btn) {
     if (full.data[di]) ds.data = full.data[di].slice(start, sliceEnd);
   });
   chart.update('none');
-  Array.prototype.forEach.call(btn.parentNode.querySelectorAll('.range-btn'), function(b) {
-    b.classList.toggle('active', b === btn);
+}
+
+window.valChartRange = function(btn) {
+  // [1.0.0.67] THE GLOBAL LEG (the user's ask for Evolução/Juros):
+  // a bar marked data-range-global slices EVERY
+  // global-participating canvas (data-range-g) on the page — one
+  // period for the page's whole chart family, the same slice walk
+  // the per-card bar runs. A page that mixes global and per-card
+  // bars is a future contract — every range page today owns one
+  // family.
+  var isGlobal = !!(btn.closest &&
+                   btn.closest('.val-range-bar[data-range-global]'));
+  var targets;
+  if (isGlobal) {
+    targets = document.querySelectorAll('canvas[data-range-g="1"]');
+  } else {
+    var card = btn.closest('.chart-section');
+    var cv = card && card.querySelector('canvas');
+    targets = cv ? [cv] : [];
+  }
+  var range = btn.getAttribute('data-range');
+  Array.prototype.forEach.call(targets, function(cv) {
+    _valApplyRange(cv, range);
+  });
+  var bars = isGlobal
+    ? document.querySelectorAll(
+        '.val-range-bar[data-range-global] .range-btn')
+    : btn.parentNode.querySelectorAll('.range-btn');
+  Array.prototype.forEach.call(bars, function(b) {
+    b.classList.toggle('active', b === btn ||
+      (isGlobal && b.getAttribute('data-range') === range));
   });
 };
 
@@ -2894,6 +2997,17 @@ function valSectionHtml(sec) {
             ' na Evolução diária do rank"' +
             ' aria-label="Mostrar ' + valEsc(cell.rs.tk || '') +
             ' no gráfico de drift"></td>';
+        } else if (cell && typeof cell === 'object' && cell.tk) {
+          // [1.0.0.67] TICKER cells — the user's ask ("Presença em
+          // índices — ticker column color scheme the tickers"): the
+          // generic {tk, href?} shape paints the tkPill (the ending's
+          // hue, the one vocabulary every ticker surface owns) and
+          // links to the company page when the payload names one.
+          h += '<td class="cart-tk">' +
+            (cell.href
+              ? '<a href="' + valEsc(cell.href) + '">' +
+                tkPillHtml(cell.tk) + '</a>'
+              : tkPillHtml(cell.tk)) + '</td>';
         } else if (cell && typeof cell === 'object' && cell.payers) {
           // [v2.1.11] PAYERS cells — the Calendário de Pagamentos'
           // "Principais Pagadores" column (the user's ask: "apply

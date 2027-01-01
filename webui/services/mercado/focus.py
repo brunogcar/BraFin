@@ -183,9 +183,40 @@ _COMBINED = [
     ("Câmbio",    "R$",    "#3b82f6", True),    # right axis (y1)
 ]
 
-# The per-year line palette (reference years 2026, 2027, 2028, … cycle
-# through the section's accent family — teal, amber, blue, violet, slate).
-_YEAR_COLORS = ["#0d9488", "#f59e0b", "#3b82f6", "#8f5cf6", "#94a3b8"]
+# The per-year line palette (reference years 2026, 2027, 2028, …).
+# [1.0.0.67] UNIQUE + CONSISTENT (the user's report: "colors for the
+# lines repeat after a while — line in focus/fiscal that goes until
+# 2035 — make those line colors unique and consistent thru out those
+# pages for the years"): the .66 family cycled FIVE hues (i % 5), so
+# with reference years 2024..2035 the sixth year wore the first
+# year's hue and the legend lied. The palette now owns TWELVE
+# distinct hues — the Focus horizon (base year + 2035, the fiscal
+# chart's own reach) with no repeat inside it — and the YEAR OWNS ITS
+# COLOR through _year_color(): the same reference year reads the
+# same hue on EVERY focus page (Visão geral's evolution, each
+# indicator, fiscal), stable as the years roll in.
+_YEAR_COLORS = [
+    "#0d9488", "#f59e0b", "#3b82f6", "#8f5cf6", "#94a3b8",
+    "#dc2626", "#0ea5e9", "#65a30d", "#c026d3", "#ea580c",
+    "#0f766e", "#b45309",
+]
+# the anchor the assignment rides on (2024 → the first hue) —
+# bumping it re-tints every year, so it moves ONLY with a deliberate
+# palette round, never a data change.
+_YEAR_ANCHOR = 2024
+
+
+def _year_color(year: Any) -> str:
+    """One stable hue per reference year — anchored, never cycling
+    inside the Focus horizon (2024..2035 = 12 distinct colors; a
+    year beyond it wraps, still consistent year→color)."""
+    try:
+        i = int(year) - _YEAR_ANCHOR
+    except (TypeError, ValueError):
+        return _YEAR_COLORS[0]
+    if i < 0:
+        return _YEAR_COLORS[0]
+    return _YEAR_COLORS[i % len(_YEAR_COLORS)]
 
 _EVOL_DESCRIPTION = (
     "Mediana das expectativas por data de pesquisa — uma linha por ano "
@@ -336,8 +367,10 @@ def _evolution_chart(indicator: str) -> dict[str, Any] | None:
     datasets = [{
         "label": str(year),
         "data": series,
-        "borderColor": _YEAR_COLORS[i % len(_YEAR_COLORS)],
-        "backgroundColor": _YEAR_COLORS[i % len(_YEAR_COLORS)],
+        # [1.0.0.67] the YEAR owns its color (the .66 cycled 5 hues —
+        # the fiscal chart's 2035 line wore 2029's color)
+        "borderColor": _year_color(year),
+        "backgroundColor": _year_color(year),
     } for i, (year, series) in enumerate(by_year.items())]
     options: dict[str, Any] = {}
     if unit:

@@ -333,23 +333,30 @@ def test_fail_open_missing_dbs_keep_every_tab(client):
 
 def test_the_batch_is_memoized_per_ticker(client):
     """The probes never own the request: the batch memoizes per ticker
-    (+ the data-root signature), a fresh seed inside the TTL window
-    keeps the verdict, and clearing the memo re-answers from the DBs."""
+    (+ the data-root signature), and — [1.0.0.67] the .66 review
+    round's fix (openai's P2) — the verdicts' OWN SOURCE FILES ride
+    the signature: a fresh seed inside the TTL window BUSTS the memo
+    (the .66 kept the stale verdict for the rest of the 5-minute TTL
+    — a newly synced stock-future tab stayed hidden exactly there).
+    Clearing the memo still re-answers from the DBs."""
     EMPTY_ALL_SOURCES()
     from webui.services.empresa import company_tabs
     first = company_tabs.extra_sub_caps("PETR4")
     assert first["db_ok"] is True
     assert first["termo"] is False
-    # a new termo row inside the TTL window — the memo owns the verdict
+    # a new termo row inside the TTL window — the source fingerprint
+    # moved with the file, the memo BUSTS, the verdict answers fresh
     _mk_db("derivatives", DERIV_COLS, [
         ("PETR4T", "PETR", "2026-12-10", 100.0, 1000.0, 11500.0,
          "EQUITY FORWARD"),
     ])
     second = company_tabs.extra_sub_caps("PETR4")
-    assert second["termo"] is False
+    assert second["termo"] is True, (
+        "a same-process sync must be visible inside the TTL — the "
+        "source fingerprint rides the memo key now")
     # the thin wrappers ride the SAME memoized batch (one read, many
     # answers)
-    assert company_tabs.has_termo("PETR4") is False
+    assert company_tabs.has_termo("PETR4") is True
     # clearing re-answers from the DBs
     company_tabs._MEMO.clear()
     third = company_tabs.extra_sub_caps("PETR4")

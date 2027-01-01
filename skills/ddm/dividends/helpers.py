@@ -328,6 +328,10 @@ def aggregate_by_day(dividends: list[dict], top: int = 3) -> list[dict]:
             "date": day, "events": 0, "value": 0.0,
             "bdr_events": 0, "bdr_value": 0.0, "payers": [],
             "div_value": 0.0, "jpc_value": 0.0,
+            # [1.0.0.67] the per-type EVENT COUNTS join the row (the
+            # user's ask: the calendar's qty columns before the R$/ação
+            # ones) — the same two buckets the value sums ride
+            "div_events": 0, "jpc_events": 0,
         })
         row["events"] += 1
         v = _val(d)
@@ -339,14 +343,30 @@ def aggregate_by_day(dividends: list[dict], top: int = 3) -> list[dict]:
                 row["bdr_value"] += v
             # the day's per-type sums — the same JCP vocabulary the
             # webui calendar's _is_jcp rides (the DDM labels JCP as
-            # "JCP", "JRS" or "JRS CAP PROPRIO"; everything else that
-            # names itself a dividend sums into div_value).
+            # "JCP", "JRS" or "JRS CAP PROPRIO"). [1.0.0.67] the
+            # honest boundary (z.ai's F8 on the .66): ONLY the
+            # literal DIVIDENDO sums into div_value — Rendimento and
+            # Restituição ride NEITHER column (the columns are
+            # exactly what their labels carry, and their money stays
+            # visible in the day's total).
             _tipo = str(d.get("tipo") or "").strip().upper()
             if _tipo in ("JCP", "JRS", "JRS CAP PROPRIO"):
                 row["jpc_value"] += v
+                row["jpc_events"] += 1
             elif _tipo == "DIVIDENDO":
                 row["div_value"] += v
+                row["div_events"] += 1
     for row in by.values():
-        row["payers"].sort(key=lambda p: -p[1])
+        # [1.0.0.67] AGGREGATE BY TICKER FIRST (openai's P3 on the
+        # .66): one (ticker, value) pair per EVENT let a ticker with
+        # two same-day events occupy TWO of the six payer slots. The
+        # day's value sums per ticker first, then the (-value, ticker)
+        # order — deterministic across engines, and the top-N cut
+        # answers distinct payers only.
+        _by_tk: dict[str, float] = {}
+        for _tk, _v in row["payers"]:
+            _by_tk[_tk] = _by_tk.get(_tk, 0.0) + _v
+        row["payers"] = sorted(
+            _by_tk.items(), key=lambda kv: (-kv[1], kv[0]))
         del row["payers"][max(top, 0):]  # the top-N only
     return [by[d] for d in sorted(by)]

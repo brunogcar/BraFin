@@ -337,7 +337,16 @@ def main() -> None:
     if args.host not in ("127.0.0.1", "localhost", "::1") and os.environ.get("WEBUI_ALLOW_LAN") != "1":
         print("[startup] WARNING: non-loopback bind requires WEBUI_ALLOW_LAN=1 — "
               "TrustedHostMiddleware will reject requests.", file=sys.stderr)
-    print(f"[startup] BraFin on http://{display_host}:{args.port}", file=sys.stderr)
+    # [1.0.0.67] THE VERSION RIDES THE BANNER (the user's ask: "on
+    # server startup display commit version like 1.0.0.65") — the one
+    # version stamp (core/version.py) prints on the first startup
+    # line, so the console always names the build it is running.
+    try:
+        from core.version import __version__ as _app_version
+        _ver = f" (v{_app_version})" if _app_version else ""
+    except Exception:
+        _ver = ""
+    print(f"[startup] BraFin{_ver} on http://{display_host}:{args.port}", file=sys.stderr)
     print(f"[startup] Docs:   http://{display_host}:{args.port}/docs", file=sys.stderr)
     print(f"[startup] WebUI:  http://{display_host}:{args.port}/webui", file=sys.stderr)
     print(f"[startup] Startup freshness check: {'disabled' if args.no_sync else 'enabled'}", file=sys.stderr)

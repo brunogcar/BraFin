@@ -147,3 +147,42 @@ def test_ci_runs_both_gates():
         "the time-bomb prevention legs run at +8 and +400 days")
     assert jobs["pytest-clock-shift"]["env"][
         "BRAFIN_TEST_CLOCK_SHIFT_DAYS"] == "${{ matrix.shift }}"
+
+
+def test_the_release_page_templates_scripts_parse():
+    """[1.0.0.67] THE DELIVERY PAGE'S OWN GRAMMAR PIN (mistral's
+    F-11 on the .65/.66 reviews — the class that bit twice: the .60
+    and the .65 generated pages both shipped SyntaxErrors, and
+    nothing in the tree ever executed a script block before the page
+    reached the user). Every <script> block in
+    docs/release/release-page-template.html now parses under
+    ``node --check`` — a generated page can still break (the template
+    only carries the shared shell), but the SHELL's own grammar is
+    pinned, and the generated pages copy it. Skips cleanly without
+    node (the js-smoke CI job owns the node-bearing leg — the .61
+    lesson, never a silently-green node-less gate)."""
+    import re
+    import shutil
+    import subprocess
+    import tempfile
+    node = shutil.which("node")
+    if not node:
+        import pytest
+        pytest.skip("node unavailable — the js-smoke CI leg owns it")
+    tpl = REPO / "docs" / "release" / "release-page-template.html"
+    src = tpl.read_text(encoding="utf-8")
+    blocks = re.findall(
+        r"<script[^>]*>(.*?)</script>", src, flags=re.S | re.I)
+    assert blocks, "the template lost its script blocks entirely"
+    for i, block in enumerate(blocks):
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".js", delete=False,
+                encoding="utf-8") as fh:
+            fh.write(block)
+            path = fh.name
+        out = subprocess.run([node, "--check", path],
+                             capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, (
+            f"release template script block #{i} fails node --check "
+            f"(the .60/.65 class — a generated page ships the broken "
+            f"shell): {out.stderr[:400]}")

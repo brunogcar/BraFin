@@ -750,8 +750,15 @@ class TestTheCaixaAndLucroFrontend:
             "the year selector rides the toolbar")
         assert ">Todos os anos</option>" in js, (
             "the ALL walk is the selector's own first option")
-        assert "st.yrlyYear = String(j.current_year" in js, (
-            "the CURRENT year is the default pick")
+        # [1.0.0.67] the DEFAULT YEAR is the LATEST WITH DATA (the
+        # user's own boundary report: a Jan-1st book whose last flow
+        # is in December opened on an all-zero calendar year) — the
+        # payload's default_year owns the pick, current_year stays
+        # the honest fallback
+        assert "st.yrlyYear = String(j.default_year" in js, (
+            "the latest year WITH data is the default pick")
+        assert "j.default_year || j.current_year" in js, (
+            "the calendar year stays the honest fallback")
         # the year switch re-renders from the cached payload
         assert "st.yrly = j;" in js, (
             "the payload rides the state")

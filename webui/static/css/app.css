@@ -5263,11 +5263,16 @@ td.cart-idx-tickers {
   max-width: none; overflow: visible; white-space: normal;
   text-overflow: clip; vertical-align: top;
 }
-.cart-idx-tk {
+/* [1.0.0.67] the chip is an ANCHOR wrapping the ticker pill now (the
+   user's ask: "use ticker color scheme and links to each company
+   pages") — the link owns no underline of its own, the pill carries
+   the color; the hover answers with the hand. */
+a.cart-idx-tk {
   display: inline-block; margin: 0 6px 2px 0;
-  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+  text-decoration: none; color: inherit; cursor: pointer;
 }
-.cart-idx-tk:last-child { margin-right: 0; }
+a.cart-idx-tk:last-child { margin-right: 0; }
+a.cart-idx-tk .v-pill { font-size: 11px; }
 .cart-sector {
   color: var(--color-text-sec); font-size: 11.5px;
   max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

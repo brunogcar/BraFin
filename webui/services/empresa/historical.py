@@ -797,8 +797,21 @@ class HistoricalService:
                                   _spec.ratio_key)
         # [1.0.0.66] the window slice — the LAST N month-end points
         # (a short history keeps everything it owns; never padded).
+        # [1.0.0.67] CALENDAR-ANCHORED (openai's P2 on the .66): the
+        # last-N-OBSERVATIONS slice let a sparse series stretch "1A"
+        # over far more than a year (12 observations spanning
+        # Mar-2025→Ago-2026). The cutoff rides the LAST OBSERVATION'S
+        # OWN month — the user's "último ano" is the last 12 calendar
+        # months of history, month-aligned, not the last 12 points
+        # that happened to exist.
         months = self._PERIOD_MONTHS[periodo]
-        monthly = monthly[-months:]
+        if monthly:
+            _last_idx = (int(monthly[-1][0][:4]) * 12
+                         + int(monthly[-1][0][5:7]))
+            _cut = _last_idx - months + 1
+            monthly = [
+                (d, v) for d, v in monthly
+                if int(d[:4]) * 12 + int(d[5:7]) >= _cut]
         if len(monthly) < 2:
             return None
         sc = 100.0 if unit == "pct" else 1.0

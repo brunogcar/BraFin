@@ -87,6 +87,13 @@ function initCarteiraPage() {
   // [v2.1.15.4] the LIVE sub-subtab rides the same pattern.
   if (st._perfSub) { st.perfTab = st._perfSub; st._perfSub = ''; }
   if (st._liveSub) { st.liveTab = st._liveSub; st._liveSub = ''; }
+  // [1.0.0.67] the Alocação pane's own deep link (…/alocacao-setor,
+  // …/alocacao-ativo, …/alocacao-liquidez, …/alocacao-indices) —
+  // the pane lands armed before the first render, the st._perfSub
+  // precedent.
+  var _allocSub = (root.getAttribute('data-allocsub') || '');
+  root.removeAttribute('data-allocsub');
+  if (_allocSub) st.allocTab = _allocSub;
   // [1.0.0.53] the mensal mode lands before the pane mounts (the
   // first loadLiveHistory('mensal') branches on it — the intradiário
   // deep link opens its own 15-minute payload, never the daily one
@@ -245,6 +252,19 @@ function initCarteiraPage() {
       root.setAttribute('data-perfsub', 'live');
       root.setAttribute('data-livesub', 'mensal');
       root.setAttribute('data-mensalmode', 'intradiario');
+    } else if (v === 'alocacao-setor') {
+      // [1.0.0.67] THE ALOCAÇÃO'S OWN PANES (the user's ask: "add
+      // urls for 🏭 Por setor · 🎯 Por ativo · 💧 Liquidez / prazo
+      // de saída · 🗺️ Índices") — the subtab rides the root's own
+      // attribute (the perf:subtab crash lesson at [v2.1.15.1]: st
+      // does not exist yet here); the boot applies it right after.
+      root.setAttribute('data-allocsub', 'setor');
+    } else if (v === 'alocacao-ativo') {
+      root.setAttribute('data-allocsub', 'ativo');
+    } else if (v === 'alocacao-liquidez') {
+      root.setAttribute('data-allocsub', 'liq');
+    } else if (v === 'alocacao-indices') {
+      root.setAttribute('data-allocsub', 'idx');
     }
     return CART_VIEW_IDS[v] || 'positions';
   }
@@ -7518,7 +7538,13 @@ function renderResumo(j) {
     if (st.yrlyYear === undefined ||
         (st.yrlyYear !== '' &&
          (j.years || []).indexOf(parseInt(st.yrlyYear, 10)) < 0)) {
-      st.yrlyYear = String(j.current_year || (j.years || [])[0] || '');
+      // [1.0.0.67] the default year is the LATEST YEAR WITH DATA —
+      // the .66 round shipped on the calendar boundary and a Jan-1st
+      // book (last settled flow in December) opened on an all-zero
+      // year. The payload's default_year owns the pick; the
+      // calendar year stays as the honest fallback.
+      st.yrlyYear = String(j.default_year || j.current_year ||
+                           (j.years || [])[0] || '');
     }
     var isAll = st.yrlyYear === '';
     var view = isAll ? (j.all || {})
@@ -7959,14 +7985,42 @@ function exportYrlyImage(fmt) {
         // [1.0.0.66] the % pill trio joins the palette read — the
         // pill's own computed color rides the PNG (the .56 font-color
         // parity rule: the export paints what the table paints).
+        // [1.0.0.67] THE FULL PILL TREATMENT (openai's P3 on the
+        // .66): the font color alone was not the pill — the export
+        // now paints the rounded background + border in the SAME
+        // computed hues the table's .v-pill owns (the export is
+        // visually equivalent, not just textually).
         var span = tdNode.querySelector('.val-pos, .val-neg, .val-zero,' +
                                        ' .pct-pos, .pct-neg, .pct-zero');
-        ctx.fillStyle = span ? getComputedStyle(span).color : fg;
+        var _txt = (tdNode.textContent || '').trim();
         ctx.font = (r === trs.length - 1)
-          ? '700 13px system-ui, sans-serif' : '500 12px system-ui, sans-serif';
+          ? '700 13px system-ui, sans-serif'
+          : '500 12px system-ui, sans-serif';
         ctx.textAlign = 'right';
-        ctx.fillText((tdNode.textContent || '').trim(),
-                     x + colW[c2], y + 19);
+        if (span) {
+          var _cs = getComputedStyle(span);
+          var _tw = ctx.measureText(_txt).width;
+          // the pill box hugs the text, right-aligned to the column
+          var _bx = x + colW[c2] - _tw - 12;
+          ctx.fillStyle = _cs.backgroundColor || 'transparent';
+          if (_cs.backgroundColor &&
+              _cs.backgroundColor !== 'rgba(0, 0, 0, 0)') {
+            ctx.beginPath();
+            var _by = y + 2, _bh = rowH - 5, _rad = 8;
+            ctx.roundRect ? ctx.roundRect(_bx, _by, _tw + 12, _bh, _rad)
+                          : ctx.rect(_bx, _by, _tw + 12, _bh);
+            ctx.fill();
+            if (_cs.borderTopColor && _cs.borderTopStyle !== 'none') {
+              ctx.strokeStyle = _cs.borderTopColor;
+              ctx.lineWidth = 1;
+              ctx.stroke();
+            }
+          }
+          ctx.fillStyle = _cs.color;
+        } else {
+          ctx.fillStyle = fg;
+        }
+        ctx.fillText(_txt, x + colW[c2], y + 19);
         x += colW[c2];
       }
       if (cells.length) {
@@ -8169,10 +8223,22 @@ function loadAlloc() {
     // (click a sector slice/row → the 🎯 by-asset pane + the KPIs read
     // that sector only).
     st.allocLast = j;
+    // [1.0.0.67] THE PANES' OWN URLS (the user's ask: "add urls for
+    // 🏭 Por setor · 🎯 Por ativo · 💧 Liquidez / prazo de saída ·
+    // 🗺️ Índices"): every pill is an ANCHOR now (href = the deep
+    // link the route owns — right-click → copiar endereço works),
+    // and a switch PUSHES its own URL (the pushProvUrl grammar —
+    // back/forward walks the panes).
+    var ALLOC_SUB_SLUGS = { setor: 'alocacao-setor', ativo: 'alocacao-ativo',
+                             liq: 'alocacao-liquidez', idx: 'alocacao-indices' };
+    var allocPillHref = function(key) {
+      return levelUrl(st.level) + '/' +
+        (ALLOC_SUB_SLUGS[key] || 'alocacao');
+    };
     var pill = function(key, label, tip) {
-      return '<button class="cart-pill' + (tab === key ? ' is-active' : '') +
-        '" data-alloctab="' + key + '" title="' + esc(tip) + '">' + label +
-        '</button>';
+      return '<a class="cart-pill' + (tab === key ? ' is-active' : '') +
+        '" href="' + allocPillHref(key) + '" data-alloctab="' + key +
+        '" title="' + esc(tip) + '">' + label + '</a>';
     };
     var kpis = j.kpis;
     if (st.allocSector) {
@@ -8218,13 +8284,28 @@ function loadAlloc() {
         (tab === 'idx' ? '' : ' hidden') + '></div>' : '');
     box.innerHTML = html;
     box.querySelectorAll('[data-alloctab]').forEach(function(b) {
-      b.addEventListener('click', function() {
+      b.addEventListener('click', function(e) {
+        // [1.0.0.67] the pill is an ANCHOR now — the in-app switch
+        // stays client-side (no reload), the URL follows via
+        // pushState (the .60 tabs' own contract).
+        e.preventDefault();
         var want = b.getAttribute('data-alloctab');
         if (want === (st.allocTab || 'setor')) return;
         st.allocTab = want;
+        // [1.0.0.67] a switch re-runs loadAlloc (the app's own lazy
+        // cadence) AND pushes the pane's own URL.
         // [v2.1.8] the sector filter belongs to the 🎯 by-asset pane —
         // a pill switch clears it (everything reads whole-book again).
         st.allocSector = '';
+        // [1.0.0.67] the pane's own URL rides the history (the
+        // pushProvUrl grammar — back/forward walks the panes)
+        var _url = allocPillHref(want);
+        if (location.pathname !== _url) {
+          try {
+            history.pushState({ webuiNav: 'self' }, '',
+                              _url + location.search);
+          } catch (err) { /* noop */ }
+        }
         loadAlloc();
       });
     });
@@ -8361,9 +8442,14 @@ function loadAlloc() {
             // TRUNCATED the list. One inline-block chip per ticker
             // wraps at the commas — every ticker visible, the line
             // breaks where it must.
+            // [1.0.0.67] the chips wear the TICKER COLOR SCHEME and
+            // LINK to each company's page (the user's ask): the same
+            // tkPillHtml vocabulary every ticker surface owns, the
+            // href the Posições table rides.
             '<td class="cart-idx-tickers">' +
               String(r.tickers_br || '—').split(/,\s*/).map(function(t) {
-                return '<span class="cart-idx-tk">' + valEsc(t) + '</span>';
+                return '<a class="cart-idx-tk" href="/webui/company/' +
+                  encodeURIComponent(t) + '">' + tkPillHtml(t) + '</a>';
               }).join('') + '</td>' +
             '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
             '<td class="val-val">' + (r.pct_br ? valNumHtml(r.pct_br) : '—') + '</td>' +
@@ -8494,10 +8580,14 @@ function loadAlloc() {
       h4 += '<div class="cart-table-wrap"><table class="val-table cart-table cart-alloc-liq">' +
         '<thead><tr><th>Ticker</th>' +
         '<th class="th-num">Valor</th>' +
-        '<th class="th-num" title="Em quantos dos últimos 20 pregões do MERCADO o papel negociou (dias sem volume contam como zero)">Pregões 20d</th>' +
+        // [1.0.0.67] the user's own reorder ("remove Pregões 20d
+        // column; move % do vol. 20d to after Vol. médio 20d"): the
+        // Pregões leg is GONE and the % read rides right after the
+        // volume it divides — 20d pair, then the 60d pair, then the
+        // Dias family.
         '<th class="th-num" title="Média do volume financeiro à vista (lote padrão + fracionário, sem direitos/recibos DIR/REC) dos últimos 20 pregões do mercado">Vol. médio 20d</th>' +
-        '<th class="th-num" title="O mesmo, últimos 60 pregões">Vol. médio 60d</th>' +
         '<th class="th-num" title="O valor da posição como % do volume médio diário (20 pregões)">% do vol. 20d</th>' +
+        '<th class="th-num" title="O mesmo, últimos 60 pregões">Vol. médio 60d</th>' +
         '<th class="th-num" title="O valor da posição como % do volume médio diário (60 pregões)">% do vol. 60d</th>' +
         '<th class="th-num" title="Dias para liquidar a posição vendendo 5% do volume médio diário por pregão (janela de 20 pregões)">Dias @5%</th>' +
         '<th class="th-num" title="O mesmo, a 10% de participação">Dias @10%</th>' +
@@ -8518,14 +8608,12 @@ function loadAlloc() {
                   ? ' <span class="cart-flag" title="Posição acima de 1 dia de volume negociado — a saída não é imediata">⚠️</span>'
                   : '')) + '</td>' +
             '<td class="val-val">' + valNumHtml(r.value_br) + '</td>' +
-            '<td class="val-val">' + (r.traded20_br
-              ? '<span' + (r.traded20 < 20
-                  ? ' title="Negociou em poucos pregões — o volume médio esconde semanas sem negócio"' : '') + '>' +
-                esc(r.traded20_br) + '</span>'
-              : '<span class="muted">—</span>') + '</td>' +
+            // [1.0.0.67] the Pregões 20d cell left with its column (the
+            // user's ask); the % do vol. 20d cell moved after its own
+            // volume — the header's own order.
             '<td class="val-val">' + (r.vol20_br === '—' ? '<span class="muted">—</span>' : esc(r.vol20_br)) + '</td>' +
-            '<td class="val-val">' + (r.vol60_br === '—' ? '<span class="muted">—</span>' : esc(r.vol60_br)) + '</td>' +
             '<td class="val-val">' + esc(r.pct20_br || '—') + '</td>' +
+            '<td class="val-val">' + (r.vol60_br === '—' ? '<span class="muted">—</span>' : esc(r.vol60_br)) + '</td>' +
             '<td class="val-val">' + esc(r.pct60_br || '—') + '</td>' +
             '<td class="val-val">' + esc(r.days5_br) + '</td>' +
             '<td class="val-val"><b>' + esc(r.days10_br) + '</b></td>' +

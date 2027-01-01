@@ -766,6 +766,15 @@ _CARTEIRA_VIEW_SLUGS: dict[str, str] = {
     "eventos": "events",
     "evolucao": "perf",
     "alocacao": "alloc",
+    # [1.0.0.67] THE ALOCAÇÃO'S OWN PANES (the user's ask: "add urls
+    # for 🏭 Por setor · 🎯 Por ativo · 💧 Liquidez / prazo de saída ·
+    # 🗺️ Índices") — the proventos-subtab grammar: every pane owns a
+    # shareable deep link that arms st.allocTab before the first
+    # render (boot's readView consumes the dash-slug).
+    "alocacao-setor": "alloc:setor",
+    "alocacao-ativo": "alloc:ativo",
+    "alocacao-liquidez": "alloc:liq",
+    "alocacao-indices": "alloc:idx",
     # [v2.2.2.2] the 🕵️ Insiders view (the user's SHUL4 ask) — the
     # carteira's own insider-cluster read (URL segment ↔ the JS
     # CART_VIEW_IDS entry; the two maps never drift).

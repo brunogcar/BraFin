@@ -64,25 +64,94 @@ def _pct_br(v: float | None) -> str | None:
 # (one fresh connection + the FULL 120-day (ticker, snap_date) pull
 # each), while the rows read only the LAST TWO snapshots' members.
 # The memo caches exactly that per index, keyed on the index DB's own
-# (mtime, size) — a sync rewrites the file and busts the key by
+# change signal — a sync rewrites the file and busts the key by
 # construction, so a warm render pays ZERO index queries. A not-ok
 # read (never-synced, window-empty) memoizes under the same stamp —
 # the file's identity owns the answer, not the render count.
+#
+# [1.0.0.67] THE KEY'S OWN THREE LEGS (mistral's F-5 + openai's P2 +
+# deepseek's P2-3, all three RAN repros on the .66):
+#   · the RESOLVED PATH joins the key — the .66's bare (mtime, size)
+#     let two data roots swapping in one process (the settings pane
+#     can do that) COLLIDE and serve the other root's members
+#     (mistral's root1/root2 repro: same forced mtime_ns, same size,
+#     different members);
+#   · the mtime reads the WAL SIDECAR too — a same-process sync
+#     committing through WAL leaves the main file's stamp untouched
+#     until checkpoint, so the .66 memo served pre-sync members over
+#     fresh data (openai's finding; the wal_aware_mtime_ns house
+#     idiom every walk signature already rides);
+#   · EXTERNAL MODE keys on the SERVER's own sync stamp instead —
+#     the local file is not what rank_history reads there (the
+#     _src_walk_signature house pattern: file twin in file mode,
+#     MAX(synced_at) in external mode, a 3s TTL window per the .64
+#     z.ai P3-4 lesson).
 _IDX_MEMBERSHIP_MEMO: dict[str, tuple[
-    tuple[int, int], bool, list[str], frozenset[str], frozenset[str]]] = {}
+    tuple, bool, list[str], frozenset[str], frozenset[str]]] = {}
+# (stamp time, resolved root, sig) — the TTL window is ROOT-SCOPED:
+# a settings-pane root switch inside the window recomputes (the
+# path leg must always answer fresh, the 3s window only saves the
+# per-render stat/connection rounds inside ONE root)
+_IDX_SIG_MEMO: tuple[float, str, tuple | None] = (0.0, "", None)
+
+
+def _idx_memo_sig() -> tuple | None:
+    """The membership memo's own change signal — (resolved path,
+    WAL-aware mtime, size, [external] server synced_at)."""
+    import os as _os
+    import time as _time
+    global _IDX_SIG_MEMO
+    try:
+        from pathlib import Path as _Path
+        from data_sources.b3.index.catalog import db_path as _idx_db
+        p = _idx_db()
+        _root = str(_Path(p).resolve())
+    except Exception:
+        return None
+    now = _time.monotonic()
+    _t, _r, _s = _IDX_SIG_MEMO
+    if _s is not None and _r == _root and now - _t < 3.0:
+        return _s
+    sig: tuple | None
+    try:
+        try:
+            from data_sources._base.catalog import wal_aware_mtime_ns
+            mtime = wal_aware_mtime_ns(p)
+        except Exception:
+            mtime = _os.path.getmtime(p)
+        sig = (_root, mtime, _os.path.getsize(p))
+        if _os.environ.get(
+                "WEBUI_DB_SOURCE", "").strip().lower() == "external":
+            # the local stamp is stale by construction here — the
+            # server's own newest synced_at owns the story
+            try:
+                from data_sources.b3.index.catalog import connect \
+                    as _idx_conn
+                c = _idx_conn(read_only=True)
+                try:
+                    row = c.execute(
+                        "SELECT MAX(synced_at) AS m FROM sync_state"
+                    ).fetchone()
+                    sig = sig + ("srv", str(
+                        row["m"] if row is not None else ""))
+                finally:
+                    c.close()
+            except Exception:
+                sig = sig + ("srv", "")
+        else:
+            sig = sig + (None,)
+    except Exception:
+        sig = None
+    _IDX_SIG_MEMO = (now, _root, sig)
+    return sig
 
 
 def _idx_membership(code: str) -> tuple[bool, list[str],
                                         frozenset[str], frozenset[str]]:
     """One index's (ok, dates, last-snapshot members, previous-snapshot
     members) — the exact read the Alocação's rows + changes columns
-    own, memoized on index.db's (mtime, size)."""
-    try:
-        from data_sources.b3.index.catalog import db_path as _idx_db
-        st = _idx_db().stat()
-        sig = (st.st_mtime_ns, st.st_size)
-    except Exception:
-        sig = None
+    own, memoized on the index DB's own change signal."""
+    sig = _idx_memo_sig()
     hit = _IDX_MEMBERSHIP_MEMO.get(code)
     if hit is not None and hit[0] == sig:
         return hit[1], hit[2], hit[3], hit[4]

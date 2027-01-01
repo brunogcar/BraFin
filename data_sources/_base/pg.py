@@ -505,7 +505,7 @@ _UNACCENT_TO = ("aaaaaeeeeiiiiooooouuuucAAAAAEEEEIIIIOOOOO"
 # TO set is DERIVED from the FROM set (NFD → strip the combining
 # marks) — equal lengths by construction, the same vocabulary the
 # Python fold owns.
-_FOLD_FROM = ("ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝŠŽ"
+_FOLD_FROM = ("ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝŸŠŽ"
               "ĀĂĄĆĈĊČĎĒĔĖĘĚĜĞĠĢĤĨĪĬĮİĴĶĹĻĽŃŅŇ"
               "ŌŎŐŔŖŘŜŞŠŤŨŪŬŮŰŴŶŹŻ")
 
@@ -689,10 +689,18 @@ def _translate(sql: str, has_params: bool = True,
     #     answers the same shape server-side: PostgreSQL's own
     #     Unicode upper folds case, and the translate chain maps the
     #     precomposed accents the Python NFD pass strips. The from/to
-    #     sets cover only the PRECOMPOSED letters NFD decomposes (Œ
-    #     and its ligature kin have no canonical decomposition and
-    #     stay out — both engines keep answering them verbatim, so
-    #     the two stay CONSISTENT, the layer's own contract).
+    #     sets cover the PRECOMPOSED letters NFD decomposes —
+    #     [1.0.0.67] Ÿ JOINS them (z.ai's F5 + mistral's F-10: it
+    #     decomposes (Y + U+0308) and the .65 simply forgot it, so
+    #     q='ÿ' folded to 'Y' on SQLite and missed here). ß cannot
+    #     ride a 1:1 translate (Python's upper EXPANDS it to 'SS',
+    #     PostgreSQL's keeps it) — the Python fold uppers only when
+    #     the upper does not expand, so ß rides VERBATIM on both
+    #     engines (the one-vocabulary contract, honestly stated).
+    #     Ligature kin (Œ, ﬁ) have no canonical decomposition and
+    #     stay out of the set — a one-sided miss outside the
+    #     Portuguese vocabulary, disclosed here rather than claimed
+    #     consistent.
     def _rw_fold(inner: str) -> str:
         return (f"translate(upper({inner}), '{_FOLD_FROM}', "
                 f"'{_FOLD_TO}')")
@@ -1297,13 +1305,61 @@ class PGCursor:
         # [1.0.0.65] the named server-side cursor leg (stream=True)
         self._stream = False
 
+    # [1.0.0.67] THE STREAM LIFECYCLE'S ONE DOOR — the .65/.66
+    # rounds closed the ITERATION exit (the __iter__ finally) but
+    # left every other door open (mistral's F-4 + deepseek's P2-1/
+    # P3-4 + openai's P2 + z.ai's F3, four reviewers, one class):
+    # a fetchall() on a stream cursor, a second execute(stream=True)
+    # on the same cursor, a fetch error mid-stream, and a
+    # fetchone-only or never-iterated consumer dropped to GC all
+    # leaked the named WITH HOLD tuplestore server-side. Every path
+    # now routes through here: close the named leg, re-arm a live
+    # unnamed cursor (a later plain execute lands on it — the .66
+    # left the CLOSED named one and raised "cursor does not exist").
+    def _close_stream(self) -> None:
+        if not self._stream:
+            return
+        self._stream = False
+        old = self._cur
+        try:
+            old.close()
+        except Exception:
+            pass
+        try:
+            self._cur = self._conn._pg.cursor()
+        except Exception:
+            # a dead handle: _evict_if_broken owns the retry — the
+            # closed ``old`` stays armed, its next use fails honestly
+            pass
+
+    # [1.0.0.67] the GC net (mistral's F-4): psycopg 3 does NOT
+    # close a named cursor on collection — a stream cursor consumed
+    # via fetchone() only, or never iterated at all, parked its
+    # tuplestore server-side until the pooled connection died. The
+    # __iter__ finally owns the iteration paths; this owns the rest.
+    def __del__(self):
+        if getattr(self, "_stream", False):
+            try:
+                self._cur.close()
+            except Exception:
+                pass
+            self._stream = False
+
     def execute(self, sql: str, params=(), stream: bool = False):
         sql = sql or ""
         # [1.0.0.65] THE STREAM LEG — a named server-side cursor
         # (DECLARE … WITH HOLD, safe under autocommit) instead of the
         # client-side one, so iteration FETCHes pages instead of
         # materializing the result (openai P2-1 on the .64 reviews).
+        # [1.0.0.67] a SECOND stream on the same cursor CLOSES the
+        # first's named leg first (deepseek's P2-1: the .66 replaced
+        # self._cur without closing — one leaked tuplestore per
+        # re-execute); openai's ownership rule rides the other way
+        # too: a suspended iterator on the OLD leg fails honestly on
+        # its next FETCH (the cursor it alone owns is closed) — never
+        # the .66's silent cross-read of the new leg's rows.
         if stream:
+            self._close_stream()
             self._cur = self._conn._pg.cursor(
                 name=f"brafin_s{next(PGCursor._STREAM_COUNTER)}",
                 withhold=True)
@@ -1314,12 +1370,7 @@ class PGCursor:
             # named leg silently — a reused cursor re-DECLARed
             # server-side for a caller that asked for plain execute;
             # same rows, wrong leg).
-            try:
-                self._cur.close()
-            except Exception:
-                pass
-            self._cur = self._conn._pg.cursor()
-            self._stream = False
+            self._close_stream()
         # [1.0.0.43] openai's P2-2: a cursor is REUSABLE — the stale
         # PRAGMA answer (``self._pre``) survived into the NEXT
         # execute, so fetchone/fetchall kept answering the PRAGMA's
@@ -1429,6 +1480,9 @@ class PGCursor:
             # mid-walk escaped as a raw psycopg class past every
             # ``except sqlite3.Error`` ladder)
             self._conn._evict_if_broken()
+            # [1.0.0.67] a stream cursor's FETCH failed — its named
+            # leg's state is uncertain, close it (deepseek's P3-4)
+            self._close_stream()
             raise _to_sqlite_error(e) from e
         if row is None:
             return None
@@ -1450,6 +1504,8 @@ class PGCursor:
             page = self._cur.fetchmany(size)
         except Exception as e:
             self._conn._evict_if_broken()
+            # [1.0.0.67] the stream leg's uncertain state closes too
+            self._close_stream()
             raise _to_sqlite_error(e) from e
         return [PGRow(self._cols(), r) for r in page]
 
@@ -1461,8 +1517,16 @@ class PGCursor:
             page = self._cur.fetchall()
         except Exception as e:
             self._conn._evict_if_broken()
+            # [1.0.0.67] the stream leg's uncertain state closes too
+            self._close_stream()
             raise _to_sqlite_error(e) from e
         cols = self._cols()
+        # [1.0.0.67] a fetchall CONSUMES the whole stream result —
+        # the named leg closes with it (deepseek's P2-1 + mistral's
+        # F-4 + z.ai's R3: the .66's finally lived only in __iter__,
+        # so a fetchall'd stream cursor kept its tuplestore alive
+        # until the pooled connection died)
+        self._close_stream()
         return [PGRow(cols, r) for r in page]
 
     def close(self):
@@ -1501,11 +1565,20 @@ class PGCursor:
         # materialization goes with it. The plain client-side leg
         # needs no close (the libpq result is already client-owned)
         # but rides the same belt — harmless, and one grammar.
+        # [1.0.0.67] THE LOCAL CURSOR REFERENCE (openai's ownership
+        # P2 + z.ai's S2/S3): the .66's finally closed the MUTABLE
+        # ``self._cur`` — a re-execute mid-iteration (plain or
+        # stream) replaced it, and the finally then closed the
+        # REPLACEMENT leg while the original leaked (or the
+        # suspended iterator silently cross-read the new one). The
+        # generator now owns the cursor it was HANDED; the shared
+        # leg re-arms only when nobody replaced it underneath.
+        cur = self._cur
         try:
             cols = self._cols()
             while True:
                 try:
-                    page = self._cur.fetchmany(self._FETCH_BATCH)
+                    page = cur.fetchmany(self._FETCH_BATCH)
                 except Exception as e:
                     # the FETCH pages join the sqlite-twin belt too
                     self._conn._evict_if_broken()
@@ -1515,12 +1588,15 @@ class PGCursor:
                 for r in page:
                     yield PGRow(cols, r)
         finally:
-            if self._stream:
-                try:
-                    self._cur.close()
-                except Exception:
-                    pass
-                self._stream = False
+            if self._stream and self._cur is cur:
+                # this iteration's own named leg — close + re-arm a
+                # live unnamed cursor (a later plain execute lands
+                # on it; the .66 raised "cursor does not exist")
+                self._close_stream()
+            # a replaced leg (self._cur is not cur) was closed by the
+            # re-execute that replaced it — this iterator's own cursor
+            # is gone, its next FETCH fails honestly, never a
+            # cross-read
 
     @property
     def description(self):

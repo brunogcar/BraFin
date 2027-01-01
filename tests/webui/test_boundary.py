@@ -157,7 +157,13 @@ INVENTORY: dict[str, set[str]] = {
                                     # root line (resolve_data_root names
                                     # the tree the audit read — a
                                     # wrong-root read must be visible).
-                                    "webui.book_audit"},
+                                    "webui.book_audit",
+                                    # [1.0.0.67] the Alocação's index-
+                                    # membership memo rides the
+                                    # WAL-aware mtime (the .66 review
+                                    # round's key fix — a WAL commit
+                                    # must bust the memo).
+                                    "webui.services.carteira.portfolio_views"},
     # [v2.2.1.16] NEW — the 📡 Radar de resultados card's ticker→CNPJ
     # resolution (resolve_cnpj: the engine-cache layer's own FCA/bridge
     # resolution, in-process cached). SPINOFF.md's table row needs the

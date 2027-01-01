@@ -394,7 +394,11 @@ def _last_obs(agenda: list[dict[str, Any]]) -> str | None:
     recs = [r for r in recs if r]
     if recs:
         return max(recs)
-    today = _dt.now().strftime("%Y-%m-%d")
+    # [1.0.0.67] the Brasília clock (openai's P2 on the .66 — the
+    # same fix the calendar's own today reads below): a UTC server
+    # classified a payment wrong at the boundary
+    from webui.ports import brazil_now as _brazil_now
+    today = (_brazil_now() or _dt.datetime.now()).strftime("%Y-%m-%d")
     pays = sorted({str(d.get("payment_date") or "")[:10]
                    for d in agenda if d.get("payment_date")})
     for p in pays:
@@ -1130,7 +1134,14 @@ class DividendosService:
                 "", "Sem datas de pagamento na agenda — sincronize a "
                 "fonte ddm-dividends.")
 
-        today = _dt.now().strftime("%Y-%m-%d")
+        # [1.0.0.67] THE BRASÍLIA CLOCK (openai's P2 on the .66): the
+        # paid/upcoming split, the A Pagar KPI and the next-payment
+        # pick read the calendar date in São Paulo, never the host
+        # wall clock — a UTC server classified a payment wrong
+        # around the boundary.
+        from webui.ports import brazil_now as _brazil_now
+        today = (_brazil_now() or _dt.datetime.now()).strftime(
+            "%Y-%m-%d")
         upcoming = [d for d in days if d["date"] >= today]
         paid = [d for d in days if d["date"] < today]
         busiest = max(days, key=lambda d: d["events"])
@@ -1294,35 +1305,57 @@ class DividendosService:
                             "dpa": dpa_range_color(fv)})
             return {"payers": out} if out else "—"
 
+        # [1.0.0.67] THE BDR COLUMNS READ THE WHOLE AGENDA (the
+        # user's report: "valor BDR (R$/ação) display just 0,000000 —
+        # it doesnt display the values that i can see in proventos/
+        # bdrs"): the .66 computed the BDR count/value from the
+        # CLASSE-FILTERED rows, so the default b3 view answered
+        # dead zeros on every row — the BDR columns are ABOUT the
+        # BDRs, they carry the day's BDR story from the FULL agenda
+        # regardless of the class filter (the same read the BDRs
+        # page serves).
+        bdr_by_date: dict[str, dict[str, Any]] = {}
+        for d in _by_day(list(agenda), top=1):
+            bdr_by_date[d["date"]] = d
+
         rows: list[list[Any]] = []
         for d in reversed(days):                     # newest first
             payers_cell = _payers_cell(d["payers"])
             tip = " · ".join(f"{t}: {_brl(v)}" for t, v in d["payers"])
+            _bdr = bdr_by_date.get(d["date"]) or {}
+            # [1.0.0.67] the user's own reorder: Valor Total · Valor
+            # BDR first, then the QUANTITY columns (Dividendos · JPC
+            # — how many events of each type), then the per-type
+            # R$/ação pair, payers last.
             rows.append([
                 {"text": _fmt_data(d["date"]),
                  "tooltip": f"Maiores pagadores do dia: {tip}."},
                 _int(d["events"]),
-                _int(d["bdr_events"]),
-                # [1.0.0.66] the per-type DPA sums (the user's ask:
-                # "after BDRs add columns with data for Dividendos and
-                # JPC") — the same R$/ação basis the Valor columns
-                # ride, painted with the same DPA chips.
+                _int(_bdr.get("bdr_events") or 0),
+                _dpa_cell(d["value"]),
+                _dpa_cell(_bdr.get("bdr_value")),
+                # the per-type QUANTITIES (the user's ask: "before
+                # dividendos (R$/ação) and jcp (R$/ação) add
+                # dividendos and jcp with quantity of each")
+                _int(d.get("div_events") or 0),
+                _int(d.get("jpc_events") or 0),
                 _dpa_cell(d.get("div_value")),
                 _dpa_cell(d.get("jpc_value")),
-                _dpa_cell(d["value"]),
-                _dpa_cell(d["bdr_value"]),
                 payers_cell,
             ])
         tbl = table_section(
             "Calendário de Pagamentos",
-            ["Data", "Eventos", "BDRs", "Dividendos (R$/ação)",
-             "JPC (R$/ação)", "Valor Total (R$/ação)",
-             "Valor BDR (R$/ação)", "Principais Pagadores"],
+            ["Data", "Eventos", "BDRs", "Valor Total (R$/ação)",
+             "Valor BDR (R$/ação)", "Dividendos", "JPC",
+             "Dividendos (R$/ação)", "JPC (R$/ação)",
+             "Principais Pagadores"],
             rows,
             description=(
                 "Um dia por linha (" + classe_label + "): eventos, "
-                "quantos são BDRs, a soma por tipo — Dividendos e "
-                "JPC — o valor total e os principais pagadores "
+                "quantos são BDRs, o valor total e o valor BDR do dia "
+                "(a coluna BDR lê a agenda INTEIRA, não só a classe "
+                "filtrada), as quantidades e as somas por tipo — "
+                "Dividendos e JPC — e os principais pagadores "
                 "(o ⓘ da data carrega o top-6 do dia). Os valores são "
                 "SOMAS DE VALORES POR AÇÃO (DPA somado entre eventos do "
                 "dia), não caixa. Mais recentes primeiro; clique no "

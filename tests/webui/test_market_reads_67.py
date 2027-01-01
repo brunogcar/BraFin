@@ -1,0 +1,401 @@
+"""tests/webui/test_market_reads_67.py — [1.0.0.67] the round's own
+pins.
+
+The round's headline fixes, each RAN by the fix that names it:
+  · the LOW card's own min() (mistral's F-1 + openai's P2 + claude's
+    P2 — all three reviews reproduced it on the .65/.66);
+  · the Resumo's new-year default (the user's own report: "every
+    data is R$ 0,00 or —" — the tab opened on the calendar year over
+    a book whose last settled flow is in December);
+  · the Histórico calendar window (openai's P2 — the 1A selector
+    counted observations, not months);
+  · the composite's missing-print carry (claude's P1), the CNPJ
+    collapse (z.ai's F7) and the universe-fenced floor (openai's
+    F6);
+  · the index-membership memo's own key (mistral's F-5 + openai's
+    P2 — the path-blind (mtime, size) collision);
+  · the retired review.html template stays GONE (z.ai's F4 — the
+    file survived the .65 claim).
+
+Run:  python -m pytest tests/webui/test_market_reads_67.py -q
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+from datetime import date as _date, timedelta as _td
+from pathlib import Path
+
+import pytest
+
+from tests.webui.conftest import PETR
+
+
+@pytest.fixture(autouse=True)
+def _isolated_root(tmp_path, monkeypatch):
+    """The family's own isolation fence (test_market_reads_65.py's
+    pattern): cfg.database_root → tmp_path, the env knobs cleared,
+    the class-level walk memos cleared around every test."""
+    from core.config import cfg
+    monkeypatch.delenv("WEBUI_DATA_ROOT", raising=False)
+    monkeypatch.delenv("WEBUI_DB_SOURCE", raising=False)
+    monkeypatch.delenv("WEBUI_DB_URL", raising=False)
+    monkeypatch.setattr(cfg, "database_root", str(tmp_path),
+                        raising=False)
+    from webui.services.mercado.tickers import TickersService
+    TickersService._walk_memos.clear()
+    yield
+    TickersService._walk_memos.clear()
+
+
+def _seed_preco_falling(root: Path, *, sessions: int = 30) -> None:
+    """The FALLING composite (the .65 seed's own rig, inverted): PETR4
+    reads 11.0 for the first 20 sessions then 10.0, VALE3 30.0 flat
+    → the composite reads (20×11+40×30)/60 = 23,67 for 20 sessions
+    then (20×10+40×30)/60 = 23,33. The LOW card must answer 23,33 —
+    the .66 answered 23,67 (max over the rolling minima = the floor
+    of the BEST window, the HIGH card's own number)."""
+    b3 = root / "b3"
+    b3.mkdir(parents=True, exist_ok=True)
+    from data_sources.b3.cotahist.catalog import SCHEMA_SQL
+    c = sqlite3.connect(str(b3 / "cotahist.db"))
+    c.executescript(SCHEMA_SQL.replace(
+        "DROP TABLE IF EXISTS cotahist;\n", ""))
+    base = _date(2026, 2, 1)
+    rows = []
+    for i in range(sessions):
+        d = (base + _td(days=i)).isoformat()
+        petr4_close = 11.0 if i < 20 else 10.0
+        rows.append((d, "PETR4", petr4_close, 1000.0))
+        rows.append((d, "PETR3", 999.0, 1.0))
+        rows.append((d, "VALE3", 30.0, 500.0))
+        rows.append((d, "ZZKK3", 5.0, 10.0))
+    c.executemany(
+        "INSERT INTO cotahist (refdate, symbol, corp_name, bdi_code,"
+        " market_type, close, volume, trade_count, _ingested_at)"
+        " VALUES (?, ?, 'X', 2, 10, ?, ?, 100, 'x')", rows)
+    c.commit()
+    c.close()
+    cvm = root / "cvm"
+    cvm.mkdir(parents=True, exist_ok=True)
+    b = sqlite3.connect(str(cvm / "bridge.db"))
+    b.execute("""CREATE TABLE IF NOT EXISTS ticker_map (
+        ticker TEXT PRIMARY KEY, cnpj TEXT)""")
+    b.executemany(
+        "INSERT INTO ticker_map (ticker, cnpj) VALUES (?, ?)",
+        [("PETR3", PETR), ("PETR4", PETR),
+         ("VALE3", "33000167000199")])
+    b.commit()
+    b.close()
+    from data_sources.cvm.fre.catalog import SCHEMA_SQL as FRE_SCHEMA
+    f = sqlite3.connect(str(cvm / "fre.db"))
+    f.executescript(FRE_SCHEMA)
+    for doc, (cnpj, pct) in enumerate(
+            ((PETR, 20.0), ("33000167000199", 40.0)), start=1):
+        f.execute(
+            "INSERT INTO distribuicao_capital (cnpj, id_documento,"
+            " data_referencia, versao, pct_total_circulacao)"
+            " VALUES (?, ?, '2025-12-31', 1, ?)", (cnpj, doc, pct))
+    f.commit()
+    f.close()
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 1. the LOW card reads the LOW (mistral F-1 · openai P2 · claude P2)
+# ══════════════════════════════════════════════════════════════════════
+
+def test_the_low_card_answers_the_min_not_the_max(tmp_path):
+    """The FALLING composite discriminates: PETR4 11.0 for 20
+    sessions then 10.0 → the composite walks 23,67 → 23,33. The
+    rolling minima read 23,67 on the early points (their lookback
+    never meets the low era) and 23,33 from the 21st on — so
+    ``max(rolling-mins)`` = 23,67 (the .66's LOW card, the HIGH
+    card's own number) while the honest LOW is 23,33."""
+    _seed_preco_falling(tmp_path)
+    from webui.services.mercado.tickers import TickersService
+    out = TickersService().extra_section("preco:4")
+    assert out["status"] == "ok", out
+    rows = {r["label"]: r["value"] for r in out["rows"]}
+    from webui.services._fmt import brl2
+    assert rows["LOW 4 semanas"] == brl2(23.3333), rows[
+        "LOW 4 semanas"]
+    assert rows["HIGH 4 semanas"] == brl2(23.6667)
+    assert rows["Cotação (composto)"] == brl2(23.3333)
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 2. the Resumo's new-year default (the user's own report)
+# ══════════════════════════════════════════════════════════════════════
+
+def test_the_resumo_defaults_to_the_latest_year_with_data(svc,
+                                                          monkeypatch):
+    """The calendar boundary the .66 shipped on: a book whose last
+    settled flow is 2026-12-15, opened on 2027-01-05, must default
+    to 2026 — the .66 opened on the CALENDAR year (2027: every month
+    dark/zero, "every data is R$ 0,00 or —"). The payload's
+    default_year owns the pick; current_year keeps the calendar
+    truth; the year selector still lists every year (2027 included —
+    it fills as the year walks)."""
+    import datetime as dt
+    from tests.webui.conftest import _seed, _tx
+    import webui.services.carteira.portfolio_yearly as pymod
+    from webui.services.carteira.portfolio_yearly import (
+        yearly_summary_report,
+    )
+    _, aid = _seed(svc)
+    assert _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+               date="2026-01-10")["ok"]
+    monkeypatch.setattr(pymod, "_brazil_today",
+                        lambda: dt.date(2027, 1, 5))
+    monkeypatch.setattr(
+        pymod._perf, "_price_map",
+        lambda tk, a, b: (["2026-03-15", "2026-12-30"],
+                          [12.0, 13.0]))
+    rep = yearly_summary_report(f"account:{aid}")
+    assert rep["ok"], rep
+    assert rep["current_year"] == 2027
+    assert rep["default_year"] == 2026, (
+        "a Jan-1st book whose last flow is in December must open on "
+        "the last year WITH data — the calendar year answers an "
+        "all-zero table")
+    assert 2027 in rep["years"], (
+        "the year selector keeps every year — the empty one fills "
+        "as the year walks")
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 3. the Histórico window is CALENDAR-anchored (openai's P2)
+# ══════════════════════════════════════════════════════════════════════
+
+def test_the_1a_window_reads_calendar_months_not_observations(
+        monkeypatch):
+    """A SPARSE series — 12 observations spanning 18 months — must
+    read 1A as the last 12 CALENDAR months from the last observation
+    (9 points), never the last 12 observations that happened to
+    exist (the .66 stretched "1A" over a year and a half)."""
+    import webui.services.empresa.historical as hmod
+    from webui.services.empresa.historical import HistoricalService
+
+    months = ["2025-03", "2025-05", "2025-07", "2025-09", "2025-11",
+              "2025-12", "2026-01", "2026-03", "2026-05", "2026-06",
+              "2026-07", "2026-08"]
+
+    def _series(c, f, t):
+        return [{"date": m + "-28", "x": float(i + 1)}
+                for i, m in enumerate(months)]
+
+    def _build(self, tk):
+        return {name: {"series": _series(None, None, None),
+                       "quartiles": {"min": 1.0, "median": 2.0,
+                                     "max": 12.0}}
+                for name in hmod._METRICS_BY_NAME}
+
+    class _Spec:
+        ratio_key = "x"
+        allow_negative = False
+
+        def __init__(self, name):
+            self.name = name
+
+    import skills.cvm.calculations._registry as regmod
+    monkeypatch.setattr(
+        regmod, "resolve_metric",
+        lambda name: _Spec(name))
+    monkeypatch.setattr(HistoricalService, "_build", _build)
+    import skills.cvm.calculations.metrics.wacc as wmod
+    import skills.cvm.calculations.metrics.dupont as dmod
+    import skills.cvm.calculations.metrics.altman_z as amod
+    monkeypatch.setattr(wmod, "wacc_at", lambda c, d: 0.1589)
+    monkeypatch.setattr(dmod, "dupont_at", lambda c, d: 0.2294)
+    monkeypatch.setattr(amod, "altman_z_at", lambda c, d: 1.5)
+    monkeypatch.setattr(
+        HistoricalService, "_fingerprint",
+        staticmethod(lambda tk: None))
+
+    p1 = HistoricalService().valuation("PETR4", periodo="1A")
+    assert p1["status"] == "ok", p1
+    labels1 = p1["sections"][0]["chart_data"]["data"]["labels"]
+    # the last observation is 2026-08 → the 1A window opens 2025-09:
+    # 9 of the 12 sparse observations (2025-03..07 stay OUT)
+    assert labels1 == ["2025-09", "2025-11", "2025-12", "2026-01",
+                       "2026-03", "2026-05", "2026-06", "2026-07",
+                       "2026-08"], labels1
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 4. the composite's carry · CNPJ collapse · fenced floor
+# ══════════════════════════════════════════════════════════════════════
+
+def test_one_missing_print_does_not_drop_the_name(tmp_path):
+    """claude's P1, reproduced: VALE3 misses ONE session's print —
+    the day's divisor may not drop VALE3 (the .66 stepped the
+    composite to PETR4's own price for that day: 10,0 over the
+    honest 23,33). The carry keeps the last close at the frozen
+    weight."""
+    _seed_preco_falling(tmp_path)
+    # VALE3 misses the LAST session's print (the falling era — the
+    # step would read 10,0 without the carry)
+    c = sqlite3.connect(str(tmp_path / "b3" / "cotahist.db"))
+    c.execute(
+        "DELETE FROM cotahist WHERE symbol = 'VALE3'"
+        " AND refdate = '2026-03-02'")
+    c.commit()
+    c.close()
+    from webui.services.mercado.tickers import TickersService
+    TickersService._walk_memos.clear()
+    out = TickersService().extra_section("preco:4")
+    assert out["status"] == "ok", out
+    closes = out["charts"][0]["chart"]["data"]["datasets"][0]["data"]
+    from webui.services._fmt import brl2
+    # the last two sessions carry VALE3's last close (30,0): the
+    # composite stays 23,33 (PETR4 10,0 × 20 + VALE3 30,0 × 40)/60
+    assert closes[-2] == pytest.approx(23.3333, abs=0.01), closes[-2]
+    assert closes[-1] == pytest.approx(23.3333, abs=0.01), closes[-1]
+    rows = {r["label"]: r["value"] for r in out["rows"]}
+    assert rows["Cotação (composto)"] == brl2(23.3333)
+
+
+def test_a_root_renaming_company_rides_once(tmp_path):
+    """z.ai's F7, ran with hand math: VIVR3 and VIVT3 map to the
+    SAME CNPJ (the root-changing rename class) — both must never ride
+    (the company's free float would weigh twice). One root keeps the
+    seat; the count reads COMPANIES."""
+    _seed_preco_falling(tmp_path)
+    c = sqlite3.connect(str(tmp_path / "b3" / "cotahist.db"))
+    base = _date(2026, 2, 1)
+    for i in range(30):
+        d = (base + _td(days=i)).isoformat()
+        c.execute(
+            "INSERT INTO cotahist (refdate, symbol, corp_name,"
+            " bdi_code, market_type, close, volume, trade_count,"
+            " _ingested_at)"
+            " VALUES (?, 'VIVR3', 'X', 2, 10, 20.0, 100.0, 100, 'x')",
+            (d,))
+    c.commit()
+    c.close()
+    b = sqlite3.connect(str(tmp_path / "cvm" / "bridge.db"))
+    b.execute("INSERT INTO ticker_map (ticker, cnpj)"
+              " VALUES ('VIVR3', '33000167000199')")
+    b.commit()
+    b.close()
+    # VIVR3 shares VALE's CNPJ but carries LESS volume — VALE3 keeps
+    # the seat, VIVR3 never rides
+    from webui.services.mercado.tickers import TickersService
+    TickersService._walk_memos.clear()
+    out = TickersService().extra_section("preco:4")
+    rows = {r["label"]: r["value"] for r in out["rows"]}
+    # PETR + VALE rode; VIVR3 collapsed onto VALE's CNPJ seat
+    assert rows["Companhias no composto"] == "2", rows
+    # the composite is VALE-weighted on every session (VIVR3's 20.0
+    # never rides beside VALE3's 30.0)
+    closes = out["charts"][0]["chart"]["data"]["datasets"][0]["data"]
+    assert closes[0] == pytest.approx(23.6667, abs=0.01), closes[0]
+
+
+def test_the_floor_ignores_non_equity_rows(tmp_path):
+    """openai's F6: a FRACTIONAL (market_type=11) leg dated AFTER the
+    last eligible equity session must not anchor the 850-day floor —
+    the .66 read the bare MAX(refdate) over EVERY market type."""
+    _seed_preco_falling(tmp_path)
+    c = sqlite3.connect(str(tmp_path / "b3" / "cotahist.db"))
+    # one fractional row 18 days after the last equity session —
+    # the .66's bare MAX moved the floor with it
+    c.execute(
+        "INSERT INTO cotahist (refdate, symbol, corp_name, bdi_code,"
+        " market_type, close, volume, trade_count, _ingested_at)"
+        " VALUES ('2026-03-20', 'PETR4F', 'X', 2, 11, 10.0, 100.0,"
+        " 100, 'x')")
+    c.commit()
+    c.close()
+    from webui.services.mercado.tickers import TickersService
+    TickersService._walk_memos.clear()
+    out = TickersService().extra_section("preco:4")
+    assert out["status"] == "ok", out
+    # the window keeps the equity span whole — the seed's 29 visible
+    # points answer exactly as the unfenced walk
+    labels = out["charts"][0]["chart"]["data"]["labels"]
+    assert labels[0] == "2026-02-02" and labels[-1] == "2026-03-02"
+    closes = out["charts"][0]["chart"]["data"]["datasets"][0]["data"]
+    assert closes[-1] == pytest.approx(23.3333, abs=0.01)
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 5. the index-membership memo's own key (mistral F-5 · openai P2)
+# ══════════════════════════════════════════════════════════════════════
+
+def _seed_index_root(root: Path, ibov: tuple[str, ...]) -> None:
+    """An index.db whose IBOV carries the given members at the last
+    two snapshots (the .66 rig's own shape)."""
+    b3 = root / "b3"
+    b3.mkdir(parents=True, exist_ok=True)
+    from data_sources.b3.index.catalog import SCHEMA_SQL as _IDX_DDL
+    ix = sqlite3.connect(str(b3 / "index.db"))
+    ix.executescript(_IDX_DDL)
+    for d in ("2026-11-01", "2026-12-01"):
+        for tk in ibov:
+            ix.execute(
+                "INSERT OR REPLACE INTO index_constituents"
+                " (index_code, ticker, company_name, type,"
+                " theorical_qty, participation, rank, ref_date,"
+                " synced_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                ("IBOV", tk, "X", "", 1, 1.0, 1, d, "x"))
+    ix.commit()
+    ix.close()
+
+
+def test_the_membership_memo_cannot_collide_across_roots(
+        tmp_path, monkeypatch):
+    """mistral's F-5, reproduced: two data roots whose index.db
+    files share (mtime_ns, size) must never serve each other's
+    members — the .66's bare (mtime, size) key collided exactly
+    there. The resolved PATH rides the key now, and the TTL window
+    is ROOT-SCOPED (a root switch inside the window recomputes)."""
+    from core.config import cfg
+    import webui.services.carteira.portfolio_views as pv
+    root1 = tmp_path / "r1"
+    root2 = tmp_path / "r2"
+    root1.mkdir(parents=True)
+    root2.mkdir(parents=True)
+    _seed_index_root(root1, ("PETR4", "VALE3"))
+    _seed_index_root(root2, ("ITSA4", "WEGE3"))
+    # force the collision: same size (same row count, same ticker
+    # widths) + the SAME mtime_ns on both files
+    _ns = 1_800_000_000_000_000_000
+    for r in (root1, root2):
+        os.utime(r / "b3" / "index.db", ns=(_ns, _ns))
+    monkeypatch.setattr(cfg, "database_root", str(root1),
+                        raising=False)
+    pv._IDX_MEMBERSHIP_MEMO.clear()
+    pv._IDX_SIG_MEMO = (0.0, "", None)
+    ok1, _d1, m1, _p1 = pv._idx_membership("IBOV")
+    assert ok1 and m1 == frozenset({"PETR4", "VALE3"}), m1
+    # the switch — inside the TTL window, with the colliding stamp
+    monkeypatch.setattr(cfg, "database_root", str(root2),
+                        raising=False)
+    ok2, _d2, m2, _p2 = pv._idx_membership("IBOV")
+    assert ok2 and m2 == frozenset({"ITSA4", "WEGE3"}), (
+        "the (mtime, size) collision served the OTHER root's "
+        "members", m2)
+    # and the first root still answers its own after the round trip
+    monkeypatch.setattr(cfg, "database_root", str(root1),
+                        raising=False)
+    ok3, _d3, m3, _p3 = pv._idx_membership("IBOV")
+    assert ok3 and m3 == frozenset({"PETR4", "VALE3"}), m3
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 6. the retired review template stays GONE (z.ai's F4)
+# ══════════════════════════════════════════════════════════════════════
+
+def test_the_review_template_file_is_gone():
+    """The .65 commit message claimed the review.html template was
+    gone; the file shipped present at .66 (z.ai's F4). The tree here
+    carries no copy, and the USER's tree loses its copy with the
+    .67 one-line command — this pin keeps the class dead wherever
+    the suite runs."""
+    repo = Path(__file__).resolve().parents[2]
+    assert not (repo / "webui" / "templates" / "pages" /
+                "review.html").exists(), (
+        "the retired review template is back — the route answers "
+        "404, nothing renders it; delete the file (the .65 "
+        "changelog's own claim)")

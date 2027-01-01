@@ -1060,8 +1060,14 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
                "linha do ano ("
                + " · ".join(sorted(_closure_years)) + ")."
                if _closure_years else
-               " — os anos com borda escura ('—' no Lucro do ano) não "
-               "têm fechamento a comparar.") )
+               # [1.0.0.67] the honest else (z.ai's F8): an year is
+               # out of the closure list for one of TWO reasons — a
+               # dark edge ('—' no Lucro do ano) OR a lit year whose
+               # December went dark (the carry tail, named right
+               # below). The old wording named only the first.
+               " — nenhum ano fecha para comparar: ficam de fora os "
+               "de borda escura ('—' no Lucro do ano) e os que "
+               "terminam sem cotação (a cauda, abaixo).") )
     _tails = [(str(y), d["carry_tail"]) for y, d in
               sorted(by_year.items())
               if abs(float(d.get("carry_tail") or 0.0)) > 1e-9]
@@ -1111,10 +1117,43 @@ def yearly_summary_report(scope: str = "all") -> dict[str, Any]:
         notes.append(
             "IR — leitura indisponível agora (o motor da aba IR "
             "falhou neste escopo; o erro está no console).")
+
+    # [1.0.0.67] THE NEW-YEAR DEFAULT (the user's own report, the day
+    # the .66 round shipped on the calendar boundary): the tab
+    # defaulted to the CALENDAR year, and on Jan-1st a book whose
+    # last settled flow is in December opens on a year whose every
+    # month is dark/zero — "every data is R$ 0,00 or —". The
+    # honest default is the LATEST YEAR WITH DATA: the calendar
+    # year only when it already owns a lit month or a settled
+    # flow. The year selector keeps every year — the empty one
+    # included (it fills as the year walks).
+    def _yr_has_data(d: dict[str, Any]) -> bool:
+        # a year owns the default when it carries SESSIONS or MONEY of
+        # its own — a fresh calendar year over a December book answers
+        # carried-forward zero rows (the .64 lit-year-with-tail state:
+        # lucro 0,00, no pregões, no flows), which is exactly the
+        # all-zero shape the user reported on the boundary
+        for r in [d.get("total", {})] + list(d.get("rows") or []):
+            for k in ("compra_raw", "venda_raw", "aporte_raw",
+                      "prov_raw", "taxas_raw", "realizado_raw"):
+                v = r.get(k)
+                if v is not None and abs(float(v)) > 1e-9:
+                    return True
+            pv = r.get("preg_raw")
+            if pv is not None and float(pv) > 0:
+                return True
+        return False
+
+    default_year = last_year
+    for y in reversed(years):
+        if _yr_has_data(by_year[str(y)]):
+            default_year = y
+            break
     return {
         "ok": True, "empty": None,
         "scope_label": _scope_label_safe(snap, scope),
         "current_year": last_year,
+        "default_year": default_year,
         "years": list(reversed(years)),
         "months_labels": list(_MONTHS),
         # [1.0.0.59] the serialized shape map — the tab renders FROM
