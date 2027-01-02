@@ -363,6 +363,9 @@ INVENTORY: dict[str, set[str]] = {
         "webui.services.empresa.proventos"},
     # [1.0.0.65] the Alocação's ALL-INDEXES round — every index the
     # catalog activates feeds the index-exposure rows now
+    # [1.0.0.69] the juros annual chart's own Brasília year (openai's
+    # P3 on the .68 — the service's clock, not the browser's)
+    "data_sources.b3._br_date": {"webui.services.mercado.juros"},
     "data_sources.b3.index.catalog": {"webui.services.mercado.indexes",
                                        "webui.services.carteira.portfolio_views"},
     "data_sources.b3.index.query_engine": {"webui.services.painel.home",

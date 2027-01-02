@@ -61,6 +61,8 @@ from webui.nav import (
     mercado_family_from_slug,
     mercado_sub_from_slug,
     nav_tabs,
+    tendencias_href,
+    tendencias_sub_from_slug,
     ticker_family_from_slug,
     tool_from_slug,
 )
@@ -638,16 +640,97 @@ def ticker_family_page(request: Request, family: str,
     [v2.2.1.0] ``?sub=`` — the Extra family's own sub-pill (stock
     futures / receipts / rights / warrants / block trading); the
     template marks the active sub-pill and the client boots it.
+
+    [1.0.0.69] THE MOVED SUBS REDIRECT — the six market-trend subs
+    (💵 preço · 🤝 empréstimos · 🎛️ opções · 🧮 termo · 📈 stock
+    future · 🌙 after hours) moved to 🧭 Tendências with real URLs.
+    An old bookmark (/webui/ticker/extra?sub=termo, …?sub=preco:4,
+    …?sub=after_hours:PETR4) 302s to the new path
+    (/webui/tendencias/termo, …/preco/4, …/after-hours/PETR4) — the
+    URL contract's own legacy rule (the extra/emprestimos 302's
+    precedent). The four CATALOG subs (receipts · rights · warrants
+    · block trading) keep their ?sub= URLs right here.
     """
     fam = ticker_family_from_slug(family)
     if not fam:
         return RedirectResponse(url="/webui/ticker", status_code=302)
+    if fam == "extra" and sub:
+        _base, _sep, _arg = sub.partition(":")
+        if tendencias_sub_from_slug(_base.strip().lower()):
+            return RedirectResponse(
+                url=tendencias_href(_base, _arg), status_code=302)
     ctx: dict[str, Any] = {"active_tab": "ticker", "ticker_family": fam}
     if fam == "extra" and sub:
         ctx["ticker_extra_sub"] = sub
     return templates.TemplateResponse(
         request, "pages/ticker.html",
         _ctx(request, **ctx),
+    )
+
+
+# [1.0.0.69] 🧭 TENDÊNCIAS — the market-trend pages that moved out of
+# 🏷️ Ticker → Extra (the user's ask: a new main tab, its six subs with
+# real URLs, in the user's own order: Preço · Empréstimos · Opções ·
+# Termo · Stock Future · After Hours). The slugs resolve through
+# nav.py's TENDENCIAS_SUBS (slug · id · underscore — the company
+# resolver's own triple); ``arg`` is the sub's own deep-link leg (the
+# 💵 4/12/52-week windows and the 🌙 per-paper reading ride the
+# second segment: /tendencias/preco/4 · /tendencias/after-hours/PETR4).
+# Data rides the SAME fragment endpoint the Extra family always
+# owned (/api/webui/ticker/section/extra?sub=<id>[:<arg>]) — no
+# data-layer churn, only the page moved.
+@router.get("/tendencias", response_class=HTMLResponse)
+def tendencias_page(request: Request):
+    """The 🧭 Tendências landing — 💵 Preço (the free-float composite,
+    the pane the user named first)."""
+    return templates.TemplateResponse(
+        request, "pages/tendencias.html",
+        _ctx(request, active_tab="tendencias",
+             tendencias_sub="preco"),
+    )
+
+
+@router.get("/tendencias/{sub}", response_class=HTMLResponse)
+def tendencias_sub_page(request: Request, sub: str):
+    """The sub deep link — /webui/tendencias/termo, …/after-hours …
+
+    Unknown sub → /webui/tendencias (the typo convention); a non-
+    canonical spelling (the internal id or the underscore form)
+    302s to the canonical slug.
+    """
+    entry = tendencias_sub_from_slug(sub)
+    if not entry:
+        return RedirectResponse(url="/webui/tendencias", status_code=302)
+    if entry["slug"] != sub:
+        return RedirectResponse(
+            url=f"/webui/tendencias/{entry['slug']}", status_code=302)
+    return templates.TemplateResponse(
+        request, "pages/tendencias.html",
+        _ctx(request, active_tab="tendencias",
+             tendencias_sub=entry["id"]),
+    )
+
+
+@router.get("/tendencias/{sub}/{arg}", response_class=HTMLResponse)
+def tendencias_sub_arg_page(request: Request, sub: str, arg: str):
+    """The sub's own deep-link leg — /webui/tendencias/preco/4 (the
+    💵 4/12/52-week window) and /webui/tendencias/after-hours/PETR4
+    (the 🌙 per-paper depois-do-pregão reading). The arg rides the
+    template's data-sub (the loader's own ``:arg`` contract) capped
+    at the input's 12-char shape (the paper door's own rule).
+    """
+    entry = tendencias_sub_from_slug(sub)
+    if not entry:
+        return RedirectResponse(url="/webui/tendencias", status_code=302)
+    if entry["slug"] != sub:
+        return RedirectResponse(
+            url=tendencias_href(entry["id"], arg), status_code=302)
+    _arg = arg.strip()[:12]
+    return templates.TemplateResponse(
+        request, "pages/tendencias.html",
+        _ctx(request, active_tab="tendencias",
+             tendencias_sub=f"{entry['id']}:{_arg}" if _arg
+             else entry["id"]),
     )
 
 

@@ -113,6 +113,7 @@ GOLDEN_RUNS = [
     # mispaste or a real closure dependency the pin must adopt).
     ["carteiraPop", "",
      []],
+
     # [1.0.0.68] THE REJECTION RUN (deepseek's P3-1 on the .67): the
     # loader's own .catch — the real async rejection path — drives the
     # chain now (a rejecting thenable propagates through each .then
@@ -129,6 +130,17 @@ GOLDEN_RUNS = [
     ["_valRangeSlice", "SLICE_ANNUAL_NOW,'6m'", []],
     ["_valRangeSlice", "SLICE_ANNUAL_LAST,'1y'", []],
     ["_valRangeSlice", "SLICE_MONTHLY,'6m'", []],
+    # [1.0.0.69] the four-pane sweep (one run per alocacao-* slug,
+    # each with its own checks) + the cross-level FORWARD (openai's
+    # P3 on the .68: one destination slug proved one branch — the
+    # sweep proves all four panes, the forward proves the pane arms
+    # before the first render over a deferred loadLevel). The runs
+    # ride LAST in the harness's runs array (the appended IIFEs).
+    ["carteiraPop", "", []],
+    ["carteiraPop", "", []],
+    ["carteiraPop", "", []],
+    ["carteiraPop", "", []],
+    ["carteiraPop", "", []],
 ]
 
 

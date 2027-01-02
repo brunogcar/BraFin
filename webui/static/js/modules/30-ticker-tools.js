@@ -839,9 +839,15 @@ function tkExtraSrcRender(data, body, rows) {
            'Preço médio', 'Saldo (R$)']
         : ['Ticker', 'Empresa', 'Pregão', 'Último', 'Osc.', 'Mín', 'Máx',
            'Preço médio', 'Qtd', 'Vol. (R$)']));
+  // [1.0.0.69] THE LENDING PREGÃO HEADER (the user's report: "Pregão
+  // header is aligned left, make it align right") — the lending row's
+  // Pregão cell wears val-val like every other sub's, but its index
+  // was missing from headNum, so the header stayed left over
+  // right-aligned data (the th-num alignment rule the termo/after-
+  // hours panes already own). Index 2 joins the lending set.
   var headNum = isTermo ? [6, 7, 8, 9, 10]
     : (isOpt ? [2, 3, 4, 5, 6, 7]
-    : (isLend ? [3, 4, 5] : [2, 3, 4, 5, 6, 7, 8, 9]));
+    : (isLend ? [2, 3, 4, 5] : [2, 3, 4, 5, 6, 7, 8, 9]));
   // [1.0.0.19] THE PAPER DOOR — the after-hours pane's own "depois do
   // pregão" lookup (only the 🌙 sub carries it): the input names the
   // papel (ex.: PETR4) and the submit rides the ?sub=after_hours:PAPER
@@ -860,7 +866,7 @@ function tkExtraSrcRender(data, body, rows) {
         ' style="width:150px;max-width:60vw">' +
       '<button type="submit" class="cart-btn">🌙 ver</button>' +
       (isPaper
-        ? '<a class="cart-btn" href="/webui/ticker/extra?sub=after_hours"' +
+        ? '<a class="cart-btn" href="/webui/tendencias/after-hours"' +
           ' title="A tabela de TODO o mercado na última sessão' +
           ' pós-pregão">← o mercado</a>'
         : '') +
@@ -951,7 +957,7 @@ function tkExtraSrcRender(data, body, rows) {
     var pPills = [4, 12, 52].map(function(w) {
       return '<a class="subtab-btn' + (w === pWin ? ' active' : '') +
         '" data-preco-win="' + w + '"' +
-        ' href="/webui/ticker/extra?sub=preco:' + w + '"' +
+        ' href="/webui/tendencias/preco/' + w + '"' +
         ' title="A janela de ' + w + ' semanas do composto">' +
         w + ' semanas</a>';
     }).join('');
@@ -988,7 +994,20 @@ function tkExtraSrcRender(data, body, rows) {
           valEsc(r.label) + '</td><td class="val-val">' +
           valEsc(r.value) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
-    body.innerHTML = pHead + pCards + pStats +
+    // [1.0.0.69] "COMO LER ESTE ÍNDICE" (z.ai's one-thing on the .68
+    // reviews — the composite's reading contract threaded across one
+    // block, not three notes): base · divisor · no-print rule · ≥2×
+    // exclusion · current weights — every rule the level's meaning
+    // rides, in ONE home under the reads table.
+    var pRead = '';
+    if (data.how_to_read && data.how_to_read.length) {
+      pRead = '<div class="cart-sec-head" style="margin-top:14px">' +
+        '<h3>📖 Como ler este índice</h3></div>' +
+        '<ul class="tk-how-read">' + data.how_to_read.map(function(rule) {
+          return '<li>' + valEsc(rule) + '</li>';
+        }).join('') + '</ul>';
+    }
+    body.innerHTML = pHead + pCards + pStats + pRead +
       (data.span_note
         ? '<p class="fin-source-note">' + valEsc(data.span_note) + '</p>' : '') +
       (data.src_note
@@ -1409,7 +1428,12 @@ function tkExtraRender(data) {
     // Início · Fim · Último · Osc. · Vol.) carries th-num on its
     // header too, so the header sits over its own data (the user's
     // report: "lots of table headers and data are not aligned").
-    ['Ticker', 'Empresa'].concat(
+    // [1.0.0.69] THE BLANK-HEADERS FIX (the user's report: "there the
+    // first 2 columns have no header, its blank"): the first two
+    // entries were PLAIN STRINGS while every other entry is an
+    // {h, num} object — c.h read undefined on them and valEsc
+    // rendered two empty <th>. The objects own the whole row now.
+    [{ h: 'Ticker' }, { h: 'Empresa' }].concat(
       mids.map(function(k) {
         return { h: _TK_MID_DEFS[k].h,
                  num: !!_TK_MID_DEFS[k].num };
@@ -1455,11 +1479,24 @@ function tkExtraRender(data) {
       // (the per-sub set above owns WHICH columns exist).
       var _midCell = function(k) {
         if (k === 'underlying') {
+          // [1.0.0.69] THE ATIVO-OBJETO TICKER COLORS (the user's ask:
+          // "add ticker color scheme to column ativo-objeto") — the
+          // underlying is a share CLASS (PETR4), so the same suffix
+          // palette the Ticker column rides paints the pill (the
+          // payload's own underlying_color); a nameless underlying
+          // keeps the muted —.
+          var undCol = r.underlying_color || '';
           return '<td class="cart-tk">' +
             (r.underlying && r.underlying !== '—'
               ? '<a href="/webui/company/' +
                 encodeURIComponent(r.underlying) + '">' +
-                valEsc(r.underlying) + '</a>'
+                (undCol
+                  ? '<span class="v-pill" style="border-color:' +
+                    safeColor(undCol) + ';color:' + safeColor(undCol) +
+                    ';background:' + safeColor(undCol) + '14" title="' +
+                    valEsc(r.underlying) + ' — a classe-objeto pinta a cor (3 ON · 4 PN · 11 unit)">' +
+                    valEsc(r.underlying) + '</span>'
+                  : valEsc(r.underlying))
               : '<span class="muted">—</span>') + '</td>';
         }
         if (k === 'exercise') {
@@ -1545,7 +1582,10 @@ function tkExtraRender(data) {
 function loadTickerExtra(sub) {
   var body = document.getElementById('ticker-extra-body');
   if (!body) return;
-  var want = sub || body.getAttribute('data-sub') || 'stock_futures';
+  // [1.0.0.69] the default sub is the TICKER page's receipts (the
+  // six market-trend subs moved to 🧭 Tendências; both templates
+  // always set data-sub, so the fallback only answers a bare call).
+  var want = sub || body.getAttribute('data-sub') || 'receipts';
   body.setAttribute('data-sub', want);
   var gen = ++_tkExtraGen;
   // [1.0.0.19] THE PAPER SUFFIX rides the loader untouched — the
@@ -1581,6 +1621,51 @@ function loadTickerExtra(sub) {
     });
 }
 
+// [1.0.0.69] THE PAGE-AWARE URL FAMILY — the six market-trend subs
+// (preco · lending · options · termo · stock_futures · after_hours)
+// moved to 🧭 Tendências with PATH URLs (/webui/tendencias/{slug}
+// [/{arg}]); the four catalog subs (receipts · rights · warrants ·
+// block_trading) keep the ?sub= query on 🏷️ Ticker → Extra. ONE
+// helper answers a sub id[:arg] → its canonical URL, ONE parser
+// answers the location → sub id[:arg] — the pill clicks, the paper
+// form and the window pills all build through them (the hrefs the
+// templates render ARE these URLs).
+var _TK_TEND_SLUGS = { preco: 'preco', lending: 'emprestimos',
+                       options: 'opcoes', termo: 'termo',
+                       stock_futures: 'stock-future',
+                       after_hours: 'after-hours' };
+function _tkExtraUrl(sub) {
+  var bits = String(sub || '').split(':');
+  var base = bits[0] || '';
+  var arg = bits[1] || '';
+  if (_TK_TEND_SLUGS[base]) {
+    return '/webui/tendencias/' + _TK_TEND_SLUGS[base] +
+      (arg ? '/' + encodeURIComponent(arg) : '');
+  }
+  return '/webui/ticker/extra' + (base && base !== 'receipts'
+    ? '?sub=' + encodeURIComponent(base + (arg ? ':' + arg : '')) : '');
+}
+function _tkExtraSubFromLocation() {
+  try {
+    var m = window.location.pathname.match(
+      /\/webui\/tendencias\/([a-z0-9_-]+)(?:\/([^\/?#]+))?/i);
+    if (m) {
+      var idBySlug = { preco: 'preco', emprestimos: 'lending',
+                       opcoes: 'options', termo: 'termo',
+                       'stock-future': 'stock_futures',
+                       'after-hours': 'after_hours',
+                       stock_futures: 'stock_futures',
+                       after_hours: 'after_hours' };
+      var t = idBySlug[m[1].toLowerCase()];
+      if (t) return t + (m[2]
+        ? ':' + decodeURIComponent(m[2]) : '');
+    }
+    var q = new URLSearchParams(window.location.search).get('sub');
+    if (q) return q;
+  } catch (err) { /* noop */ }
+  return '';
+}
+
 function initTickerExtra() {
   var body = document.getElementById('ticker-extra-body');
   if (!body || body._booted) return;
@@ -1600,36 +1685,50 @@ function initTickerExtra() {
           b.classList.toggle('active', b === a);
         });
       try {
+        // [1.0.0.69] the PILL'S OWN HREF is the URL (the templates
+        // render the canonical path/query per page — no builder
+        // duplication client-side)
         history.pushState({ webuiNav: 'self' }, '',
-          '/webui/ticker/extra' + (sub === 'stock_futures' ? ''
-            : '?sub=' + encodeURIComponent(sub)));
+          a.getAttribute('href') || _tkExtraUrl(sub));
       } catch (err) { /* noop */ }
       loadTickerExtra(sub);
     });
-    window.addEventListener('popstate', function(e) {
-      if (e.state && e.state.webuiNav === 'self' && body) {
-        var sub = 'stock_futures';
-        try {
-          var v = new URLSearchParams(window.location.search).get('sub');
-          if (v) sub = v;
-        } catch (err) { /* noop */ }
-        Array.prototype.forEach.call(
-          nav.querySelectorAll('a[data-extra-sub]'), function(b) {
-            // [1.0.0.19] the BASE sub owns the pill's active state (a
-            // ?sub=after_hours:PETR4 deep link keeps the 🌙 pill lit).
-            b.classList.toggle('active',
-              (b.getAttribute('data-extra-sub') || '') ===
-              sub.split(':')[0]);
-          });
+    // [1.0.0.69] THE POPSTATE IS PER-PROCESS NOW (the .19 listener
+    // re-registered on every element boot — a ticker↔tendencias HTMX
+    // swap left the OLD listener alive over a STALE body closure, so
+    // a Back popped TWO loads): the handler resolves the body LIVE at
+    // event time and no-ops when this document carries none. Both URL
+    // shapes answer (_tkExtraSubFromLocation: the tendencias path
+    // AND the ticker ?sub= query).
+    if (!window._tkExtraPopBooted) {
+      window._tkExtraPopBooted = true;
+      window.addEventListener('popstate', function(e) {
+        if (!(e.state && e.state.webuiNav === 'self')) return;
+        var live = document.getElementById('ticker-extra-body');
+        if (!live || !live.isConnected) return;
+        var liveNav = document.getElementById('ticker-extra-subs');
+        var sub = _tkExtraSubFromLocation() || 'receipts';
+        if (liveNav) {
+          Array.prototype.forEach.call(
+            liveNav.querySelectorAll('a[data-extra-sub]'), function(b) {
+              // [1.0.0.19] the BASE sub owns the pill's active state (a
+              // deep link with an arg keeps its base pill lit).
+              b.classList.toggle('active',
+                (b.getAttribute('data-extra-sub') || '') ===
+                sub.split(':')[0]);
+            });
+        }
         loadTickerExtra(sub);
-      }
-    });
+      });
+    }
   }
   // [1.0.0.19] THE PAPER FORM'S DELEGATED SUBMIT — the body node
   // SURVIVES every pane re-render (only its innerHTML swaps), so ONE
   // listener on the body owns the door; the submit rides the
-  // ?sub=after_hours:PAPER deep link (pushState + the pane's own
-  // loader — the pill click's own pattern, the 🌙 pill staying lit).
+  // per-paper deep link (pushState + the pane's own loader — the
+  // pill click's own pattern, the 🌙 pill staying lit).
+  // [1.0.0.69] the URL rides _tkExtraUrl (the moved sub's own path:
+  // /webui/tendencias/after-hours/PETR4).
   body.addEventListener('submit', function(e) {
     var f = e.target && e.target.closest
       ? e.target.closest('#tk-ah-paper-form') : null;
@@ -1643,7 +1742,7 @@ function initTickerExtra() {
     }
     try {
       history.pushState({ webuiNav: 'self' }, '',
-        '/webui/ticker/extra?sub=after_hours:' + encodeURIComponent(tk));
+        _tkExtraUrl('after_hours:' + tk));
     } catch (err) { /* noop */ }
     var pnav = document.getElementById('ticker-extra-subs');
     if (pnav) {
@@ -1656,11 +1755,12 @@ function initTickerExtra() {
     loadTickerExtra('after_hours:' + tk);
   });
   // [1.0.0.65] 💵 PREÇO'S OWN SUB-SUBTAB — the 4/12/52-week window
-  // pills (?sub=preco:N — the delegated door the pane's body node
-  // owns, the submit listener's own pattern: the body SURVIVES every
-  // pane re-render, so ONE listener answers every window pill click
-  // with the pill-click no-reload navigation: pushState + the pane's
-  // own loader, the 💵 pill staying lit on every window).
+  // pills (the delegated door the pane's body node owns, the submit
+  // listener's own pattern: the body SURVIVES every pane re-render,
+  // so ONE listener answers every window pill click with the
+  // pill-click no-reload navigation: pushState + the pane's own
+  // loader, the 💵 pill staying lit on every window).
+  // [1.0.0.69] the URL rides _tkExtraUrl (/webui/tendencias/preco/4).
   body.addEventListener('click', function(e) {
     var a = e.target && e.target.closest
       ? e.target.closest('a[data-preco-win]') : null;
@@ -1670,7 +1770,7 @@ function initTickerExtra() {
     var w = a.getAttribute('data-preco-win') || '4';
     try {
       history.pushState({ webuiNav: 'self' }, '',
-        '/webui/ticker/extra?sub=preco:' + encodeURIComponent(w));
+        _tkExtraUrl('preco:' + w));
     } catch (err) { /* noop */ }
     var pnav2 = document.getElementById('ticker-extra-subs');
     if (pnav2) {
@@ -1682,7 +1782,20 @@ function initTickerExtra() {
     }
     loadTickerExtra('preco:' + w);
   });
-  loadTickerExtra(body.getAttribute('data-sub') || 'stock_futures');
+  loadTickerExtra(body.getAttribute('data-sub') || 'receipts');
+}
+
+// [1.0.0.69] 🧭 TENDÊNCIAS — the market-trend page's own boot (the
+// six panes' bodies keep the Extra family's loader contract — the
+// SAME #ticker-extra-subs/#ticker-extra-body ids the delegated
+// listeners own; only the page's root is new). The element-scoped
+// _booted guard rides the root (the initTickerPage pattern — a
+// fresh root re-boots, a later settle on the same root no-ops).
+function initTendenciasPage() {
+  var root = document.getElementById('tendencias-root');
+  if (!root || root._booted) return;
+  root._booted = true;
+  initTickerExtra();
 }
 
 // ═══ [v2.1.7] FERRAMENTAS → CORRELAÇÃO — ativos × macro ════════════════════

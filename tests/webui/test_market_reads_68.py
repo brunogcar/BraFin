@@ -113,8 +113,15 @@ def test_a_legal_2x_session_costs_one_day_not_the_span(tmp_path):
     c.close()
     walk = _walk(tmp_path)
     # the jump is NAMED (the note's own disclosure row reads it)
+    # [1.0.0.69] the jump entries carry the MAGNITUDES —
+    # (sym, date, prev_close, new_close): a takeover and a split
+    # read apart at a glance (deepseek P2-3/openai P2)
     assert ("PETR4", "2026-02-15") in [
-        (s, d) for s, d in walk["jumped"]], walk["jumped"]
+        (j[0], j[1]) for j in walk["jumped"]], walk["jumped"]
+    _jump = [j for j in walk["jumped"]
+             if j[0] == "PETR4" and j[1] == "2026-02-15"][0]
+    assert _jump[2] == pytest.approx(11.0, abs=0.01)   # prev close
+    assert _jump[3] == pytest.approx(22.0, abs=0.01)   # the 2× close
     # PETR4 STAYS in the composite (the .67 dropped it for the span)
     assert walk["n"] == 2, "the jumped name must keep riding"
     # the levels BEFORE the jump day are exactly the falling walk's
@@ -170,7 +177,7 @@ def test_a_genuine_crash_costs_one_day_not_the_span(tmp_path):
         23.6667, abs=0.01), walk["closes"][i_crash]
     assert walk["n"] == 2
     assert ("PETR4", "2026-02-10") in [
-        (s, d) for s, d in walk["jumped"]]
+        (j[0], j[1]) for j in walk["jumped"]]
 
 
 # ══════════════════════════════════════════════════════════════════════

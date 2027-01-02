@@ -1147,6 +1147,122 @@ function deadBranchGate() {
   return out;
 }
 
+// ── [1.0.0.69] THE FOUR-PANE SWEEP + THE CROSS-LEVEL FORWARD (openai's
+// P3 on the .68: the popstate pin proved ONE branch — one destination
+// slug, one same-account branch, stubbed loaders). Two runs close the
+// contract: (a) every one of the four alocacao-* slugs repaints on a
+// same-level pop; (b) a cross-level FORWARD into an alocacao-* URL
+// arms the pane BEFORE the first render can happen (a deferred
+// loadLevel — the arm is in place the moment carteiraPop returns, so
+// the eventual render sees the URL's pane, never the stale one).
+(function () {
+  const order = ['liquidez', 'setor', 'indices', 'ativo'];
+  const slugs = { liquidez: 'liq', setor: 'setor',
+                  indices: 'idx', ativo: 'ativo' };
+  const slugUrls = {
+    liquidez: '/webui/carteira/conta/1826e51756/alocacao-liquidez',
+    setor: '/webui/carteira/conta/1826e51756/alocacao-setor',
+    indices: '/webui/carteira/conta/1826e51756/alocacao-indices',
+    ativo: '/webui/carteira/conta/1826e51756/alocacao-ativo',
+  };
+  let prev = 'setor';
+  for (const pane of order) {
+    const calls = { loadAlloc: 0 };
+    const st = {
+      level: { kind: 'account', id: '1826e51756' },
+      view: 'alloc', allocTab: prev, allocSector: 'X',
+    };
+    const fx = Object.assign({}, fixtures, {
+      document: { getElementById: (id) =>
+        (id === 'carteira-root' ? {} : null) },
+      location: { pathname: slugUrls[pane] },
+      st: st,
+      CART_VIEW_IDS: {
+        'alocacao-liquidez': 'alloc', 'alocacao-setor': 'alloc',
+        'alocacao-indices': 'alloc', 'alocacao-ativo': 'alloc',
+        'positions': 'positions',
+      },
+      loadAlloc: () => { calls.loadAlloc += 1; },
+      loadPerf: () => {},
+      loadProventos: () => {},
+      switchView: () => {},
+      goto: () => {},
+    });
+    const run = runRenderer(fns, fx, 'carteiraPop', []);
+    // each pane's own run carries its own verdict (the harness prints
+    // one checks object per run — all four must read green)
+    run.checks = {
+      repaints: st.allocTab === slugs[pane] && calls.loadAlloc === 1,
+      filterCleared: st.allocSector === '',
+    };
+    prev = slugs[pane];
+    runs.push(run);
+  }
+})();
+
+(function () {
+  // THE CROSS-LEVEL FORWARD — the DOM sits on the USERS level, the
+  // popped URL is a conta-level alocacao-indices: goto must dial the
+  // account, and the pane arms the moment carteiraPop returns (the
+  // deferred loadLevel never resolved — nothing rendered yet — so the
+  // FIRST render sees st.allocTab === 'idx', the URL's own pane).
+  const gotoCalls = [];
+  let allocTabAtGotoReturn = 'not-armed';
+  const st = {
+    level: { kind: 'users', id: '' },
+    view: 'positions', allocTab: 'setor', allocSector: 'X',
+  };
+  const fx = Object.assign({}, fixtures, {
+    document: { getElementById: (id) =>
+      (id === 'carteira-root' ? {} : null) },
+    location: {
+      pathname: '/webui/carteira/conta/1826e51756/alocacao-indices',
+    },
+    st: st,
+    CART_VIEW_IDS: {
+      'alocacao-liquidez': 'alloc', 'alocacao-setor': 'alloc',
+      'alocacao-indices': 'alloc', 'alocacao-ativo': 'alloc',
+      'positions': 'positions',
+    },
+    loadAlloc: () => {},
+    loadPerf: () => {},
+    loadProventos: () => {},
+    switchView: () => {},
+    // the cross-level branch's own module flag — a fixture, so the
+    // silent-wrap writes land in the fixture (the write ledger only
+    // flags synthesized names)
+    _carteiraSilent: false,
+    // the deferred loadLevel door: goto records its call and the
+    // arm's own state AT GOTO TIME (the render it would start is
+    // still pending — the arm below it must land before any render)
+    goto: (kind, id) => {
+      gotoCalls.push([kind, id]);
+      allocTabAtGotoReturn = st.allocTab;
+      return new Promise(() => {});   // never resolves inside the run
+    },
+  });
+  const run = runRenderer(fns, fx, 'carteiraPop', []);
+  run.checks = {
+    gotoDialed: gotoCalls.length === 1
+      && gotoCalls[0][0] === 'account'
+      && String(gotoCalls[0][1]) === '1826e51756',
+    viewArmedAtReturn: st.view === 'alloc',
+    // THE OPENAI PIN: the deferred loadLevel never resolved (nothing
+    // rendered), yet the pane IS armed — the FIRST render reads the
+    // URL's own pane, never the stale one from before the goto
+    paneArmedBeforeRender: st.allocTab === 'idx',
+    // the arm lands BEFORE the goto call even dials (the .68's own
+    // line order: the URL parse arms st.allocTab before the level
+    // load starts — the strongest ordering: the first render could
+    // never see a stale pane)
+    armBeforeGoto: allocTabAtGotoReturn === 'idx',
+    // the cross-level branch never clears the sector filter (the
+    // level's own render owns it) — the .68 contract, documented
+    sectorFilterUntouched: st.allocSector === 'X',
+  };
+  runs.push(run);
+})();
+
 if (PRINT_LEDGER) {
   const ledger = {};
   for (const r of runs) {

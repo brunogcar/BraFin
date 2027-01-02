@@ -56,6 +56,19 @@ TABS: list[dict[str, str]] = [
     # neighborhood; EOD only — the page never touches the live chain).
     {"id": "ticker", "href": "/webui/ticker",
      "icon": "🏷️", "key": "nav.ticker"},
+    # [1.0.0.69] 🧭 TENDÊNCIAS (the user's ask: "lets create new main
+    # tab on menu Tendêcias - add emote to this as well - after 🏷️
+    # Tickers"): the six market-trend surfaces that lived inside
+    # 🏷️ Ticker → Extra's own query-string deep links — 💵 Preço ·
+    # 🤝 Empréstimos · 🎛️ Opções · 🧮 Termo · 📈 Stock Future · 🌙
+    # After Hours — each one a real URL now (/webui/tendencias/preco,
+    # …/emprestimos, …/opcoes, …/termo, …/stock-future,
+    # …/after-hours). The compass emote reads the tab's own job: where
+    # the market points today. The old /webui/ticker/extra?sub=<id>
+    # URLs 302 to the new paths (the URL contract's own bookmark
+    # rule).
+    {"id": "tendencias", "href": "/webui/tendencias",
+     "icon": "🧭", "key": "nav.tendencias"},
     {"id": "macro", "href": "/webui/macro",
      "icon": "🌎", "key": "nav.macro"},
     {"id": "tools", "href": "/webui/tools",
@@ -82,7 +95,7 @@ TABS: list[dict[str, str]] = [
 
 _TABS_BY_ID: dict[str, dict[str, str]] = {t["id"]: t for t in TABS}
 
-# [v2.2.1.6] THE LEFT DRAWER — the ☰ Menu button's own six (the
+# [v2.2.1.6] THE LEFT DRAWER — the ☰ Menu button's own (the
 # primary pages). [v2.2.1.7] THE TAB BAR RETIRED (the user's ask: the
 # drawer IS the primary navigation) — the ``ui.tabs`` setting now
 # drives the DRAWER (order + visibility), so the Interface > Abas
@@ -96,8 +109,16 @@ _TABS_BY_ID: dict[str, dict[str, str]] = {t["id"]: t for t in TABS}
 # daily driver too). The pills keep their icons/ids — only the order
 # moved, so a stored ``ui.tabs`` that names the six still renders
 # them all.
+# [1.0.0.69] 🧭 Tendências joins right after 🏷️ Tickers (the user's
+# own placement): the market-trend working set's second page. A stored
+# ``ui.tabs`` from before this round upgrades through the settings
+# service's virtual migration (the previous default joins
+# _DEFAULT_UPGRADES — what the user never decided about rides the
+# CURRENT default's position); a deliberately trimmed list keeps its
+# choice (the .65 rule — no forced append).
 DRAWER_TAB_IDS: list[str] = [
-    "dashboard", "ticker", "tools", "carteira", "mercado", "macro",
+    "dashboard", "ticker", "tendencias", "tools", "carteira",
+    "mercado", "macro",
 ]
 
 
@@ -452,6 +473,54 @@ MERCADO_FAMILIES: list[dict] = [
 # per-category listing, EOD only) + the 🔍 Busca pane (the B3
 # Instruments.db catalog search by MktNm / SctyCtgyNm / SgmtNm).
 TICKER_FAMILIES: list[str] = ["acoes", "bdr", "etf", "fii", "extra", "busca"]
+
+# [1.0.0.69] 🧭 TENDÊNCIAS — the six market-trend subtabs that moved
+# out of 🏷️ Ticker → Extra (the user's ask: "i want to move this tabs
+# 💵 Preço · 🤝 Empréstimos · 🎛️ Opções · 🧮 Termo · 📈 Stock Future ·
+# 🌙 After Hours — thats the order i want them to be displayed" +
+# "update the URLs for those subtabs as well"). The ids are the
+# STABLE internal ids the Extra family's fragment endpoint and JS
+# loaders have always used (preco · lending · options · termo ·
+# stock_futures · after_hours — no data-layer churn); the slugs are
+# the label-folded ASCII URL segments (the URL contract's own rule).
+TENDENCIAS_SUBS: list[dict] = [
+    {"id": "preco", "slug": "preco", "label": "💵 Preço"},
+    {"id": "lending", "slug": "emprestimos", "label": "🤝 Empréstimos"},
+    {"id": "options", "slug": "opcoes", "label": "🎛️ Opções"},
+    {"id": "termo", "slug": "termo", "label": "🧮 Termo"},
+    {"id": "stock_futures", "slug": "stock-future", "label": "📈 Stock Future"},
+    {"id": "after_hours", "slug": "after-hours", "label": "🌙 After Hours"},
+]
+_TENDENCIAS_BY_KEY: dict[str, dict] = {}
+for _t in TENDENCIAS_SUBS:
+    for _k in {_t["slug"], _t["id"], _t["slug"].replace("-", "_")}:
+        _TENDENCIAS_BY_KEY.setdefault(_k, _t)
+
+
+def tendencias_sub_from_slug(slug: str) -> dict | None:
+    """Resolve a tendencias URL segment → the sub entry (the company
+    resolver's triple: slug · internal id · underscore form —
+    ``/webui/tendencias/stock-future`` and ``…/stock_futures`` both
+    land on the 📈 Stock Future pane; unknown/empty answers None so
+    the page route 302s to /webui/tendencias, the mercado route's own
+    convention)."""
+    if not slug:
+        return None
+    return _TENDENCIAS_BY_KEY.get(slug.strip().lower())
+
+
+def tendencias_href(sub_id: str, arg: str = "") -> str:
+    """The sub's canonical URL — /webui/tendencias/{slug}[/{arg}] (the
+    💵 windows and the 🌙 per-paper deep link ride the second
+    segment: /tendencias/preco/4 · /tendencias/after-hours/PETR4)."""
+    t = _TENDENCIAS_BY_KEY.get((sub_id or "").strip().lower()) \
+        or _TENDENCIAS_BY_KEY.get((sub_id or "").split(":", 1)[0].strip().lower())
+    if not t:
+        return "/webui/tendencias"
+    out = f"/webui/tendencias/{t['slug']}"
+    if (arg or "").strip():
+        out += "/" + arg.strip()
+    return out
 
 # Macro page subtabs (macro.html).
 MACRO_SUBS: list[dict] = [

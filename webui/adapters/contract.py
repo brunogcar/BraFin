@@ -450,8 +450,15 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
     # [1.0.0.68] the tk cell's own shape — a string ticker (the pill
     # paints from it; an object would render "[object Object]"
     # inside the pill).
-    if "tk" in cell and not isinstance(cell["tk"], str):
-        out.append(f"{path}: tk must be a string (the pill's own text)")
+    # [1.0.0.69] AND NON-EMPTY (deepseek's P3-3 on the .68): tk is
+    # self-rendering — the pill's own text rides it — so a blank
+    # ``{"tk": ""}`` passed the contract and painted an EMPTY pill
+    # with no violation. A blank/whitespace-only tk is a violation
+    # now, exactly like a missing text on the shapes that need one.
+    if "tk" in cell and (not isinstance(cell["tk"], str)
+                        or not cell["tk"].strip()):
+        out.append(f"{path}: tk must be a non-empty string "
+                   "(the pill's own text)")
     # [v2.1.15.9] openai #5, read precisely — `analysis` renders ONLY
     # inside the lines branch client-side (an analysis-only cell
     # renders an empty <td>): instead of exempting it from need-text,

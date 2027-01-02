@@ -50,8 +50,13 @@ class TestV2209TickerTab:
         # — the default drawer is the six product pages again, and a
         # stored ui.tabs naming "review" drops silently instead of
         # rendering a dead link)
-        assert default_tab_ids() == ["dashboard", "ticker", "tools",
-                                     "carteira", "mercado", "macro"]
+        # [1.0.0.69] 🧭 Tendências joins right after 🏷️ Tickers
+        # (the user's own placement — the drawer's second market
+        # page); the equality with DRAWER_TAB_IDS stays the no-drift
+        # contract
+        assert default_tab_ids() == ["dashboard", "ticker",
+                                     "tendencias", "tools", "carteira",
+                                     "mercado", "macro"]
         assert default_tab_ids() == list(DRAWER_TAB_IDS)
         from webui.nav import drawer_tabs
         assert all(t["id"] != "review"
@@ -714,7 +719,9 @@ class TestThe10019AfterHoursPaperRead:
         assert 'id="tk-ah-paper-form"' in js30
         assert 'id="tk-ah-paper"' in js30
         assert "Depois do pregão — o papel:" in js30
-        assert "'/webui/ticker/extra?sub=after_hours:' +" in js30
+        # [1.0.0.69] the pushState rides _tkExtraUrl — the moved
+        # sub's own path (/webui/tendencias/after-hours/PETR4)
+        assert "_tkExtraUrl('after_hours:' + tk)" in js30
         assert "loadTickerExtra('after_hours:' + tk);" in js30
         assert ("b.classList.toggle('active',\n"
                 "            b.getAttribute('data-extra-sub') === "
@@ -729,9 +736,13 @@ class TestThe10019AfterHoursPaperRead:
         assert "Nenhum negócio depois do pregão " in js30
         assert "Sem after-market para o papel" in js30
         assert "b3-api-after-hours" in js30
-        # the template keeps the 🌙 pill lit on the paper deep link
-        assert ("(ticker_extra_sub or '').startswith('after_hours')"
-                ) in tpl
+        # [1.0.0.69] the 🌙 pane lives on 🧭 Tendências now — the
+        # tendencias template keeps the pill lit on the paper deep
+        # link (the slug splits on ':', the base owns the pill)
+        tend = (REPO / "webui" / "templates" / "pages"
+                / "tendencias.html").read_text(encoding="utf-8")
+        assert "split(':')[0] == 'after_hours'" in tend
+        assert "data-sub=\"{{ tendencias_sub or 'preco' }}\"" in tend
 
 
 class TestThe10019VocabularyTwin:

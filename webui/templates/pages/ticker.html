@@ -77,6 +77,15 @@ rankings/listing, instruments.db for the search). #}
         Instruments.db por mercado (MktNm), categoria (SctyCtgyNm) e
         segmento B3 (SgmtNm): ações, opções e tudo mais que a B3
         lista, por ticker ou nome da empresa.</li>
+      {# [1.0.0.69] the six market-trend subs moved to 🧭 Tendências
+         (the user's ask); Extra keeps the four CATALOG families and
+         its line points at the new tab. #}
+      <li><strong>➕ Extra</strong> — os instrumentos não comuns do
+        catálogo da B3: recibos, direitos de subscrição, warrants e
+        lotes de block trading, por categoria — e as tendências de
+        mercado que moravam aqui (preço, empréstimos, opções, termo,
+        stock future e after hours) ganharam a própria aba
+        <a href="/webui/tendencias">🧭 Tendências</a>.</li>
     </ul>
   </div>
 
@@ -137,40 +146,27 @@ rankings/listing, instruments.db for the search). #}
   </div>
 
   {# ── [v2.2.1.0] Extra family panel — the NON-COMMON instruments.
-     Five sub-pills (stock future / receipts / rights / warrants /
-     block trading), one table each — which companies have them and
-     what they are (initTickerPage fetches
-     /api/webui/ticker/section/extra?sub=…). #}
+     Four catalog sub-pills (receipts / rights / warrants / block
+     trading), one table each — which companies have them and what
+     they are (initTickerPage fetches
+     /api/webui/ticker/section/extra?sub=…).
+     [1.0.0.69] THE SIX MARKET-TREND SUBS MOVED to the 🧭 Tendências
+     main tab (the user's ask) — 💵 Preço · 🤝 Empréstimos · 🎛️
+     Opções · 🧮 Termo · 📈 Stock Future · 🌙 After Hours now live at
+     /webui/tendencias/{slug} with real URLs (the old ?sub= links
+     302 there). Receipts becomes the family's default sub. #}
   <div x-show="family === 'extra'"{{ ' style="display: none;"' if (ticker_family or 'acoes') != 'extra' else '' }} id="family-extra">
     <nav class="subtab-nav" id="ticker-extra-subs" aria-label="Categorias Extra">
-      <a class="subtab-btn{{ ' active' if (ticker_extra_sub or 'stock_futures') == 'stock_futures' else '' }}" data-extra-sub="stock_futures" href="/webui/ticker/extra">📈 Stock Future</a>
-      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'receipts' else '' }}" data-extra-sub="receipts" href="/webui/ticker/extra?sub=receipts">🧾 Receipts</a>
+      <a class="subtab-btn{{ ' active' if (ticker_extra_sub or 'receipts') == 'receipts' else '' }}" data-extra-sub="receipts" href="/webui/ticker/extra?sub=receipts">🧾 Receipts</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'rights' else '' }}" data-extra-sub="rights" href="/webui/ticker/extra?sub=rights">⚖️ Rights</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'warrants' else '' }}" data-extra-sub="warrants" href="/webui/ticker/extra?sub=warrants">🎟️ Warrants</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'block_trading' else '' }}" data-extra-sub="block_trading" href="/webui/ticker/extra?sub=block_trading">🧊 Block Trading</a>
-      {# [v2.2.1.4] the two SOURCE-DB subs (the user's ask: "you didnt
-         add after and term like the other extras") — derivatives.db and
-         after_hours.db, the same sources the company Extra tab reads.
-         [1.0.0.19] the after-hours pill stays lit on the sub's own
-         per-paper deep link too (?sub=after_hours:PETR4 — o "depois
-         do pregão" do papel; the BASE sub owns the active state). #}
-      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'termo' else '' }}" data-extra-sub="termo" href="/webui/ticker/extra?sub=termo">🧮 Termo</a>
-      <a class="subtab-btn{{ ' active' if (ticker_extra_sub or '').startswith('after_hours') else '' }}" data-extra-sub="after_hours" href="/webui/ticker/extra?sub=after_hours">🌙 After Hours</a>
-      {# [1.0.0.10] THE USER'S ASK ("lets add 🎛️ Opções here as well
-         just before emprestimo on the subtab") — the market-wide
-         options pane (derivatives.db EQUITY CALL/PUT per underlying),
-         then the 🤝 Empréstimos pane (lending.db, the BDI chapter). #}
-      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'options' else '' }}" data-extra-sub="options" href="/webui/ticker/extra?sub=options">🎛️ Opções</a>
-      <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'lending' else '' }}" data-extra-sub="lending" href="/webui/ticker/extra?sub=lending">🤝 Empréstimos</a>
-      {# [1.0.0.65] 💵 PREÇO — the free-float MARKET COMPOSITE (the
-         user's ask: "add new subtab - Preço - add emote as well … you
-         will average by Free float, composite from …/TPIS3/preco/
-         fibonacci from all the companies"): the pane's own 4/12/52
-         semanas sub-subtabs (?sub=preco:4 · :12 · :52 — the pill
-         stays lit on every window, the after-hours deep-link rule). #}
-      <a class="subtab-btn{{ ' active' if (ticker_extra_sub or '').startswith('preco') else '' }}" data-extra-sub="preco" href="/webui/ticker/extra?sub=preco">💵 Preço</a>
+      {# the moved six, one door away — the escape hatch to the new
+         tab (the muscle memory that still looks for the trend panes
+         here lands on 🧭 Tendências with one click). #}
+      <a class="subtab-btn mercado-family-btn" href="/webui/tendencias" title="As seis tendências de mercado moram na própria aba agora — preço, empréstimos, opções, termo, stock future e after hours">🧭 Tendências →</a>
     </nav>
-    <div id="ticker-extra-body" data-sub="{{ ticker_extra_sub or 'stock_futures' }}">
+    <div id="ticker-extra-body" data-sub="{{ ticker_extra_sub or 'receipts' }}">
       {% include "partials/_pane_loading.html" %}
     </div>
   </div>

@@ -2732,6 +2732,9 @@ function initApp() {
     // [v2.2.0.9] Ticker — the category panes' sections + the busca
     // (no-op elsewhere: only /webui/ticker* carries #ticker-root).
     initTickerPage();
+    // [1.0.0.69] Tendências — the market-trend panes' boot (no-op
+    // elsewhere: only /webui/tendencias* carries #tendencias-root).
+    initTendenciasPage();
     // [v1.21] Painel — the carteira widget (⭐ Tickers Observados own
     // box first, then Minhas Carteiras grouped by user; no-op elsewhere
     // and hides itself when nothing is watched).
@@ -2815,6 +2818,10 @@ function initApp() {
   // pages are server-rendered; the boot guard no-ops on every other
   // page).
   initTickerPage();
+  // [1.0.0.69] Tendências — direct full-page load (the /webui/
+  // tendencias* pages are server-rendered; the boot guard no-ops on
+  // every other page).
+  initTendenciasPage();
   // [WebUI 2.0.1] The tools' URL router — back/forward between
   // /webui/tools[/{tool}] switches the family (registered ONCE per
   // process; the popstate handler is window-level).

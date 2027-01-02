@@ -56,3 +56,50 @@ def is_deterministic_request_error(exc: BaseException) -> bool:
     names = {type(exc).__name__}
     names.update(t.__name__ for t in type(exc).__mro__)
     return bool(names & _DETERMINISTIC_ERROR_NAMES)
+
+
+# [1.0.0.69] THE HOST-LEVEL CIRCUIT BREAKER (deepseek's P3-5 on the
+# .68): the index family reads SIX indexes off ONE host, and when the
+# host hard-403s (the WAF wall the .68 round itself lived through),
+# every index paid its OWN full ladder — 6 × (3 requests + 4s + 10s
+# of sleeps) ≈ 84s of dead sleeps before the startup could report
+# the wall. The breaker is a per-host deadline the WHOLE family
+# shares: the first index that exhausts its ladder on a 403 opens it
+# for HOST_BREAKER_COOLDOWN_S, and every later fetch on the same host
+# fails FAST with the honest error (the wall is named, the sleeps are
+# not paid). Any successful answer leaves the breaker closed — a
+# flaky 403 on ONE index never opens it (the ladder's own three
+# attempts own the transient class).
+import time as _time
+
+_HOST_BREAKER: dict[str, float] = {}
+_HOST_BREAKER_COOLDOWN_S = 60.0
+
+
+def host_breaker_open(host: str) -> bool:
+    """True while the host's wall deadline stands (the cooldown
+    self-heals — a breaker never outlives its window)."""
+    if not host:
+        return False
+    dl = _HOST_BREAKER.get(host.lower())
+    if dl is None:
+        return False
+    if _time.monotonic() >= dl:
+        _HOST_BREAKER.pop(host.lower(), None)
+        return False
+    return True
+
+
+def host_breaker_record(host: str) -> None:
+    """Open the breaker for the cooldown window (the first hard-wall
+    victim owns the family's budget)."""
+    if host:
+        _HOST_BREAKER[host.lower()] = (
+            _time.monotonic() + _HOST_BREAKER_COOLDOWN_S)
+
+
+def host_breaker_clear(host: str) -> None:
+    """A successful answer closes the breaker (the wall lifted before
+    the cooldown — the honest fast path back)."""
+    if host:
+        _HOST_BREAKER.pop(host.lower(), None)

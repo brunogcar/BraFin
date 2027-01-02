@@ -133,7 +133,7 @@ for _p, _tag in zip(JS_MODULES, _JS_TAGS):
 # _finMedPolls + finMediansPoll (10-flight-charts.js — the pane-wide
 # fetch budget + the medians poller) and cmpMedPoll
 # (30-ticker-tools.js — the comparison column's own poll) join.
-EXPECTED_TOP_NAMES = 575  # [1.0.0.67] 572 + the failed-flight landing pair (_histFail + histRetry) + the range-slice helper (_valApplyRange — 20-company-charts.js, the global period bar's shared slice walk)
+EXPECTED_TOP_NAMES = 579  # [1.0.0.69] 575 + the tendencias round's four (30-ticker-tools.js: _TK_TEND_SLUGS + _tkExtraUrl + _tkExtraSubFromLocation — the moved subs' URL family — and initTendenciasPage, the 🧭 page's own boot)
 # (loadResumo · renderResumo · renderYrlyExportPop · exportYrlyImage
 # · wireYrlyTools · _yrlyGen · _yrlyToolsWired — the 📋 Resumo tab)
 assert len(_NAME_HOME) == EXPECTED_TOP_NAMES, (

@@ -30,6 +30,9 @@ _concurrency_semaphore = threading.Semaphore(_MAX_CONCURRENT)
 
 from data_sources._retry import (
     RETRY_AFTER,
+    host_breaker_clear,
+    host_breaker_open,
+    host_breaker_record,
     is_deterministic_request_error,
     retryable_status,
 )
@@ -134,6 +137,19 @@ def fetch_index(index_code: str, force: bool = False) -> dict:
 
     _progress(f"[b3.index] Fetching {index_code}")
 
+    # [1.0.0.69] THE HOST-LEVEL BREAKER (deepseek's P3-5 on the .68):
+    # six indexes × one host — when the host hard-403s, the first
+    # index that exhausts its ladder opens the breaker and every
+    # LATER index fails fast (6 × 14s of dead sleeps → ~14s total:
+    # the startup reports the wall in one ladder's time, not six).
+    _host = API_BASE.split("//", 1)[-1].split("/", 1)[0]
+    if host_breaker_open(_host):
+        return {"status": "error", "index": index_code,
+                "error": (f"b3.index: {_host} em circuito aberto — "
+                          "403 persistente no host (o breaker fecha "
+                          "sozinho em ~60s; a primeira falha já foi "
+                          "reportada)")}
+
     with _concurrency_semaphore:
         resp = None
         last_err: Exception | None = None
@@ -164,6 +180,14 @@ def fetch_index(index_code: str, force: bool = False) -> dict:
             _e = (f"b3.index: {last_err}" if last_err else
                   "b3.index: no response")
             return {"status": "error", "index": index_code, "error": _e}
+        # [1.0.0.69] THE BREAKER'S OWN VERDICTS: a success closes it
+        # (the wall lifted); an exhausted 403 ladder opens it — the
+        # family's NEXT index skips the sleeps. 429/5xx never open it
+        # (those are rate/portal classes the ladder owns per index).
+        if resp.status_code == 200:
+            host_breaker_clear(_host)
+        elif resp.status_code == 403:
+            host_breaker_record(_host)
         try:
             resp.raise_for_status()
         except httpx.HTTPError as e:

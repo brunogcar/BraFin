@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ t("nav.tendencias") }} — BraFin{% endblock %}
+{% block content %}
+{# webui/templates/pages/tendencias.html — 🧭 Tendências [1.0.0.69].
+
+The user's ask: "lets create new main tab on menu — Tendêcias, add
+emote to this as well, after 🏷️ Tickers — i want to move this tabs:
+💵 Preço · 🤝 Empréstimos · 🎛️ Opções · 🧮 Termo · 📈 Stock Future ·
+🌙 After Hours — thats the order i want them to be displayed — update
+the URLs for those subtabs as well".
+
+The six market-trend panes that lived inside 🏷️ Ticker → Extra, each
+one a REAL URL now (/webui/tendencias/preco · /emprestimos · /opcoes
+· /termo · /stock-future · /after-hours — nav.py's TENDENCIAS_SUBS,
+the user's own order). The panes' bodies keep the Extra family's own
+loader contract (#ticker-extra-subs + #ticker-extra-body — the ids
+the delegated listeners in 30-ticker-tools.js own), and the data
+still rides /api/webui/ticker/section/extra?sub=<id> — only the page
+moved.
+
+The sub's own deep-link legs ride the SECOND path segment:
+/webui/tendencias/preco/4 (the 💵 4/12/52-week window) and
+/webui/tendencias/after-hours/PETR4 (the 🌙 per-paper
+depois-do-pregão). The old /webui/ticker/extra?sub=… URLs 302 here.
+#}
+<div class="page-ticker tab-tendencias" id="tendencias-root" data-family="tendencias" data-sub-root="tendencias">
+  {# ── The intro box (the .macro-header shape every page owns): the
+     six panes, one line each, equal weight. #}
+  <div class="macro-header">
+    <div class="macro-head-row">
+      <div>
+        <h1>🧭 {{ t("nav.tendencias") }}</h1>
+        <p class="macro-subtitle">
+          As tendências do mercado brasileiro em seis leituras — o
+          composto de preço por free float, o mercado de empréstimo de
+          ativos, o livro de opções, os contratos a termo, os stock
+          futures e o after-hours, cada um com a tabela do último
+          pregão sincronizado e a evolução do mercado, navegáveis por
+          URL direta.
+        </p>
+      </div>
+    </div>
+    <ul class="mercado-subtitle-grid">
+      <li><strong>💵 Preço</strong> — o composto do mercado: os
+        fechamentos à vista ponderados pelo free float (CVM) de cada
+        principal classe, encadeados por retorno diário — cotação,
+        LOW/HIGH da janela, M 20 e M 200, nas janelas de 4/12/52
+        semanas.</li>
+      <li><strong>🤝 Empréstimos</strong> — o mercado de empréstimo de
+        ativos (lending.db): a posição em aberto por ticker, o saldo
+        financeiro e a evolução dos contratos.</li>
+      <li><strong>🎛️ Opções</strong> — o livro de opções de ações
+        (derivatives.db): um registro por ativo-objeto, as séries do
+        pregão, os contratos em aberto por lado e a razão call/put.</li>
+      <li><strong>🧮 Termo</strong> — os contratos a termo (EQUITY
+        FORWARD): a posição em aberto por classe, o valor e o
+        preço/ação, com a evolução do mercado.</li>
+      <li><strong>📈 Stock Future</strong> — os contratos futuros de
+        ações (instruments_derivatives): o calendário de vencimentos
+        listado na B3, com o ativo-objeto de cada série.</li>
+      <li><strong>🌙 After Hours</strong> — o depois do pregão
+        (after_hours.db): o mercado pós-pregão da última sessão e o
+        histórico por papel (ex.: PETR4).</li>
+    </ul>
+  </div>
+
+  {# ── The six sub-pills (the user's own order) — real URLs, plain
+     links; the delegated listener in 30-ticker-tools.js owns the
+     no-reload switch (pushState + the pane's own loader), exactly the
+     🏷️ Extra family's own contract. #}
+  <nav class="subtab-nav mercado-family-nav" id="ticker-extra-subs" aria-label="Tendências">
+    <a class="subtab-btn mercado-family-btn{{ ' active' if (tendencias_sub or 'preco').split(':')[0] == 'preco' else '' }}"
+       data-extra-sub="preco"
+       href="/webui/tendencias/preco">💵 Preço</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if (tendencias_sub or 'preco').split(':')[0] == 'lending' else '' }}"
+       data-extra-sub="lending"
+       href="/webui/tendencias/emprestimos">🤝 Empréstimos</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if (tendencias_sub or 'preco').split(':')[0] == 'options' else '' }}"
+       data-extra-sub="options"
+       href="/webui/tendencias/opcoes">🎛️ Opções</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if (tendencias_sub or 'preco').split(':')[0] == 'termo' else '' }}"
+       data-extra-sub="termo"
+       href="/webui/tendencias/termo">🧮 Termo</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if (tendencias_sub or 'preco').split(':')[0] == 'stock_futures' else '' }}"
+       data-extra-sub="stock_futures"
+       href="/webui/tendencias/stock-future">📈 Stock Future</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if (tendencias_sub or 'preco').split(':')[0] == 'after_hours' else '' }}"
+       data-extra-sub="after_hours"
+       href="/webui/tendencias/after-hours">🌙 After Hours</a>
+  </nav>
+
+  {# ── The pane body — the Extra family's own loader container
+     (#ticker-extra-body + data-sub, the loader's stable contract).
+     The sub rides the route's resolved id[:arg]. #}
+  <div id="ticker-extra-body" data-sub="{{ tendencias_sub or 'preco' }}">
+    {% include "partials/_pane_loading.html" %}
+  </div>
+
+  {# ── The sources note (the panes' own src_note rides the payload;
+     this is the page-level line). #}
+  <p class="fin-source-note">Fontes por aba: 💵 cotahist (B3) × cvm-fre + cvm-bridge (CVM) · 🤝 lending.db (B3 — BDI Empréstimos de ativos) · 🎛️ e 🧮 derivatives.db (B3 API — DerivativesOpenPosition) · 📈 InstrumentsDerivatives (BDI) · 🌙 after_hours.db (B3 API). Sincronize as fontes na página <a href="/webui/sync">Sincronização</a>.</p>
+</div>
+{% endblock %}

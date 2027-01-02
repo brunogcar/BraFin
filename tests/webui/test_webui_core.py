@@ -116,12 +116,30 @@ def test_contract_tk_cells_are_valid():
     bad = {"type": "table", "title": "t", "columns": ["T"],
            "rows": [[{"tk": 4}]]}
     assert validate_section(bad)
+    # [1.0.0.69] A BLANK TK REPORTS TOO (deepseek's P3-3 on the .68):
+    # tk is self-rendering — the pill's own text — so ``{"tk": ""}``
+    # passed the contract and painted an empty pill. Blank and
+    # whitespace-only read as violations now.
+    for blank in ("", "   ", "\t"):
+        bad_blank = {"type": "table", "title": "t", "columns": ["T"],
+                     "rows": [[{"tk": blank}]]}
+        assert validate_section(bad_blank), repr(blank)
     # the href anchor gate — same doors as link
     for evil in ("javascript:alert(1)", "//evil.example/x",
                  "/\\evil.example", "ftp://x/y", "http://ok\\x"):
         bad2 = {"type": "table", "title": "t", "columns": ["T"],
                 "rows": [[{"tk": "PETR4", "href": evil}]]}
         assert validate_section(bad2), evil
+    # [1.0.0.69] THE WHITESPACE VECTORS (deepseek's P3-4 on the .68):
+    # the gate must reject a scheme hiding behind leading/trailing
+    # whitespace — it never strips before deciding, so none of the
+    # startswith passes read a padded scheme as a legal path.
+    for padded in (" javascript:alert(1)", "\tjavascript:alert(1)",
+                   "\njavascript:alert(1)", " //evil.example/x",
+                   " javascript:alert(1) "):
+        bad3 = {"type": "table", "title": "t", "columns": ["T"],
+                "rows": [[{"tk": "PETR4", "href": padded}]]}
+        assert validate_section(bad3), repr(padded)
 
 
 def test_contract_proventos_card_sections_are_named():

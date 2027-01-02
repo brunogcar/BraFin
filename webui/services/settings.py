@@ -657,7 +657,18 @@ _DEFAULT_UPGRADES: dict[str, list[list[str]]] = {
         "sync", "settings"], [
         "dashboard", "carteira", "mercado", "macro", "tools"], [
         "dashboard", "carteira", "mercado", "ticker", "macro",
-        "tools"]],
+        "tools"], [
+        # [1.0.0.69] the .24–.68 six-tab default (Painel · Tickers ·
+        # Ferramentas · Carteira · Mercado · Macro) — a stored copy
+        # upgrades to the CURRENT default so 🧭 Tendências appears in
+        # the user's own position (right after 🏷️ Tickers): the new
+        # tab never existed when that list was stored, so this is the
+        # virtual-migration rule ("what the user never decided about
+        # rides the current default"), not the .45 forced-append (a
+        # deliberately TRIMMED list still rides verbatim — the house
+        # rule; the drawer never re-adds a tab the user hid).
+        "dashboard", "ticker", "tools", "carteira", "mercado",
+        "macro"]],
 }
 
 

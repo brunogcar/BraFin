@@ -36,24 +36,65 @@ def _tojson(value) -> Markup:
 
 templates.env.filters["tojson"] = _tojson
 
-# [1.0.0.68] THE STRUCTURAL CACHE-BUSTER — asset_v rides core's ONE
+# [1.0.0.68] THE STRUCTURAL CACHE-BUSTER — asset_v rode core's ONE
 # version stamp. The family discipline (?v=234… bumped by hand on
 # every asset round) missed EIGHT consecutive rounds (.60–.67 all
 # changed JS while base.html's tags stayed ?v=234 from .59), so every
 # cached browser kept serving the .59 modules and each shipped JS fix
 # read as "you didnt do what i asked" — the Presença tickers' "—"
 # (the .67 tkPill branch never loaded), the Histórico's period bar,
-# the Alocação's pane URLs. The tag now reads the process's own
-# version: every round bumps core.version (the ONE stamp discipline
-# the repo already keeps), every restart re-renders the tags, and the
-# browser refetches the family the same day the code ships. The
-# vendor files stay ?v=47 (frozen third-party libs, they never
-# change). The pin family in tests/webui/test_static_assets.py moved
-# from the literal-version assertions (which could only compare
-# base.html against itself) to the dynamic contract.
+# the Alocação's pane URLs. The tag read the process's own version:
+# every round bumps core.version (the ONE stamp discipline the repo
+# already keeps), every restart re-renders the tags, and the browser
+# refetches the family the same day the code ships. The vendor files
+# stay ?v=47 (frozen third-party libs, they never change).
+#
+# [1.0.0.69] THE FINGERPRINT JOINS (the four .68 reviews' one
+# residual — deepseek P2-1, openai's third P2, z.ai P3-4, claude's
+# note: the version stamp is only as strong as the bump discipline —
+# an asset-only edit without a core/version.py bump reproduces the
+# .60–.67 stale-cache class exactly). asset_v now answers
+# ``{version}-{fingerprint8}`` where the fingerprint is a content
+# hash over the live module/CSS trees (sha1 over every file's bytes,
+# folded over the sorted relative paths — ~1-2 MB, one startup pass).
+# ANY edit to static/js/modules/**.js or static/css/*.css changes
+# every ?v= URL by construction, version bump or not; a round that
+# ONLY bumps the version still busts too (the stamp rides the head
+# of the string — the human-readable half). Content-derived beats
+# discipline-derived: the miss class is dead by construction, not by
+# habit.
 from webui.ports import BRAFIN_VERSION as _APP_VERSION  # noqa: E402
 
-templates.env.globals["asset_v"] = _APP_VERSION
+
+def _asset_fingerprint(root: Path | None = None) -> str:
+    """The live js/css trees' content hash (8 hex) — the cache-buster's
+    change signal. Sorted relative paths × sha1(bytes), folded — a
+    rebuilt checkout with identical content answers the identical
+    fingerprint (mtime never rides), and ANY byte-level asset edit
+    answers a different one. Vendor files ride the same tree: they are
+    frozen by policy (?v=47 in the tags), so hashing them costs
+    nothing and a deliberate vendor bump still busts honestly.
+    ``root`` (tests) points the walk at another tree — the pin family
+    builds a temp static dir and proves the CONTENT derivation."""
+    import hashlib
+    base_root = root if root is not None else \
+        Path(__file__).resolve().parent / "static"
+    h = hashlib.sha1()
+    for sub in ("js", "css"):
+        base = base_root / sub
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*")):
+            if p.is_file():
+                h.update(str(p.relative_to(base_root)).encode())
+                h.update(b"\0")
+                h.update(hashlib.sha1(p.read_bytes()).digest())
+    return h.hexdigest()[:8]
+
+
+_ASSET_V = f"{_APP_VERSION}-{_asset_fingerprint()}"
+
+templates.env.globals["asset_v"] = _ASSET_V
 
 # [WebUI v2.0.2] nav_catalog — the template global base.html's #nav-catalog
 # island renders from (webui.nav: the slug catalogs' ONE home; intra-webui

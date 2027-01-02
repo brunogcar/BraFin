@@ -2032,9 +2032,26 @@ function valSectionsHtml(sections, panel) {
   var html = '';
   var chartBuf = [];
   var cfgs = panel._valChartCfgs = panel._valChartCfgs || {};
-  // [1.0.0.67] the global range bar's once-per-render state (the
-  // first range_global card paints the page's shared bar)
-  var globBarDone = false;
+  // [1.0.0.69] THE GLOBAL BAR HOISTED OUT OF THE CARD (the user's
+  // ask on /mercado/juros and /mercado/acoes/evolucao: "period
+  // seletor is inside the chart — move it to top outside of chart,
+  // below the kpis"): the .67/.68 global bar rendered INSIDE the
+  // first range_global card, between its description and its
+  // canvas. The page's shared bar now renders ONCE, ABOVE the
+  // sections (renderMercadoSubtab renders the KPI grid first, so
+  // "above the sections" IS "below the KPIs") — one bar per page,
+  // under the KPIs, over every global-participating canvas.
+  var globRange = null;
+  for (var gi = 0; gi < (sections || []).length; gi++) {
+    if (sections[gi] && sections[gi].range_global) {
+      globRange = sections[gi];
+      break;
+    }
+  }
+  if (globRange) {
+    html += '<div class="val-range-row val-range-global-row">' +
+      valRangeBarHtml(globRange.range_default, true) + '</div>';
+  }
   // [1.0.0.21] ONE chart card (the config stashed on the panel, the
   // canvas indexed) — the unit both the side-by-side fin-charts-grid
   // and the chart+table column below compose.
@@ -2065,15 +2082,11 @@ function valSectionsHtml(sections, panel) {
     // [1.0.0.67] THE GLOBAL RANGE FAMILY (the user's ask for
     // Evolução/Juros: "make period selection global for those
     // charts"): a section carrying ``range_global`` renders NO
-    // per-card bar — ONE shared bar rides the FIRST global card and
-    // a click slices every global-participating canvas on the page.
+    // per-card bar — the page's ONE shared bar rides ABOVE the
+    // sections (below the KPIs — the .69 hoist), and a click
+    // slices every global-participating canvas.
     // Unmarked charts keep their own bar, untouched.
-    if (sec.range_global) {
-      if (!globBarDone) {
-        h += valRangeBarHtml(sec.range_default, true);
-        globBarDone = true;
-      }
-    } else if (sec.price_range_selector) {
+    if (!sec.range_global && sec.price_range_selector) {
       h += valRangeBarHtml(sec.range_default);
     }
     // [v2.1.9] the índices drift chart's COMPANY SELECTOR (the user's
@@ -2564,8 +2577,23 @@ function _valRangeSlice(full, range) {
   // the year it picked.
   var _annual = /^\d{4}$/.test(_firstLbl);
   if (_annual && months < 12) {
-    var _nowY = String(new Date().getFullYear());
-    var _lastY = String(full.labels[full.labels.length - 1]);
+    // [1.0.0.69] TWO REVIEW FIXES (openai's P3 + z.ai's P3-1 on the
+    // .68):
+    // · THE SERVICE'S OWN YEAR — "the year in progress" read the
+    //   BROWSER's local clock; a user in another timezone (or with a
+    //   wrong system date) could pick a different year at the
+    //   boundary. The chart config carries the service's current_year
+    //   when the payload knows it (the juros annual chart does);
+    //   the browser year stays the fallback.
+    // · THE ORDER-INDEPENDENT FALLBACK — a DESCENDING annual series
+    //   (newest first) read its LAST label as "the latest year",
+    //   which is the OLDEST — the reduce picks the max label either
+    //   way, so the first reversed annual chart inherits the right
+    //   fallback silently.
+    var _nowY = String((full.current_year != null
+      ? full.current_year : new Date().getFullYear()));
+    var _lastY = String(full.labels.reduce(
+      function(a, b) { return String(a) > String(b) ? a : b; }));
     var pick = (full.labels.indexOf(_nowY) >= 0) ? _nowY : _lastY;
     var _n = full.labels.length;
     var _start = 0, _end = _n;
@@ -2649,7 +2677,8 @@ function _valApplyRange(cv, range) {
       }
       _note.textContent = 'Janela ' + String(range).toUpperCase() +
         ' sobre dados anuais — exibindo o ano ' + se.annual_year +
-        ' (os dois gráficos mensais seguem a janela escolhida).';
+        ' (a família anual não tem resposta menor que o ano; os ' +
+        'gráficos mensais seguem a janela escolhida).';
     } else if (_note) {
       _note.remove();
     }
@@ -3527,7 +3556,13 @@ function mountValCharts(panel) {
     if (cv.getAttribute('data-val-range') === '1' && cfg && cfg.data) {
       cv._valFull = {
         labels: (cfg.data.labels || []).slice(),
-        data: (cfg.data.datasets || []).map(function(d) { return (d.data || []).slice(); })
+        data: (cfg.data.datasets || []).map(function(d) { return (d.data || []).slice(); }),
+        // [1.0.0.69] THE SERVICE'S OWN YEAR rides the stash (openai's
+        // P3 on the .68): the annual family's sub-year slice prefers
+        // the payload's current_year (the juros annual chart ships
+        // it) over the browser's local clock.
+        current_year: (cfg.current_year != null
+          ? cfg.current_year : null)
       };
     }
     // [v2.2.0.4] U6 — the server's DEFAULT RANGE is baked into the

@@ -44,7 +44,14 @@ class _OK(_Resp):
 
 
 def _patch(monkeypatch, responses, sleeps):
-    """Route httpx.get through the scripted responses; record sleeps."""
+    """Route httpx.get through the scripted responses; record sleeps.
+    [1.0.0.69] The host breaker resets on every patch — the ladder
+    tests are per-index verdicts, and one test's 403 wall must never
+    leak an open breaker into the next (the breaker's own pins manage
+    it explicitly)."""
+    from data_sources._retry import host_breaker_clear
+    host = fetcher.API_BASE.split("//", 1)[-1].split("/", 1)[0]
+    host_breaker_clear(host)
     calls = {"n": 0, "headers": None}
 
     def fake_get(url, headers=None, timeout=None, follow_redirects=None):
@@ -125,3 +132,55 @@ def test_the_error_shape_names_the_index():
     payload must carry it (the startup log's per-index FAILED lines)."""
     pytest.skip("covered by the ladder pins above — shape asserted "
                 "there; this keeps the docstring's contract visible")
+
+
+def test_the_host_breaker_cuts_the_family_budget(monkeypatch):
+    """[1.0.0.69] THE HOST-LEVEL BREAKER (deepseek's P3-5 on the .68):
+    six indexes read ONE host — a hard-403ing host made every index
+    pay its OWN full ladder (6 × 14s of dead sleeps ≈ 84s before the
+    startup could report the wall). The first index that exhausts its
+    ladder on a 403 opens the breaker; every LATER index fails FAST
+    (zero sleeps, the wall named in the error). A 200 closes it again
+    — the honest fast path back."""
+    from data_sources._retry import host_breaker_clear, host_breaker_open
+    host = fetcher.API_BASE.split("//", 1)[-1].split("/", 1)[0]
+    host_breaker_clear(host)
+    sleeps: list[float] = []
+    # IBOV pays the full ladder (3 × 403, sleeps 4 + 10) and OPENS it
+    _patch(monkeypatch, [_Resp(403), _Resp(403), _Resp(403)], sleeps)
+    out = fetcher.fetch_index("IBOV", force=True)
+    assert out["status"] == "error"
+    assert sleeps == [4.0, 10.0]
+    assert host_breaker_open(host)
+    # the five siblings fail FAST — no request, no sleep, the wall
+    # named (no _patch here: the helper clears the breaker on every
+    # patch, and these siblings must see the OPEN one — the httpx.get
+    # stub stays the .68 ladder's own, and it must never be dialed)
+    def _no_get(*_a, **_kw):
+        raise AssertionError("the breaker must answer before the GET")
+    monkeypatch.setattr(fetcher.httpx, "get", _no_get)
+    slept: list[float] = []
+    monkeypatch.setattr(fetcher.time, "sleep", slept.append)
+    for code in ("SMLL", "IDIV", "ITAG", "BDRX", "IFIX"):
+        out2 = fetcher.fetch_index(code, force=True)
+        assert out2["status"] == "error", code
+        assert "circuito aberto" in out2["error"], code
+    assert slept == [], "the siblings must not pay the sleeps"
+    # a later 200 closes the breaker (the wall lifted)
+    sleeps3: list[float] = []
+    _patch(monkeypatch, [_OK(200)], sleeps3)
+    out3 = fetcher.fetch_index("IBOV", force=True)
+    assert out3["status"] == "ok"
+    assert not host_breaker_open(host)
+
+
+def test_the_breaker_self_heals_after_the_cooldown():
+    """[1.0.0.69] The breaker never outlives its window — the deadline
+    is monotonic, the cooldown passes, the door reopens by itself."""
+    from data_sources import _retry
+    _retry.host_breaker_record("wall.example")
+    assert _retry.host_breaker_open("wall.example")
+    # age the deadline past the cooldown
+    _retry._HOST_BREAKER["wall.example"] = (
+        _retry._time.monotonic() - 1.0)
+    assert not _retry.host_breaker_open("wall.example")

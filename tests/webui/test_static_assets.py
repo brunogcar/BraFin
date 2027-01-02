@@ -195,9 +195,51 @@ def test_css_and_asset_versions():
         assert f"{name}.js?v={{{{ asset_v }}}}" in _BASE
     from webui.templating import templates as _tpl
     from core.version import __version__ as _v
-    assert _tpl.env.globals["asset_v"] == _v
-    assert re.fullmatch(r"1\.0\.0\.\d+", _v), (
-        "the asset cache-buster must ride the app version stamp")
+    # [1.0.0.69] THE FINGERPRINT JOINED (the four .68 reviews' one
+    # residual: the version stamp alone is only as strong as the bump
+    # discipline — an asset-only edit without a core/version.py bump
+    # reproduced the .60–.67 stale-cache class). asset_v reads
+    # ``{version}-{content8}``: the stamp rides the head (readable,
+    # greppable), the 8-hex content hash over the live js/css trees
+    # answers the change signal by construction.
+    assert _tpl.env.globals["asset_v"].startswith(_v + "-")
+    assert re.fullmatch(r"1\.0\.0\.\d+-[0-9a-f]{8}",
+                        _tpl.env.globals["asset_v"]), (
+        "the asset cache-buster must ride the version stamp AND the "
+        "live trees' content fingerprint")
+
+
+def test_the_cache_buster_is_content_derived(tmp_path):
+    """[1.0.0.69] THE CONTENT DERIVATION (deepseek P2-1 + openai's
+    third P2 + z.ai P3-4 on the .68 — their one ship-differently):
+    a JS/CSS edit WITHOUT a core/version.py bump must still change
+    every ?v= URL — the eight-round miss class dies by construction,
+    not by discipline. The fingerprint walks a temp static tree: the
+    same bytes answer the same hash (a rebuild never busts needlessly
+    — mtime never rides), and ONE byte-level edit in ONE file answers
+    a different hash."""
+    from webui.templating import _asset_fingerprint
+    static = tmp_path / "static"
+    (static / "js" / "modules").mkdir(parents=True)
+    (static / "css").mkdir(parents=True)
+    (static / "js" / "modules" / "00-bootstrap.js").write_text(
+        "// the module body\n", encoding="utf-8")
+    (static / "css" / "app.css").write_text(
+        ".content { padding: 1px; }\n", encoding="utf-8")
+    fp1 = _asset_fingerprint(static)
+    assert re.fullmatch(r"[0-9a-f]{8}", fp1)
+    # identical bytes → identical fingerprint (rebuild-stable)
+    assert _asset_fingerprint(static) == fp1
+    # ONE byte-level edit in ONE file → a different fingerprint
+    # (the version stamp never moved)
+    (static / "css" / "app.css").write_text(
+        ".content { padding: 2px; }\n", encoding="utf-8")
+    fp2 = _asset_fingerprint(static)
+    assert fp2 != fp1, "a CSS edit without a version bump must bust"
+    # a NEW file changes it too (the walk sees the whole tree)
+    (static / "js" / "modules" / "90-new.js").write_text(
+        "// new\n", encoding="utf-8")
+    assert _asset_fingerprint(static) != fp2
 
 
 def test_static_version_bumped():
@@ -217,6 +259,16 @@ def test_static_version_bumped():
         "app.css carries a hand-bumped ?v=N — the miss class")
     # the vendor files keep their frozen family (they never change)
     assert 'src="/static/vendor/htmx.min.js?v=47"' in base
+    # [1.0.0.69] THE PIN IS TAG-AWARE (deepseek's P3-1 on the .68):
+    # base.html's own changelog comments carry literal ?v=234/?v=163
+    # strings — a regex over the RAW file must only match the TAG
+    # shape (modules/…js?v=N inside a src=), never the comment text.
+    # The doctored twin: a comment-shaped ?v=999 must NOT trip, a
+    # tag-shaped one MUST.
+    _rx = re.compile(r'modules/[^"?]+\.js\?v=\d')
+    assert not _rx.search("<!-- [1.0.0.59] THE FAMILY BUMP — ?v=999 "
+                          "(the comment's own changelog text) -->")
+    assert _rx.search('src="/static/js/modules/00-bootstrap.js?v=999"')
     # the old hand-bumped families never ride a live tag again
     assert "00-bootstrap.js?v=234" not in base
     assert "app.css?v=217" not in base
@@ -999,7 +1051,9 @@ class TestTheLendingAndFirstLoadFrontend:
         # aggregate: Qtd/Preço/Saldo sortable at 3/4/5 — the per-row
         # Tipo/Mercado left with the company pane's own columns)
         assert "'Qtd (ações)',\n           'Preço médio', 'Saldo (R$)'" in js30
-        assert "isLend ? [3, 4, 5]" in js30
+        # [1.0.0.69] the Pregão header joins the lending th-num set
+        # (the user's alignment report — index 2 was missing)
+        assert "isLend ? [2, 3, 4, 5]" in js30
 
     def test_the_first_load_banner_boot(self):
         js30 = self._js30()

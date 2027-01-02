@@ -140,6 +140,18 @@ def _row_in_root(tk_sym: str, und: str, asst: str, root: str) -> bool:
 
 # ── the shared connect/close/read plumbing (every probe's own fence) ────────
 
+# [1.0.0.69] THE SIG'S OWN TTL WINDOW (openai's P3 + z.ai's P3-3 on
+# the .68): _root_sig() answered THREE external connections
+# (instruments · derivatives · after_hours MAX(synced_at)) on EVERY
+# call — and extra_caps() computes the sig BEFORE checking _MEMO, so
+# even a warm capability verdict paid the round trips. The
+# _IDX_SIG_MEMO pattern (portfolio_views.py) rides here now: 3s
+# monotonic cache on the sig itself — a same-process sync still
+# invalidates the verdict promptly (the MEMBERSHIP memo's own 300s
+# TTL is what holds the shape; the sig only feeds its key).
+_ROOT_SIG_MEMO: tuple[float, str] = (0.0, "")
+
+
 def _root_sig() -> str:
     """The memo's data-root signature ("" when the root can't resolve —
     the same _caps_sig contract routes/pages.py owns).
@@ -162,13 +174,31 @@ def _root_sig() -> str:
     never busted the key, and the new tab stayed hidden for the whole
     TTL. External mode now keys on each source's server
     MAX(synced_at) — the same five lines the membership memo's
-    _idx_memo_sig owns, one branch."""
+    _idx_memo_sig owns, one branch.
+    [1.0.0.69] THE 3s TTL: the sig answers from the window when the
+    root is unchanged — the three connection round trips ride once
+    per window, never once per call."""
+    import time as _time
+    import os as _os
+    _now = _time.monotonic()
+    _hit_at, _hit_sig = _ROOT_SIG_MEMO
     try:
         from data_sources._base.catalog import resolve_data_root
-        out = [str(resolve_data_root()[0])]
+        _root = str(resolve_data_root()[0])
     except Exception:
         return ""
-    import os as _os
+    # [1.0.0.69] THE TTL FAST PATH IS EXTERNAL-ONLY: the window saves
+    # the THREE server round trips the external branch pays — in file
+    # mode the fingerprint is three cheap stat() calls, and the .67
+    # contract (a reseeded file inside the TTL must BUST the memo)
+    # reads the fresh stats every call.
+    _external = _os.environ.get(
+        "WEBUI_DB_SOURCE", "").strip().lower() == "external"
+    if _external and _hit_sig and _hit_at \
+            and _hit_sig.startswith(_root + "|") \
+            and (_now - _hit_at) < 3.0:
+        return _hit_sig
+    out = [_root]
     if _os.environ.get(
             "WEBUI_DB_SOURCE", "").strip().lower() == "external":
         # the server owns the story — each source's own newest
@@ -201,7 +231,9 @@ def _root_sig() -> str:
                         pass
         except Exception:
             pass
-        return "|".join(out)
+        sig = "|".join(out)
+        _store_root_sig_memo(sig)
+        return sig
     try:
         from data_sources.b3.api.catalog import db_path
         try:
@@ -223,7 +255,18 @@ def _root_sig() -> str:
                 out.append(f"{_src}:-")
     except Exception:
         pass
-    return "|".join(out)
+    sig = "|".join(out)
+    _store_root_sig_memo(sig)
+    return sig
+
+
+def _store_root_sig_memo(sig: str) -> None:
+    """The TTL window's own put ([1.0.0.69] — the _IDX_SIG_MEMO
+    pattern): module-level, monotonic-stamped, read by _root_sig's
+    fast path. A module function so the tests can clear it."""
+    global _ROOT_SIG_MEMO
+    import time as _t
+    _ROOT_SIG_MEMO = (_t.monotonic(), sig or "")
 
 
 def _one(db: str, sql: str, params: tuple) -> bool | None:

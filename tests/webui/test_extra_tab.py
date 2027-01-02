@@ -5258,13 +5258,16 @@ class TestTheExtraMapsMemo100053Round(unittest.TestCase):
             # leg — the derivatives chapter's own server stamp rides
             # last (openai's P2: the futures badge's chapter must be
             # watched by the same signature).
-            assert sig1[-2] == "stamp-one", sig1
+            # [1.0.0.69] the cotahist leg rides LAST (the Empresa
+            # map's two-source round): the instruments stamp is now
+            # third-to-last, the derivatives chapter's after it.
+            assert sig1[-3] == "stamp-one", sig1
             # ANOTHER process's sync lands on the server — the stamp
             # memo window expires and the new MAX(synced_at) rides
             tmod.TickersService._INSTR_STAMP_MEMO = (
                 _time.monotonic(), "stamp-two-landed")
             sig2 = tmod.TickersService._extra_maps_signature()
-            assert sig2[-2] == "stamp-two-landed", sig2
+            assert sig2[-3] == "stamp-two-landed", sig2
             assert sig1 != sig2, (
                 "a server-side instruments write from ANY process "
                 "must bust the signature", sig1, sig2)
@@ -5272,7 +5275,7 @@ class TestTheExtraMapsMemo100053Round(unittest.TestCase):
             tmod.TickersService._INSTR_STAMP_MEMO = (
                 _time.monotonic(), "stamp-two-landed")
             sig3 = tmod.TickersService._extra_maps_signature()
-            assert sig3[-2] == "stamp-two-landed", sig3
+            assert sig3[-3] == "stamp-two-landed", sig3
         finally:
             if orig is None:
                 os.environ.pop("WEBUI_DB_SOURCE", None)

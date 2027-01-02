@@ -307,7 +307,16 @@ a:hover { text-decoration: underline; }
    is the nav) are gone; nothing rendered them. */
 
 /* ── Content area ── */
-.content { flex: 1; padding: var(--space-5); overflow-y: auto; }
+/* [1.0.0.69] THE HEADER-GAP PARITY (the user's report: "the space
+   between the main header with menu, brafin, search, to the page
+   header is bigger than the space between the page header and page
+   body — i want the same spacing for both, so make the bigger
+   smaller"): the gap topbar→page-header was the content's own
+   padding-top (24px) while the gap page-header→body is the header
+   box's margin-bottom (16px — .macro-header/.cart-head's own rule).
+   The top padding joins the 16px family: 24px→16px, one line, every
+   page (the sides + bottom keep their 24px). */
+.content { flex: 1; padding: var(--space-4) var(--space-5) var(--space-5); overflow-y: auto; }
 .loading { color: var(--color-text-sec); font-style: italic; padding: var(--space-3); }
 
 /* ── [v2.0.6] The navigation progress bar — a thin indeterminate strip
@@ -396,7 +405,10 @@ a:hover { text-decoration: underline; }
   .topbar { flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
   .topbar-brand .brand-title { display: none; }
   .search-box { order: 3; min-width: 100%; max-width: none; }
-  .content { padding: var(--space-3); }
+  /* [1.0.0.69] the same header-gap parity on the phone: the top gap
+     joins the .macro-header/.cart-head margin-bottom (16px), the
+     sides + bottom keep the tight 12px. */
+  .content { padding: var(--space-4) var(--space-3) var(--space-3); }
   .drawer-toggle-label { display: none; }
 }
 
@@ -3239,6 +3251,20 @@ a.tab-btn, .subtab-nav a.subtab-btn {
   .val-side-cell.is-on { display: block; }
 }
 .val-range-bar { display: flex; gap: var(--space-1); flex-wrap: wrap; margin: var(--space-2) 0; }
+/* [1.0.0.69] THE HOISTED GLOBAL BAR'S OWN ROW (the user's ask: the
+   period selector "to top outside of chart, below the kpis") — the
+   page's shared bar renders above the sections grid, under the KPI
+   cards; the row owns the breathing room the chart card's padding
+   used to lend it (the KPI grid above, the charts below). */
+.val-range-global-row { margin: 0 0 var(--space-4); }
+.val-range-global-row .val-range-bar { margin: 0; }
+/* [1.0.0.69] "COMO LER ESTE ÍNDICE" (z.ai's one-thing on the .68
+   reviews — the composite's reading contract in ONE block): the
+   💵 Preço pane's own rules list, the same visual weight as a
+   source note. */
+.tk-how-read { margin: 0 0 var(--space-3); padding-left: 20px;
+  color: var(--color-text-sec); font-size: 13px; line-height: 1.55; }
+.tk-how-read li { margin-bottom: var(--space-1); }
 /* [1.0.0.68] THE SUB-YEAR-ON-ANNUAL NOTE — _valApplyRange paints it
    under the annual chart when a 6M/3M/1M window rides annual
    observations (the Juros page's third chart): names the year the

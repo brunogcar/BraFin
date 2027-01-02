@@ -1300,6 +1300,17 @@ class TickersService:
                         or str(d.get("UndrlygTckrSymb1") or "").strip()
                         or str(d.get("Asst") or "").strip()
                         or "—"),
+                    # [1.0.0.69] THE ATIVO-OBJETO TICKER COLORS (the
+                    # user's ask: "add ticker color scheme to column
+                    # ativo-objeto") — the underlying is a share CLASS
+                    # (PETR4), so the SAME suffix palette the Ticker
+                    # column rides paints it (3 ON · 4 PN · 11 unit;
+                    # a non-share underlying reads no color and the
+                    # client renders it plain).
+                    "underlying_color": _suffix_color(
+                        _underlying_of(d, root)
+                        or str(d.get("UndrlygTckrSymb1") or "").strip()
+                        or ""),
                     "exercise": _money_br(d.get("ExrcPric")),
                     "expiry": xpr or "—",
                     "opt_style": d.get("OptnStyle") or "—",
@@ -1496,6 +1507,13 @@ class TickersService:
         the explicit chapter leg makes that guarantee independent of
         the shared-file accident — the day the chapter moves to its
         own DB, the signature follows it.
+        [1.0.0.69] THE COTAHIST LEG (the Empresa two-source round):
+        the name map's second source (corp_name) must bust the memo
+        on a cotahist sync — the file twin rides (path, wal-mtime,
+        size) exactly like the instruments legs; external mode rides
+        cotahist's own server stamp (MAX(synced_at) — cotahist keys
+        its sync_state by YEAR; MAX still answers the newest stamp
+        any year carries, the _preco_walk_signature precedent).
         """
         from pathlib import Path as _Path
         import os as _os
@@ -1514,6 +1532,46 @@ class TickersService:
             sig = (path, mtime, _os.path.getsize(p))
         except Exception:
             sig = (None,)
+
+        def _cot_stamp() -> tuple:
+            """cotahist's own (file | server) change leg — the
+            _preco_file_stamp / _preco_walk_signature idioms, one
+            home for this signature."""
+            if _os.environ.get(
+                    "WEBUI_DB_SOURCE", "").strip().lower() != "external":
+                try:
+                    from data_sources.b3.cotahist.catalog import \
+                        db_path as _cot_path
+                    cp = _cot_path()
+                    try:
+                        from data_sources._base.catalog import \
+                            wal_aware_mtime_ns as _wal
+                        cm = _wal(cp)
+                    except Exception:
+                        cm = _os.path.getmtime(cp)
+                    return (str(_Path(cp).resolve()), cm,
+                            _os.path.getsize(cp))
+                except Exception:
+                    return (None,)
+            try:
+                from data_sources.b3.cotahist.catalog import \
+                    connect as _cot_connect
+                c = _cot_connect(read_only=True)
+                try:
+                    row = c.execute(
+                        "SELECT MAX(synced_at) AS m FROM sync_state"
+                    ).fetchone()
+                    return ("srv",
+                            str(row["m"] if row is not None
+                                and row["m"] is not None else ""))
+                finally:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+            except Exception:
+                return ("srv", "")
+
         try:
             if _os.environ.get(
                     "WEBUI_DB_SOURCE", "").strip().lower() == "external":
@@ -1521,12 +1579,14 @@ class TickersService:
                               ._instruments_server_stamp(),
                               TickersService
                               ._src_server_stamp(
-                                  "instruments_derivatives"))
+                                  "instruments_derivatives"),
+                              _cot_stamp())
             return sig + (None,
                           TickersService._src_file_stamp(
-                              "instruments_derivatives"))
+                              "instruments_derivatives"),
+                          _cot_stamp())
         except Exception:
-            return sig + (None, None)
+            return sig + (None, None, None)
 
     # [1.0.0.63] THE SOURCE-DB STAMP + WALK MEMO — the .62 reviews'
     # perf pair (claude P2: the Opções pane ~4.5s/render on a 40k-row
@@ -1643,12 +1703,73 @@ class TickersService:
             cls._walk_memos = dict(
                 list(cls._walk_memos.items())[-8:])
 
+    # [1.0.0.69] THE COTAHIST NAME LEG — the Empresa column's second
+    # source (the user's report: Empresa "—" on EVERY market pane —
+    # stock futures, termo, after hours, opções — while both file mode
+    # and external mode answer names over a healthy catalog in the
+    # repros; an empty/stale/name-less equities catalog is the class
+    # no catalog-only resolution survives). The daily cotahist carries
+    # corp_name for every main that printed — the one source every
+    # install ALWAYS has synced — so the name map becomes two-legged:
+    # the catalog's CrpnNm wins, cotahist's corp_name fills the
+    # misses (never the other way: the catalog is the richer, newer
+    # vocabulary).
+    @staticmethod
+    def _cotahist_name_map() -> dict[str, str]:
+        """issuer-root → company name from cotahist's LAST sessions
+        (corp_name per symbol; the last 5 pregões so an illiquid main
+        that skipped the newest session still answers). Best-effort {}
+        — the catalog leg keeps its own story when cotahist misses."""
+        from webui.services.extra.extra import _norm_root
+        out: dict[str, str] = {}
+        try:
+            from data_sources.b3.cotahist.catalog import \
+                connect as _cot_connect
+            conn = _cot_connect(read_only=True)
+        except Exception:
+            return out
+        try:
+            # PG-portable: both SELECTed columns ride the GROUP BY (the
+            # .61 discipline); the 5 newest pregões answer the window.
+            dates = [str(r[0] or "")[:10] for r in conn.execute(
+                "SELECT DISTINCT refdate FROM cotahist"
+                " ORDER BY refdate DESC LIMIT 5").fetchall()]
+            dates = [d for d in dates if d]
+            if not dates:
+                return out
+            marks = ",".join("?" * len(dates))
+            for r in conn.execute(
+                "SELECT symbol, corp_name FROM cotahist"
+                " WHERE refdate IN (" + marks + ")"
+                " AND corp_name IS NOT NULL"
+                " AND TRIM(corp_name) != ''"
+                " GROUP BY symbol, corp_name",
+                tuple(dates)).fetchall():
+                root = _norm_root(str(r[0] or ""))
+                nm = str(r[1] or "").strip()
+                if root and nm and root not in out:
+                    out[root] = nm
+        except Exception:
+            return out
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        return out
+
     @classmethod
     def _extra_maps_snapshot(cls, conn) -> dict:
         """The three catalog maps, memoized — the same bundle every
         Extra subtab reads (name · mains · class vocabulary). A hit is
         a dict copy (the callers may mutate their view; the memo's own
-        rows must stay pristine)."""
+        rows must stay pristine).
+        [1.0.0.69] THE NAME LEG IS TWO-SOURCED: the catalog's CrpnNm
+        map first, cotahist's corp_name filling every root the catalog
+        missed (an empty equities chapter — the user's own rig shape —
+        still answers Empresa on every pane; see
+        _cotahist_name_map). The cotahist leg rides the same memo
+        under the same signature (its own change legs joined below)."""
         sig = cls._extra_maps_signature()
         hit = cls._maps_memo.get("sig")
         if hit == sig:
@@ -1659,7 +1780,13 @@ class TickersService:
                                   snap["mains"].items()},
                         "cls": {k: dict(v) for k, v in
                                 snap["cls"].items()}}
-        snap = {"name": cls._extra_name_map(conn),
+        name = cls._extra_name_map(conn)
+        # [1.0.0.69] the cotahist leg fills the catalog's misses
+        # (catalog names WIN — the richer, newer vocabulary)
+        for root, nm in cls._cotahist_name_map().items():
+            if nm and root not in name:
+                name[root] = nm
+        snap = {"name": name,
                 "mains": cls._extra_mains_map(conn),
                 "cls": cls._extra_class_vocab(conn)}
         cls._maps_memo["sig"] = sig
@@ -1965,6 +2092,17 @@ class TickersService:
                            "DerivativesOpenPosition, segmento EQUITY "
                            "FORWARD) — a mesma fonte da aba Termo da "
                            "página da empresa.")
+        # [1.0.0.69] THE HONEST EMPTY-CATALOG NOTE (the user's
+        # "Categoria — Mercado —" twin of the Empresa report): when
+        # the instruments catalog carries NO class vocabulary at all
+        # (an empty/stale equities chapter), the columns read "—" on
+        # every row — the pane NAMES the source to sync instead of
+        # rendering the dash as if it were data.
+        if not cls_vocab:
+            out["src_note"] += (
+                " ⚠️ Categoria/Mercado em branco — o catálogo de "
+                "instrumentos (fonte b3-api-instruments) não carrega "
+                "as classes: sincronize-o na página Sincronização.")
         cls_vocab = cls_vocab or {}
         conn = self._src_connect("derivatives")
         if conn is None:
@@ -3637,13 +3775,23 @@ class TickersService:
                               for root, m in main_by_root.items()
                               if m in tick2cnpj and tick2cnpj[m]}
                 _best_root: dict[str, str] = {}
+                # [1.0.0.69] THE STABLE TIE-BREAK (openai's P3 on the
+                # .68): two roots of the same CNPJ with EQUAL volume
+                # answered whichever root the (unordered) dict scan
+                # happened to visit first — order-dependent across
+                # engines. The compare rides the stable tuple
+                # (round(volume, 2), root symbol): the higher volume
+                # wins, an exact tie falls to the alphabetically
+                # greater root — deterministic on every engine, every
+                # scan order (pinned with the reversed-order twin).
                 for _root, _cnpj in _root_cnpj.items():
-                    _vol = (vol_by_root.get(_root) or {}).get(
-                        main_by_root[_root], 0.0)
+                    _vol = round((vol_by_root.get(_root) or {}).get(
+                        main_by_root[_root], 0.0), 2)
                     _cur = _best_root.get(_cnpj)
-                    if _cur is None or _vol > (
-                            vol_by_root.get(_cur) or {}).get(
-                                main_by_root.get(_cur, ""), -1.0):
+                    if _cur is None or (_vol, _root) > (
+                            round((vol_by_root.get(_cur) or {}).get(
+                                main_by_root.get(_cur, ""), -1.0), 2),
+                            _cur):
                         _best_root[_cnpj] = _root
                 for _root, _cnpj in _root_cnpj.items():
                     if _best_root.get(_cnpj) != _root:
@@ -3712,23 +3860,36 @@ class TickersService:
                 # pane's notes.
                 all_dates = sorted({d for m2d in closes_by_sym.values()
                                     for d in m2d})
-                # the constant divisor — the WHOLE weighted universe
-                # (Σ ff of every main WITH a series in the span —
-                # closes_by_sym only holds weighted mains): a name
-                # without a print on a given day contributes a zero
-                # return against its own weight, so it dilutes the
-                # day's move instead of amplifying the survivors (the
-                # .67's spot divisor answered the print-only names'
-                # own average — the cliff claude reproduced). A main
-                # with NO print in the span never rides and never
-                # dilutes (an arbitrary weight must not scale every
-                # move).
-                _w_total = (sum(weights.get(s, 0.0)
-                                for s in closes_by_sym) or 1.0)
+                # [1.0.0.69] THE ACTIVE-UNIVERSE DIVISOR (openai's
+                # REJECT blocker on the .68 + deepseek P2-2 + z.ai
+                # P3-2): the .68's CONSTANT divisor counted every
+                # name with a series in the span from day one — a
+                # late entrant diluted every earlier day's move
+                # before it ever printed (openai's repro: A +10%
+                # with B unprinted moved a two-name universe 5%),
+                # and a name that stopped printing kept diluting the
+                # survivors forever. The divisor now counts the
+                # names that STARTED (first print ≤ the day) and
+                # have not been silent longer than _ACTIVE_GRACE
+                # sessions (21 pregões — a month): an entrant's
+                # weight joins the day it first prints, a stopped
+                # name's weight leaves after the grace, and the
+                # LEVEL never steps either way (the numerator never
+                # counted a non-printing name — only the future
+                # moves' scale changes). The returns walk itself is
+                # the .68 chain, untouched: every name reads its OWN
+                # last print, however long the gap.
+                _ACTIVE_GRACE = 21
+                _idx_of = {d: i for i, d in enumerate(all_dates)}
                 last_close: dict[str, float] = {}
-                jumped: list[tuple[str, str]] = []   # (sym, date)
+                last_seen: dict[str, int] = {}
+                # [1.0.0.69] the jump entries carry the MAGNITUDES
+                # (deepseek P2-3/openai P2: a takeover and a split
+                # must not read the same) — (sym, date, prev, new)
+                jumped: list[tuple[str, str, float, float]] = []
                 levels: list[float] = []
                 for _d in all_dates:
+                    _i = _idx_of[_d]
                     day_prints = [(sym, m2d[_d])
                                   for sym, m2d in closes_by_sym.items()
                                   if _d in m2d]
@@ -3744,7 +3905,10 @@ class TickersService:
                         levels.append(_num0 / _den0)
                         for s, c in day_prints:
                             last_close[s] = c
+                            last_seen[s] = _i
                         continue
+                    for sym, c in day_prints:
+                        last_seen[sym] = _i
                     _r_day = 0.0
                     for sym, c in day_prints:
                         _lc = last_close.get(sym)
@@ -3758,13 +3922,21 @@ class TickersService:
                             # name stays out, the último resyncs (a
                             # split is absorbed; a genuine ≥2× crash
                             # loses one day, named in the note)
-                            jumped.append((sym, _d))
+                            jumped.append((sym, _d, _lc, c))
                             last_close[sym] = c
                             continue
                         _r_day += weights[sym] * (c / _lc - 1.0)
                         last_close[sym] = c
+                    # the day's divisor — the ACTIVE universe (started
+                    # and inside the grace window); non-printing names
+                    # contribute no return against their own weight
+                    # (the .68 zero-return dilution, retired)
+                    _den = sum(
+                        weights[s] for s, li in last_seen.items()
+                        if _i - li <= _ACTIVE_GRACE)
                     levels.append(levels[-1] *
-                                  (1.0 + _r_day / _w_total))
+                                  (1.0 + (_r_day / _den if _den > 0
+                                          else 0.0)))
                 # companies WITH a series but WITHOUT free float stay
                 # OUT of the composite (counted + disclosed — the
                 # honest "what the composite misses" read); the n is
@@ -4013,10 +4185,23 @@ class TickersService:
         # move on a name's own series excludes only THAT day's return
         # (the .67 quarantined the whole span — claude's Americanas:
         # a legitimate crash is real price action, not a split).
+        # [1.0.0.69] THE MAGNITUDES JOIN (deepseek P2-3 + openai P2:
+        # "show the omitted percentage move and direction, not only
+        # ticker/date — a skipped takeover move and a split should
+        # not look identical"): every entry reads the close before,
+        # the close of the day, and the % move — a takeover premium
+        # and a split read apart at a glance.
         if walk.get("jumped"):
             _by_sym: dict[str, list[str]] = {}
-            for _s, _d in walk["jumped"]:
-                _by_sym.setdefault(_s, []).append(_d)
+            for _j in walk["jumped"]:
+                _s, _d, _prev, _new = (_j[0], _j[1], _j[2], _j[3])
+                _mv = ((_new / _prev - 1.0) * 100.0
+                       if _prev else None)
+                _mv_br = (f"{_mv:+.1f}%".replace(".", ",")
+                          if _mv is not None else "?")
+                _by_sym.setdefault(_s, []).append(
+                    f"{_d}: {fmt_num(_prev, decimals=2)} → "
+                    f"{fmt_num(_new, decimals=2)} ({_mv_br})")
             rows.append({
                 "label": "Salto ≥2× no recorte",
                 "value": str(len(_by_sym)),
@@ -4026,10 +4211,38 @@ class TickersService:
                         "retorno DO dia do salto fica fora do composto, "
                         "os demais dias seguem normais — "
                         + "; ".join(
-                            f"{s} ({', '.join(ds)})"
+                            f"{s} ({'; '.join(ds)})"
                             for s, ds in sorted(_by_sym.items()))
                         + ".")})
         out["rows"] = rows
+        # [1.0.0.69] "COMO LER ESTE ÍNDICE" (z.ai's one-thing on the
+        # .68 reviews — the composite's reading contract threaded
+        # across one block: the chain changed what the NUMBER means
+        # and that meaning was spread over three surfaces). Every
+        # rule the level's meaning rides, ONE home, rendered as the
+        # pane's own 📖 box (30-ticker-tools.js).
+        out["how_to_read"] = [
+            "A BASE é a média ponderada pelo free float do 1º pregão "
+            "do recorte — o composto é um índice encadeado de "
+            "RETORNOS diários, não uma cotação média.",
+            "O DIVISOR cresce com o universo ativo: uma classe que "
+            "entra tarde só pesa a partir do seu primeiro fechamento "
+            "(os dias anteriores não são diluídos por quem ainda "
+            "não printou) e uma classe que para de printar sai do "
+            "divisor após 21 pregões de silêncio — sem degraus em "
+            "nenhuma das bordas.",
+            "QUEM NÃO PRINTA não move o nível: sem negócio no "
+            "pregão, a classe não contribui retorno — cada papel lê "
+            "o SEU último fechamento, não um calendário comum.",
+            "SALTO ≥2× (desdobramento ou oscilação real): o retorno "
+            "DAQUELE dia fica fora do composto e o último "
+            "sincroniza — o dia nomeado e a amplitude ficam na "
+            "linha 'Salto ≥2×' da tabela.",
+            "Os PESOS são os ATUAIS (a última distribuição de "
+            "capital declarada na CVM) aplicados a todo o histórico "
+            "— não é um índice histórico com rebalanceamentos por "
+            "data.",
+        ]
         out["window"] = win
         out["counts"] = dict(out.get("counts") or {})
         out["counts"]["preco"] = walk["n"]

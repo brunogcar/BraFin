@@ -217,7 +217,8 @@ def _line_ds(label: str, data: list[Any], color: str, *,
 
 def _month_chart(title: str, datasets: list[dict[str, Any]],
                  labels: list[str], y_title: str = "% a.a.",
-                 description: str = "") -> dict[str, Any]:
+                 description: str = "",
+                 current_year: int | None = None) -> dict[str, Any]:
     """Line chart over ISO YYYY-MM labels + the client-side range bar.
 
     Monthly labels ship ISO on purpose: renderValChart formats month axes
@@ -231,6 +232,14 @@ def _month_chart(title: str, datasets: list[dict[str, Any]],
         "options": {"scales": {"y": {"title": {"display": True,
                                                "text": y_title}}}},
     }
+    # [1.0.0.69] THE SERVICE'S OWN YEAR (openai's P3 on the .68): the
+    # annual family's sub-year slice reads "the year in progress" —
+    # the BROWSER's clock answered it before, so a user in another
+    # timezone (or with a wrong system date) could pick a different
+    # year at the boundary. The chart config carries the service's
+    # own year; the client's _valRangeSlice prefers it.
+    if current_year is not None:
+        cd["current_year"] = int(current_year)
     sec = chart_section(title, cd, description=description)
     sec["price_range_selector"] = True   # client-side range bar
     # [1.0.0.67] THE GLOBAL PERIOD BAR (the user's ask: "make perior
@@ -239,6 +248,8 @@ def _month_chart(title: str, datasets: list[dict[str, Any]],
     # 1A · 6M · 3M · 1M"): every juros overview chart carries the
     # flag — ONE bar rides the first card, one click slices all
     # three.
+    # [1.0.0.69] …and the .69 hoist: the ONE bar rides ABOVE the
+    # sections, below the KPIs (the user's placement ask).
     sec["range_global"] = True
     return sec
 
@@ -365,6 +376,17 @@ class JurosService:
         _all_years: list[str] = sorted({
             str(o["ref_date"])[:4]
             for s in series for o in s["observations"]})
+        # [1.0.0.69] the service's own "year in progress" — the
+        # Brasília date the family's own reads ride (openai's P3: the
+        # annual chart's sub-year slice must not read the BROWSER's
+        # clock; a user in another timezone could pick a different
+        # year at the boundary).
+        try:
+            from data_sources.b3._br_date import br_today
+            _current_year = int(str(br_today())[:4])
+        except Exception:
+            from datetime import date as _d
+            _current_year = _d.today().year
 
         def _by_year_avg(s: dict[str, Any]) -> list[Any]:
             vals: dict[str, list[float]] = {}
@@ -434,6 +456,7 @@ class JurosService:
                     for s in series
                 ],
                 _all_years, y_title="% a.a. (média do ano)",
+                current_year=_current_year,
                 description=(
                     "A média de cada ANO — um ponto por ano, a taxa "
                     "anual média de cada índice (a média aritmética "
