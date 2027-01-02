@@ -154,17 +154,17 @@ rankings/listing, instruments.db for the search). #}
      main tab (the user's ask) — 💵 Preço · 🤝 Empréstimos · 🎛️
      Opções · 🧮 Termo · 📈 Stock Future · 🌙 After Hours now live at
      /webui/tendencias/{slug} with real URLs (the old ?sub= links
-     302 there). Receipts becomes the family's default sub. #}
+     302 there). Receipts becomes the family's default sub.
+     [1.0.0.70] THE 🧭 TENDÊNCIAS ESCAPE-HATCH PILL RETIRED (the
+     user's ask: "remove 🧭 Tendências →") — the tab owns its drawer
+     entry now; the family's bar carries only its own four catalog
+     subs. #}
   <div x-show="family === 'extra'"{{ ' style="display: none;"' if (ticker_family or 'acoes') != 'extra' else '' }} id="family-extra">
     <nav class="subtab-nav" id="ticker-extra-subs" aria-label="Categorias Extra">
       <a class="subtab-btn{{ ' active' if (ticker_extra_sub or 'receipts') == 'receipts' else '' }}" data-extra-sub="receipts" href="/webui/ticker/extra?sub=receipts">🧾 Receipts</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'rights' else '' }}" data-extra-sub="rights" href="/webui/ticker/extra?sub=rights">⚖️ Rights</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'warrants' else '' }}" data-extra-sub="warrants" href="/webui/ticker/extra?sub=warrants">🎟️ Warrants</a>
       <a class="subtab-btn{{ ' active' if ticker_extra_sub == 'block_trading' else '' }}" data-extra-sub="block_trading" href="/webui/ticker/extra?sub=block_trading">🧊 Block Trading</a>
-      {# the moved six, one door away — the escape hatch to the new
-         tab (the muscle memory that still looks for the trend panes
-         here lands on 🧭 Tendências with one click). #}
-      <a class="subtab-btn mercado-family-btn" href="/webui/tendencias" title="As seis tendências de mercado moram na própria aba agora — preço, empréstimos, opções, termo, stock future e after hours">🧭 Tendências →</a>
     </nav>
     <div id="ticker-extra-body" data-sub="{{ ticker_extra_sub or 'receipts' }}">
       {% include "partials/_pane_loading.html" %}

@@ -1153,11 +1153,18 @@ class OptionsService:
                     "data": {
                         "labels": [o["ref_date"] for o in ex_obs],
                         "datasets": [
-                            {"label": "Exercício Calls", "data":
+                            # [1.0.0.70] THE LEGEND DROPS THE WORD
+                            # "Exercício" (the user's ask: "remove the
+                            # text Exercicio from the legends leaving
+                            # just calls and puts") — the paired Volume
+                            # por Strike chart's own "Calls"/"Puts"
+                            # vocabulary (the section title + the y-axis
+                            # keep naming the exercises).
+                            {"label": "Calls", "data":
                              [o.get("call_exercise_volume", 0) or 0
                               for o in ex_obs],
                              "backgroundColor": _COLOR_CALL, "borderWidth": 0},
-                            {"label": "Exercício Puts", "data":
+                            {"label": "Puts", "data":
                              [o.get("put_exercise_volume", 0) or 0
                               for o in ex_obs],
                              "backgroundColor": _COLOR_PUT, "borderWidth": 0},
@@ -1959,8 +1966,16 @@ class OptionsService:
                     {"label": "Diff composto", "type": "line",
                      "data": [r["diff"] for r in rows],
                      "borderColor": _COLOR_DIFF,
-                     "yAxisID": "y1", "order": 1, "pointRadius": 0,
-                     "pointHoverRadius": 3, "borderWidth": 2,
+                     "yAxisID": "y1", "order": 1,
+                     # [1.0.0.70] THE LONE POINT IS VISIBLE NOW (the
+                     # user's report: "diff composto line isnt being
+                     # displayed") — a 1-point line draws no segment
+                     # and pointRadius 0 hid the single dot; a tiny
+                     # radius paints every point the line owns (a
+                     # partial/all-null window keeps its honest gap —
+                     # the spanGaps below carries the visible ones).
+                     "pointRadius": 2,
+                     "pointHoverRadius": 4, "borderWidth": 2,
                      "spanGaps": True},
                 ]},
                 "options": {"scales": {

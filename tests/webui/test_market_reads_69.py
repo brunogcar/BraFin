@@ -206,15 +206,20 @@ def test_the_level_never_steps_when_the_silent_name_leaves(tmp_path):
 
 def test_the_how_to_read_block_answers_five_rules(tmp_path):
     """z.ai's one-thing on the .68: the composite's reading contract
-    (base · divisor · no-print · ≥2× · current weights) in ONE
-    block — the payload's how_to_read rides every 💵 Preço pane."""
+    in ONE block — the payload's how_to_read rides every 💵 Preço
+    pane. [1.0.0.70] the block carries SIX rules now (base · divisor
+    · no-print · REENTRADA · ≥2× · current weights): the day-start
+    membership + the re-entry rebase joined (the frontier reviews'
+    findings on the .69)."""
     _seed_preco_falling(tmp_path)
     from webui.services.mercado.tickers import TickersService
     out = TickersService().extra_section("preco:4")
     rules = out.get("how_to_read") or []
-    assert len(rules) == 5, rules
+    assert len(rules) == 6, rules
     joined = " ".join(rules)
     assert "DIVISOR" in joined and "21 pregões" in joined
+    assert "INÍCIO do pregão" in joined
+    assert "REENTRADA REBASEIA" in joined
     assert "SALTO ≥2×" in joined
     assert "PESOS são os ATUAIS" in joined
 
@@ -305,14 +310,23 @@ def test_the_empresa_column_answers_from_cotahist(tmp_path):
 def test_the_termo_pane_names_its_missing_catalog(tmp_path):
     """The honest empty-catalog note: when the equities chapter
     carries no class vocabulary at all, the termo pane's Categoria/
-    Mercado read "—" — the pane NAMES the source to sync instead of
-    rendering the dash as if it were data (the user's Categoria —
-    Mercado — twin of the Empresa report)."""
+    Mercado answer the SUFFIX-DERIVED fallback ([1.0.0.70] the
+    user's follow-up: "still not displaying categocia and mercado
+    data") — the class's own digit family instead of "—" — and the
+    note names the fallback AND the source to sync for the full
+    B3 vocabulary."""
     _seed_nameless_catalog_with_termo(tmp_path)
     from webui.services.mercado.tickers import TickersService
     out = TickersService().extra_section("termo")
     assert "b3-api-instruments" in out.get("src_note", "")
-    assert "Categoria/Mercado em branco" in out.get("src_note", "")
+    assert "Categoria/Mercado pelo vocabulário de SUFIXO" \
+        in out.get("src_note", "")
+    # the columns ANSWER the fallback now (never "—"): a 3/4-suffix
+    # class reads Ações/B3 — the same vocabulary the ticker colors
+    # ride
+    row = next(r for r in out["rows"] if r["ticker"].endswith("T"))
+    assert row["ctgy"] == "Ações", row
+    assert row["mkt"] == "B3", row
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -392,19 +406,33 @@ def test_the_old_extra_urls_redirect_to_tendencias(client):
 
 def test_the_tendencias_page_renders_its_six_pills(client):
     """The 🧭 page itself renders (the landing + one deep link + one
-    window leg), the six pills in the user's own order, and the
-    canonical-slug 302 for the internal-id spelling."""
+    window leg), the pills in the user's own order, and the
+    canonical-slug 302 for the internal-id spelling.
+    [1.0.0.70] THE EIGHT-PILL BAR — 📊 Ações + 💰 Proventos joined
+    right after 💵 Preço (the user's ask: "move Ações and Proventos
+    from /webui/mercado to new tab /webui/tendencias also add
+    emotes to them … place them after 💵 Preço"); the two carry NO
+    data-extra-sub (a full load owns their mercado-style body)."""
     r = client.get("/webui/tendencias")
     assert r.status_code == 200
     body = r.text
     assert "tendencias-root" in body
-    for slug in ("preco", "emprestimos", "opcoes", "termo",
-                 "stock-future", "after-hours"):
+    for slug in ("preco", "acoes", "proventos", "emprestimos",
+                 "opcoes", "termo", "stock-future", "after-hours"):
         assert f'href="/webui/tendencias/{slug}"' in body, slug
     # the pills ride the user's own order (Preço first, After Hours last)
     i_first = body.index('href="/webui/tendencias/preco"')
     i_last = body.index('href="/webui/tendencias/after-hours"')
     assert i_first < i_last
+    # the two moved-in pills sit BETWEEN Preço and Empréstimos
+    i_acoes = body.index('href="/webui/tendencias/acoes"')
+    i_prov = body.index('href="/webui/tendencias/proventos"')
+    i_lend = body.index('href="/webui/tendencias/emprestimos"')
+    assert i_first < i_acoes < i_prov < i_lend
+    # they are plain full loads — no data-extra-sub on their pills
+    acoes_pill = body[body.index('href="/webui/tendencias/acoes"') - 60:
+                      body.index('href="/webui/tendencias/acoes"')]
+    assert "data-extra-sub" not in acoes_pill
     r = client.get("/webui/tendencias/termo")
     assert r.status_code == 200
     # the internal-id spelling 302s to the canonical slug

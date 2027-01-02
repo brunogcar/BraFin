@@ -184,3 +184,95 @@ def test_the_breaker_self_heals_after_the_cooldown():
     _retry._HOST_BREAKER["wall.example"] = (
         _retry._time.monotonic() - 1.0)
     assert not _retry.host_breaker_open("wall.example")
+
+
+def test_the_concurrent_wall_pays_one_ladder(monkeypatch):
+    """[1.0.0.70] THE SINGLE-FLIGHT GATE (openai's P2 on the .69,
+    REPRODUCED): the five-worker fetch_indices_concurrent used to let
+    every index pass the breaker CHECK before any ladder finished —
+    a hard-403 wall made ALL of them pay their own (3 requests + 14s
+    of sleeps each). The host's own lock serializes the family now:
+    the first caller runs its ladder and opens the wall; every
+    sibling that acquires the gate re-checks the breaker FIRST and
+    fails fast — five simultaneous 403-walled indexes answer with
+    ONE ladder's requests and ONE ladder's sleeps."""
+    import threading as _threading
+    from data_sources._retry import host_breaker_clear, host_breaker_open
+    host = fetcher.API_BASE.split("//", 1)[-1].split("/", 1)[0]
+    host_breaker_clear(host)
+    sleeps: list[float] = []
+    reqs: list[str] = []
+    gate = _threading.Event()
+
+    class _Wall:
+        status_code = 403
+        headers = {}
+
+        def raise_for_status(self):
+            raise fetcher.httpx.HTTPError("403 wall")
+
+    def _wall_get(*_a, **_kw):
+        reqs.append("get")
+        return _Wall()
+
+    def _sleep(v):
+        # only the FIRST caller pays sleeps — the siblings must fail
+        # fast after the gate re-check, never reach a second ladder
+        sleeps.append(v)
+
+    monkeypatch.setattr(fetcher.httpx, "get", _wall_get)
+    monkeypatch.setattr(fetcher.time, "sleep", _sleep)
+    out = fetcher.fetch_indices_concurrent(
+        ["IBOV", "SMLL", "IDIV", "ITAG", "BDRX"], force=True)
+    gate.set()
+    walls = [v for v in out.values() if v["status"] == "error"]
+    assert len(walls) == 5, out
+    # exactly ONE index paid the ladder (its error is the ladder's
+    # own 403 verdict); the other four answered the OPEN breaker
+    ladder = [v for v in walls if "circuito aberto" not in v["error"]]
+    fast = [v for v in walls if "circuito aberto" in v["error"]]
+    assert len(ladder) == 1, out
+    assert "403" in ladder[0]["error"]
+    assert len(fast) == 4, out
+    # ONE ladder: exactly 3 requests (the first index's attempts) +
+    # 2 sleeps — the other four answered the OPEN breaker with zero
+    assert len(reqs) == 3, reqs
+    assert sleeps == [4.0, 10.0], sleeps
+    host_breaker_clear(host)
+
+
+def test_an_exhausted_429_wall_opens_the_breaker(monkeypatch):
+    """[1.0.0.70] THE 429 VERDICT (deepseek's P3-1 + openai's P2 on
+    the .69 — a 429 WALL is a host-wide rate verdict the whole family
+    shares): an exhausted 429 ladder opens the host breaker (a
+    server-named Retry-After sets the window, floored at the default
+    and capped at 300s), and the next sibling fails fast. A single
+    flaky 429 that answers its own ladder still owns its per-index
+    class — only the EXHAUSTED wall opens the breaker."""
+    from data_sources._retry import host_breaker_clear, host_breaker_open
+    host = fetcher.API_BASE.split("//", 1)[-1].split("/", 1)[0]
+    host_breaker_clear(host)
+    sleeps: list[float] = []
+
+    class _RateWall:
+        status_code = 429
+        headers = {"Retry-After": "120"}
+
+        def raise_for_status(self):
+            raise fetcher.httpx.HTTPError("429 rate wall")
+
+    def _rate_get(*_a, **_kw):
+        return _RateWall()
+
+    monkeypatch.setattr(fetcher.httpx, "get", _rate_get)
+    monkeypatch.setattr(fetcher.time, "sleep", sleeps.append)
+    out = fetcher.fetch_index("IBOV", force=True)
+    assert out["status"] == "error"
+    assert host_breaker_open(host), (
+        "an exhausted 429 wall must open the host breaker")
+    # the window honors the server's Retry-After (120s > the 60
+    # default; the 300s cap is the hostile-header ceiling)
+    from data_sources import _retry
+    _dl = _retry._HOST_BREAKER[host]
+    assert 110.0 < _dl - _retry._time.monotonic() <= 130.0
+    host_breaker_clear(host)

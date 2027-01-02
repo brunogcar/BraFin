@@ -71,9 +71,37 @@ def is_deterministic_request_error(exc: BaseException) -> bool:
 # flaky 403 on ONE index never opens it (the ladder's own three
 # attempts own the transient class).
 import time as _time
+import threading as _threading
 
 _HOST_BREAKER: dict[str, float] = {}
 _HOST_BREAKER_COOLDOWN_S = 60.0
+# [1.0.0.70] THE PER-HOST SINGLE-FLIGHT GATE (openai's P2 on the
+# .69, REPRODUCED concurrently): the five-worker
+# fetch_indices_concurrent lets every index pass the breaker CHECK
+# before any of them finishes its ladder — a 403 wall made all six
+# pay their own (3 requests + 14s of sleeps). The gate is one lock
+# per host: the first caller runs its ladder while the siblings WAIT
+# (never re-checking the breaker mid-queue), and each sibling that
+# acquires the gate re-checks the breaker FIRST — the first exhausted
+# wall opens it and the rest fail fast. The healthy path serializes
+# the same-host fetches (a few hundred ms each) — the price of never
+# paying six ladders into one wall.
+_HOST_LOCKS: dict[str, _threading.Lock] = {}
+_HOST_LOCKS_GUARD = _threading.Lock()
+
+
+def host_lock(host: str) -> _threading.Lock:
+    """The host's single-flight lock (one per host, built once —
+    the breaker's own coordination primitive)."""
+    key = (host or "").lower()
+    if not key:
+        return _threading.Lock()   # a nameless host never shares
+    with _HOST_LOCKS_GUARD:
+        lk = _HOST_LOCKS.get(key)
+        if lk is None:
+            lk = _threading.Lock()
+            _HOST_LOCKS[key] = lk
+        return lk
 
 
 def host_breaker_open(host: str) -> bool:
@@ -90,12 +118,26 @@ def host_breaker_open(host: str) -> bool:
     return True
 
 
-def host_breaker_record(host: str) -> None:
+def host_breaker_record(host: str, cooldown_s: float | None = None) \
+        -> None:
     """Open the breaker for the cooldown window (the first hard-wall
-    victim owns the family's budget)."""
-    if host:
-        _HOST_BREAKER[host.lower()] = (
-            _time.monotonic() + _HOST_BREAKER_COOLDOWN_S)
+    victim owns the family's budget).
+    [1.0.0.70] A 429's own Retry-After can set the window (deepseek
+    P3-1 + openai's P2 on the .69 — a host-wide rate wall answers the
+    same shape as the 403 WAF wall): a server-named window is honored
+    (floored at the default, capped at 300s — a hostile header never
+    wedges the family), a windowless call keeps the default."""
+    if not host:
+        return
+    window = _HOST_BREAKER_COOLDOWN_S
+    if cooldown_s is not None:
+        try:
+            window = max(_HOST_BREAKER_COOLDOWN_S,
+                         min(300.0, float(cooldown_s)))
+        except (TypeError, ValueError):
+            window = _HOST_BREAKER_COOLDOWN_S
+    _HOST_BREAKER[host.lower()] = (
+        _time.monotonic() + window)
 
 
 def host_breaker_clear(host: str) -> None:

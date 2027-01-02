@@ -122,6 +122,67 @@ class ExternalPoolExhausted(sqlite3.OperationalError, RuntimeError):
     too."""
 
 
+# [1.0.0.70] THE MISSING-TABLE NEGATIVE CACHE (the user's shared-db
+# report: a fresh external server whose b3-api source never synced
+# answers every read ladder's `SELECT MAX(synced_at) FROM sync_state`
+# with a server-side ERROR LOG LINE — once per query, per boot, while
+# the readers already degrade to the honest "never synced" twin). The
+# FIRST 42P01 per (schema, table) is the last server-side error the
+# process pays: later statements naming the table raise the sqlite
+# twin BEFORE the flight. The write layer's CREATE TABLE discards the
+# pair — the first sync heals the door.
+_MISSING_TABLES: set = set()
+_MISSING_TABLE_LOCK = threading.Lock()
+_UNDEFINED_TABLE_RE = re.compile(
+    r'relation "([^"]+)" does not exist')
+
+
+def _record_missing_table(schema: str, exc: BaseException) -> None:
+    """A 42P01's own table joins the negative cache (schema-qualified
+    by the connection's search_path — the queries name bare tables)."""
+    try:
+        from psycopg import errors as _pge
+        if not isinstance(exc, _pge.UndefinedTable):
+            return
+        mm = _UNDEFINED_TABLE_RE.search(str(exc))
+        if not mm:
+            return
+        table = mm.group(1)
+        # a schema-qualified name keeps its own; a bare name rides the
+        # connection's schema (the engines' queries are bare)
+        if "." not in table:
+            table = f"{schema}.{table}"
+        with _MISSING_TABLE_LOCK:
+            _MISSING_TABLES.add(table.lower())
+    except Exception:
+        pass
+
+
+def _missing_table_short_circuit(schema: str, sql: str):
+    """The table a cached-missing statement names, or None. The check
+    is a word-boundary substring over the comment-stripped SQL — the
+    cache only ever holds names the SERVER itself verified missing, so
+    a false positive can only skip a query that would fail the same
+    way."""
+    if not _MISSING_TABLES or not sql:
+        return None
+    lowered = (sql or "").lower()
+    for t in tuple(_MISSING_TABLES):
+        bare = t.split(".", 1)[-1]
+        if re.search(r"(?<![A-Za-z0-9_])" + re.escape(bare)
+                     + r"(?![A-Za-z0-9_])", lowered):
+            return bare
+    return None
+
+
+def _heal_missing_table(schema: str, table: str) -> None:
+    """The write layer's own CREATE TABLE success — the first sync
+    heals the door (the negative cache never outlives the table)."""
+    with _MISSING_TABLE_LOCK:
+        _MISSING_TABLES.discard(f"{schema}.{table}".lower())
+        _MISSING_TABLES.discard((table or "").lower())
+
+
 def _to_sqlite_error(exc: Exception, sql: str = "") -> Exception:
     """[1.0.0.45] psycopg's own error classes → the sqlite3 twins.
 
@@ -1431,6 +1492,24 @@ class PGCursor:
             self._names = _sqlite_col_names(sql)
         except Exception:
             self._names = None
+        # [1.0.0.70] THE MISSING-TABLE NEGATIVE CACHE (the user's
+        # shared-db report: `ERROR: relation "sync_state" does not
+        # exist` at every boot — a fresh external server whose
+        # b3-api source never synced answers the read ladders'
+        # `SELECT MAX(synced_at) FROM sync_state` with a server-side
+        # ERROR LOG LINE per query, per boot; the readers already
+        # degrade to the honest "never synced" twin). The first
+        # 42P01 per (schema, table) is the LAST server-side error
+        # this process pays: the table is cached MISSING and every
+        # later statement that mentions it raises the sqlite twin
+        # BEFORE the flight (zero server round trips, zero log
+        # noise). The WRITE layer's own CREATE TABLE success
+        # discards the pair — the first sync heals the door.
+        _mt = _missing_table_short_circuit(self._conn._schema,
+                                            check or sql)
+        if _mt is not None:
+            raise sqlite3.OperationalError(
+                "no such table: " + _mt)
         try:
             self._cur.execute(
                 _translate(sql, args is not None, named), args)
@@ -1439,6 +1518,10 @@ class PGCursor:
             # next call reconnects (z.ai's P2-3: 41 cached a broken
             # handle forever — nothing ever retried)
             self._conn._evict_if_broken()
+            # [1.0.0.70] record the 42P01 table — the next statement
+            # that names it short-circuits (one server-side error per
+            # missing table per process, never one per query)
+            _record_missing_table(self._conn._schema, e)
             # [1.0.0.45] psycopg's classes answer as the sqlite3
             # twins — the engines' own ``except sqlite3.Error``
             # handlers (the cooldown ladders, the no-data reads) were
@@ -3054,6 +3137,11 @@ class PGWriteConnection:
 
                 self._stmt(_probe, s)
                 self._stmt(lambda cur: cur.execute(pg_ddl), s)
+                # [1.0.0.70] THE NEGATIVE-CACHE HEAL — the table
+                # EXISTS now (created or healed); the read layer's
+                # missing-table short-circuit must never keep refusing
+                # it after the first sync lands
+                _heal_missing_table(self._schema, t)
                 if existed:
                     # the no-op path must never overwrite the compat
                     # row with the engine's wish — the heal reads the

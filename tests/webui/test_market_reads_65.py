@@ -221,16 +221,23 @@ class TestThePrecoComposite:
 
     def test_the_nobadge_contract_no_fake_zero_on_other_panes(
             self, tmp_path):
-        """The 💵 pill's count is answered ONLY by the pane's own
-        payload: a render of ANY other sub carries no "preco" key at
-        all (the v2.2.1.11 "pills paint 0" class, retired at birth)
-        — the termo pane without its DB answers the fail-open zeros
-        for its own src counts and nothing for preco."""
+        """[1.0.0.70] THE 💵 BADGE ANSWERS EVERY PANE — with the
+        COMPOSITE'S OWN COUNT: the user's report ("when its on other
+        tabs 💵 Preço doesnt display the number of instruments on
+        tab name — all other tabs display the number") retired the
+        .66 no-badge rule; the count rides the shared src-counts
+        memo keyed on the composite's OWN three-source signature
+        (the .66's staleness answered by the right key), so ANY
+        pane's pill bar paints the same 💵 number the pane itself
+        paints — and a termo pane without its DB still answers its
+        own fail-open 0."""
         _seed_preco(tmp_path)
         out = self._render("preco:4")
         assert out["counts"]["preco"] == 2
         termo = self._render("termo")
-        assert "preco" not in termo["counts"]
+        # [1.0.0.70] the 💵 badge rides EVERY pane now — the same
+        # composite count, fresh under its own signature
+        assert termo["counts"]["preco"] == 2
         assert termo["counts"]["termo"] == 0    # its own fail-open 0
 
     def test_no_free_float_answers_the_honest_empty(self, tmp_path):
@@ -742,9 +749,13 @@ class TestTheOptionsAsstConflictQuarantine:
         petr = next(r for r in out["rows"] if r["ticker"] == "PETR")
         assert petr["series"] == 1, out["rows"]
         assert all(r["ticker"] != "VALE" for r in out["rows"])
-        # the chart Σ counts ONE call series per pregão (the healthy
+        # the chart counts ONE call series per pregão (the healthy
         # one — the conflicted series never rides either point)
-        assert out["chart"]["data"]["datasets"][0]["data"] == [1, 1]
+        # [1.0.0.70] the chart's first dataset is the CONTRATOS calls
+        # line now (the séries bars retired with the free-float
+        # composite round) — the healthy series' 60/70 contracts ride,
+        # the conflicted series' 50s never do
+        assert out["chart"]["data"]["datasets"][0]["data"] == [60.0, 70.0]
         # and the note NAMES the quarantine
         assert "CONFA357" in out.get("src_note", ""), out.get("src_note")
         assert "quarentena" in out.get("src_note", "")

@@ -454,9 +454,12 @@ class TestTheLendingWarmHitContract:
         ch = a["chart"]
         tx = {d["label"]: d for d in ch["data"]["datasets"]}
         # the taxa answers as a LINE now (the user's ask) with the
-        # real values (0,03 → 3.0% · 0,04 → 4.0%)
-        assert tx["Taxa doador (méd.) %"]["type"] == "line"
-        assert tx["Taxa doador (méd.) %"]["data"] == [3.0, 4.0]
+        # real values (0,03 → 3.0% · 0,04 → 4.0%). [1.0.0.70] the
+        # label reads the FREE-FLOAT weighted read (this rig carries
+        # no FRE/bridge leg — the simple-mean fallback answers the
+        # same values)
+        assert tx["Taxa doador (free float) %"]["type"] == "line"
+        assert tx["Taxa doador (free float) %"]["data"] == [3.0, 4.0]
         cold_reads = counter["loan_reads"]
         assert cold_reads >= 1, "the cold walk read the taxa"
         # THE WARM HIT — same stamp, zero loan_balances reads
@@ -468,7 +471,7 @@ class TestTheLendingWarmHitContract:
             "re-read loan_balances on every render (openai P2)")
         chb = b["chart"]
         txb = {d["label"]: d for d in chb["data"]["datasets"]}
-        assert txb["Taxa doador (méd.) %"]["data"] == [3.0, 4.0]
+        assert txb["Taxa doador (free float) %"]["data"] == [3.0, 4.0]
 
 
 # ══════════════════════════════════════════════════════════════════════

@@ -3801,11 +3801,13 @@ def test_http_the_page_renders_the_sub_and_the_deep_link(invest_client):
         "/webui/mercado/fluxo/investidores?date=2026-12-17")
     assert r3.status_code == 200
     assert 'data-sec-date="2026-12-17"' in r3.text
-    # the page copy: EIGHT families, the BDI story moved into the
-    # Fluxo blurb
-    assert "oito famílias" in r.text
-    assert "nove famílias" not in r.text
+    # the page copy: [1.0.0.70] SIX families (Ações + Proventos
+    # moved to 🧭 Tendências — the pointer link names their new
+    # home), the BDI story moved into the Fluxo blurb
+    assert "seis famílias" in r.text
+    assert "oito famílias" not in r.text
     assert "Participação B3" in r.text
+    assert "/webui/tendencias/acoes" in r.text
 
 
 def test_http_an_unknown_family_still_redirects(invest_client):
@@ -3825,34 +3827,25 @@ def test_http_the_legacy_alias_redirects_keep_the_query_string(
     the calendário alias lost BOTH ?classe= and ?date=. The redirects
     carry the FULL query string now — a bookmark lands on the same
     view it asked for."""
-    # the family alias (dividendos → proventos) keeps ?classe=
-    r = invest_client.get("/webui/mercado/dividendos?classe=bdrs",
-                          follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == \
-        "/webui/mercado/proventos?classe=bdrs"
-    # the sub alias (visao-geral → b3) keeps ?classe=
-    r = invest_client.get(
-        "/webui/mercado/proventos/visao-geral?classe=todas",
-        follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == \
-        "/webui/mercado/proventos/b3?classe=todas"
-    # the sub alias under the OLD family id keeps BOTH params
-    r = invest_client.get(
-        "/webui/mercado/dividendos/calendario?classe=bdrs&date=2026-12-18",
-        follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == (
-        "/webui/mercado/proventos/calendario"
-        "?classe=bdrs&date=2026-12-18")
-    # the unknown-sub bounce keeps its params too (never a 404)
-    r = invest_client.get(
-        "/webui/mercado/proventos/inexistente?date=2026-12-18",
-        follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == \
-        "/webui/mercado/proventos?date=2026-12-18"
+    # [1.0.0.70] THE MOVED FAMILIES — every acoes/proventos URL
+    # (and the dividendos legacy id) 302s to 🧭 Tendências with the
+    # FULL query string (the user's move ask + the .26 rule that
+    # keeps the pickers' state)
+    for old, new in [
+        ("/webui/mercado/dividendos?classe=bdrs",
+         "/webui/tendencias/proventos?classe=bdrs"),
+        ("/webui/mercado/proventos/visao-geral?classe=todas",
+         "/webui/tendencias/proventos/b3?classe=todas"),
+        ("/webui/mercado/dividendos/calendario"
+         "?classe=bdrs&date=2026-12-18",
+         "/webui/tendencias/proventos/calendario"
+         "?classe=bdrs&date=2026-12-18"),
+        ("/webui/mercado/proventos/inexistente?date=2026-12-18",
+         "/webui/tendencias/proventos?date=2026-12-18"),
+    ]:
+        r = invest_client.get(old, follow_redirects=False)
+        assert r.status_code == 302, old
+        assert r.headers["location"] == new, old
 
 
 # ── 7. the client half — the loader wiring (no ninth top-level name) ─────────
@@ -4134,22 +4127,27 @@ def test_http_the_page_renders_the_class_picker(tmp_path, monkeypatch):
     import webui.app as m
     from fastapi.testclient import TestClient
     client = TestClient(m.create_app(), base_url="http://127.0.0.1:8000")
-    r = client.get("/webui/mercado/proventos/por-empresa")
+    # [1.0.0.70] the family lives under 🧭 Tendências now — the
+    # hosted page answers the same panel contract at the new URLs
+    r = client.get("/webui/tendencias/proventos/por-empresa")
     assert r.status_code == 200
-    assert 'href="/webui/mercado/proventos/b3">B3</a>' in r.text
-    assert 'href="/webui/mercado/proventos/visao-geral"' not in r.text
+    assert 'href="/webui/tendencias/proventos/b3">B3</a>' in r.text
+    assert 'href="/webui/tendencias/proventos/visao-geral"' \
+        not in r.text
     assert 'class="val-subnav val-subnav2"' in r.text
     assert 'data-nav-classe="bdrs"' in r.text
     # the default classe lights the B3 pill + rides the panes' attr
     assert 'data-sec-classe="b3"' in r.text
-    r2 = client.get("/webui/mercado/proventos/calendario?classe=bdrs")
+    r2 = client.get("/webui/tendencias/proventos/calendario"
+                    "?classe=bdrs")
     assert r2.status_code == 200
     assert 'data-sec-classe="bdrs"' in r2.text
-    # the alias deep link 302s to the canonical b3 slug
-    r3 = client.get("/webui/mercado/proventos/visao-geral",
+    # the alias deep link 302s to the canonical b3 slug (the .70
+    # path family)
+    r3 = client.get("/webui/tendencias/proventos/visao-geral",
                     follow_redirects=False)
     assert r3.status_code == 302
-    assert r3.headers["location"] == "/webui/mercado/proventos/b3"
+    assert r3.headers["location"] == "/webui/tendencias/proventos/b3"
 
 
 def test_the_nav_catalog_default_is_the_family_own_first_sub():

@@ -321,14 +321,25 @@ class TestEveryNavSubHasItsPane:
         # family URL — the .63 skip let someone DELETE it silently;
         # focus' overview rides the mercado ROOT — the default
         # family). The pill is pinned inside its own family panel.
+        # [1.0.0.70] THE TWO MOVED FAMILIES ride mercado.html only
+        # under the Tendências host now (mercado_host == 'tendencias'
+        # — the plain mercado page neither renders their panels nor
+        # their pills; the acoes/proventos URLs 302 to /webui/
+        # tendencias/*). The audit walks the SIX families that
+        # stayed.
+        moved = {"acoes", "dividendos"}
         blocks: dict[str, str] = {}
         for fam in MERCADO_FAMILIES:
+            if fam["id"] in moved:
+                continue
             m = re.search(
                 rf'id="family-{re.escape(fam["id"])}".*?'
                 rf'(?=\nid="family-|\Z)', tpl, re.S)
             assert m, f"family {fam['id']} has no panel block"
             blocks[fam["id"]] = m.group(0)
         for fi, fam in enumerate(MERCADO_FAMILIES):
+            if fam["id"] in moved:
+                continue
             blk = blocks[fam["id"]]
             for i, sub in enumerate(fam["subs"]):
                 pane = f'tab-{fam["id"]}-{sub["id"]}'
@@ -438,11 +449,12 @@ class TestTheOptionsMarketCharts:
         assert ch["data"]["labels"] == ["2026-12-29", "2026-12-30"]
         by_label = {d["label"]: d["data"]
                     for d in ch["data"]["datasets"]}
-        # 12-30: PETRA357 + VALEA357 + the tie winner PETRA358
-        assert by_label["Séries calls"] == [1.0, 3.0]
-        assert by_label["Séries puts"] == [1.0, 1.0]
+        # 12-30: PETRA357 + VALEA357 + the tie winner PETRA358.
+        # [1.0.0.70] the SÉRIES bars retired with the free-float
+        # composite round; the CONTRATOS lines keep the verdict
         assert by_label["Contratos calls"] == [2000.0, 2400.0]
         assert by_label["Contratos puts"] == [500.0, 300.0]
+        assert "Séries calls" not in by_label, by_label.keys()
         # THE TWIN — the razão chart: 12-29 calls/puts = 1/1 → 1.0
         # (yellow); 12-30 = 2/1 → 2.0 (green); the diff line = C−P
         charts = out["charts"]
@@ -533,11 +545,11 @@ class TestTheTermoMarketCharts:
         # CONTRATOS AS BARS (the user's ask) — the .62 area is gone
         assert dm["Contratos (Σ qtd)"]["type"] == "bar"
         assert dm["Contratos (Σ qtd)"]["data"] == [10.0, 12.0, 15.0]
-        # [1.0.0.64] VALOR AS A LINE (the user's ask: "contratos is
-        # bar, valor is line") — the .63 left it inheriting the bar
-        assert dm["Valor (R$)"]["type"] == "line"
-        assert dm["Valor (R$)"]["data"] == [
-            260000.0, 312500.0, 385000.0]
+        # [1.0.0.64→1.0.0.70] THE VALOR LINE RETIRED for the FREE-
+        # FLOAT COMPOSITE ("instead of Σ" — this rig carries no CVM
+        # FRE/bridge leg, so the composite cannot ride; the twin with
+        # the weights lives in the .70 pins)
+        assert "Valor (R$)" not in dm, dm.keys()
         # THE AÇÕES × COTAÇÃO × PM MARKET TWIN
         charts = out["charts"]
         # [1.0.0.64] THE ORDER SWAP (the user's ask: "side by side
@@ -601,22 +613,28 @@ class TestTheAfterHoursMarketChartAndQtdParity:
         out = TickersService().extra_section(sub="after_hours")
         assert out["status"] == "ok"
         # THE QTD PARITY — the BDI shape's FinInstrmQty answers the
-        # Qtd column exactly like the company page (COALESCE); the
-        # OHLC family reads the honest '—'
+        # Qtd column exactly like the company page (COALESCE).
+        # [1.0.0.70] THE HONEST OHLC FILL (the user's report: "not
+        # displaying data in columns ultimo - osc - min - max"): the
+        # BDI tape's ÚLTIMO reads the session's PM, MÍN/MÁX stay the
+        # honest '—' (the tape carries no family for them); OSC needs
+        # the à-vista close — this rig carries no cotahist leg, so
+        # it reads '—'
         petr = [r for r in out["rows"] if r["ticker"] == "PETR4"][0]
         assert petr["qty"] == 1200.0
-        assert petr["last_br"] == "—" and petr["min_br"] == "—"
+        assert petr["last_br"] == "39,00" and petr["min_br"] == "—"
+        assert petr["max_br"] == "—" and petr["osc_br"] == "—"
         assert petr["avg_br"] == "39,00"
         # THE MARKET EVOLUTION CHART — the company shape, market-wide
+        # ([1.0.0.70] the price read is the FREE-FLOAT COMPOSITE now
+        # — this rig carries no CVM FRE/bridge leg, so the composite
+        # cannot ride and the chart answers the QTD bars alone)
         ch = out["chart"]
         cm = {d["label"]: d for d in ch["data"]["datasets"]}
         assert ch["type"] == "bar"
         assert cm["Qtd (negócios) Σ"]["type"] == "bar"
         assert cm["Qtd (negócios) Σ"]["data"] == [1500.0, 1800.0]
-        # the qty-weighted market average price: 12-29
-        # (38.10×1000 + 60×500)/1500 = 45.4 · 12-30
-        # (39×1200 + 61×600)/1800 = 46.33
-        assert cm["Preço médio (pond.) R$"]["data"] == [45.4, 46.33]
+        assert "Preço médio (pond.) R$" not in cm, cm.keys()
 
     def test_the_mixed_shape_coalesces_qtd(self):
         from webui.services.mercado.tickers import TickersService
@@ -624,7 +642,9 @@ class TestTheAfterHoursMarketChartAndQtdParity:
         out = TickersService().extra_section(sub="after_hours")
         petr = [r for r in out["rows"] if r["ticker"] == "PETR4"][0]
         assert petr["qty"] == 1200.0
-        assert petr["last_br"] == "—"
+        # [1.0.0.70] the mixed shape's legacy LastPric family wins;
+        # a BDI-only row's last reads its PM
+        assert petr["last_br"] == "39,00"
 
 
 class TestTheBadgeMovesOnADerivativesOnlyChange:

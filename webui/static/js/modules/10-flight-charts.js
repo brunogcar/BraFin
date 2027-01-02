@@ -46,6 +46,23 @@ function navResolve(path) {
       sub: tab ? ((tab.subs && seg[4] && tab.subs[seg[4]]) || tab.default || '') : ''
     };
   }
+  // [1.0.0.70] THE MOVED MERCADO FAMILIES under /webui/tendencias —
+  // acoes + proventos render mercado.html under the tendencias
+  // host: the client-side nav resolves their path family through
+  // the SAME mercado catalog (the hosted page's sub pills switch
+  // without a reload, exactly like the mercado page's own).
+  if (seg[1] === 'tendencias'
+      && (seg[2] === 'acoes' || seg[2] === 'proventos')) {
+    var fam7 = seg[2] ? (cat.mercado[seg[2]] || null) : null;
+    return {
+      page: 'mercado',
+      family: fam7 ? fam7.id
+        : (cat.mercado && cat.mercado.acoes
+           ? cat.mercado.acoes.id : 'acoes'),
+      sub: (fam7 && seg[3] && fam7.subs && fam7.subs[seg[3]])
+        ? fam7.subs[seg[3]] : ((fam7 && fam7.default) || 'overview')
+    };
+  }
   if (seg[1] === 'mercado') {
     var fam = seg[2] ? (cat.mercado[seg[2]] || null) : null;
     var family = fam ? fam.id : (cat.mercado && cat.mercado.focus ? cat.mercado.focus.id : 'focus');
@@ -2195,9 +2212,16 @@ function renderFinAllocTable(tab) {
   var wrap = document.getElementById('fin-alloc-wrap');
   if (!wrap) return;
   var anual = st.mode === 'anual';
+  // [1.0.0.70] NEWEST-FIRST (the user's ask: "Alocação de Capital
+  // (anual) and Alocação de Capital (trimestral) tables are sorted
+  // from oldest to newest, i want the newest to oldest"): the annual
+  // payload arrives newest-first (its own builder's order — the old
+  // .slice().reverse() flipped it to oldest-first); the quarterly
+  // payload arrives oldest-first (its builder's derivation order)
+  // and flips to newest-first now.
   var periods = anual
-    ? (st.annual || []).slice().reverse()
-    : (st.quarterly || []);
+    ? (st.annual || []).slice()
+    : (st.quarterly || []).slice().reverse();
   var dvaRows = anual ? (st.dvaRows || []) : [];
   if (!periods.length && !dvaRows.length) {
     wrap.innerHTML = '<div class="loading">Sem dados para esta visão.</div>';
@@ -2213,9 +2237,17 @@ function renderFinAllocTable(tab) {
   periods.forEach(function(p) {
     var mm = p.metrics || {};
     var fcl = numAdd(mm.fco, mm.fci);
+    // [1.0.0.70] FCI WEARS ITS SIGN (the user's ask: "column FCI -
+    // set fonts if positive green - negative red") — the same
+    // leading-sign palette the FCL/DVA columns ride (fmtCompact
+    // answers the PT-BR string; a negative number carries the −
+    // sign, zero reads neutral).
+    var fciCell = fmtCompact(mm.fci);
+    var fciCls = (mm.fci === null || mm.fci === undefined) ? ''
+      : (mm.fci > 0 ? 'val-pos' : (mm.fci < 0 ? 'val-neg' : ''));
     html += '<tr><td class="cart-name">' + esc(String(p.period || '')) + '</td>' +
       '<td class="val-val">' + fmtCompact(mm.fco) + '</td>' +
-      '<td class="val-val">' + fmtCompact(mm.fci) + '</td>' +
+      '<td class="val-val">' + (fciCls ? '<span class="' + fciCls + '">' + fciCell + '</span>' : fciCell) + '</td>' +
       '<td class="val-val"' + (fcl !== null && fcl < 0 ? ' style="color:var(--color-danger)"' : '') + '>' +
       fmtCompact(fcl) + '</td>';
     if (hasDva) {

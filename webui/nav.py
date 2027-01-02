@@ -509,6 +509,31 @@ def tendencias_sub_from_slug(slug: str) -> dict | None:
     return _TENDENCIAS_BY_KEY.get(slug.strip().lower())
 
 
+# [1.0.0.70] THE TWO MERCADO-STYLE FAMILIES THAT MOVED IN — the
+# user's ask: "move Ações and Proventos from /webui/mercado to new
+# tab /webui/tendencias also add emotes to them … place them after
+# 💵 Preço". Both are MERCADO-page families (the KPI/section
+# machinery the six Extra-family panes do not own), so they render
+# through mercado.html under the tendencias host (the pill bar + the
+# header answer the tendencias set); the old /webui/mercado/… URLs
+# 302 here (the URL contract's own bookmark rule). The slugs stay
+# the families' own (acoes · proventos → the dividendos family).
+TENDENCIAS_MERCADO_FAMILIES: dict[str, str] = {
+    "acoes": "acoes",
+    "proventos": "dividendos",
+}
+
+
+def tendencias_mercado_family(slug: str) -> str | None:
+    """Resolve a tendencias URL segment that names a MOVED mercado
+    family → the family id (acoes · proventos → dividendos); None
+    for anything else (the six Extra-family subs own their own
+    resolver)."""
+    if not slug:
+        return None
+    return TENDENCIAS_MERCADO_FAMILIES.get(slug.strip().lower())
+
+
 def tendencias_href(sub_id: str, arg: str = "") -> str:
     """The sub's canonical URL — /webui/tendencias/{slug}[/{arg}] (the
     💵 windows and the 🌙 per-paper deep link ride the second

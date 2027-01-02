@@ -2326,27 +2326,29 @@ class ExtraService:
             # diffs (a double-listed ticker shows once, counts twice)
             novos_tk = sorted({t for (t, _sg, _mk) in novos})
             fora_tk = sorted({t for (t, _sg, _mk) in fora})
+            # [1.0.0.70] THE LISTS GO INLINE (the user's ask: "columns
+            # instrumentos - remove the tool tip; instead of the number
+            # of instruments, list the instruments … column novos …
+            # list the items that are in the tooltip, with this there
+            # is no need for tooltip … retirados" the same): the
+            # {text, lines} cell carries the count as its lead and the
+            # tickers as stacked rows — the tooltips RETIRE (nothing
+            # hides behind a hover anymore).
+            def _list_cell(items: list[str], lead: str) -> Any:
+                if not items:
+                    return "—"
+                return {"text": lead, "lines": items}
+            cur_tk = sorted({t for (t, _sg, _mk) in cur})
             trows.append([
                 {"text": _iso2br(d),
                  "tooltip": "O pregão do registro (RptDt — a leitura "
                             "por data da fonte " + src + ")."},
-                {"text": str(len(cur)),
-                 "tooltip": "Instrumentos da família listados no pregão "
-                            "(a mesma deduplicação — a chave composta "
-                            "TckrSymb + SgmtNm + MktNm — e as mesmas "
-                            "cercas da tabela Instrumentos acima)."},
-                ({"text": str(len(novos)) if novos else "—",
-                  "tooltip": "Listagens NOVAS no pregão (ausentes no "
-                             "pregão registrado anterior): "
-                             + ", ".join(novos_tk[:12])
-                             + ("…" if len(novos_tk) > 12 else "")}
-                 if novos else "—"),
-                ({"text": str(len(fora)) if fora else "—",
-                  "tooltip": "Listagens que SAÍRAM no pregão (presentes "
-                             "no pregão anterior, ausentes neste): "
-                             + ", ".join(fora_tk[:12])
-                             + ("…" if len(fora_tk) > 12 else "")}
-                 if fora else "—"),
+                _list_cell(cur_tk,
+                           f"{len(cur)} instrumentos"
+                           + (" · " + str(len(cur_tk)) + " tickers"
+                              if len(cur_tk) != len(cur) else "")),
+                _list_cell(novos_tk, f"{len(novos)} novos"),
+                _list_cell(fora_tk, f"{len(fora)} retirados"),
                 ({"text": _fmt_num(vol_by_date.get(d), decimals=2),
                   "tooltip": "O Σ Vol. R$ que os instrumentos da família "
                              "negociaram no pregão (trades.db — a mesma "
@@ -2360,11 +2362,14 @@ class ExtraService:
             note="O REGISTRO POR DATA da família — cada pregão gravado "
                  "pela fonte " + src + ".db ([1.0.0.23]: um append por "
                  "pregão no catálogo histórico, o mesmo que substitui "
-                 "o catálogo vivo a cada sync): quantos instrumentos "
-                 "estavam listados, quais ENTRARAM (Novos) e quais "
-                 "SAÍRAM (Retirados) naquele pregão, e o Σ Vol. R$ "
-                 "negociado (trades.db). A janela é a mesma dos 21 "
-                 "pregões do backfill — a evolução que faltava.")
+                 "o catálogo vivo a cada sync): os INSTRUMENTOS "
+                 "listados, quais ENTRARAM (Novos) e quais SAÍRAM "
+                 "(Retirados) naquele pregão — [1.0.0.70] as LISTAS "
+                 "em linha, um por linha (o número lidera a célula; "
+                 "os tooltips saíram: nada morre atrás de um hover) — "
+                 "e o Σ Vol. R$ negociado (trades.db). A janela é a "
+                 "mesma dos 21 pregões do backfill — a evolução que "
+                 "faltava.")
 
     # ── [v2.2.1.16] THE MARKET READS BEYOND THE CATALOG ─────────────────
     # (the three roadmap items' own section builders — every cell the

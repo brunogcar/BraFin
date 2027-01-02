@@ -53,6 +53,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from webui.i18n import negotiate_locale, t
 from webui.nav import (
+    TENDENCIAS_MERCADO_FAMILIES,
     company_href,
     company_sub_from_slug,
     company_tab_from_slug,
@@ -62,6 +63,7 @@ from webui.nav import (
     mercado_sub_from_slug,
     nav_tabs,
     tendencias_href,
+    tendencias_mercado_family,
     tendencias_sub_from_slug,
     ticker_family_from_slug,
     tool_from_slug,
@@ -530,6 +532,14 @@ def mercado_family_page(request: Request, family: str):
     the canonical slug (the dividendos family DISPLAYS "Proventos" —
     its slug follows the label).
 
+    [1.0.0.70] THE TWO MOVED FAMILIES 302 TO 🧭 TENDÊNCIAS (the
+    user's ask: "move Ações and Proventos from /webui/mercado to new
+    tab /webui/tendencias"): the family slug keeps its shape under
+    the new tab (/webui/tendencias/acoes · /webui/tendencias/
+    proventos), the query string rides along (the ?date=/?classe=
+    pickers keep their state — the URL contract's own bookmark
+    rule).
+
     [1.0.0.19] ``?date=`` — the Investidores family's day picker: the
     picked pregão rides to the template (data-mercado-date → the pane's
     data-sec-date → the pane fetch's ?date=); every other family
@@ -539,6 +549,13 @@ def mercado_family_page(request: Request, family: str):
     entry = mercado_family_from_slug(family)
     if not entry:
         return RedirectResponse(url="/webui/mercado", status_code=302)
+    # [1.0.0.70] THE MOVED FAMILIES' 302 — acoes · proventos (and the
+    # dividendos legacy id) land on 🧭 Tendências, the query string
+    # riding along (the ?date=/?classe= pickers keep their state)
+    if entry["id"] in ("acoes", "dividendos"):
+        return RedirectResponse(
+            url=(f"/webui/tendencias/{entry['slug']}"
+                 f"{_qs(request)}"), status_code=302)
     if entry["slug"] != family:
         # [1.0.0.26] the legacy-alias redirect carries the FULL query
         # string (claude 2's P3 — ?classe=/?date= used to die here)
@@ -578,6 +595,18 @@ def mercado_sub_page(request: Request, family: str, sub: str):
     fam = mercado_family_from_slug(family)
     if not fam:
         return RedirectResponse(url="/webui/mercado", status_code=302)
+    # [1.0.0.70] THE MOVED FAMILIES' 302 — the sub leg lands on 🧭
+    # Tendências with its own slug (the family's canonical slug +
+    # the sub's own: /mercado/acoes/evolucao → /tendencias/acoes/
+    # evolucao; the query string rides along)
+    if fam["id"] in ("acoes", "dividendos"):
+        sub_entry0 = mercado_sub_from_slug(fam["id"], sub)
+        _tsub = (sub_entry0["slug"] if sub_entry0
+                 else "")
+        return RedirectResponse(
+            url=(f"/webui/tendencias/{fam['slug']}"
+                 + (f"/{_tsub}" if _tsub else "")
+                 + _qs(request)), status_code=302)
     sub_entry = mercado_sub_from_slug(fam["id"], sub)
     if not sub_entry:
         # [1.0.0.26] the full query string rides the unknown-sub
@@ -697,7 +726,28 @@ def tendencias_sub_page(request: Request, sub: str):
     Unknown sub → /webui/tendencias (the typo convention); a non-
     canonical spelling (the internal id or the underscore form)
     302s to the canonical slug.
+
+    [1.0.0.70] THE MOVED MERCADO FAMILIES — 📊 Ações and 💰
+    Proventos (the user's ask: "move Ações and Proventos from
+    /webui/mercado to new tab /webui/tendencias also add emotes to
+    them") render through mercado.html under the tendencias host
+    (the KPI/section machinery the Extra-family panes do not own);
+    the old /webui/mercado/… family URLs 302 here.
     """
+    moved = tendencias_mercado_family(sub)
+    if moved:
+        fam = mercado_family_from_slug(moved)
+        return templates.TemplateResponse(
+            request, "pages/mercado.html",
+            _ctx(request, active_tab="tendencias",
+                 mercado_host="tendencias",
+                 mercado_family=fam["id"],
+                 mercado_sub=(fam["subs"][0]["id"]
+                             if fam["subs"] else "overview"),
+                 mercado_date=request.query_params.get("date", ""),
+                 mercado_classe=request.query_params.get("classe",
+                                                         "")),
+        )
     entry = tendencias_sub_from_slug(sub)
     if not entry:
         return RedirectResponse(url="/webui/tendencias", status_code=302)
@@ -718,7 +768,35 @@ def tendencias_sub_arg_page(request: Request, sub: str, arg: str):
     (the 🌙 per-paper depois-do-pregão reading). The arg rides the
     template's data-sub (the loader's own ``:arg`` contract) capped
     at the input's 12-char shape (the paper door's own rule).
+
+    [1.0.0.70] the moved families' OWN sub legs ride here too —
+    /webui/tendencias/acoes/evolucao and /webui/tendencias/
+    proventos/calendario render mercado.html under the host, the
+    sub resolved through the family's own resolver (the same
+    aliases the mercado route always owned).
     """
+    moved = tendencias_mercado_family(sub)
+    if moved:
+        fam = mercado_family_from_slug(moved)
+        sub_entry = mercado_sub_from_slug(fam["id"], arg)
+        if not sub_entry:
+            return RedirectResponse(
+                url=f"/webui/tendencias/{sub}{_qs(request)}",
+                status_code=302)
+        if sub_entry["slug"] != arg:
+            return RedirectResponse(
+                url=(f"/webui/tendencias/{sub}/{sub_entry['slug']}"
+                     f"{_qs(request)}"), status_code=302)
+        return templates.TemplateResponse(
+            request, "pages/mercado.html",
+            _ctx(request, active_tab="tendencias",
+                 mercado_host="tendencias",
+                 mercado_family=fam["id"],
+                 mercado_sub=sub_entry["id"],
+                 mercado_date=request.query_params.get("date", ""),
+                 mercado_classe=request.query_params.get("classe",
+                                                         "")),
+        )
     entry = tendencias_sub_from_slug(sub)
     if not entry:
         return RedirectResponse(url="/webui/tendencias", status_code=302)

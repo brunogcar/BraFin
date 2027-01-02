@@ -187,12 +187,12 @@ def test_css_and_asset_versions():
     # cannot drift from the code again (the hand-bump discipline
     # missed .60–.67 — eight rounds of JS changes the browsers never
     # saw). The vendor files stay ?v=47 (frozen third-party libs).
-    assert "app.css?v={{ asset_v }}" in _BASE
+    assert "app.css?v={{ asset_v() }}" in _BASE
     for name in ("00-bootstrap", "10-flight-charts", "20-company-charts",
                  "30-ticker-tools", "40-sim-widgets", "50-grid-system",
                  "60-alerts-global", "70-carteira-page",
                  "80-settings-boot"):
-        assert f"{name}.js?v={{{{ asset_v }}}}" in _BASE
+        assert f"{name}.js?v={{{{ asset_v() }}}}" in _BASE
     from webui.templating import templates as _tpl
     from core.version import __version__ as _v
     # [1.0.0.69] THE FINGERPRINT JOINED (the four .68 reviews' one
@@ -202,9 +202,9 @@ def test_css_and_asset_versions():
     # ``{version}-{content8}``: the stamp rides the head (readable,
     # greppable), the 8-hex content hash over the live js/css trees
     # answers the change signal by construction.
-    assert _tpl.env.globals["asset_v"].startswith(_v + "-")
+    assert _tpl.env.globals["asset_v"]().startswith(_v + "-")
     assert re.fullmatch(r"1\.0\.0\.\d+-[0-9a-f]{8}",
-                        _tpl.env.globals["asset_v"]), (
+                        _tpl.env.globals["asset_v"]()), (
         "the asset cache-buster must ride the version stamp AND the "
         "live trees' content fingerprint")
 
@@ -284,11 +284,11 @@ def test_the_changed_module_is_explicitly_pinned():
     70-carteira-page.js (the popstate alloc leg + the resumo % trio's
     plain cells + the live-anual selector's seat): a future edit that
     re-hardcodes a literal version on any of them fails here first."""
-    assert "10-flight-charts.js?v={{ asset_v }}" in _BASE
-    assert "20-company-charts.js?v={{ asset_v }}" in _BASE
-    assert "30-ticker-tools.js?v={{ asset_v }}" in _BASE
-    assert "40-sim-widgets.js?v={{ asset_v }}" in _BASE
-    assert "70-carteira-page.js?v={{ asset_v }}" in _BASE
+    assert "10-flight-charts.js?v={{ asset_v() }}" in _BASE
+    assert "20-company-charts.js?v={{ asset_v() }}" in _BASE
+    assert "30-ticker-tools.js?v={{ asset_v() }}" in _BASE
+    assert "40-sim-widgets.js?v={{ asset_v() }}" in _BASE
+    assert "70-carteira-page.js?v={{ asset_v() }}" in _BASE
 
 
 # ── the js_bundle discipline ─────────────────────────────────────────────────

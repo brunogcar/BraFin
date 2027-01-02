@@ -502,3 +502,66 @@ def test_a_funded_only_book_defaults_to_its_own_year_68(
     rep = yearly_summary_report(f"account:{aid}")
     assert rep["ok"], rep
     assert rep["default_year"] == 2027, rep["default_year"]
+
+
+def test_an_equal_volume_cnpj_tie_is_deterministic(tmp_path,
+                                                    monkeypatch):
+    """[1.0.0.70] z.ai's P3-2 on the .69 — THE EXACT-TIE TWIN the .68
+    claim promised ("pinned with the reversed-order twin") and no pin
+    existed: two roots of ONE CNPJ with EQUAL Σ volume (a rename whose
+    eras traded the exact same value) resolve through the stable
+    (round(vol, 2), root) tuple — the alphabetically GREATER root wins
+    (VIVT over VALE), on BOTH insertion orders (the .67 pin covered
+    only the UNEQUAL case). Determinism is the requirement: an
+    engine-independent, scan-order-independent seat."""
+    for order in ("first", "last"):
+        root = tmp_path / order
+        _seed_preco_falling(root)
+        c = sqlite3.connect(str(root / "b3" / "cotahist.db"))
+        base = _date(2026, 2, 1)
+        rows = []
+        for i in range(30):
+            d = (base + _td(days=i)).isoformat()
+            # VIVT3 shares VALE's CNPJ with the EXACT same Σ volume
+            # (500/session — equal to VALE3's own)
+            rows.append((d, "VIVT3", 20.0, 500.0))
+        if order == "first":
+            # the VIVT rows land BEFORE VALE's in the same executemany
+            c.executemany(
+                "INSERT INTO cotahist (refdate, symbol, corp_name,"
+                " bdi_code, market_type, close, volume, trade_count,"
+                " _ingested_at)"
+                " VALUES (?, 'VIVT3', 'X', 2, 10, 20.0, 500.0, 100, 'x')",
+                [(d,) for d in
+                 [(base + _td(days=i)).isoformat()
+                  for i in range(30)]])
+        else:
+            c.executemany(
+                "INSERT INTO cotahist (refdate, symbol, corp_name,"
+                " bdi_code, market_type, close, volume, trade_count,"
+                " _ingested_at)"
+                " VALUES (?, 'VIVT3', 'X', 2, 10, 20.0, 500.0, 100, 'x')",
+                [(d,) for d in
+                 [(base + _td(days=i)).isoformat()
+                  for i in range(29, -1, -1)]])
+        c.commit()
+        c.close()
+        b = sqlite3.connect(str(root / "cvm" / "bridge.db"))
+        b.execute("INSERT INTO ticker_map (ticker, cnpj)"
+                  " VALUES ('VIVT3', '33000167000199')")
+        b.commit()
+        b.close()
+        from core.config import cfg
+        monkeypatch.setattr(cfg, "database_root", str(root),
+                            raising=False)
+        from webui.services.mercado.tickers import TickersService
+        TickersService._walk_memos.clear()
+        out = TickersService().extra_section("preco:4")
+        rows_out = {r["label"]: r["value"] for r in out["rows"]}
+        assert rows_out["Companhias no composto"] == "2", (order, rows_out)
+        closes = out["charts"][0]["chart"]["data"]["datasets"][0]["data"]
+        # the tie's winner is VIVT (the alphabetically greater root):
+        # its 20.0 rides under VALE's free float (40) — the base is
+        # (20×11 + 40×20)/60 = 17,00 on BOTH orders
+        assert closes[0] == pytest.approx(17.0, abs=0.01), (order, closes[0])
+        TickersService._walk_memos.clear()

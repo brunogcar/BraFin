@@ -13,7 +13,7 @@
    pane visibility is SERVER-driven: only the non-initial family/sub
    panes render style="display:none". #}
 {% extends "base.html" %}
-{% block title %}{{ t("nav.mercado") }} — BraFin{% endblock %}
+{% block title %}{{ t("nav.tendencias") if mercado_host == 'tendencias' else t("nav.mercado") }} — BraFin{% endblock %}
 {% block content %}
 {# webui/templates/pages/mercado.html — Mercado page [WebUI v1.12].
 
@@ -208,11 +208,61 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
      families in ONE row of equal boxes across the full page width
      (app.css owns the layout; narrower screens step down 4 → 2
      columns). #}
+  {# [1.0.0.70] THE HOST-AWARE HEADER — under 🧭 Tendências (the
+     moved Ações/Proventos families) the header answers the
+     Tendências page's own (the compass emote + the eight-pane
+     grid, the same block tendencias.html carries — the user's ask:
+     "update header with the nre aditions to that page"); under 📈
+     Mercado the six families that stayed carry their own grid,
+     with the two that moved named by their new home. #}
+  {% if mercado_host == 'tendencias' %}
+  <div class="macro-header">
+    <h1>🧭 {{ t("nav.tendencias") }}</h1>
+    <p class="macro-subtitle">
+      As tendências do mercado brasileiro em oito leituras — o
+      composto de preço por free float, as ações listadas, a agenda
+      de proventos, o mercado de empréstimo de ativos, o livro de
+      opções, os contratos a termo, os stock futures e o after-hours,
+      cada um com sua tabela do último pregão sincronizado e a
+      evolução do mercado, navegáveis por URL direta.
+    </p>
+    <ul class="mercado-subtitle-grid">
+      <li><strong>💵 Preço</strong> — o composto do mercado: os
+        fechamentos à vista ponderados pelo free float (CVM) de cada
+        principal classe, encadeados por retorno diário — cotação,
+        LOW/HIGH da janela, M 20 e M 200, nas janelas de 4/12/52
+        semanas.</li>
+      <li><strong>📊 Ações</strong> — as ações listadas na B3: o
+        snapshot atual por faixa de preço e a evolução da distribuição
+        ao longo do tempo, um snapshot por sincronização.</li>
+      <li><strong>💰 Proventos</strong> — a agenda de dividendos e JCP
+        das ações B3 e dos BDRs, agregada por empresa e por data de
+        pagamento.</li>
+      <li><strong>🤝 Empréstimos</strong> — o mercado de empréstimo de
+        ativos (lending.db): a posição em aberto por ticker, o saldo
+        financeiro e a evolução dos contratos.</li>
+      <li><strong>🎛️ Opções</strong> — o livro de opções de ações
+        (derivatives.db): um registro por ativo-objeto, as séries do
+        pregão, os contratos em aberto por lado e a razão call/put.</li>
+      <li><strong>🧮 Termo</strong> — os contratos a termo (EQUITY
+        FORWARD): a posição em aberto por classe, o valor e o
+        preço/ação, com a evolução do mercado.</li>
+      <li><strong>📈 Stock Future</strong> — os contratos futuros de
+        ações (instruments_derivatives): o calendário de vencimentos
+        listado na B3, com o ativo-objeto de cada série.</li>
+      <li><strong>🌙 After Hours</strong> — o depois do pregão
+        (after_hours.db): o mercado pós-pregão da última sessão e o
+        histórico por papel (ex.: PETR4).</li>
+    </ul>
+  </div>
+  {% else %}
   <div class="macro-header">
     <h1>📈 {{ t("nav.mercado") }}</h1>
     <p class="macro-subtitle">
-      Dados de mercado em oito famílias — cada uma com sua visão geral,
+      Dados de mercado em seis famílias — cada uma com sua visão geral,
       sub-abas e histórico próprio, todas navegáveis por URL direta.
+      As 📊 Ações e os 💰 Proventos moram no 🧭 <a
+      href="/webui/tendencias/acoes">Tendências</a> agora.
     </p>
     <ul class="mercado-subtitle-grid">
       <li><strong>Focus</strong> — as expectativas semanais do
@@ -220,8 +270,8 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
         as contas externas e públicas, por ano de referência.</li>
       {# [1.0.0.24] THE NINTH BOX RETIRED — Investidores moved INTO Fluxo
          (the "Participação B3" sub; the user's ask: it is a Fluxo
-         view). EIGHT boxes again — the v2.0.8 one-row grid the css was
-         built for, no lone orphan to span around. #}
+         view). [1.0.0.70] EIGHT → SIX — Ações + Proventos moved to
+         🧭 Tendências (the user's ask this round). #}
       <li><strong>Fluxo</strong> — o fluxo diário de investimento na B3
         por tipo de investidor, com os acumulados por período e a
         participação de cada tipo no volume do pregão (a sub-aba
@@ -238,16 +288,43 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
       <li><strong>Poupança</strong> — o rendimento da caderneta: a
         caderneta contra o IPCA e o CDI — o rendimento real e o custo de
         oportunidade — e a matriz ano × mês.</li>
-      <li><strong>Ações</strong> — as ações listadas na B3: o snapshot
-        atual por faixa de preço e a evolução da distribuição ao longo do
-        tempo, um snapshot por sincronização.</li>
-      <li><strong>Proventos</strong> — a agenda de dividendos e JCP das
-        ações B3 e dos BDRs, agregada por empresa e por data de
-        pagamento.</li>
     </ul>
   </div>
+  {% endif %}
 
-  {# ── Family pills (level 1 — one per DDM dashboard family) ── #}
+  {# ── Family pills (level 1 — one per DDM dashboard family).
+     [1.0.0.70] THE HOST-AWARE BAR — under 🧭 Tendências the bar
+     answers the TENDÊNCIAS set (the eight panes, the same order
+     tendencias.html carries — 💵 Preço · 📊 Ações · 💰 Proventos ·
+     🤝 Empréstimos · 🎛️ Opções · 🧮 Termo · 📈 Stock Future · 🌙
+     After Hours): the six Extra-family pills are plain links (a
+     full load carries the page that owns their loader — NO
+     data-extra-sub here, the delegated listener in
+     30-ticker-tools.js must not intercept a tendencias-hosted
+     mercado page), and the two hosted families answer their own
+     pills; under 📈 Mercado the six families that stayed keep
+     their own bar (the moved two are gone — their homes are the
+     Tendências URLs). ── #}
+  {% if mercado_host == 'tendencias' %}
+  <nav class="subtab-nav mercado-family-nav" id="tendencias-nav" aria-label="Tendências">
+    <a class="subtab-btn mercado-family-btn"
+       href="/webui/tendencias/preco">💵 Preço</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'acoes' else '' }}"
+       href="/webui/tendencias/acoes">📊 Ações</a>
+    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'dividendos' else '' }}"
+       href="/webui/tendencias/proventos">💰 Proventos</a>
+    <a class="subtab-btn mercado-family-btn"
+       href="/webui/tendencias/emprestimos">🤝 Empréstimos</a>
+    <a class="subtab-btn mercado-family-btn"
+       href="/webui/tendencias/opcoes">🎛️ Opções</a>
+    <a class="subtab-btn mercado-family-btn"
+       href="/webui/tendencias/termo">🧮 Termo</a>
+    <a class="subtab-btn mercado-family-btn"
+       href="/webui/tendencias/stock-future">📈 Stock Future</a>
+    <a class="subtab-btn mercado-family-btn"
+       href="/webui/tendencias/after-hours">🌙 After Hours</a>
+  </nav>
+  {% else %}
   <nav class="subtab-nav mercado-family-nav" aria-label="Famílias do Mercado">
     <a class="subtab-btn mercado-family-btn{{ ' active' if (mercado_family or 'focus') == 'focus' else '' }}"
        data-nav-family="focus"
@@ -284,15 +361,12 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
        data-nav-family="poupanca"
        data-nav-sub="overview"
        href="/webui/mercado/poupanca">Poupança</a>
-    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'acoes' else '' }}"
-       data-nav-family="acoes"
-       data-nav-sub="overview"
-       href="/webui/mercado/acoes">Ações</a>
-    <a class="subtab-btn mercado-family-btn{{ ' active' if mercado_family == 'dividendos' else '' }}"
-       data-nav-family="dividendos"
-       data-nav-sub="overview"
-       href="/webui/mercado/proventos">Proventos</a>
+    {# [1.0.0.70] THE TWO MOVED PILLS ARE GONE under 📈 Mercado —
+       Ações + Proventos live at /webui/tendencias/acoes ·
+       /webui/tendencias/proventos now (the redirect carries the old
+       bookmarks). #}
   </nav>
+  {% endif %}
 
   {# ── Focus family panel ── #}
   {# [v2.1.14] THE TWINS DISCLOSURE (deepseek P2) — this family and the
@@ -658,15 +732,20 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
     </div>
   </div>
 
-  {# ── Ações family panel [v1.17] ── #}
+  {# ── Ações family panel [v1.17] — [1.0.0.70] hosted under 🧭
+     Tendências (the plain 📈 Mercado page no longer reaches it;
+     the sub-nav hrefs answer the tendencias path family when
+     hosted — navResolve resolves them for the client-side switch). ── #}
+  {% if mercado_host == 'tendencias' %}
+  {% set acoes_base = '/webui/tendencias/acoes' %}
   <div x-show="family === 'acoes'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'acoes' else '' }} id="family-acoes">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas das Ações">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       href="/webui/mercado/acoes">Visão Geral</a>
+       href="{{ acoes_base }}">Visão Geral</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'evolucao' else '' }}"
        data-nav-sub="evolucao"
-       href="/webui/mercado/acoes/evolucao">Evolução</a>
+       href="{{ acoes_base }}/evolucao">Evolução</a>
     </nav>
 
     {# ── Visão Geral ── #}
@@ -682,27 +761,30 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
 
   {# ── Proventos family panel [v1.18] — family key "dividendos" (the data
      source's name; the display name is Proventos — the company page owns
-     the proventos:* registry keys). The BDR SPLIT: the B3 subtab carries
+     the proventos:* registry keys). [1.0.0.70] hosted under 🧭 Tendências
+     (the sub-nav + classe-picker hrefs answer the tendencias path
+     family). The BDR SPLIT: the B3 subtab carries
      the natives only; the *34 tickers live in BDRs. [1.0.0.24] THE
      CLASS PICKER — the Visão Geral subtab renamed itself "B3" and
      Por Empresa/Calendário gained a SECOND-level pill row (val-subnav2,
      the nested-pickers pattern): B3 · BDRs · Todas, the active state
      from mercado_classe, each pill linking the same sub URL with
      ?classe= (a full reload — the picker owns the whole payload). #}
+  {% set prov_base = '/webui/tendencias/proventos' %}
   <div x-show="family === 'dividendos'"{{ ' style="display: none;"' if (mercado_family or 'focus') != 'dividendos' else '' }} id="family-dividendos">
     <nav class="subtab-nav macro-subtab-nav" aria-label="Sub-abas dos Proventos">
       <a class="subtab-btn{{ ' active' if (mercado_sub or 'overview') == 'overview' else '' }}"
        data-nav-sub="overview"
-       href="/webui/mercado/proventos/b3">B3</a>
+       href="{{ prov_base }}/b3">B3</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'bdrs' else '' }}"
        data-nav-sub="bdrs"
-       href="/webui/mercado/proventos/bdrs">BDRs</a>
+       href="{{ prov_base }}/bdrs">BDRs</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'empresas' else '' }}"
        data-nav-sub="empresas"
-       href="/webui/mercado/proventos/por-empresa">Por Empresa</a>
+       href="{{ prov_base }}/por-empresa">Por Empresa</a>
       <a class="subtab-btn{{ ' active' if mercado_sub == 'calendario' else '' }}"
        data-nav-sub="calendario"
-       href="/webui/mercado/proventos/calendario">Calendário</a>
+       href="{{ prov_base }}/calendario">Calendário</a>
     </nav>
 
     {# ── B3 (natives — the "main display") ── #}
@@ -732,13 +814,13 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
       <nav class="val-subnav val-subnav2" aria-label="Classe dos proventos">
         <a class="subtab-btn{{ ' active' if (mercado_classe or 'b3') == 'b3' else '' }}"
            data-nav-classe="b3"
-           href="/webui/mercado/proventos/por-empresa?classe=b3{{ '&date=' ~ mercado_date if mercado_date else '' }}">B3</a>
+           href="{{ prov_base }}/por-empresa?classe=b3{{ '&date=' ~ mercado_date if mercado_date else '' }}">B3</a>
         <a class="subtab-btn{{ ' active' if mercado_classe == 'bdrs' else '' }}"
            data-nav-classe="bdrs"
-           href="/webui/mercado/proventos/por-empresa?classe=bdrs{{ '&date=' ~ mercado_date if mercado_date else '' }}">BDRs</a>
+           href="{{ prov_base }}/por-empresa?classe=bdrs{{ '&date=' ~ mercado_date if mercado_date else '' }}">BDRs</a>
         <a class="subtab-btn{{ ' active' if mercado_classe == 'todas' else '' }}"
            data-nav-classe="todas"
-           href="/webui/mercado/proventos/por-empresa?classe=todas{{ '&date=' ~ mercado_date if mercado_date else '' }}">Todas</a>
+           href="{{ prov_base }}/por-empresa?classe=todas{{ '&date=' ~ mercado_date if mercado_date else '' }}">Todas</a>
       </nav>
       <div id="tab-dividendos-empresas" data-sec-classe="{{ mercado_classe or 'b3' }}">
         {% include "partials/_pane_loading.html" %}
@@ -751,18 +833,22 @@ investidor no pregão; o ?date= da URL escolhe o pregão).
       <nav class="val-subnav val-subnav2" aria-label="Classe dos proventos">
         <a class="subtab-btn{{ ' active' if (mercado_classe or 'b3') == 'b3' else '' }}"
            data-nav-classe="b3"
-           href="/webui/mercado/proventos/calendario?classe=b3{{ '&date=' ~ mercado_date if mercado_date else '' }}">B3</a>
+           href="{{ prov_base }}/calendario?classe=b3{{ '&date=' ~ mercado_date if mercado_date else '' }}">B3</a>
         <a class="subtab-btn{{ ' active' if mercado_classe == 'bdrs' else '' }}"
            data-nav-classe="bdrs"
-           href="/webui/mercado/proventos/calendario?classe=bdrs{{ '&date=' ~ mercado_date if mercado_date else '' }}">BDRs</a>
+           href="{{ prov_base }}/calendario?classe=bdrs{{ '&date=' ~ mercado_date if mercado_date else '' }}">BDRs</a>
         <a class="subtab-btn{{ ' active' if mercado_classe == 'todas' else '' }}"
            data-nav-classe="todas"
-           href="/webui/mercado/proventos/calendario?classe=todas{{ '&date=' ~ mercado_date if mercado_date else '' }}">Todas</a>
+           href="{{ prov_base }}/calendario?classe=todas{{ '&date=' ~ mercado_date if mercado_date else '' }}">Todas</a>
       </nav>
       <div id="tab-dividendos-calendario" data-sec-classe="{{ mercado_classe or 'b3' }}">
         {% include "partials/_pane_loading.html" %}
       </div>
     </div>
   </div>
+  {# [1.0.0.70] the host gate closes after the two MOVED panels —
+     the plain 📈 Mercado page carries neither (their pills are
+     gone and the route redirects). #}
+  {% endif %}
 </div>
 {% endblock %}

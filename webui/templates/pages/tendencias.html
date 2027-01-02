@@ -31,12 +31,13 @@ depois-do-pregão). The old /webui/ticker/extra?sub=… URLs 302 here.
       <div>
         <h1>🧭 {{ t("nav.tendencias") }}</h1>
         <p class="macro-subtitle">
-          As tendências do mercado brasileiro em seis leituras — o
-          composto de preço por free float, o mercado de empréstimo de
-          ativos, o livro de opções, os contratos a termo, os stock
-          futures e o after-hours, cada um com a tabela do último
-          pregão sincronizado e a evolução do mercado, navegáveis por
-          URL direta.
+          As tendências do mercado brasileiro em oito leituras — o
+          composto de preço por free float, as ações listadas, a
+          agenda de proventos, o mercado de empréstimo de ativos, o
+          livro de opções, os contratos a termo, os stock futures e
+          o after-hours, cada um com a tabela do último pregão
+          sincronizado e a evolução do mercado, navegáveis por URL
+          direta.
         </p>
       </div>
     </div>
@@ -46,6 +47,19 @@ depois-do-pregão). The old /webui/ticker/extra?sub=… URLs 302 here.
         principal classe, encadeados por retorno diário — cotação,
         LOW/HIGH da janela, M 20 e M 200, nas janelas de 4/12/52
         semanas.</li>
+      {# [1.0.0.70] THE TWO MOVED-IN FAMILIES (the user's ask:
+         "move Ações and Proventos from /webui/mercado to new tab
+         /webui/tendencias also add emotes to them … place them
+         after 💵 Preço") — mercado-style pages hosted under the
+         tab (the KPI/section machinery the Extra-family panes do
+         not own), each its own URL. #}
+      <li><strong>📊 Ações</strong> — as ações listadas na B3: o
+        snapshot atual por faixa de preço e a evolução da
+        distribuição ao longo do tempo, um snapshot por
+        sincronização.</li>
+      <li><strong>💰 Proventos</strong> — a agenda de dividendos e
+        JCP das ações B3 e dos BDRs, agregada por empresa e por
+        data de pagamento.</li>
       <li><strong>🤝 Empréstimos</strong> — o mercado de empréstimo de
         ativos (lending.db): a posição em aberto por ticker, o saldo
         financeiro e a evolução dos contratos.</li>
@@ -64,14 +78,26 @@ depois-do-pregão). The old /webui/ticker/extra?sub=… URLs 302 here.
     </ul>
   </div>
 
-  {# ── The six sub-pills (the user's own order) — real URLs, plain
-     links; the delegated listener in 30-ticker-tools.js owns the
-     no-reload switch (pushState + the pane's own loader), exactly the
-     🏷️ Extra family's own contract. #}
+  {# ── The sub-pills — real URLs, plain links. The six Extra-family
+     panes switch client-side (the delegated listener in
+     30-ticker-tools.js owns the no-reload switch — data-extra-sub);
+     [1.0.0.70] the two MERCADO-style panes that moved in (📊 Ações ·
+     💰 Proventos) are plain full loads (their page owns a different
+     body machinery — mercado.html hosts them; the delegated
+     listener skips a pill without data-extra-sub, so the browser
+     follows the href). The user's own order: Preço · Ações ·
+     Proventos · Empréstimos · Opções · Termo · Stock Future · After
+     Hours. #}
   <nav class="subtab-nav mercado-family-nav" id="ticker-extra-subs" aria-label="Tendências">
     <a class="subtab-btn mercado-family-btn{{ ' active' if (tendencias_sub or 'preco').split(':')[0] == 'preco' else '' }}"
        data-extra-sub="preco"
        href="/webui/tendencias/preco">💵 Preço</a>
+    {# [1.0.0.70] the two MOVED-IN families — no data-extra-sub (a
+       full load owns their mercado-style body). #}
+    <a class="subtab-btn mercado-family-btn"
+       href="/webui/tendencias/acoes">📊 Ações</a>
+    <a class="subtab-btn mercado-family-btn"
+       href="/webui/tendencias/proventos">💰 Proventos</a>
     <a class="subtab-btn mercado-family-btn{{ ' active' if (tendencias_sub or 'preco').split(':')[0] == 'lending' else '' }}"
        data-extra-sub="lending"
        href="/webui/tendencias/emprestimos">🤝 Empréstimos</a>
@@ -98,6 +124,6 @@ depois-do-pregão). The old /webui/ticker/extra?sub=… URLs 302 here.
 
   {# ── The sources note (the panes' own src_note rides the payload;
      this is the page-level line). #}
-  <p class="fin-source-note">Fontes por aba: 💵 cotahist (B3) × cvm-fre + cvm-bridge (CVM) · 🤝 lending.db (B3 — BDI Empréstimos de ativos) · 🎛️ e 🧮 derivatives.db (B3 API — DerivativesOpenPosition) · 📈 InstrumentsDerivatives (BDI) · 🌙 after_hours.db (B3 API). Sincronize as fontes na página <a href="/webui/sync">Sincronização</a>.</p>
+  <p class="fin-source-note">Fontes por aba: 💵 cotahist (B3) × cvm-fre + cvm-bridge (CVM) · 📊 acoes.db (B3 — ações listadas) · 💰 dividends.db (B3 — proventos) · 🤝 lending.db (B3 — BDI Empréstimos de ativos) · 🎛️ e 🧮 derivatives.db (B3 API — DerivativesOpenPosition) · 📈 InstrumentsDerivatives (BDI) · 🌙 after_hours.db (B3 API). Sincronize as fontes na página <a href="/webui/sync">Sincronização</a>.</p>
 </div>
 {% endblock %}

@@ -1785,11 +1785,13 @@ class TestTheV22110Round(unittest.TestCase):
                 self.assertIn(
                     "if not (d2 and sym2 and _is_termo_symbol(sym2)):",
                     self.TK)
-                # the market chart — Σ Contratos (yellow area) × Σ
-                # Valor (green), the (session × symbol) dedup applied
-                # ([1.0.0.19] the label reads "Contratos (Σ qtd)" now
-                # — the tables' own vocabulary, the Σ marks the
-                # market-wide sum)
+                # the market chart — [1.0.0.70] the Σ Valor line
+                # RETIRED for the FREE-FLOAT COMPOSITE (the user's
+                # ask: "instead of Σ"): this rig carries no CVM
+                # FRE/bridge leg, so the composite cannot ride and
+                # the chart answers the Contratos bars alone (the
+                # composite's own twin lives in the .70 pins with
+                # the weights)
                 self.assertIn('out["chart"] = {', self.TK)
                 ch = out.get("chart") or {}
                 # [1.0.0.63] CONTRATOS AS BARS (the user's ask) —
@@ -1798,7 +1800,7 @@ class TestTheV22110Round(unittest.TestCase):
                 self.assertEqual(ch.get("type"), "bar")
                 lb = [d["label"] for d in ch["data"]["datasets"]]
                 self.assertIn("Contratos (Σ qtd)", lb)
-                self.assertIn("Valor (R$)", lb)
+                self.assertNotIn("Valor (R$)", lb)
                 dm = {d["label"]: d for d in ch["data"]["datasets"]}
                 self.assertEqual(dm["Contratos (Σ qtd)"]["type"], "bar")
                 # the dedup in the Σ — 2026-11-28's OI is 15 (the max),
@@ -1806,8 +1808,6 @@ class TestTheV22110Round(unittest.TestCase):
                 self.assertEqual(
                     dm["Contratos (Σ qtd)"]["data"],
                     [10.0, 12.0, 15.0])
-                self.assertEqual(dm["Valor (R$)"]["data"],
-                                 [260000.0, 312500.0, 385000.0])
                 # the badge count fence — the SAME shared validator
                 self.assertIn(
                     "if _is_termo_symbol(str(t or \"\")))", self.TK)
@@ -2397,13 +2397,15 @@ class TestTheV22111Round(unittest.TestCase):
                 # the badge == the table (the honest count)
                 self.assertEqual(out["counts"]["termo"], len(rows))
                 # the chart Σ rides the SAME winner (2026-11-28's
-                # values: AXIA 100000 + PETR 52000)
+                # contratos: AXIA 10 + PETR 14) — [1.0.0.70] the Σ
+                # Valor line retired for the free-float composite
+                # (this rig carries no FRE/bridge leg; the composite
+                # twin lives in the .70 pins)
                 ch = out["chart"]["data"]["datasets"]
                 dm = {d["label"]: d for d in ch}
                 self.assertEqual(dm["Contratos (Σ qtd)"]["data"][-1],
                                  24.0)
-                self.assertEqual(dm["Valor (R$)"]["data"][-1],
-                                 152000.0)
+                self.assertNotIn("Valor (R$)", dm)
                 # the code pin — the shared helper owns the counts on
                 # BOTH branches (the src branch + the catalog branch)
                 self.assertIn(
@@ -4734,11 +4736,20 @@ class TestTheEntriesByDate10023Round(unittest.TestCase):
                 # then 17/12 (2 instruments, both NOVOS — the first
                 # recorded pregão reads its own deltas against nothing)
                 self.assertEqual(rows[0][0]["text"], "18/12/2026")
-                self.assertEqual(rows[0][1]["text"], "1")
-                self.assertEqual(rows[0][3]["tooltip"].split(":")[-1]
-                                 .strip().strip(), "BSLI9")
+                # [1.0.0.70] THE LISTS GO INLINE (the user's ask:
+                # "instead of the number of instruments, list the
+                # instruments"): the cell's lead still names the
+                # composite count, and the tickers ride the LINES —
+                # one instrument = BSLI9 itself
+                self.assertEqual(rows[0][1]["text"], "1 instrumentos")
+                self.assertEqual(rows[0][1]["lines"], ["BSLI10"])
+                # the retirados cell — BSLI9 left on 18/12
+                self.assertEqual(rows[0][3]["text"], "1 retirados")
+                self.assertEqual(rows[0][3]["lines"], ["BSLI9"])
                 self.assertEqual(rows[1][0]["text"], "17/12/2026")
-                self.assertEqual(rows[1][1]["text"], "2")
+                self.assertEqual(rows[1][1]["text"], "2 instrumentos")
+                self.assertEqual(rows[1][1]["lines"],
+                                 ["BSLI10", "BSLI9"])
                 # the Σ Vol. cell — no trades history answers '—'
                 self.assertEqual(rows[0][4], "—")
             finally:
@@ -4798,7 +4809,11 @@ class TestTheEntriesByDate10023Round(unittest.TestCase):
                        "Histórico por pregão (registro por data)"]
                 rows = sec[0]["rows"]
                 # the composite count: TWO listings of ONE ticker
-                self.assertEqual(rows[0][1]["text"], "2")
+                # ([1.0.0.70] the lead names the composite count; the
+                # distinct tickers ride the lines — ONE ticker, twice)
+                self.assertEqual(rows[0][1]["text"],
+                                 "2 instrumentos · 1 tickers")
+                self.assertEqual(rows[0][1]["lines"], ["BSLI9"])
                 # the Σ Vol.: the ONE distinct ticker's print — the
                 # composite loop would have doubled it (20.000,00)
                 self.assertEqual(rows[0][4]["text"], "10.000,00")
@@ -5117,7 +5132,16 @@ class TestTheExtraMapsMemo100053Round(unittest.TestCase):
     def test_the_maps_memo_hits_and_hands_a_copy(self):
         """The snapshot is memoized: a second read pays no new catalog
         query, and a hit hands the caller a COPY (the memo's own rows
-        stay pristine) — the 52 contract unchanged."""
+        stay pristine) — the 52 contract unchanged.
+        [1.0.0.70] THE SIGNATURE IS FROZEN INSIDE THE BODY (the
+        1.0.0.16 proventos precedent, pinned after the user's own
+        machine run): the two reads used to trust the LIVE file
+        stamps — a machine with the app OPEN (a sync worker landing,
+        a WAL checkpoint moving a file's mtime between the two
+        reads, seconds apart) made the second read a MISS and the
+        pin fail (the user's reported {'n': 6} flake). The signature
+        mechanics own their own pins (the root-identity + server
+        stamp twins below); THIS pin is about the memo."""
         from webui.services.mercado import tickers as tmod
         calls = {"n": 0}
 
@@ -5126,17 +5150,29 @@ class TestTheExtraMapsMemo100053Round(unittest.TestCase):
                 calls["n"] += 1
                 return []
 
+        # [1.0.0.70] the DESCRIPTOR rides the restore (a bound-method
+        # capture assigned back left a plain function on the class —
+        # every later ``cls._extra_maps_signature()`` raised TypeError
+        # and the panes answered status=error: the bisect's own
+        # polluter, fixed by restoring __dict__'s classmethod object)
+        _real_sig = tmod.TickersService.__dict__[
+            "_extra_maps_signature"]
+        tmod.TickersService._extra_maps_signature = \
+            staticmethod(lambda: ("frozen",))
         tmod.TickersService._maps_memo.clear()
-        tmod.TickersService._extra_maps_snapshot(_Conn())
-        n_after_build = calls["n"]
-        snap1 = tmod.TickersService._extra_maps_snapshot(_Conn())
-        assert calls["n"] == n_after_build, (
-            "the second snapshot read must be a MEMO HIT — no new "
-            "catalog query ran", calls)
-        snap1["name"]["ZZZZ"] = "mutada"
-        assert "ZZZZ" not in (
-            tmod.TickersService._maps_memo["snap"]["name"])
-        tmod.TickersService._maps_memo.clear()
+        try:
+            tmod.TickersService._extra_maps_snapshot(_Conn())
+            n_after_build = calls["n"]
+            snap1 = tmod.TickersService._extra_maps_snapshot(_Conn())
+            assert calls["n"] == n_after_build, (
+                "the second snapshot read must be a MEMO HIT — no new "
+                "catalog query ran", calls)
+            snap1["name"]["ZZZZ"] = "mutada"
+            assert "ZZZZ" not in (
+                tmod.TickersService._maps_memo["snap"]["name"])
+        finally:
+            tmod.TickersService._extra_maps_signature = _real_sig
+            tmod.TickersService._maps_memo.clear()
 
     def test_an_unrelated_sync_no_longer_busts_the_memos(self):
         """[1.0.0.53] openai's P3 on the 52 reviews — THE

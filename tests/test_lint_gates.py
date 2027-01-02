@@ -109,8 +109,15 @@ def test_ci_runs_both_gates():
     # gate rides CI as its OWN job now (it used to ride only a
     # pytest module that SKIPS without node: a node-less runner
     # served green while the JS gate never executed once)
+    # [1.0.0.70] THE EMBEDDED-PG FULL TIER (openai's P2 on the .69):
+    # pgserver on ubuntu + `-m full` — the release-gate tier the
+    # Windows job cannot run (no pgserver wheel class there); NOT a
+    # second default suite (the one-suite contract keeps its
+    # meaning: only the Windows job answers python -m pytest -q on
+    # the app's own platform).
     assert set(jobs) == {"ruff", "js-smoke", "pytest", "pytest-tz-utc",
-                         "pytest-zone-utc", "pytest-clock-shift"}
+                         "pytest-zone-utc", "pytest-clock-shift",
+                         "pytest-full-embedded"}
     assert jobs["js-smoke"]["steps"][-1]["run"] == \
         "node tests/webui/js_smoke_harness.js ."
     assert jobs["pytest"]["runs-on"] == "windows-latest"

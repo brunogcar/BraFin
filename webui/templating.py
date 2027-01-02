@@ -71,9 +71,11 @@ def _asset_fingerprint(root: Path | None = None) -> str:
     change signal. Sorted relative paths × sha1(bytes), folded — a
     rebuilt checkout with identical content answers the identical
     fingerprint (mtime never rides), and ANY byte-level asset edit
-    answers a different one. Vendor files ride the same tree: they are
-    frozen by policy (?v=47 in the tags), so hashing them costs
-    nothing and a deliberate vendor bump still busts honestly.
+    answers a different one. Vendor files stay OUTSIDE the walk
+    ([1.0.0.70], z.ai's P3-1 on the .69 — the old docstring CLAIMED
+    they rode it and they never did, measured live): their tags are
+    frozen by policy (?v=47 in the tags), and a deliberate vendor
+    bump edits the tag number itself, which busts by construction.
     ``root`` (tests) points the walk at another tree — the pin family
     builds a temp static dir and proves the CONTENT derivation."""
     import hashlib
@@ -92,9 +94,43 @@ def _asset_fingerprint(root: Path | None = None) -> str:
     return h.hexdigest()[:8]
 
 
-_ASSET_V = f"{_APP_VERSION}-{_asset_fingerprint()}"
+# [1.0.0.70] THE DEV-RELOAD REHASH (openai's P3 + deepseek's P3-4 on
+# the .69): _ASSET_V used to be a single import-time constant — a
+# ``--reload`` run whose watcher only fires on PYTHON edits kept
+# serving the OLD fingerprint after a js/css-only edit (the browsers
+# re-missed the very class .68 was built to kill). The trees' max
+# mtime is the cheap guard: unchanged trees answer the cached pair
+# (stat() only, ~0.1ms), any moved mtime re-hashes ONCE — the
+# production process (static trees never move) never re-hashes.
+_ASSET_V_STATE: dict = {"sig": None, "v": None}
 
-templates.env.globals["asset_v"] = _ASSET_V
+
+def asset_v() -> str:
+    """The version stamp — {version}-{content8}, re-hashed when the
+    live trees' own mtimes move (a dev --reload cycle that edits
+    js/css without restarting the Python process)."""
+    base = Path(__file__).resolve().parent / "static"
+    try:
+        sig = max(
+            (p.stat().st_mtime_ns
+             for sub in ("js", "css") if (base / sub).is_dir()
+             for p in (base / sub).rglob("*") if p.is_file()),
+            default=0.0)
+    except OSError:
+        sig = 0.0
+    hit = _ASSET_V_STATE
+    if hit["v"] is None or hit["sig"] != sig:
+        hit["sig"] = sig
+        hit["v"] = f"{_APP_VERSION}-{_asset_fingerprint()}"
+    return hit["v"]
+
+
+# [1.0.0.70] the env global is the CALLABLE now (base.html's tags
+# read {{ asset_v() }}): a js/css-only edit in a --reload run
+# re-hashes on the next render instead of serving the import-time
+# stamp (the .68 class, in miniature — openai's P3 + deepseek's
+# P3-4 on the .69).
+templates.env.globals["asset_v"] = asset_v
 
 # [WebUI v2.0.2] nav_catalog — the template global base.html's #nav-catalog
 # island renders from (webui.nav: the slug catalogs' ONE home; intra-webui

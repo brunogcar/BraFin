@@ -1704,6 +1704,23 @@ function initTickerExtra() {
       window._tkExtraPopBooted = true;
       window.addEventListener('popstate', function(e) {
         if (!(e.state && e.state.webuiNav === 'self')) return;
+        // [1.0.0.70] THE PAGE-IDENTITY GATE (z.ai's P2-1 on the
+        // .69, REPRODUCED: #ticker-extra-body lives on TWO pages
+        // now — 🏷️ Ticker → Extra AND 🧭 Tendências — and an
+        // app-pushed popstate fires with the DOM still on the
+        // CURRENT page, so a Back from the tendências page could
+        // render the Receipts pane into the TICKER page's hidden
+        // Extra body (and the reverse — a tendências pane rendered
+        // into a page that never shows it). The listener answers
+        // ONLY the pops whose pathname belongs to a page that owns
+        // the extra body; anything else (the company/macro/mercado
+        // pages) falls through to the app's own restore.
+        try {
+          var _pop = window.location.pathname;
+          if (!/^\/webui\/tendencias(\/|$)/i.test(_pop)
+              && !/^\/webui\/ticker(\/|$)/i.test(_pop))
+            return;
+        } catch (err) { /* noop */ }
         var live = document.getElementById('ticker-extra-body');
         if (!live || !live.isConnected) return;
         var liveNav = document.getElementById('ticker-extra-subs');

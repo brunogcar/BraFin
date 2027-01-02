@@ -2468,6 +2468,16 @@ class TestWatchTargets:
         state names it)."""
         from tests.webui.conftest import _isolated_settings, _seed, _tx
         _isolated_settings(tmp_path, monkeypatch)
+        # [1.0.0.70] THE FIXTURE'S ORIGIN ECHO QUIETED (the user's
+        # report: "i have removed the alerts … and it still shows in
+        # my tests" — the [webui] live-quotes lines the pytest run
+        # prints are THIS FIXTURE's own alerts (PETR4 acima de 38 ·
+        # VALE3 acima de 66 · qty 100 — the test's own seeds, criado
+        # today), never the user's real store; the echo line reads
+        # exactly like a real one, so the walk's print stays quiet
+        # under these three tests).
+        import webui.services.carteira.portfolio as _pfm
+        monkeypatch.setattr(_pfm, "_live_log", lambda *a, **k: None)
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]
         svc._test_quotes["PETR4"] = 40.00
@@ -2514,6 +2524,8 @@ class TestWatchTargets:
         answers EMPTY (the good state), not the waiting rows."""
         from tests.webui.conftest import _isolated_settings, _seed, _tx
         _isolated_settings(tmp_path, monkeypatch)
+        import webui.services.carteira.portfolio as _pfm
+        monkeypatch.setattr(_pfm, "_live_log", lambda *a, **k: None)
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]
         svc._test_quotes["PETR4"] = 40.00
@@ -2537,6 +2549,8 @@ class TestWatchTargets:
         day — a crossed limit stayed invisible)."""
         from tests.webui.conftest import _isolated_settings, _seed, _tx
         _isolated_settings(tmp_path, monkeypatch)
+        import webui.services.carteira.portfolio as _pfm
+        monkeypatch.setattr(_pfm, "_live_log", lambda *a, **k: None)
         _uid, aid = _seed(svc)
         assert _tx(svc, aid)["ok"]
         import webui.services.carteira.portfolio as pfmod

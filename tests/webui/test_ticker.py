@@ -771,8 +771,9 @@ class TestThe10019VocabularyTwin:
                ).read_text(encoding="utf-8")
         assert '{"label": "Contratos (Σ qtd)",' in src
         assert "Contratos (Σ OI)" not in src
-        # the note's own tuple swept with the label
-        assert "(o maior (contratos, qtd, valor) de cada" in src
+        # [1.0.0.70] the Σ-valor note retired with the free-float
+        # composite ("instead of Σ"); the composite line's own label
+        assert '"Composto (free float) — R$"' in src
 
 
 class TestThe10019AfterHoursBdiShape:

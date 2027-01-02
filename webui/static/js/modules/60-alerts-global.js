@@ -231,7 +231,23 @@ function loadAlertsManage() {
     box.querySelectorAll('[data-dal]').forEach(function(b) {
       b.addEventListener('click', function() {
         _alertsApi('DELETE', '/alerts/' + b.getAttribute('data-dal'))
-          .then(function() {
+          .then(function(res) {
+            // [1.0.0.70] THE SILENT-NO-OP RETIRED (the user's report:
+            // "when i try to delete an item it [does nothing]"): the
+            // old handler ignored the response — a refused delete
+            // (a 404 "não encontrado" from a stale row, a 503 guard)
+            // re-rendered the SAME list with no message, reading as
+            // a dead button. The failure now NAMES itself in the
+            // section's own message slot (cart-alerts-msg — the POST
+            // path's own target) and the button stays honest.
+            var msgEl = _alertsById('cart-alerts-msg');
+            if (!res || !res.ok || !res.j || !res.j.ok) {
+              if (msgEl) msgEl.textContent =
+                (res && res.j && res.j._error) ||
+                'Não foi possível remover o alerta — tente de novo.';
+              return;
+            }
+            if (msgEl) msgEl.textContent = '';
             if (typeof window.__cartRefreshState === 'function')
               window.__cartRefreshState();
             // [1.0.0.11] THE LIVE WIDGET REFRESH — the Painel's ⚠️
@@ -239,6 +255,11 @@ function loadAlertsManage() {
             if (typeof window.__painelWidgetsRefresh === 'function')
               window.__painelWidgetsRefresh();
             loadAlertsManage();
+          })
+          .catch(function() {
+            var msgEl = _alertsById('cart-alerts-msg');
+            if (msgEl) msgEl.textContent =
+              'Não foi possível remover o alerta — tente de novo.';
           });
       });
     });

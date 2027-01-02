@@ -33,6 +33,7 @@ from data_sources._retry import (
     host_breaker_clear,
     host_breaker_open,
     host_breaker_record,
+    host_lock,
     is_deterministic_request_error,
     retryable_status,
 )
@@ -142,15 +143,28 @@ def fetch_index(index_code: str, force: bool = False) -> dict:
     # index that exhausts its ladder opens the breaker and every
     # LATER index fails fast (6 × 14s of dead sleeps → ~14s total:
     # the startup reports the wall in one ladder's time, not six).
+    # [1.0.0.70] THE SINGLE-FLIGHT GATE (openai's P2 on the .69,
+    # REPRODUCED): the five-worker concurrent path let every index
+    # pass the check before any ladder finished — a wall made ALL SIX
+    # pay. The host's own lock serializes the family: the first runs
+    # its ladder, each sibling re-checks the breaker AFTER acquiring
+    # the gate, and the first exhausted wall fast-fails the rest.
     _host = API_BASE.split("//", 1)[-1].split("/", 1)[0]
+    _open_error = lambda: {  # noqa: E731 — the one shape, two doors
+        "status": "error", "index": index_code,
+        "error": (f"b3.index: {_host} em circuito aberto — "
+                  "403/429 persistente no host (o breaker fecha "
+                  "sozinho em ~60s; a primeira falha já foi "
+                  "reportada)")}
     if host_breaker_open(_host):
-        return {"status": "error", "index": index_code,
-                "error": (f"b3.index: {_host} em circuito aberto — "
-                          "403 persistente no host (o breaker fecha "
-                          "sozinho em ~60s; a primeira falha já foi "
-                          "reportada)")}
+        return _open_error()
 
-    with _concurrency_semaphore:
+    with host_lock(_host), _concurrency_semaphore:
+        # the SECOND check owns the concurrent class: the first
+        # sibling's ladder opened the wall while THIS one waited on
+        # the gate — fail fast, pay nothing
+        if host_breaker_open(_host):
+            return _open_error()
         resp = None
         last_err: Exception | None = None
         for attempt in range(len(RETRY_AFTER) + 1):
@@ -182,12 +196,27 @@ def fetch_index(index_code: str, force: bool = False) -> dict:
             return {"status": "error", "index": index_code, "error": _e}
         # [1.0.0.69] THE BREAKER'S OWN VERDICTS: a success closes it
         # (the wall lifted); an exhausted 403 ladder opens it — the
-        # family's NEXT index skips the sleeps. 429/5xx never open it
-        # (those are rate/portal classes the ladder owns per index).
+        # family's NEXT index skips the sleeps.
+        # [1.0.0.70] AN EXHAUSTED 429 JOINS (deepseek P3-1 + openai's
+        # P2 on the .69 — a 429 WALL is a host-wide rate verdict the
+        # whole family shares, the same shape as the WAF wall; a
+        # flaky one-index 429 still answers its own ladder, and a
+        # server-named Retry-After sets the window (floored at the
+        # default, capped at 300s — a hostile header never wedges
+        # the family)). 5xx never opens it (the per-index portal
+        # class the ladder owns).
         if resp.status_code == 200:
             host_breaker_clear(_host)
         elif resp.status_code == 403:
             host_breaker_record(_host)
+        elif resp.status_code == 429:
+            _ra = None
+            try:
+                _ra = float(str(resp.headers.get("Retry-After")
+                                or "").strip())
+            except (TypeError, ValueError):
+                _ra = None
+            host_breaker_record(_host, cooldown_s=_ra)
         try:
             resp.raise_for_status()
         except httpx.HTTPError as e:

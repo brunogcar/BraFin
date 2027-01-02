@@ -383,6 +383,35 @@ jobs:
         # real-HTTP/DB integration pins the marker doc excludes).
         run: python -m pytest -q -m "not slow"
 
+  pytest-full-embedded:
+    name: pytest — the embedded-PG full tier (the release gate)
+    # [1.0.0.70] THE FULL TIER IN CI (openai's P2 on the .69): the
+    # Windows job installs no pgserver (its `-m full` step answered
+    # 10 skips), and the ubuntu legs ran `-m "not slow"` — so the
+    # claimed embedded-PG full tier (the repo-hygiene + machine-shape
+    # release gate) was NEVER exercised by CI, only by the user's own
+    # local run. This leg is the gate itself: pgserver on ubuntu,
+    # `-m full` — the same tier the ship notes count.
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/Sao_Paulo
+    steps:
+      - name: Checkout (SHA-256 repository — manual)
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git fetch --no-tags --prune --no-recurse-submodules --depth=1 \
+            origin "+${{ github.ref }}"
+          git checkout --progress --force "${{ github.sha }}"
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt pgserver
+      - name: Full tier (embedded PostgreSQL — the release gate)
+        run: python -m pytest -q -m full
+
   pytest-clock-shift:
     name: pytest — the shifted-clock legs (+8/+400 days)
     # [1.0.0.36] THE TIME-BOMB PREVENTION LEG (the five 1.0.0.35

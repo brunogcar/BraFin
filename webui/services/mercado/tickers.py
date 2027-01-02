@@ -1716,10 +1716,21 @@ class TickersService:
     # vocabulary).
     @staticmethod
     def _cotahist_name_map() -> dict[str, str]:
-        """issuer-root → company name from cotahist's LAST sessions
-        (corp_name per symbol; the last 5 pregões so an illiquid main
-        that skipped the newest session still answers). Best-effort {}
-        — the catalog leg keeps its own story when cotahist misses."""
+        """issuer-root → company name from cotahist (corp_name per
+        symbol — EACH SYMBOL'S OWN LAST PRINT, whatever the date: a
+        halted paper that last printed weeks ago still answers its
+        name; the .69's 5-pregão window left exactly that class
+        reading "—" again). Best-effort {} — the catalog leg keeps its
+        own story when cotahist misses.
+
+        [1.0.0.70] THE PER-SYMBOL OWN-PRINT READ (deepseek's P2-4 +
+        openai's P3 + z.ai's P3-3 on the .69): ordered by (symbol,
+        refdate DESC, corp_name) so the walk's first-wins setdefault
+        IS the newest non-empty name — engine-independent by
+        construction (no GROUP BY picking, no scan-order luck), and a
+        same-date rename resolves to the alphabetically-greater name
+        deterministically. The sort is the one cost; the map
+        memoizes under the signature (once per cotahist change)."""
         from webui.services.extra.extra import _norm_root
         out: dict[str, str] = {}
         try:
@@ -1729,22 +1740,15 @@ class TickersService:
         except Exception:
             return out
         try:
-            # PG-portable: both SELECTed columns ride the GROUP BY (the
-            # .61 discipline); the 5 newest pregões answer the window.
-            dates = [str(r[0] or "")[:10] for r in conn.execute(
-                "SELECT DISTINCT refdate FROM cotahist"
-                " ORDER BY refdate DESC LIMIT 5").fetchall()]
-            dates = [d for d in dates if d]
-            if not dates:
-                return out
-            marks = ",".join("?" * len(dates))
+            # [1.0.0.70] ITERATED, never fetchall'd (the .64/.65
+            # streaming lesson — a real cotahist carries millions of
+            # named rows; the walk keeps one row in memory at a time)
             for r in conn.execute(
                 "SELECT symbol, corp_name FROM cotahist"
-                " WHERE refdate IN (" + marks + ")"
-                " AND corp_name IS NOT NULL"
+                " WHERE corp_name IS NOT NULL"
                 " AND TRIM(corp_name) != ''"
-                " GROUP BY symbol, corp_name",
-                tuple(dates)).fetchall():
+                " ORDER BY symbol ASC, refdate DESC, corp_name ASC"
+            ):
                 root = _norm_root(str(r[0] or ""))
                 nm = str(r[1] or "").strip()
                 if root and nm and root not in out:
@@ -1887,6 +1891,32 @@ class TickersService:
         except Exception:
             return {}
 
+    @staticmethod
+    def _suffix_class_vocab(cls: str) -> dict[str, str]:
+        """[1.0.0.70] THE SUFFIX-DERIVED CLASS VOCABULARY — the
+        termo pane's Categoria/Mercado fallback when the instruments
+        catalog carries no row for the CLASS (the user's report:
+        "still not displaying categocia and mercado data"). The
+        class's own digit family answers the B3 vocabulary the
+        catalog's SctyCtgyNm/MktNm would carry (the SAME suffix
+        vocabulary the ticker colors ride — skills/_colors/vocab.py):
+        BDR endings (31-39) → "BDR"/"BDR" · 11/12 (FII/ETF) →
+        "Fundos"/"B3" · everything else → "Ações"/"B3". The catalog
+        row always WINS when it answers — this fills the misses."""
+        t = str(cls or "").strip().upper()
+        digits = t[-2:] if len(t) >= 2 else ""
+        ctgy, mkt = "Ações", "B3"
+        if digits.isdigit():
+            n = int(digits)
+            if 31 <= n <= 39:
+                ctgy, mkt = "BDR", "BDR"
+            elif n in (11, 12):
+                ctgy, mkt = "Fundos", "B3"
+        return {"ctgy": ctgy,
+                "ctgy_color": _ctgy_color(ctgy) or "",
+                "mkt": mkt,
+                "mkt_color": _mkt_color(mkt) or ""}
+
     # [1.0.0.65] THE SRC-COUNTS MEMO (z.ai F1 on the .64 reviews:
     # _extra_src_counts runs on EVERY render — the termo MAX +
     # DISTINCT, the options MAX + COUNT DISTINCT, the after_hours MAX
@@ -1900,8 +1930,7 @@ class TickersService:
     # else.
     _SRC_COUNTS_MEMO: dict[str, Any] = {}
 
-    @classmethod
-    def _extra_src_counts(cls) -> dict[str, int]:
+    def _extra_src_counts(self) -> dict[str, int]:
         """The termo/after_hours pill counts — the latest session's
         DISTINCT symbols in each source DB (0 on a missing/locked DB —
         the same fail-open 0 every other Extra count answers).
@@ -1911,23 +1940,39 @@ class TickersService:
         [1.0.0.65] MEMOIZED on the three sources' combined signature
         — a warm render answers from memory, a sync on any source
         busts it (the counts follow the newest pregão).
-        [1.0.0.66] THE 💵 PIGGYBACK, RETIRED (the .65 review round's
-        finding + the .65 pin's own contract): the ride-along read the
-        composite walk's memo and answered counts["preco"] on OTHER
-        panes whenever the counts memo missed after a walk — stale by
-        construction (the composite rides cotahist · FRE · bridge,
-        none of which the trio's sig sees) and contrary to the pinned
-        design ("answered only by the pane's payload, never a fake
-        pill on another pane"). The pane's own payload owns its count
-        (_extra_preco_rows sets it); no other pane ever paints one."""
+        [1.0.0.66] THE 💵 PIGGYBACK was RETIRED as STALE (the .65
+        ride-along keyed on the trio's signature — the composite
+        rides cotahist · FRE · bridge, none of which that sig saw).
+        [1.0.0.70] IT RETURNS WITH ITS OWN SIGNATURE (the user's
+        report: "when its on other tabs 💵 Preço doesnt display the
+        number of instruments on tab name — all other tabs display
+        the number"): the counts memo now carries the PRECO leg too,
+        keyed on the COMPOSITE's own three-source signature, so the
+        💵 badge answers EVERY pane and stays fresh — the .66's
+        staleness answered by the right key instead of the
+        retirement."""
+        cls = type(self)
         sig = (cls._src_walk_signature("derivatives"),
                cls._src_walk_signature("after_hours"),
-               cls._src_walk_signature("lending"))
+               cls._src_walk_signature("lending"),
+               # [1.0.0.70] the composite's own change legs — the 💵
+               # count busts with cotahist/FRE/bridge, not the trio
+               self._preco_walk_signature())
         hit = cls._SRC_COUNTS_MEMO.get("counts")
         if hit is not None and cls._SRC_COUNTS_MEMO.get("sig") == sig:
             return dict(hit)
         counts: dict[str, int] = {"termo": 0, "after_hours": 0,
-                                  "options": 0, "lending": 0}
+                                  "options": 0, "lending": 0,
+                                  "preco": 0}
+        # [1.0.0.70] the 💵 leg — the composite walk's own company
+        # count (memoized under its own signature inside _preco_walk;
+        # a missing/empty composite answers the honest 0)
+        try:
+            _pw = self._preco_walk()
+            if _pw:
+                counts["preco"] = int(_pw.get("n") or 0)
+        except Exception:
+            counts["preco"] = 0
         # termo — EQUITY FORWARD open positions
         conn = cls._src_connect("derivatives")
         if conn is not None:
@@ -2098,11 +2143,25 @@ class TickersService:
         # (an empty/stale equities chapter), the columns read "—" on
         # every row — the pane NAMES the source to sync instead of
         # rendering the dash as if it were data.
+        # [1.0.0.70] THE SUFFIX-DERIVED SECOND LEG (the user's
+        # follow-up: "still not displaying categocia and mercado data
+        # it still —"): the columns now answer the class's OWN digit
+        # family when the catalog misses (BDR endings 31-39 →
+        # BDR/BDR · 11/12 → Fundos/B3 · the rest → Ações/B3 — the
+        # same suffix vocabulary the ticker colors ride), so an
+        # unsynced catalog keeps honest values instead of "—"; the
+        # note still names the catalog as the richer source.
+        _vocab_fallback_used = False
         if not cls_vocab:
+            _vocab_fallback_used = True
             out["src_note"] += (
-                " ⚠️ Categoria/Mercado em branco — o catálogo de "
-                "instrumentos (fonte b3-api-instruments) não carrega "
-                "as classes: sincronize-o na página Sincronização.")
+                " ⚠️ Categoria/Mercado pelo vocabulário de SUFIXO — o "
+                "catálogo de instrumentos (fonte b3-api-instruments) "
+                "não carrega as classes: as colunas leem a família de "
+                "dígitos da própria classe (31-39 → BDR · 11/12 → "
+                "Fundos · demais → Ações; mercado BDR/B3); "
+                "sincronize-o na página Sincronização para o "
+                "vocabulário completo da B3.")
         cls_vocab = cls_vocab or {}
         conn = self._src_connect("derivatives")
         if conn is None:
@@ -2160,7 +2219,12 @@ class TickersService:
                 # [v2.2.1.9] the vocabulary columns — the termo's own
                 # SgmtNm + the CLASS's instruments row (categoria /
                 # mercado) when the catalog carries it.
-                cv = cls_vocab.get(cls) or {}
+                # [1.0.0.70] the SUFFIX-DERIVED FALLBACK answers the
+                # class's own digit family when the catalog misses
+                # (the .69's "—" twin of the Empresa fix — the same
+                # second-leg discipline: the catalog WINS, the
+                # fallback fills the misses)
+                cv = cls_vocab.get(cls) or self._suffix_class_vocab(cls)
                 oi = _br_float(r[3]) or 0.0
                 qty = _br_float(r[4]) or 0.0
                 val = _br_float(r[5])
@@ -2282,49 +2346,86 @@ class TickersService:
                 by_date_cls = _walk["by_date_cls"]
                 dts = sorted(by_date)
                 if len(dts) >= 2:
+                    # [1.0.0.70] THE FREE-FLOAT COMPOSITE (the user's
+                    # ask: "i want to use compose average with weight
+                    # of freefloat to make the data display on chart,
+                    # like we did on /webui/tendencias/preco, instead
+                    # of Σ"): the market's forward-price COMPOSITE —
+                    # the SAME chain engine 💵 Preço rides
+                    # (_chain_composite: day-start divisor, re-entry
+                    # rebase, ≥2× exclusion), over each class's own
+                    # per-share forward price (the day's deduped
+                    # winner: Σ FwdPric ÷ Σ CurQty), weighted by the
+                    # class's CVM FRE free float. The Σ valor line the
+                    # .63/.64 charts carried is retired — the
+                    # composite is the market's price read now; the
+                    # Σ contratos BARS stay as the market-size context
+                    # (eixo esq.).
+                    _ffw, _ = self._ff_weights()
+                    _cbs: dict[str, dict[str, float]] = {}
+                    for d2, m in by_date_cls.items():
+                        for cls, v in m.items():
+                            if (v.get("qty") or 0.0) > 0 \
+                                    and v.get("val") is not None \
+                                    and _ffw.get(cls):
+                                _cbs.setdefault(cls, {})[d2] = \
+                                    (v["val"] / v["qty"])
+                    _chain = self._chain_composite(_cbs, _ffw)
+                    _comp = None
+                    if not _chain.get("empty"):
+                        _by_d = dict(zip(_chain["dates"],
+                                         _chain["levels"]))
+                        _comp = [None if d2 not in _by_d
+                                 else round(_by_d[d2], 2)
+                                 for d2 in dts]
                     out["chart"] = {
                         "type": "bar",
-                        "data": {"labels": dts, "datasets": [
-                            # [1.0.0.19] THE VOCABULARY TWIN — the
-                            # market chart reads like the tables now:
-                            # "Contratos (Σ qtd)" (was "Contratos
-                            # (Σ OI)" — the same OpnIntrst count, the
-                            # Σ marks the market-wide sum).
-                            # [1.0.0.63] the CONTRATOS ride as BAR
-                            # COLUMNS now (the company termo page's own
-                            # Contratos shape — semi-transparent yellow
-                            # behind the value line, the 1.0.0.13
-                            # draw-order contract: order 4 paints
-                            # behind). [1.0.0.64] the VALOR rides as a
-                            # LINE now too (the user's ask: "contratos
-                            # is bar, valor is line" — the .63 left it
-                            # inheriting the chart's bar type).
-                            {"label": "Contratos (Σ qtd)",
-                             "type": "bar",
-                             "data": [round(by_date[d2]["oi"], 0)
-                                      for d2 in dts],
-                             "borderColor": "#e8c33a", "borderWidth": 1,
-                             "backgroundColor": "#e8c33a8c",
-                             "yAxisID": "y", "order": 4},
-                            {"label": "Valor (R$)",
-                             "type": "line",
-                             "data": [round(by_date[d2]["val"], 2)
-                                      for d2 in dts],
-                             "borderColor": "#15803d", "borderWidth": 2,
-                             "pointRadius": 0, "tension": 0.25,
-                             "fill": False, "yAxisID": "y1",
-                             "order": 1},
-                        ]}}
-                    out["chart_title"] = ("Evolução do termo — mercado "
-                                          "(Σ das classes)")
+                        "data": {"labels": dts, "datasets": (
+                            [
+                                {"label": "Contratos (Σ qtd)",
+                                 "type": "bar",
+                                 "data": [round(by_date[d2]["oi"], 0)
+                                          for d2 in dts],
+                                 "borderColor": "#e8c33a",
+                                 "borderWidth": 1,
+                                 "backgroundColor": "#e8c33a8c",
+                                 "yAxisID": "y", "order": 4},
+                            ] + (
+                                [{"label":
+                                  "Composto (free float) — R$",
+                                  "type": "line",
+                                  "data": _comp,
+                                  "borderColor": "#15803d",
+                                  "borderWidth": 2,
+                                  "pointRadius": 0, "tension": 0.25,
+                                  "fill": False, "spanGaps": True,
+                                  "yAxisID": "y1", "order": 1}]
+                                if _comp else []))}}
+                    out["chart_title"] = (
+                        "Evolução do termo — composto ponderado por "
+                        "free float")
                     out["chart_note"] = (
-                        "A posição a termo de TODO o mercado por pregão "
-                        "sincronizado — Σ contratos em aberto (COLUNAS "
-                        "amarelas, eixo esq.) e Σ valor financeiro em R$ "
-                        "(LINHA verde, eixo dir.), as classes "
-                        "deduplicadas por pregão "
-                        "(o maior (contratos, qtd, valor) de cada "
-                        "(símbolo, pregão)).")
+                        "O mercado a termo por pregão sincronizado: o "
+                        "COMPOSTO DO PREÇO A TERMO (LINHA verde, eixo "
+                        "dir.) — cada classe ponderada pelo seu free "
+                        "float (CVM FRE), encadeado pelos retornos "
+                        "diários como o 💵 Preço (sem degraus; quem "
+                        "não printa não move o nível; salto ≥2× fica "
+                        "fora do dia, nomeado) — e os contratos em "
+                        "aberto como COLUNAS amarelas (eixo esq., o "
+                        "tamanho do mercado). As classes deduplicadas "
+                        "por pregão (o maior (contratos, qtd, valor) "
+                        "de cada (símbolo, pregão)); classes sem "
+                        "free float declarado ficam fora do composto.")
+                    if _comp and _chain.get("jumped"):
+                        _jnames = ", ".join(sorted(
+                            {f"{_j[0]} ({_j[1]})" for _j
+                             in _chain["jumped"][:8]}))
+                        out["chart_note"] += (
+                            " ⚠️ Salto ≥2× no recorte (o retorno do "
+                            "dia fica fora): " + _jnames
+                            + ("…" if len(_chain["jumped"]) > 8
+                               else "") + ".")
                     # [1.0.0.63] CHART 2 — Ações × Cotação × PM, the
                     # company chart A's market twin: Ações = the Σ of
                     # every class's CurQty (gray bars, eixo esq.);
@@ -2427,6 +2528,34 @@ class TickersService:
             except Exception:
                 pass
 
+    def _ah_fill_ohlc(self, latest_rows: dict[str, dict[str, Any]],
+                      session: str = "") -> None:
+        """[1.0.0.70] THE BDI SHAPE'S OHLC FILL — in place: ÚLTIMO ←
+        the session's PM (TradAvrgPric, the only price the portal-only
+        tape carries), OSC. ← the PM against the SAME pregão's à-vista
+        close (cotahist); MÍN/MÁX stay None (the tape carries no
+        family for them — the honest "—", the src_note owns the why).
+        Rows whose table already carries the legacy family (LastPric)
+        are untouched — the catalog leg wins, the fill only answers
+        the misses."""
+        if not latest_rows:
+            return
+        try:
+            from webui.services.extra.extra import _spot_closes
+            spot = _spot_closes(sorted(latest_rows))
+        except Exception:
+            spot = {}
+        for t, m in latest_rows.items():
+            if m.get("last") is None and m.get("avg") is not None:
+                m["last"] = m["avg"]
+            if m.get("osc") is None and m.get("avg") is not None:
+                closes = spot.get(t) or {}
+                d = session or str(m.get("d") or "")[:10]
+                if d and closes.get(d) is not None \
+                        and closes[d] > 0:
+                    m["osc"] = round(
+                        (m["avg"] / closes[d] - 1.0) * 100.0, 2)
+
     def _extra_after_hours_rows(self, out: dict[str, Any],
                                name_by_root: dict[str, str],
                                mains_by_root: dict[str, list[str]]) -> None:
@@ -2442,7 +2571,13 @@ class TickersService:
         out["src_note"] = ("Fonte after_hours.db (B3 API — "
                            "TradeInformationConsolidatedAfterHours — a "
                            "sessão pós-pregão; o mesmo esquema do "
-                           "trades.db).")
+                           "trades.db). [1.0.0.70] a fita do portal "
+                           "(ConsolidatedTradesRVAfter) não carrega "
+                           "último/osc/mín/máx: o ÚLTIMO lê o PM da "
+                           "sessão, a OSC. o PM contra o fechamento à "
+                           "vista do mesmo pregão (cotahist) e MÍN/MÁX "
+                           "seguem '—' (a fita não os traz — nenhum "
+                           "preenchimento honesto existe).")
         conn = self._src_connect("after_hours")
         if conn is None:
             out["db_missing"] = True
@@ -2567,7 +2702,18 @@ class TickersService:
                 _walk = {"by_date": by_date, "latest": latest,
                          "latest_rows":
                          {t: m for (d, t), (_rk, _rkey, m)
-                          in _best.items() if d == latest}}
+                          in _best.items() if d == latest},
+                         # [1.0.0.70] THE PER-TICKER PRICE SERIES —
+                         # the free-float composite's own input (each
+                         # (ticker, pregão) winner's PM, the shape's
+                         # only price), riding the memo so the warm
+                         # path answers the composite with ZERO
+                         # source queries
+                         "px_by_tk": {t: {} for (d, t) in _best}}
+                for (d, t), (_rk, _rkey, m) in _best.items():
+                    if m.get("avg") is not None:
+                        _walk["px_by_tk"].setdefault(t, {})[d] = \
+                            m["avg"]
                 self._walk_memo_put("extra_after_hours", "after_hours",
                                     _walk, sig=_sig)
             # the payload's own latest — a pre-.66 memo (hot-reload
@@ -2589,9 +2735,27 @@ class TickersService:
                 "by_date": {d: dict(m) for d, m in
                             _walk["by_date"].items()},
                 "latest_rows": {t: dict(m) for t, m in
-                                _walk["latest_rows"].items()}}
+                                _walk["latest_rows"].items()},
+                "px_by_tk": {t: dict(dd) for t, dd in
+                             (_walk.get("px_by_tk") or {}).items()}}
             by_date = _walk["by_date"]
             latest_rows = _walk["latest_rows"]
+            px_by_tk = _walk.get("px_by_tk") or {}
+            # [1.0.0.70] THE BDI SHAPE'S HONEST OHLC FILL (the user's
+            # report: "not displaying data in columns ultimo - osc -
+            # min - max"): the portal-only tape (ConsolidatedTrades-
+            # RVAfter) carries NO LastPric/OscnPctg/MinPric/MaxPric
+            # family at all — the honest fill the shape OWNS is:
+            # ÚLTIMO lê o PM da sessão pós-pregão (TradAvrgPric, o
+            # único preço que a fita carrega), OSC. é o PM contra o
+            # FECHAMENTO À VISTA do mesmo pregão (cotahist — a leitura
+            # "aonde o after-market fechou contra o pregão regular"),
+            # e MÍN/MÁX seguem o honesto "—" (a fita não os carrega —
+            # nenhum preenchimento existe, a nota diz por quê).
+            try:
+                self._ah_fill_ohlc(latest_rows, session=latest)
+            except Exception:
+                pass
             rows: list[dict[str, Any]] = []
             for t, m in latest_rows.items():
                 root = _norm_root(t)
@@ -2632,48 +2796,82 @@ class TickersService:
                 })
             rows.sort(key=lambda d: (-(d["vol"] or 0.0), d["ticker"]))
             out["rows"] = rows
-            # [1.0.0.63] THE MARKET EVOLUTION CHART (the user's ask:
-            # "try to make chart like /webui/company/PTBL3/extra/
-            # after-hours") — the company chart's own shape,
-            # market-wide: the QTD (negócios) Σ as the company's teal
-            # BAR COLUMNS on the left axis, and the market's preço
-            # médio PONDERADO (the Σ(avg×qty) ÷ Σqty across tickers)
-            # as the company's dashed gray line on the right axis.
+            # [1.0.0.63 → 1.0.0.70] THE MARKET EVOLUTION CHART — the
+            # company chart's own shape, market-wide, with the .70
+            # COMPOSITE the user asked for ("i want to use compose
+            # average with weight of freefloat to make the data
+            # display on chart, like we did on /webui/tendencias/
+            # preco, instead of Σ"): the QTD (negócios) Σ stays as the
+            # company's teal BAR COLUMNS on the left axis (the
+            # market-size context), and the price read is now the
+            # CHAIN-LINKED FREE-FLOAT COMPOSITE of the tickers that
+            # traded in the after-market (the same engine 💵 Preço
+            # rides — each ticker's after-market PM weighted by its
+            # CVM FRE free float, chained by daily returns, no
+            # steps). The qty-weighted PM line the .63 carried is
+            # retired ("instead of Σ").
             dts = sorted(by_date)
             if len(dts) >= 2:
+                _ffw, _ = self._ff_weights()
+                _cbs: dict[str, dict[str, float]] = {}
+                for t2, dd in px_by_tk.items():
+                    if _ffw.get(t2):
+                        _cbs[t2] = dict(dd)
+                _chain = self._chain_composite(_cbs, _ffw)
+                _comp = None
+                if not _chain.get("empty"):
+                    _by_d = dict(zip(_chain["dates"],
+                                     _chain["levels"]))
+                    _comp = [None if d not in _by_d
+                             else round(_by_d[d], 2) for d in dts]
                 out["chart"] = {
                     "type": "bar",
-                    "data": {"labels": dts, "datasets": [
-                        {"label": "Qtd (negócios) Σ", "type": "bar",
-                         "data": [round(by_date[d]["qty"], 0)
-                                  for d in dts],
-                         "backgroundColor": "rgba(13,148,136,0.45)",
-                         "borderColor": "#0d9488", "borderWidth": 1,
-                         "yAxisID": "y", "order": 4},
-                        {"label": "Preço médio (pond.) R$",
-                         "type": "line",
-                         "data": [round(by_date[d]["qavg"]
-                                        / by_date[d]["n"], 2)
-                                  if by_date[d]["n"] else None
-                                  for d in dts],
-                         "borderColor": "#64748b", "borderWidth": 1.5,
-                         "borderDash": [6, 4], "pointRadius": 0,
-                         "tension": 0.25, "fill": False,
-                         "spanGaps": True, "yAxisID": "y1",
-                         "order": 1},
-                    ]}}
+                    "data": {"labels": dts, "datasets": (
+                        [
+                            {"label": "Qtd (negócios) Σ",
+                             "type": "bar",
+                             "data": [round(by_date[d]["qty"], 0)
+                                      for d in dts],
+                             "backgroundColor":
+                                 "rgba(13,148,136,0.45)",
+                             "borderColor": "#0d9488",
+                             "borderWidth": 1,
+                             "yAxisID": "y", "order": 4},
+                        ] + (
+                            [{"label": "Composto (free float) — R$",
+                              "type": "line",
+                              "data": _comp,
+                              "borderColor": "#64748b",
+                              "borderWidth": 1.5,
+                              "borderDash": [6, 4], "pointRadius": 0,
+                              "tension": 0.25, "fill": False,
+                              "spanGaps": True, "yAxisID": "y1",
+                              "order": 1}]
+                            if _comp else []))}}
                 out["chart_title"] = (
-                    "Evolução do pós-pregão — mercado (Σ dos tickers)")
+                    "Evolução do pós-pregão — composto ponderado por "
+                    "free float")
                 out["chart_note"] = (
                     "A sessão pós-pregão de TODO o mercado, um ponto "
-                    "por pregão sincronizado (after_hours.db): a Σ da "
-                    "quantidade negociada (COLUNAS, eixo esq.) e o "
-                    "preço médio ponderado pelo qtd entre os tickers "
-                    "que negociaram (linha tracejada, eixo dir. — a "
-                    "média simples dos preços só serve quando todos "
-                    "os papéis pesam igual, o que o after-market nunca "
-                    "faz). Cada (ticker, pregão) deduplicado pelo "
-                    "maior (volume, qtd).")
+                    "por pregão sincronizado (after_hours.db): o "
+                    "COMPOSTO do after-market (LINHA tracejada, eixo "
+                    "dir.) — o PM de cada papel ponderado pelo seu "
+                    "free float (CVM FRE), encadeado pelos retornos "
+                    "diários como o 💵 Preço (sem degraus; quem não "
+                    "printa não move o nível) — e a Σ da quantidade "
+                    "negociada como COLUNAS (eixo esq., o tamanho da "
+                    "sessão). Cada (ticker, pregão) deduplicado pelo "
+                    "maior (volume, qtd); papéis sem free float "
+                    "declarado ficam fora do composto.")
+                if _comp and _chain.get("jumped"):
+                    _jnames = ", ".join(sorted(
+                        {f"{_j[0]} ({_j[1]})" for _j
+                         in _chain["jumped"][:8]}))
+                    out["chart_note"] += (
+                        " ⚠️ Salto ≥2× no recorte (o retorno do dia "
+                        "fica fora): " + _jnames
+                        + ("…" if len(_chain["jumped"]) > 8 else "")
+                        + ".")
         except Exception as e:
             from webui.services.extra.extra import _market_read_error
             _market_read_error("_extra_after_hours_rows", e)
@@ -2902,6 +3100,12 @@ class TickersService:
                 # market-evolution precedent, the company evolucao
                 # chart's own idiom).
                 by_date: dict[str, dict[str, float]] = {}
+                # [1.0.0.70] THE PER-PREGÃO UNDERLYING SETS — the
+                # free-float composite's own universe (the .70 ask:
+                # the options market read through the price composite
+                # of the underlyings that actually CARRY a book that
+                # pregão, weighted by each one's CVM FRE free float)
+                assts_by_date: dict[str, set] = {}
 
                 def _fold_date(d: str, winners: dict) -> None:
                     """One date's deduped winners → the two
@@ -2911,10 +3115,12 @@ class TickersService:
                     m = by_date.setdefault(
                         d, {"call_s": 0.0, "put_s": 0.0,
                             "call_oi": 0.0, "put_oi": 0.0})
+                    _as = assts_by_date.setdefault(d, set())
                     if d != latest:
                         for (_dd, _sym), (_rk, r) in winners.items():
                             if (_dd, _sym) in asst_conflicts:
                                 continue
+                            _as.add(str(r[1] or "").strip().upper())
                             if (str(r[3] or "").strip().upper()
                                     == "EQUITY CALL"):
                                 m["call_s"] += 1
@@ -2931,6 +3137,7 @@ class TickersService:
                         asst = str(r[1] or "").strip().upper()
                         if not asst:
                             continue
+                        _as.add(asst)
                         is_call = (str(r[3] or "").strip().upper()
                                    == "EQUITY CALL")
                         ttl = _br_float(r[4]) or 0.0
@@ -3004,6 +3211,8 @@ class TickersService:
                     best = {}
                 _walk = {"latest": latest, "agg": agg,
                          "by_date": by_date,
+                         "assts_by_date": {
+                             d: set(s) for d, s in assts_by_date.items()},
                          "asst_conflicts": sorted(asst_conflicts)}
                 self._walk_memo_put("extra_options", "derivatives",
                                     _walk, sig=_sig)
@@ -3018,6 +3227,10 @@ class TickersService:
                                  _walk["agg"].items()},
                          "by_date": {d: dict(m) for d, m in
                                      _walk["by_date"].items()},
+                         "assts_by_date": {
+                             d: set(s) for d, s in
+                             (_walk.get("assts_by_date")
+                              or {}).items()},
                          "asst_conflicts": list(
                              _walk.get("asst_conflicts") or [])}
             agg = _walk["agg"]
@@ -3073,54 +3286,99 @@ class TickersService:
                 })
             rows.sort(key=lambda d: (-(d["total"]), d["ticker"]))
             out["rows"] = rows
-            # [1.0.0.62] THE MARKET EVOLUTION CHART — the user's ask
-            # ("i want charts like from company option page
-            # /webui/company/SAPR4/opcoes/evolucao but adapted same way
-            # it was done to termo"): the company workbook's main
-            # combo, market-wide — SÉRIES calls (blue bars) and SÉRIES
-            # puts (stepped yellow area) on the left axis, CONTRATOS
-            # calls (green) and puts (red) on the right; one point per
-            # pregão the sync retained (the same accrual the company
-            # evolução owns). The deduped winners feed it (a duplicate
-            # row never double-counts the Σ).
+            # [1.0.0.62 → 1.0.0.70] THE MARKET EVOLUTION CHART — the
+            # company workbook's combo, market-wide, with the .70
+            # COMPOSITE the user asked for ("i want to use compose
+            # average with weight of freefloat to make the data
+            # display on chart, like we did on /webui/tendencias/
+            # preco, instead of Σ"): the price read is the CHAIN-
+            # LINKED FREE-FLOAT COMPOSITE of the underlyings that
+            # CARRY a book that pregão (each underlying's cotahist
+            # close weighted by its CVM FRE free float, chained by
+            # daily returns — the same engine 💵 Preço rides), and
+            # the CONTRATOS calls/puts lines stay as the market's
+            # own context (eixo dir.). The séries bars the .62
+            # carried are retired ("instead of Σ").
             dts = sorted(by_date)
             if len(dts) >= 2:
+                _comp = None
+                _chain = {}
+                try:
+                    _assts_by_date = _walk.get("assts_by_date") or {}
+                    _universe = sorted({a for s in
+                                         _assts_by_date.values()
+                                         for a in s})
+                    if _universe:
+                        from webui.services.extra.extra import (
+                            _spot_closes)
+                        _ffw, _ = self._ff_weights()
+                        _spot = _spot_closes([
+                            u for u in _universe if _ffw.get(u)])
+                        _cbs: dict[str, dict[str, float]] = {}
+                        for d2 in dts:
+                            for a in (_assts_by_date.get(d2) or ()):
+                                close = (_spot.get(a) or {}).get(d2)
+                                if close is not None:
+                                    _cbs.setdefault(
+                                        a, {})[d2] = float(close)
+                        _chain = self._chain_composite(_cbs, _ffw)
+                        if not _chain.get("empty"):
+                            _by_d = dict(zip(_chain["dates"],
+                                             _chain["levels"]))
+                            _comp = [None if d2 not in _by_d
+                                     else round(_by_d[d2], 2)
+                                     for d2 in dts]
+                except Exception:
+                    _comp = None
+                _ds: list[dict[str, Any]] = [
+                    {"label": "Contratos calls", "type": "line",
+                     "data": [by_date[d2]["call_oi"] for d2 in dts],
+                     "borderColor": "#22c55e", "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True,
+                     "yAxisID": "y", "order": 2},
+                    {"label": "Contratos puts", "type": "line",
+                     "data": [by_date[d2]["put_oi"] for d2 in dts],
+                     "borderColor": "#ef4444", "pointRadius": 0,
+                     "tension": 0.15, "spanGaps": True,
+                     "yAxisID": "y", "order": 1},
+                ]
+                if _comp is not None:
+                    _ds.append({
+                        "label": "Composto ativos-objeto (free "
+                                 "float) — R$",
+                        "type": "line", "data": _comp,
+                        "borderColor": "#0d9488", "borderWidth": 2.5,
+                        "pointRadius": 0, "tension": 0.15,
+                        "fill": False, "spanGaps": True,
+                        "yAxisID": "y1", "order": 0})
                 out["chart"] = {
                     "type": "bar",
-                    "data": {"labels": dts, "datasets": [
-                        {"label": "Séries calls", "type": "bar",
-                         "data": [by_date[d2]["call_s"] for d2 in dts],
-                         "backgroundColor": "#6FA8DC",
-                         "yAxisID": "y", "order": 4, "borderWidth": 0},
-                        {"label": "Séries puts", "type": "line",
-                         "data": [by_date[d2]["put_s"] for d2 in dts],
-                         "stepped": True, "fill": True,
-                         "borderColor": "#F1C232",
-                         "backgroundColor":
-                             "rgba(241, 195, 50, 0.22)",
-                         "borderWidth": 1.5, "pointRadius": 0,
-                         "yAxisID": "y", "order": 3, "spanGaps": True},
-                        {"label": "Contratos calls", "type": "line",
-                         "data": [by_date[d2]["call_oi"] for d2 in dts],
-                         "borderColor": "#22c55e", "pointRadius": 0,
-                         "tension": 0.15, "spanGaps": True,
-                         "yAxisID": "y1", "order": 2},
-                        {"label": "Contratos puts", "type": "line",
-                         "data": [by_date[d2]["put_oi"] for d2 in dts],
-                         "borderColor": "#ef4444", "pointRadius": 0,
-                         "tension": 0.15, "spanGaps": True,
-                         "yAxisID": "y1", "order": 1},
-                    ]}}
-                out["chart_title"] = ("Opções — mercado (Σ dos "
-                                     "ativos-objeto)")
+                    "data": {"labels": dts, "datasets": _ds}}
+                out["chart_title"] = (
+                    "Opções — composto dos ativos-objeto ponderado "
+                    "por free float")
                 out["chart_note"] = (
-                    "O mercado de opções de TODO o pregão: séries com "
-                    "posição em aberto (barras azuis = calls · área "
-                    "amarela escalonada = puts, eixo esq.) e contratos "
-                    "em aberto (linhas verde = calls · vermelha = "
-                    "puts, eixo dir.) — um ponto por pregão "
-                    "sincronizado da fonte b3_derivatives; cada "
-                    "(símbolo, pregão) deduplicado pelo maior TtlPos.")
+                    "O mercado de opções de TODO o pregão: o COMPOSTO "
+                    "DOS ATIVOS-OBJETO (LINHA teal, eixo dir.) — o "
+                    "fechamento à vista de cada ativo-objeto com livro "
+                    "no pregão, ponderado pelo seu free float (CVM "
+                    "FRE) e encadeado pelos retornos diários como o 💵 "
+                    "Preço (sem degraus; quem não printa não move o "
+                    "nível) — e os contratos em aberto por lado "
+                    "(linhas verde = calls · vermelha = puts, eixo "
+                    "esq.). Um ponto por pregão sincronizado da fonte "
+                    "b3_derivatives; cada (símbolo, pregão) "
+                    "deduplicado pelo maior TtlPos; ativos sem free "
+                    "float declarado ficam fora do composto.")
+                if _comp is not None and _chain.get("jumped"):
+                    _jnames = ", ".join(sorted(
+                        {f"{_j[0]} ({_j[1]})" for _j
+                         in _chain["jumped"][:8]}))
+                    out["chart_note"] += (
+                        " ⚠️ Salto ≥2× no recorte (o retorno do dia "
+                        "fica fora): " + _jnames
+                        + ("…" if len(_chain["jumped"]) > 8 else "")
+                        + ".")
                 # [1.0.0.63] THE RAZÃO CALL/PUT TWIN (the user's ask:
                 # "try to also create chart like
                 # /webui/company/PTBL3/opcoes/evolucao — Razão
@@ -3321,6 +3579,12 @@ class TickersService:
                 per_tk: dict[str, dict[str, Any]] = {}
                 qtys_by_date: dict[str, list[float]] = {}
                 mkt_day: dict[str, dict[str, float]] = {}
+                # [1.0.0.70] THE PER-(pregão, ticker) PM SERIES — the
+                # free-float composite's own input (each ticker's
+                # resolved lent-share price per pregão — the Total
+                # row's own ratio, the same completeness rule the
+                # table's PM rides)
+                pm_by_tk: dict[str, dict[str, float]] = {}
                 for (d, tk), sess in by_dt_tk.items():
                     comps = [r for r in sess
                              if _norm_market(r["market"]) != "total"]
@@ -3331,6 +3595,11 @@ class TickersService:
                     else:
                         qty = sum((r["qty"] or 0.0) for r in comps)
                         val = sum((r["val"] or 0.0) for r in comps)
+                    _pm = _lending_pm(comps, trow)[0]
+                    if _pm is None and qty:
+                        _pm = (val / qty) if qty else None
+                    if _pm is not None and qty:
+                        pm_by_tk.setdefault(tk, {})[d] = _pm
                     if d == latest:
                         dd = per_tk.setdefault(tk, {
                             "name": names.get(tk, ""), "rows": sess,
@@ -3344,26 +3613,38 @@ class TickersService:
                     qtys_by_date.setdefault(d, []).append(qty)
                 # the donor-rate aggregates — the chart's right-axis
                 # series (BTBLoanBalance, same lending db, same stamp)
+                # [1.0.0.70] PER-TICKER RATES — the taxa line reads
+                # the FREE-FLOAT-WEIGHTED average now (the user's
+                # ask: "use compose average with weight of freefloat
+                # … instead of Σ" — the same weights the composite
+                # rides), the simple mean kept as the fallback when a
+                # ticker carries no declared free float
                 taxa_day: dict[str, list[float]] = {}
+                taxa_ff: dict[str, dict[str, float]] = {}
                 try:
                     # [1.0.0.65] ITERATED, not fetchall'd (the .64
                     # openai P2-1 streaming lesson — the taxa walk
                     # materialized its whole history)
                     for r in conn.execute(
-                        "SELECT substr(RptDt, 1, 10), DnrAvrgRate"
+                        "SELECT substr(RptDt, 1, 10), TckrSymb,"
+                        " DnrAvrgRate"
                         " FROM loan_balances"
                         " WHERE DnrAvrgRate IS NOT NULL"
                         " AND TRIM(DnrAvrgRate) != ''"
                     ):
                         d = str(r[0] or "")[:10]
-                        t = _br_float(r[1])
+                        t = _br_float(r[2])
+                        tk = str(r[1] or "").strip().upper()
                         if d and t is not None:
                             taxa_day.setdefault(d, []).append(t)
+                            if tk:
+                                taxa_ff.setdefault(tk, {})[d] = t
                 except Exception:
                     taxa_day = {}
                 _walk = {"per_tk": per_tk, "qtys_by_date": qtys_by_date,
                          "mkt_day": mkt_day, "latest": latest,
-                         "names": names, "taxa_day": taxa_day}
+                         "names": names, "taxa_day": taxa_day,
+                         "pm_by_tk": pm_by_tk, "taxa_ff": taxa_ff}
                 self._walk_memo_put("extra_lending", "lending", _walk,
                                     sig=_sig)
             else:
@@ -3413,68 +3694,127 @@ class TickersService:
                 })
             rows.sort(key=lambda d: (-(d["val"] or 0.0), d["ticker"]))
             out["rows"] = rows
-            # [1.0.0.62 → 1.0.0.63] THE MARKET EVOLUTION CHART — the
-            # company emprestimos chart's own idiom, market-wide. The
-            # user's .63 spec: "Saldo (R$) is irrelevant, you can
-            # remove that line. instead of Σ qtd (ações), i would
-            # prefer compounded median" — the saldo line RETIRED, the
-            # Σ replaced by the MEDIANA COMPOSTA (the cross-section
-            # median across tickers of each pregão's resolved lent
-            # quantity — the honest market center a few PETR/VALE
-            # giants pull the Σ away from; an EVEN cross-section
-            # answers the mean of the two middle tickers,
-            # statistics.median's own convention, pinned), drawn as
-            # the company chart's own gray bars.
-            # [1.0.0.64] THE TAXA RIDES AS A LINE (the user's ask:
-            # "taxa is a line not bar" — the .63 left it inheriting
-            # the chart's bar type) and the taxa walk itself now
-            # rides the MEMO payload (openai P2 — no per-render
-            # loan_balances read on a warm hit).
+            # [1.0.0.62 → 1.0.0.70] THE MARKET EVOLUTION CHART — the
+            # company emprestimos chart's own idiom, market-wide,
+            # with the .70 FREE-FLOAT COMPOSITE the user asked for
+            # ("still not with the charts like /webui/company/POMO4/
+            # emprestimos — i want to use compose average with weight
+            # of freefloat to make the data display on chart, like we
+            # did on /webui/tendencias/preco, instead of Σ"): the
+            # COMPOSTO DO PM (the chain-linked free-float composite
+            # of the lent shares' resolved prices — the same engine 💵
+            # Preço rides), the Σ quantidade de ações emprestadas as
+            # the company chart's own gray BARS (the market-size
+            # context, eixo esq.), and the TAXA DOADOR ponderada pelo
+            # free float (a LINHA verde tracejada). The .63's mediana
+            # is retired ("instead of Σ" — the composite owns the
+            # market's price read now).
             try:
                 taxa_day = _walk["taxa_day"]
+                pm_by_tk = _walk.get("pm_by_tk") or {}
                 dts = sorted(qtys_by_date)
                 if len(dts) >= 2:
-                    import statistics as _stats
-                    taxa_series = [
-                        ((sum(taxa_day[d]) / len(taxa_day[d])) * 100.0)
-                        if taxa_day.get(d) else None for d in dts]
-                    med_series = [
-                        round(_stats.median(qtys_by_date[d]), 0)
+                    _ffw, _ = self._ff_weights()
+                    _cbs: dict[str, dict[str, float]] = {}
+                    for tk, dd in pm_by_tk.items():
+                        if _ffw.get(tk):
+                            _cbs[tk] = dict(dd)
+                    _chain = self._chain_composite(_cbs, _ffw)
+                    _comp = None
+                    if not _chain.get("empty"):
+                        _by_d = dict(zip(_chain["dates"],
+                                         _chain["levels"]))
+                        _comp = [None if d not in _by_d
+                                 else round(_by_d[d], 2)
+                                 for d in dts]
+                    # [1.0.0.70] the taxa line — the FREE-FLOAT
+                    # weighted average of the day's donor rates (the
+                    # simple mean kept as the fallback for a date
+                    # whose tickers carry no declared free float)
+                    taxa_series = []
+                    _taxa_ff = _walk.get("taxa_ff") or {}
+                    for d in dts:
+                        _wn = _wv = 0.0
+                        for tk, rates in _taxa_ff.items():
+                            r2 = rates.get(d)
+                            if r2 is not None and _ffw.get(tk):
+                                _wn += _ffw[tk]
+                                _wv += _ffw[tk] * r2
+                        if _wn > 0:
+                            taxa_series.append(
+                                round(_wv / _wn * 100.0, 2))
+                        elif taxa_day.get(d):
+                            taxa_series.append(round(
+                                (sum(taxa_day[d])
+                                 / len(taxa_day[d])) * 100.0, 2))
+                        else:
+                            taxa_series.append(None)
+                    qty_series = [
+                        round((mkt_day.get(d) or {}).get("qty", 0.0), 0)
                         for d in dts]
+                    _ds: list[dict[str, Any]] = [
+                        {"label": "Ações emprestadas (Σ qtd)",
+                         "type": "bar",
+                         "data": qty_series,
+                         "borderColor": "#a6a6a6",
+                         "backgroundColor": "#a6a6a68c",
+                         "borderWidth": 1, "yAxisID": "y",
+                         "order": 4},
+                        {"label": "Taxa doador (free float) %",
+                         "type": "line",
+                         "data": taxa_series,
+                         "borderColor": "#16a34a",
+                         "borderDash": [4, 3], "pointRadius": 0,
+                         "borderWidth": 1.5, "tension": 0.25,
+                         "fill": False, "spanGaps": True,
+                         "yAxisID": "y2", "order": 2},
+                    ]
+                    if _comp is not None:
+                        _ds.append({
+                            "label": "Composto PM (free float) — R$",
+                            "type": "line", "data": _comp,
+                            "borderColor": "#c00000",
+                            "borderWidth": 2, "pointRadius": 0,
+                            "tension": 0.25, "fill": False,
+                            "spanGaps": True, "yAxisID": "y1",
+                            "order": 1})
                     out["chart"] = {
                         "type": "bar",
-                        "data": {"labels": dts, "datasets": [
-                            {"label": "Mediana qtd (ações)",
-                             "type": "bar",
-                             "data": med_series,
-                             "borderColor": "#a6a6a6",
-                             "backgroundColor": "#a6a6a68c",
-                             "borderWidth": 1, "yAxisID": "y",
-                             "order": 4},
-                            {"label": "Taxa doador (méd.) %",
-                             "type": "line",
-                             "data": taxa_series,
-                             "borderColor": "#16a34a",
-                             "borderDash": [4, 3], "pointRadius": 0,
-                             "borderWidth": 1.5, "tension": 0.25,
-                             "fill": False, "spanGaps": True,
-                             "yAxisID": "y1", "order": 2},
-                        ]}}
+                        "data": {"labels": dts, "datasets": _ds},
+                        "options": {"scales": {
+                            "y2": {
+                                "position": "right",
+                                "grid": {"drawOnChartArea": False},
+                                "title": {"display": True,
+                                          "text": "Taxa (%)"}}}}}
                     out["chart_title"] = (
-                        "Empréstimos — mercado (mediana dos tickers)")
+                        "Empréstimos — composto ponderado por free "
+                        "float")
                     out["chart_note"] = (
-                        "A mediana composta do mercado de empréstimos: "
-                        "por pregão, a MEDIANA entre os tickers das "
-                        "quantidades resolvidas de ações emprestadas "
-                        "(barras cinzas, eixo esq. — a mediana, não o "
-                        "Σ: um punhado de gigantes PETR/VALE arrasta o "
-                        "Σ para longe do centro do mercado) e a taxa "
-                        "doador (méd.) % (LINHA verde tracejada, eixo "
-                        "dir., a média simples das DnrAvrgRate do dia "
-                        "— BTBLoanBalance, a série pede a fonte "
+                        "O mercado de empréstimo de ativos por pregão: "
+                        "o COMPOSTO DO PREÇO MÉDIO (LINHA vermelha, "
+                        "eixo dir. R$) — o PM de cada papel "
+                        "emprestado ponderado pelo seu free float (CVM "
+                        "FRE), encadeado pelos retornos diários como o "
+                        "💵 Preço (sem degraus; quem não printa não "
+                        "move o nível) — a Σ das ações emprestadas "
+                        "(COLUNAS cinzas, eixo esq., o tamanho do "
+                        "mercado) e a taxa doador PONDERADA pelo free "
+                        "float (LINHA verde tracejada, eixo dir. % — "
+                        "BTBLoanBalance, a série pede a fonte "
                         "'b3-api-lending-balance'). Cada (ticker, "
-                        "pregão) resolvido pela linha TOTAL do BDI (a "
-                        "mesma regra da tabela).")
+                        "pregão) resolvido pela linha TOTAL do BDI; "
+                        "papéis sem free float declarado ficam fora do "
+                        "composto.")
+                    if _comp is not None and _chain.get("jumped"):
+                        _jnames = ", ".join(sorted(
+                            {f"{_j[0]} ({_j[1]})" for _j
+                             in _chain["jumped"][:8]}))
+                        out["chart_note"] += (
+                            " ⚠️ Salto ≥2× no recorte (o retorno do "
+                            "dia fica fora): " + _jnames
+                            + ("…" if len(_chain["jumped"]) > 8 else "")
+                            + ".")
             except Exception:
                 out.pop("chart", None)
         except Exception as e:
@@ -3596,6 +3936,239 @@ class TickersService:
             pass
         return tuple(sig)
 
+    # [1.0.0.70] THE SHARED FREE-FLOAT WEIGHTS — the bridge's
+    # ticker→CNPJ map + FRE's latest declared free float per CNPJ,
+    # the exact pair _preco_walk always rode, ONE memoized home for
+    # every composite (💵 Preço + the four tendências composites the
+    # .70 round builds — the user's ask: "i want to use compose
+    # average with weight of freefloat … like we did on
+    # /webui/tendencias/preco"). Memoized on the bridge+FRE change
+    # signature (file twins in file mode, server stamps in external
+    # mode) — a sync on either busts it.
+    _FF_WEIGHTS_MEMO: dict[str, Any] = {"sig": None, "w": None,
+                                        "t2c": None}
+
+    @classmethod
+    def _ff_weights(cls) -> tuple[dict[str, float], dict[str, str]]:
+        """({ticker: free float %}, {ticker: CNPJ}) — never raises
+        ({} on a missing/locked source; the composites answer their
+        honest empty states)."""
+        import os as _os
+        try:
+            from data_sources.cvm._db import (
+                bridge_db_path as _bridge_p, fre_db_path as _fre_p)
+            sig: tuple = (cls._preco_file_stamp(_bridge_p()),
+                          cls._preco_file_stamp(_fre_p()))
+        except Exception:
+            return ({}, {})
+        if _os.environ.get(
+                "WEBUI_DB_SOURCE", "").strip().lower() == "external":
+            # the external-mode server stamps (each source's own
+            # sync_state; the bridge rides sync_log — the same
+            # precedence _preco_walk_signature owns)
+            try:
+                from data_sources.cvm._db import connect_fre as _fre_c
+                from data_sources.cvm.bridge.catalog import \
+                    connect as _bridge_c
+                for _open in (_bridge_c, _fre_c):
+                    try:
+                        c = _open(read_only=True)
+                    except Exception:
+                        sig += (("",),)
+                        continue
+                    try:
+                        try:
+                            row = c.execute(
+                                "SELECT MAX(synced_at) AS m FROM "
+                                "sync_state").fetchone()
+                        except Exception:
+                            row = c.execute(
+                                "SELECT MAX(synced_at) AS m FROM "
+                                "sync_log").fetchone()
+                        sig += ((str(row["m"]) if row is not None
+                                 and row["m"] is not None
+                                 else "",),)
+                    except Exception:
+                        sig += (("",),)
+                    finally:
+                        try:
+                            c.close()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        hit = cls._FF_WEIGHTS_MEMO
+        if hit.get("sig") == sig and hit.get("w") is not None:
+            return dict(hit["w"]), dict(hit["t2c"])
+        weights: dict[str, float] = {}
+        tick2cnpj: dict[str, str] = {}
+        try:
+            from data_sources.cvm._db import connect_fre
+            from data_sources.cvm.bridge.catalog import connect \
+                as _bridge_connect
+            b = _bridge_connect(read_only=True)
+            try:
+                tick2cnpj = {
+                    str(r["ticker"] or "").strip().upper():
+                        str(r["cnpj"] or "").strip()
+                    for r in b.execute(
+                        "SELECT ticker, cnpj FROM ticker_map"
+                        " WHERE cnpj IS NOT NULL"
+                        " AND TRIM(cnpj) != ''"
+                    ).fetchall()}
+            finally:
+                try:
+                    b.close()
+                except Exception:
+                    pass
+            f = connect_fre(read_only=True)
+            try:
+                ff: dict[str, float] = {}
+                for r in f.execute(
+                    "SELECT dc.cnpj AS cnpj,"
+                    " dc.pct_total_circulacao AS pct"
+                    " FROM distribuicao_capital dc"
+                    " JOIN (SELECT cnpj, MAX(data_referencia) AS mdr"
+                    "   FROM distribuicao_capital GROUP BY cnpj) t"
+                    "   ON t.cnpj = dc.cnpj"
+                    "  AND t.mdr = dc.data_referencia"
+                    " WHERE dc.versao = (SELECT MAX(d2.versao)"
+                    "   FROM distribuicao_capital d2"
+                    "   WHERE d2.cnpj = dc.cnpj"
+                    "    AND d2.data_referencia = t.mdr)"
+                    " ORDER BY dc.cnpj, dc.id_documento"
+                ).fetchall():
+                    try:
+                        pct = float(r["pct"])
+                    except (TypeError, ValueError):
+                        continue
+                    if pct > 0:
+                        ff.setdefault(
+                            str(r["cnpj"] or "").strip(), pct)
+            finally:
+                try:
+                    f.close()
+                except Exception:
+                    pass
+            weights = {tk: ff[cnpj] for tk, cnpj in
+                       tick2cnpj.items() if cnpj in ff}
+        except Exception:
+            weights, tick2cnpj = {}, {}
+        cls._FF_WEIGHTS_MEMO = {"sig": sig, "w": weights,
+                                "t2c": tick2cnpj}
+        return dict(weights), dict(tick2cnpj)
+
+    # [1.0.0.70] THE ONE CHAIN ENGINE — the free-float composite's
+    # own rules, ONE home for every pane that rides them (💵 Preço +
+    # the .70 tendências composites: empréstimos · opções · termo ·
+    # after hours). The .69 walk's semantics with the two edges the
+    # frontier reviews flagged squared:
+    #   · DAY-START MEMBERSHIP (deepseek's P2-2 + openai's P2): the
+    #     divisor of a pregão counts the names that were active at
+    #     the END of the PREVIOUS pregão (a first print ≤ yesterday
+    #     and silent ≤ the grace yesterday) — the day a grace expires
+    #     the universe still answers yesterday's, the day after it
+    #     reads the reduced one, and an entrant's weight joins only
+    #     the day AFTER its seed print (the sensitivity never flips
+    #     inside a session; the level never steps either way).
+    #   · THE RE-ENTRY REBASE (openai's REJECT blocker + deepseek's
+    #     P2-3): a name that prints again after MORE than the grace
+    #     of silence BOOKS NO RETURN on the re-entry day — the print
+    #     seeds a NEW base (último = the new close), the weight
+    #     rejoins the divisor the next pregão, and the whole
+    #     absence move stays out of the composite (the name was not
+    #     part of the index during the gap; booking the gap's
+    #     accumulated return as one day's move was the cliff the
+    #     .68 chain was built to remove).
+    # The level: base = the first pregão's own weighted average;
+    # each next pregão moves by Σ(w×(close/último−1)) over the
+    # names that printed; a ≥2× move on a name's OWN series stays
+    # out of THAT day's return (the último resyncs — the jumped
+    # tuple carries the magnitudes, the .69 disclosure kept).
+    _CHAIN_GRACE = 21
+
+    @classmethod
+    def _chain_composite(cls, closes_by_sym: dict[str, dict[str, float]],
+                         weights: dict[str, float],
+                         grace: int | None = None) -> dict[str, Any]:
+        """{dates, levels, jumped, empty} — the chain-linked
+        free-float composite over per-symbol price series. Symbols
+        without a weight never ride (the caller's exclusion count
+        owns that disclosure)."""
+        _g = cls._CHAIN_GRACE if grace is None else int(grace)
+        all_dates = sorted({d for m in closes_by_sym.values()
+                            for d in m})
+        if not all_dates:
+            return {"dates": [], "levels": [], "jumped": [],
+                    "empty": True}
+        _idx_of = {d: i for i, d in enumerate(all_dates)}
+        last_close: dict[str, float] = {}
+        last_seen: dict[str, int] = {}
+        jumped: list[tuple[str, str, float, float]] = []
+        levels: list[float] = []
+        for _i, _d in enumerate(all_dates):
+            day_prints = [(s, m[_d]) for s, m in closes_by_sym.items()
+                          if _d in m and s in weights]
+            if not day_prints:
+                if levels:
+                    levels.append(levels[-1])
+                continue
+            if not levels:
+                # the BASE: the first pregão's own weighted average
+                # (the names printing that day; later entrants join
+                # through their returns — their price never enters
+                # the base)
+                _den0 = sum(weights[s] for s, _c in day_prints)
+                if _den0 <= 0:
+                    continue
+                levels.append(
+                    sum(weights[s] * c for s, c in day_prints) / _den0)
+                for s, c in day_prints:
+                    last_close[s] = c
+                    last_seen[s] = _i
+                continue
+            # the DAY-START divisor — the names active at the END of
+            # the previous pregão (membership changes apply from the
+            # NEXT session on)
+            _den = sum(
+                weights[s] for s, li in last_seen.items()
+                if (_i - 1) - li <= _g)
+            _r_day = 0.0
+            for sym, c in day_prints:
+                _ls = last_seen.get(sym)
+                _lc = last_close.get(sym)
+                if _ls is None or _lc is None:
+                    # the seed print — its returns ride from the
+                    # NEXT print on
+                    last_close[sym] = c
+                    last_seen[sym] = _i
+                    continue
+                if _i - _ls > _g:
+                    # the RE-ENTRY REBASE — silent past the grace at
+                    # the day's start: the absence move stays OUT,
+                    # this print seeds a new base, the weight rejoins
+                    # tomorrow (the day-start rule above owns it)
+                    last_close[sym] = c
+                    last_seen[sym] = _i
+                    continue
+                if c >= 2.0 * _lc or _lc >= 2.0 * c:
+                    # salto ≥2×: THIS day's return for the name stays
+                    # out, the último resyncs (a split is absorbed; a
+                    # genuine ≥2× crash loses one day, named in the
+                    # note)
+                    jumped.append((sym, _d, _lc, c))
+                    last_close[sym] = c
+                    last_seen[sym] = _i
+                    continue
+                _r_day += weights[sym] * (c / _lc - 1.0)
+                last_close[sym] = c
+                last_seen[sym] = _i
+            levels.append(levels[-1] *
+                          (1.0 + (_r_day / _den if _den > 0 else 0.0)))
+        return {"dates": all_dates, "levels": levels,
+                "jumped": jumped,
+                "empty": len(levels) < 2}
+
     def _preco_walk(self) -> dict[str, Any] | None:
         """THE COMPOSITE BASE WALK — one pass over the last ~850 days
         of cotahist (lote padrão equities: market_type=10, bdi_code=2
@@ -3621,70 +4194,11 @@ class TickersService:
         if _walk is None:
             from webui.services.extra.extra import _norm_root
             from datetime import date as _date, timedelta as _td
-            # ── the free-float weights (bridge ticker→CNPJ + FRE's
-            # latest distribuicao_capital per CNPJ)
-            weights: dict[str, float] = {}
-            tick2cnpj: dict[str, str] = {}
-            try:
-                from data_sources.cvm._db import connect_fre
-                from data_sources.cvm.bridge.catalog import connect \
-                    as _bridge_connect
-                b = _bridge_connect(read_only=True)
-                try:
-                    tick2cnpj = {
-                        str(r["ticker"] or "").strip().upper():
-                            str(r["cnpj"] or "").strip()
-                        for r in b.execute(
-                            "SELECT ticker, cnpj FROM ticker_map"
-                            " WHERE cnpj IS NOT NULL"
-                            " AND TRIM(cnpj) != ''"
-                        ).fetchall()}
-                finally:
-                    try:
-                        b.close()
-                    except Exception:
-                        pass
-                f = connect_fre(read_only=True)
-                try:
-                    ff: dict[str, float] = {}
-                    for r in f.execute(
-                        "SELECT dc.cnpj AS cnpj,"
-                        " dc.pct_total_circulacao AS pct"
-                        " FROM distribuicao_capital dc"
-                        " JOIN (SELECT cnpj, MAX(data_referencia) AS mdr"
-                        "   FROM distribuicao_capital GROUP BY cnpj) t"
-                        "   ON t.cnpj = dc.cnpj"
-                        "  AND t.mdr = dc.data_referencia"
-                        " WHERE dc.versao = (SELECT MAX(d2.versao)"
-                        "   FROM distribuicao_capital d2"
-                        "   WHERE d2.cnpj = dc.cnpj"
-                        "    AND d2.data_referencia = t.mdr)"
-                        # [1.0.0.66] THE DETERMINISTIC TIE-BREAK (the
-                        # .65 review round): duplicate rows at
-                        # (cnpj, latest date, max versao) — possible,
-                        # the table is UNIQUE(id_documento) only —
-                        # resolved LAST-WINS in scan order, which can
-                        # differ between SQLite and PG. The ORDER pins
-                        # one winner everywhere; setdefault keeps the
-                        # first (lowest id) of the tied group.
-                        " ORDER BY dc.cnpj, dc.id_documento"
-                    ).fetchall():
-                        try:
-                            pct = float(r["pct"])
-                        except (TypeError, ValueError):
-                            continue
-                        if pct > 0:
-                            ff.setdefault(
-                                str(r["cnpj"] or "").strip(), pct)
-                finally:
-                    try:
-                        f.close()
-                    except Exception:
-                        pass
-                weights = {tk: ff[cnpj] for tk, cnpj in
-                           tick2cnpj.items() if cnpj in ff}
-            except Exception:
-                weights = {}
+            # [1.0.0.70] THE SHARED WEIGHTS — the bridge+FRE pair moved
+            # to _ff_weights (ONE home, memoized on its OWN change
+            # signature — the .70 tendências composites read the same
+            # weights through it)
+            weights, tick2cnpj = self._ff_weights()
             # ── the cotahist walk — one pass, the main class per root
             # resolved from the span's own Σ volume (a second tiny pass
             # over the per-root map, never a per-ticker re-read)
@@ -3834,109 +4348,47 @@ class TickersService:
                 # both findings and removes the need for a carry
                 # window or a quarantine"; openai's P2 + its
                 # calendar-counting P2; deepseek's P2-2): the .67's
-                # SPOT average (Σ w·close ÷ Σ w over the day's own
-                # divisor, a 10-pregão carry, a whole-span ≥2×
-                # quarantine) stepped the level whenever a name left
+                # SPOT average stepped the level whenever a name left
                 # the divisor (claude's repro: VALE3 absent 15
                 # pregões → 23,67 → 11,0 → 23,67, the 11,0 a fabricated
                 # low) and DROPPED a legitimate crash from the whole
                 # history (claude's Americanas −77% — a real session,
                 # not a split; openai: B3's legal Vista boundary IS
                 # ±100%/−50%). The composite CHAINS the weighted
-                # daily returns now: the base is the first pregão's
-                # own weighted average, and each next pregão moves
-                # the level by Σ (w_i × close_i/último_i − 1) over
-                # the names that PRINTED — a name without a print
-                # contributes no return and no cliff (the carry is
-                # gone, and openai's union-calendar counting question
-                # with it: each name reads its OWN last print), and a
-                # ≥2× move on a name's OWN series excludes only THAT
-                # DAY's return for the name — the último resyncs to
-                # the new close (a real split is absorbed without a
-                # fabricated crash; a genuine crash loses exactly one
-                # day, named in the note as "salto ≥2×"). The level
-                # is a chain-linked index in R$ (the base = the first
-                # pregão's weighted average), disclosed in the
-                # pane's notes.
-                all_dates = sorted({d for m2d in closes_by_sym.values()
-                                    for d in m2d})
+                # daily returns: the base is the first pregão's own
+                # weighted average, and each next pregão moves the
+                # level by Σ (w_i × close_i/último_i − 1) over the
+                # names that PRINTED — a name without a print
+                # contributes no return and no cliff, and a ≥2× move
+                # on a name's OWN series excludes only THAT day's
+                # return for the name (the último resyncs — a real
+                # split is absorbed; a genuine crash loses one day,
+                # named in the note as "salto ≥2×").
                 # [1.0.0.69] THE ACTIVE-UNIVERSE DIVISOR (openai's
                 # REJECT blocker on the .68 + deepseek P2-2 + z.ai
-                # P3-2): the .68's CONSTANT divisor counted every
-                # name with a series in the span from day one — a
-                # late entrant diluted every earlier day's move
-                # before it ever printed (openai's repro: A +10%
-                # with B unprinted moved a two-name universe 5%),
-                # and a name that stopped printing kept diluting the
-                # survivors forever. The divisor now counts the
-                # names that STARTED (first print ≤ the day) and
-                # have not been silent longer than _ACTIVE_GRACE
-                # sessions (21 pregões — a month): an entrant's
-                # weight joins the day it first prints, a stopped
-                # name's weight leaves after the grace, and the
-                # LEVEL never steps either way (the numerator never
-                # counted a non-printing name — only the future
-                # moves' scale changes). The returns walk itself is
-                # the .68 chain, untouched: every name reads its OWN
-                # last print, however long the gap.
-                _ACTIVE_GRACE = 21
-                _idx_of = {d: i for i, d in enumerate(all_dates)}
-                last_close: dict[str, float] = {}
-                last_seen: dict[str, int] = {}
-                # [1.0.0.69] the jump entries carry the MAGNITUDES
-                # (deepseek P2-3/openai P2: a takeover and a split
-                # must not read the same) — (sym, date, prev, new)
-                jumped: list[tuple[str, str, float, float]] = []
-                levels: list[float] = []
-                for _d in all_dates:
-                    _i = _idx_of[_d]
-                    day_prints = [(sym, m2d[_d])
-                                  for sym, m2d in closes_by_sym.items()
-                                  if _d in m2d]
-                    if not levels:
-                        # the BASE: the first pregão's own weighted
-                        # average (the names printing that day; later
-                        # entrants join through their returns — their
-                        # price never enters the base)
-                        _num0 = sum(weights[s] * c for s, c in day_prints)
-                        _den0 = sum(weights[s] for s, _c in day_prints)
-                        if _den0 <= 0:
-                            continue
-                        levels.append(_num0 / _den0)
-                        for s, c in day_prints:
-                            last_close[s] = c
-                            last_seen[s] = _i
-                        continue
-                    for sym, c in day_prints:
-                        last_seen[sym] = _i
-                    _r_day = 0.0
-                    for sym, c in day_prints:
-                        _lc = last_close.get(sym)
-                        if _lc is None:
-                            # the seed print — its returns ride from
-                            # the NEXT print on
-                            last_close[sym] = c
-                            continue
-                        if c >= 2.0 * _lc or _lc >= 2.0 * c:
-                            # salto ≥2×: THIS day's return for the
-                            # name stays out, the último resyncs (a
-                            # split is absorbed; a genuine ≥2× crash
-                            # loses one day, named in the note)
-                            jumped.append((sym, _d, _lc, c))
-                            last_close[sym] = c
-                            continue
-                        _r_day += weights[sym] * (c / _lc - 1.0)
-                        last_close[sym] = c
-                    # the day's divisor — the ACTIVE universe (started
-                    # and inside the grace window); non-printing names
-                    # contribute no return against their own weight
-                    # (the .68 zero-return dilution, retired)
-                    _den = sum(
-                        weights[s] for s, li in last_seen.items()
-                        if _i - li <= _ACTIVE_GRACE)
-                    levels.append(levels[-1] *
-                                  (1.0 + (_r_day / _den if _den > 0
-                                          else 0.0)))
+                # P3-2): the divisor counts the names that STARTED
+                # and have not been silent longer than the grace
+                # (21 pregões — a month), so a late entrant never
+                # dilutes the days before it prints and a stopped
+                # name stops damping the survivors.
+                # [1.0.0.70] THE ENGINE MOVED HOME — the chain now
+                # lives in _chain_composite (ONE home for 💵 Preço +
+                # the four tendências composites), with the two
+                # edges the frontier reviews flagged squared: the
+                # DAY-START membership (the divisor reads the
+                # universe of the PREVIOUS pregão's close — an
+                # entrant joins the day AFTER its seed print, a
+                # grace expiring leaves one session later than the
+                # .69 boundary) and the RE-ENTRY REBASE (a name
+                # returning from >grace of silence books NO return
+                # on the re-entry day — the whole absence move stays
+                # out, the print seeds a new base; the .69 booked the
+                # entire gap as one day's move — openai's REJECT
+                # blocker on the .69).
+                _chain = self._chain_composite(closes_by_sym, weights)
+                all_dates = _chain["dates"]
+                levels = _chain["levels"]
+                jumped = _chain["jumped"]
                 # companies WITH a series but WITHOUT free float stay
                 # OUT of the composite (counted + disclosed — the
                 # honest "what the composite misses" read); the n is
@@ -4225,15 +4677,23 @@ class TickersService:
             "A BASE é a média ponderada pelo free float do 1º pregão "
             "do recorte — o composto é um índice encadeado de "
             "RETORNOS diários, não uma cotação média.",
-            "O DIVISOR cresce com o universo ativo: uma classe que "
-            "entra tarde só pesa a partir do seu primeiro fechamento "
-            "(os dias anteriores não são diluídos por quem ainda "
-            "não printou) e uma classe que para de printar sai do "
-            "divisor após 21 pregões de silêncio — sem degraus em "
-            "nenhuma das bordas.",
+            "O DIVISOR é o universo ATIVO do INÍCIO do pregão (quem "
+            "printou no pregão anterior e não passou de 21 pregões "
+            "de silêncio): uma classe que entra tarde pesa a partir "
+            "do pregão SEGUINTE ao seu primeiro fechamento (o dia da "
+            "semente nunca é diluído por quem ainda não tinha série) "
+            "e uma classe que para de printar sai do divisor após a "
+            "grácia — o nível nunca dá degrau em nenhuma das bordas.",
             "QUEM NÃO PRINTA não move o nível: sem negócio no "
             "pregão, a classe não contribui retorno — cada papel lê "
             "o SEU último fechamento, não um calendário comum.",
+            "A REENTRADA REBASEIA: uma classe que volta a printar "
+            "após mais de 21 pregões de silêncio NÃO contabiliza o "
+            "movimento da ausência — o print de volta semeia uma "
+            "base NOVA (o último = o novo fechamento) e o peso volta "
+            "ao divisor no pregão seguinte (a classe estava fora do "
+            "índice durante a ausência; o retorno do intervalo nunca "
+            "entrou).",
             "SALTO ≥2× (desdobramento ou oscilação real): o retorno "
             "DAQUELE dia fica fora do composto e o último "
             "sincroniza — o dia nomeado e a amplitude ficam na "

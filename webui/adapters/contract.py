@@ -329,6 +329,17 @@ _CELL_KEYS |= {"kv"}
 # writes it into an anchor's href — javascript: or an open authority
 # must never pass).
 _CELL_KEYS |= {"tk", "href"}
+# [1.0.0.70] ``signed`` joins — the SIGNED-DELTA shape the 1.0.0.44
+# round shipped in the shareholders' Posição Acionária changes block
+# (_signed_pp: {text: "+1,23 p.p.", signed: "pos"|"neg"|""}) without
+# the whitelist entry, so every holders:holders dispatch logged
+# "unknown keys ['signed']" on the Δ p.p. columns — the same class
+# the .68 closed for tk/href: the renderer's signed branch (positive
+# green, negative red) has rendered it correctly since .44. The
+# VALUE stays directional ("pos"/"neg"/"" — the empty string is the
+# zero cell, rendered plain).
+_CELL_SIGNED_VALUES = {"pos", "neg", ""}
+_CELL_KEYS |= {"signed"}
 # [1.0.0.51] ``metric`` joins the base cell vocabulary — the renderer's
 # TABLE branch reads it (the 1.0.0.42 metric-flag: a flagged label cell
 # renders left-aligned wherever it sits, the DCF grouped tables + the
@@ -459,6 +470,14 @@ def _cell_issues(cell: Any, path: str, allowed: set[str],
                         or not cell["tk"].strip()):
         out.append(f"{path}: tk must be a non-empty string "
                    "(the pill's own text)")
+    # [1.0.0.70] the signed VALUE whitelist — the same posture cls
+    # owns: the client paints a server-named direction token; a
+    # typo'd signed ships the plain cell, colorless and silent.
+    if "signed" in cell and (not isinstance(cell["signed"], str)
+                             or cell["signed"]
+                             not in _CELL_SIGNED_VALUES):
+        out.append(f"{path}: signed {cell['signed']!r} not in "
+                   f"{sorted(_CELL_SIGNED_VALUES)}")
     # [v2.1.15.9] openai #5, read precisely — `analysis` renders ONLY
     # inside the lines branch client-side (an analysis-only cell
     # renders an empty <td>): instead of exempting it from need-text,

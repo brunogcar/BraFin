@@ -3824,11 +3824,19 @@ function renderValChart(canvas, cd) {
       return d && d.yAxisID === 'y1';
     });
     if (_hasY1 && type !== 'pie' && type !== 'doughnut') {
-      options.scales.y1 = {
-        position: 'right',
-        grid: { drawOnChartArea: false },
-        ticks: { color: th.text }
-      };
+      // [1.0.0.70] THE SERVER'S OWN y1 SHAPE WINS where it exists
+      // (the Razão Call/Put's "Diferença (R$)" title used to die
+      // here: this seed created the scale and the server-axes loop
+      // below then SKIPPED the server's richer definition — the axis
+      // worked but read unlabeled). The seed keeps position/grid and
+      // merges the server's title/ticks on top.
+      var _srvY1 = srvScales.y1 || null;
+      options.scales.y1 = Object.assign(
+        { position: 'right',
+          grid: { drawOnChartArea: false },
+          ticks: { color: th.text } },
+        (_srvY1 && typeof _srvY1 === 'object')
+          ? JSON.parse(JSON.stringify(_srvY1)) : {});
     }
     // [v2.0.11] Pies/doughnuts carry NO cartesian scales — the generic
     // x/y pair above leaked onto the Índices composition rings (the

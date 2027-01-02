@@ -386,11 +386,14 @@ class TestTheMarketCharts:
         assert ch["data"]["labels"] == ["2026-12-29", "2026-12-30"]
         by_label = {ds["label"]: ds["data"]
                    for ds in ch["data"]["datasets"]}
-        # the duplicate collapsed to the 2000 winner (not 3000)
-        assert by_label["Séries calls"] == [1.0, 2.0]
-        assert by_label["Séries puts"] == [1.0, 1.0]
+        # the duplicate collapsed to the 2000 winner (not 3000).
+        # [1.0.0.70] the SÉRIES bars retired with the free-float
+        # composite round ("instead of Σ") — the CONTRATOS lines keep
+        # the dedup verdict (the composite needs the CVM FRE leg this
+        # rig does not carry; its twin lives in the .70 pins)
         assert by_label["Contratos calls"] == [2000.0, 2000.0]
         assert by_label["Contratos puts"] == [500.0, 300.0]
+        assert "Séries calls" not in by_label, by_label.keys()
         # the latest table rides the same deduped winners
         petr = [r for r in out["rows"] if r["ticker"] == "PETR"][0]
         assert petr["call_oi"] == 1200.0
@@ -437,11 +440,18 @@ class TestTheMarketCharts:
         assert ch["data"]["labels"] == ["2026-12-29", "2026-12-30"]
         by_label = {ds["label"]: ds["data"]
                    for ds in ch["data"]["datasets"]}
-        # 12-29: median(10000, 5000) · 12-30: median(12000, 6000)
-        assert by_label["Mediana qtd (ações)"] == [7500.0, 9000.0]
-        assert by_label["Taxa doador (méd.) %"] == [1.5, 1.6]
+        # [1.0.0.70] THE MEDIANA RETIRED for the free-float composite
+        # (the user's ask: "instead of Σ"): the Σ ações emprestadas
+        # BARS carry the market size (12-29: 10000+5000 · 12-30:
+        # 12000+6000), the taxa line reads the free-float weighted
+        # mean (no FRE leg here — the simple mean fallback: (1,0+
+        # 2,0)/2 = 1,5 · (1,2+2,0)/2 = 1,6)
+        assert by_label["Ações emprestadas (Σ qtd)"] == \
+            [15000.0, 18000.0]
+        assert by_label["Taxa doador (free float) %"] == [1.5, 1.6]
         # the saldo series is GONE (the user's retirement)
         assert "Saldo (R$) Σ" not in by_label, by_label.keys()
+        assert "Mediana qtd (ações)" not in by_label, by_label.keys()
         assert len(ch["data"]["datasets"]) == 2
         # the table keeps the latest session per ticker
         petr = [r for r in out["rows"] if r["ticker"] == "PETR4"][0]
